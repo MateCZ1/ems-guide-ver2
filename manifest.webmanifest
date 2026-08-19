@@ -1,0 +1,11 @@
+{
+  "name": "EMS Field Guide — Kalifornská RP encyklopedie",
+  "short_name": "EMS Guide",
+  "start_url": "./#home",
+  "display": "standalone",
+  "background_color": "#07111f",
+  "theme_color": "#07111f",
+  "icons": [
+    { "src": "assets/server-icon.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07111f">
+  <meta name="description" content="Přehledná kalifornská EMS encyklopedie pro FiveM roleplay — terénní péče, nemocnice, psychiatrie a školení.">
+  <title>EMS Field Guide · Kalifornská RP encyklopedie</title>
+  <link rel="icon" type="image/png" href="assets/server-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
+
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="#home" data-home aria-label="EMS Field Guide — domů">
+      <img src="assets/server-icon.png" alt="">
+      <span><b>EMS</b><small>FIELD GUIDE</small></span>
+    </a>
+
+    <nav class="main-nav" id="mainNav" aria-label="Hlavní navigace">
+      <a class="nav-link active" href="#home" data-home><span>⌂</span>Přehled</a>
+      <a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>
+      <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
+      <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
+    </nav>
+
+    <div class="nav-label">OBLASTI</div>
+    <nav class="realm-nav" id="realmNav" aria-label="Oblasti materiálů"></nav>
+
+    <div class="nav-label">KAPITOLY</div>
+    <nav class="category-nav" id="categoryNav" aria-label="Kapitoly encyklopedie"></nav>
+
+    <div class="side-note">
+      <span class="live-dot"></span>
+      Kalifornská RP verze
+      <small id="sideStats">Načítání obsahu…</small>
+    </div>
+  </aside>
+
+  <div class="shell">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Otevřít menu" aria-expanded="false">☰</button>
+      <button class="search-trigger" id="searchTrigger" type="button" aria-label="Otevřít vyhledávání">
+        <span>⌕</span>
+        <span class="search-placeholder">Hledat diagnózu, postup, vybavení nebo zkratku…</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+      <button class="quick-btn" id="quickBtn" type="button"><span>＋</span> XABCDE</button>
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="Přepnout barevný motiv">◐</button>
+    </header>
+
+    <main id="appMain">
+      <section class="home-view" id="homeView">
+        <section class="hero" id="home">
+          <div class="hero-copy">
+            <div class="eyebrow"><span></span> INTERAKTIVNÍ ZNALOSTNÍ BÁZE</div>
+            <h1>Najdi postup.<br><em>Pokračuj krok za krokem.</em></h1>
+            <p>Kompletní EMS materiály v jedné přehledné encyklopedii. Od prvního kontaktu v terénu přes operační sál až po krizovou intervenci a školení.</p>
+            <div class="hero-actions">
+              <button class="btn primary" id="browseBtn" type="button">Procházet materiály <span>→</span></button>
+              <button class="btn ghost" id="heroSearchBtn" type="button">Vyhledat téma <span>⌕</span></button>
+            </div>
+            <div class="hero-stats" id="heroStats"></div>
+          </div>
+
+          <div class="pulse-card" aria-label="Ilustrační monitor životních funkcí">
+            <div class="monitor-top"><span>PACIENT · LIVE</span><i></i></div>
+            <div class="ecg" aria-hidden="true">
+              <svg viewBox="0 0 600 160" preserveAspectRatio="none">
+                <polyline points="0,90 80,90 98,82 112,96 130,90 162,90 176,82 190,92 218,90 236,90 248,72 260,120 277,20 292,126 310,88 345,90 365,82 380,96 402,90 438,90 450,72 462,120 479,20 494,126 515,88 600,90"/>
+              </svg>
+            </div>
+            <div class="vitals">
+              <div><small>HR</small><b>78</b><span>bpm</span></div>
+              <div><small>SpO₂</small><b>98</b><span>%</span></div>
+              <div><small>ETCO₂</small><b>39</b><span>mmHg</span></div>
+            </div>
+            <div class="monitor-status"><span>● SINUSOVÝ RYTMUS</span><span>12.5 mm/s</span></div>
+          </div>
+        </section>
+
+        <section class="role-switcher" aria-label="Výběr oblasti">
+          <div class="section-intro compact">
+            <div><span class="kicker">RYCHLÝ VÝBĚR</span><h2>Kterou oblast potřebuješ?</h2></div>
+            <p>Zobrazení pouze filtruje obsah. Na webu můžeš plynule přecházet mezi všemi oblastmi.</p>
+          </div>
+          <div class="realm-cards" id="realmCards"></div>
+        </section>
+
+        <section class="content-section" id="library">
+          <div class="section-intro">
+            <div><span class="kicker">ENCYKLOPEDIE</span><h2 id="libraryTitle">Všechny materiály</h2></div>
+            <p id="libraryDescription">Vyber kapitolu a potom konkrétní téma. Každý postup začíná jednoduchým shrnutím a pokračuje podrobnými kroky.</p>
+          </div>
+          <div class="category-grid" id="categoryGrid"></div>
+        </section>
+
+        <section class="disclaimer-card">
+          <span>🎭</span>
+          <div><b>Materiál pro roleplay</b><p id="disclaimerText"></p></div>
+        </section>
+      </section>
+
+      <section class="category-view" id="categoryView" hidden>
+        <button class="back-link" type="button" data-back-home>← Zpět na přehled</button>
+        <div class="category-hero" id="categoryHero"></div>
+        <div class="topic-toolbar">
+          <div><span id="topicCount"></span><small>Vyber jedno téma a otevři celý postup.</small></div>
+          <label class="inline-filter"><span>⌕</span><input id="categoryFilter" type="search" placeholder="Filtrovat tuto kapitolu…"></label>
+        </div>
+        <div class="topic-list" id="topicList"></div>
+      </section>
+
+      <article class="topic-view" id="topicView" hidden>
+        <nav class="breadcrumbs" id="breadcrumbs" aria-label="Drobečková navigace"></nav>
+        <header class="topic-header" id="topicHeader"></header>
+        <div class="topic-layout">
+          <aside class="toc-card">
+            <b>Na této stránce</b>
+            <nav id="topicToc"></nav>
+          </aside>
+          <div class="article-content" id="articleContent"></div>
+        </div>
+        <footer class="topic-footer" id="topicFooter"></footer>
+      </article>
+
+      <section class="special-view" id="specialView" hidden></section>
+    </main>
+  </div>
+
+  <dialog class="search-dialog" id="searchDialog">
+    <div class="search-box">
+      <div class="search-input-wrap"><span>⌕</span><input id="searchInput" type="search" placeholder="Napiš například střelná rána, pneumotorax nebo CCW…" autocomplete="off"><kbd>Esc</kbd></div>
+      <div class="search-meta"><span id="searchMeta">Začni psát a prohledám všechny materiály.</span><span>↑ ↓ výběr · Enter otevřít</span></div>
+      <div class="search-results" id="searchResults"></div>
+    </div>
+  </dialog>
+
+  <dialog class="image-dialog" id="imageDialog">
+    <button class="image-close" type="button" aria-label="Zavřít obrázek">×</button>
+    <img id="lightboxImage" alt="">
+    <p id="lightboxCaption"></p>
+  </dialog>
+
+  <div class="mobile-overlay" id="mobileOverlay" hidden></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
