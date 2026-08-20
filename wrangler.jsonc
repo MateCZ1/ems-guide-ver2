@@ -5,7 +5,15 @@
   "main": "_worker.js",
   "assets": {
     "directory": ".",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "DISCORD_CLIENT_ID": "1539902598847660032",
+    "DISCORD_GUILD_ID": "1539140359685279746",
+    "DISCORD_REQUIRED_ROLE_ID": "1539903073705787454",
+    "SESSION_TTL_HOURS": "2",
+    "SITE_URL": "https://ems-guide-ver2.ems-siderp.workers.dev"
   },
   "observability": {
     "enabled": true
