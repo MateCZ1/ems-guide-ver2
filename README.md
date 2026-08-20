@@ -1,34 +1,20 @@
-# EMS Field Guide — GitHub Pages
+# EMS Field Guide — chráněný web
 
-Statická webová verze EMS encyklopedie pro FiveM roleplay. Obsahuje terénní péči, nemocniční péči, psychiatrii a instruktorské materiály pro PD/FD.
+Webová EMS encyklopedie pro FiveM roleplay připravená pro Cloudflare Pages a přihlášení přes Discord.
 
-## Co web umí
+## Přístup
 
-- 12 kapitol a 146 hlavních témat;
-- vyhledávání přes celý obsah pomocí `Ctrl/Cmd + K`;
-- rychlé přepínání terénní, nemocniční, psychiatrické a instruktorské části;
-- samostatné zkratky a cizí pojmy v každé kapitole;
-- ukládání oblíbených témat v prohlížeči;
-- světlý a tmavý motiv;
-- responzivní rozhraní pro počítač i telefon;
-- explicitní operační obrázky skryté do potvrzovaného spoileru;
-- hlavní ověřovací zdroje přímo na webu.
+Soubor `_worker.js` před vydáním materiálů ověří:
 
-## Nahrání na GitHub Pages
+1. přihlášení přes Discord OAuth2;
+2. členství na nastaveném Discord serveru;
+3. volitelně také konkrétní Discord roli.
 
-1. Na GitHubu vytvoř nový veřejný nebo soukromý repozitář.
-2. Nahraj do jeho kořenové složky **celý obsah této složky**, včetně `.nojekyll`.
-3. V repozitáři otevři **Settings → Pages**.
-4. V části **Build and deployment** zvol **Deploy from a branch**.
-5. Vyber větev `main`, složku `/ (root)` a potvrď **Save**.
-6. Počkej několik minut. GitHub nahoře zobrazí adresu hotové stránky.
+Bez platné relace se nevydá `index.html`, `data.js` ani obrázky. Kompletní postup nasazení je v souboru [NASAZENI-CLOUDFLARE.md](NASAZENI-CLOUDFLARE.md).
 
-Web nepotřebuje databázi, server, Discord bota ani sestavení pomocí npm. Všechny cesty jsou relativní, takže funguje i v projektové adrese typu `uzivatel.github.io/nazev-repozitare/`.
+## Důležité
 
-## Aktualizace obsahu
-
-Webová data jsou vytvořená ze stejného zdroje jako Discord bot. Při další větší úpravě materiálů je vhodné znovu vygenerovat `data.js`, aby se obě verze nerozešly.
-
-## Upozornění
-
-Jde o výukový materiál pro FiveM roleplay. Nenahrazuje skutečné zdravotnické vzdělání, místní protokol ani odbornou pomoc.
+- GitHub repozitář s `data.js` musí být soukromý.
+- Původní GitHub Pages nasazení musí být vypnuté, protože GitHub `_worker.js` nespustí.
+- Discord Client Secret a Session Secret patří pouze do šifrovaných proměnných Cloudflare.
+- Jde o materiál pro roleplay, nikoliv skutečnou zdravotnickou příručku.

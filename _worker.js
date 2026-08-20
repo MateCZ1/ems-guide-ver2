@@ -1,0 +1,293 @@
+const API = 'https://discord.com/api/v10';
+const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
+const TOKEN_URL = 'https://discord.com/api/oauth2/token';
+const SESSION_COOKIE = 'ems_session';
+const STATE_COOKIE = 'ems_oauth_state';
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await route(request, env);
+    } catch (error) {
+      console.error('EMS auth error:', error?.message || error);
+      return messagePage('Přihlášení se nepodařilo', 'Nastala technická chyba. Zkus přihlášení znovu nebo kontaktuj správce.', 500);
+    }
+  },
+};
+
+async function route(request, env) {
+  const url = new URL(request.url);
+
+  if (url.pathname === '/robots.txt') {
+    return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  }
+  if (url.pathname === '/assets/server-icon.png') return secure(await env.ASSETS.fetch(request), false);
+  if (url.pathname === '/auth/login' && request.method === 'GET') return beginLogin(request, env);
+  if (url.pathname === '/auth/callback' && request.method === 'GET') return finishLogin(request, env);
+  if (url.pathname === '/auth/logout' && (request.method === 'POST' || request.method === 'GET')) return logout(request);
+
+  const session = await readSession(request, env);
+  if (!session) {
+    if (url.pathname === '/api/session') return json({ authenticated: false }, 401);
+    if (isPage(url)) return loginPage(request, env);
+    return new Response('Přístup vyžaduje přihlášení přes Discord.', {
+      status: 401,
+      headers: securityHeaders('text/plain; charset=utf-8'),
+    });
+  }
+
+  if (url.pathname === '/api/session') {
+    return json({
+      authenticated: true,
+      user: { id: session.sub, username: session.username, displayName: session.displayName },
+      expiresAt: new Date(session.exp * 1000).toISOString(),
+    });
+  }
+  if (!['GET', 'HEAD'].includes(request.method)) {
+    return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
+  }
+  return secure(await env.ASSETS.fetch(request), true);
+}
+
+async function beginLogin(request, env) {
+  const missing = missingConfig(env);
+  if (missing.length) return configPage(missing);
+
+  const requestUrl = new URL(request.url);
+  const state = await sign({
+    kind: 'oauth',
+    nonce: randomValue(),
+    returnTo: safePath(requestUrl.searchParams.get('next')),
+    exp: now() + 600,
+  }, env.SESSION_SECRET);
+  const target = new URL(AUTHORIZE_URL);
+  target.searchParams.set('client_id', env.DISCORD_CLIENT_ID.trim());
+  target.searchParams.set('response_type', 'code');
+  target.searchParams.set('redirect_uri', callbackUrl(request, env));
+  target.searchParams.set('scope', 'identify guilds.members.read');
+  target.searchParams.set('state', state);
+
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: target.toString(),
+      'Set-Cookie': cookie(STATE_COOKIE, state, 600, request),
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
+}
+
+async function finishLogin(request, env) {
+  const missing = missingConfig(env);
+  if (missing.length) return configPage(missing);
+
+  const url = new URL(request.url);
+  if (url.searchParams.get('error')) {
+    return messagePage('Přihlášení bylo zrušeno', 'Discord ověření nebylo dokončeno.', 401);
+  }
+  const code = url.searchParams.get('code');
+  const returnedState = url.searchParams.get('state');
+  const storedState = cookies(request)[STATE_COOKIE];
+  if (!code || !returnedState || !storedState || !same(returnedState, storedState)) {
+    return messagePage('Neplatný požadavek', 'Přihlašovací požadavek vypršel nebo nepatří tomuto prohlížeči.', 400);
+  }
+  const state = await verify(returnedState, env.SESSION_SECRET, 'oauth');
+  if (!state) return messagePage('Přihlášení vypršelo', 'Vrať se na začátek a přihlas se znovu.', 400);
+
+  const tokenResponse = await fetch(TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: env.DISCORD_CLIENT_ID.trim(),
+      client_secret: env.DISCORD_CLIENT_SECRET.trim(),
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: callbackUrl(request, env),
+    }),
+  });
+  if (!tokenResponse.ok) {
+    console.error('Discord token exchange:', tokenResponse.status);
+    return messagePage('Discord ověření selhalo', 'Zkontroluj nastavenou Redirect URL a zkus přihlášení znovu.', 502);
+  }
+  const token = await tokenResponse.json();
+  const auth = { Authorization: `Bearer ${token.access_token}` };
+  const [userResponse, memberResponse] = await Promise.all([
+    fetch(`${API}/users/@me`, { headers: auth }),
+    fetch(`${API}/users/@me/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID.trim())}/member`, { headers: auth }),
+  ]);
+  if (!userResponse.ok) return messagePage('Discord účet nelze ověřit', 'Nepodařilo se načíst údaje Discord účtu.', 502);
+  if (!memberResponse.ok) return messagePage('Přístup zamítnut', 'Tento Discord účet není členem požadovaného serveru.', 403);
+
+  const [user, member] = await Promise.all([userResponse.json(), memberResponse.json()]);
+  const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
+  const roles = Array.isArray(member.roles) ? member.roles.map(String) : [];
+  if (requiredRole && !roles.includes(requiredRole)) {
+    return messagePage('Chybí požadovaná role', 'Jsi členem serveru, ale nemáš roli potřebnou pro přístup k materiálům.', 403);
+  }
+
+  const hours = sessionHours(env.SESSION_TTL_HOURS);
+  const session = await sign({
+    kind: 'session',
+    sub: String(user.id),
+    username: String(user.username || 'Discord uživatel'),
+    displayName: String(user.global_name || member.nick || user.username || 'Discord uživatel'),
+    guild: env.DISCORD_GUILD_ID.trim(),
+    requiredRole,
+    exp: now() + hours * 3600,
+  }, env.SESSION_SECRET);
+
+  const headers = new Headers({ Location: state.returnTo || '/', 'Cache-Control': 'no-store' });
+  headers.append('Set-Cookie', cookie(SESSION_COOKIE, session, hours * 3600, request));
+  headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, request));
+  return new Response(null, { status: 302, headers });
+}
+
+function logout(request) {
+  return new Response(null, {
+    status: 303,
+    headers: { Location: '/', 'Set-Cookie': cookie(SESSION_COOKIE, '', 0, request), 'Cache-Control': 'no-store' },
+  });
+}
+
+async function readSession(request, env) {
+  if (!env.SESSION_SECRET || !env.DISCORD_GUILD_ID) return null;
+  const session = await verify(cookies(request)[SESSION_COOKIE], env.SESSION_SECRET, 'session');
+  if (!session || session.guild !== env.DISCORD_GUILD_ID.trim()) return null;
+  if (String(session.requiredRole || '') !== String(env.DISCORD_REQUIRED_ROLE_ID || '').trim()) return null;
+  return session;
+}
+
+async function sign(payload, secret) {
+  const body = encode(new TextEncoder().encode(JSON.stringify(payload)));
+  return `${body}.${await signature(body, secret)}`;
+}
+
+async function verify(token, secret, kind) {
+  if (!token || typeof token !== 'string') return null;
+  const [body, received, extra] = token.split('.');
+  if (!body || !received || extra || !same(received, await signature(body, secret))) return null;
+  try {
+    const payload = JSON.parse(new TextDecoder().decode(decode(body)));
+    return payload.kind === kind && Number.isFinite(payload.exp) && payload.exp > now() ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+async function signature(value, secret) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(secret)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return encode(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value))));
+}
+
+function encode(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function decode(value) {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
+  return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+}
+
+function randomValue() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return encode(bytes);
+}
+
+function same(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string' || left.length !== right.length) return false;
+  let result = 0;
+  for (let index = 0; index < left.length; index += 1) result |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  return result === 0;
+}
+
+function cookies(request) {
+  return Object.fromEntries((request.headers.get('Cookie') || '').split(';').map((part) => {
+    const index = part.indexOf('=');
+    return index < 0 ? ['', ''] : [part.slice(0, index).trim(), part.slice(index + 1).trim()];
+  }).filter(([key]) => key));
+}
+
+function cookie(name, value, maxAge, request) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  return `${name}=${value}; Path=/; HttpOnly${secure}; SameSite=Lax; Max-Age=${Math.max(0, Math.floor(maxAge))}`;
+}
+
+function callbackUrl(request, env) {
+  const configured = String(env.SITE_URL || '').trim();
+  return `${configured ? new URL(configured).origin : new URL(request.url).origin}/auth/callback`;
+}
+
+function safePath(value) {
+  return value && value.startsWith('/') && !value.startsWith('//') ? value.slice(0, 2000) : '/';
+}
+
+function sessionHours(value) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? Math.min(24, Math.max(1, parsed)) : 8;
+}
+
+function now() { return Math.floor(Date.now() / 1000); }
+function isPage(url) {
+  const last = url.pathname.split('/').pop() || '';
+  return url.pathname === '/' || url.pathname.endsWith('.html') || !last.includes('.');
+}
+function missingConfig(env) {
+  return ['DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET', 'DISCORD_GUILD_ID', 'SESSION_SECRET'].filter((key) => !String(env[key] || '').trim());
+}
+
+function loginPage(request, env) {
+  const missing = missingConfig(env);
+  const role = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
+  const content = missing.length
+    ? `<div class="notice"><b>Chybí nastavení Cloudflare</b><span>${escapeHtml(missing.join(', '))}</span></div>`
+    : '<a class="discord-button" id="discordLogin" href="/auth/login">Přihlásit se přes Discord <span>→</span></a>';
+  return page('Přihlášení · EMS Field Guide', `
+    <img class="logo" src="/assets/server-icon.png" alt="EMS Field Guide">
+    <span class="eyebrow">CHRÁNĚNÁ ZNALOSTNÍ BÁZE</span><h1>EMS Field Guide</h1>
+    <p>Materiály jsou určené pouze členům propojeného Discord serveru${role ? ' s povolenou rolí' : ''}.</p>${content}
+    <small>Web ověří pouze Discord účet, členství na serveru${role ? ' a požadovanou roli' : ''}. Tvoje heslo nikdy neuvidí.</small>
+    <script>const a=document.getElementById('discordLogin');if(a)a.href='/auth/login?next='+encodeURIComponent(location.pathname+location.search+location.hash)</script>`, 200);
+}
+
+function configPage(missing) {
+  return messagePage('Web ještě není nastavený', `V Cloudflare chybí: ${missing.join(', ')}.`, 503, false);
+}
+
+function messagePage(title, message, status, retry = true) {
+  return page(`${title} · EMS Field Guide`, `
+    <img class="logo" src="/assets/server-icon.png" alt="EMS Field Guide">
+    <span class="eyebrow">OVĚŘENÍ PŘÍSTUPU</span><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>
+    ${retry ? '<a class="discord-button" href="/auth/login">Zkusit přihlášení znovu <span>→</span></a>' : ''}
+    <small>Pokud máš mít přístup, obrať se na správce Discord serveru.</small>`, status);
+}
+
+function page(title, content, status) {
+  const html = `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)}</title><style>
+  :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#07111f;color:#edf4ff}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#102842,#07111f 55%,#040a12);overflow:hidden}.shell{min-height:100vh;display:grid;place-items:center;padding:24px}.card{width:min(100%,520px);padding:44px;text-align:center;border:1px solid #ffffff1c;border-radius:28px;background:#081422e8;box-shadow:0 30px 90px #0007}.logo{width:84px;height:84px;border-radius:22px}.eyebrow{display:block;margin:24px 0 10px;color:#46d7bb;font-size:.72rem;font-weight:800;letter-spacing:.16em}h1{margin:0;font-size:clamp(2rem,7vw,3.2rem)}p{margin:16px auto 28px;max-width:410px;color:#aebdd0;line-height:1.65}.discord-button{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:56px;padding:14px;border-radius:14px;background:#5865f2;color:white;text-decoration:none;font-weight:800}.discord-button:hover{background:#6b76f5}.discord-button span{font-size:1.25rem}small{display:block;margin-top:20px;color:#73839a;line-height:1.55}.notice{display:flex;flex-direction:column;gap:5px;padding:14px;border:1px solid #ffbd5b55;border-radius:12px;background:#ffbd5b12;color:#ffcc78;overflow-wrap:anywhere}@media(max-width:560px){.card{padding:32px 22px}}
+  </style></head><body><main class="shell"><section class="card">${content}</section></main></body></html>`;
+  return new Response(html, { status, headers: securityHeaders('text/html; charset=utf-8') });
+}
+
+function escapeHtml(value) {
+  return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
+function json(value, status = 200) {
+  return new Response(JSON.stringify(value), { status, headers: securityHeaders('application/json; charset=utf-8') });
+}
+function securityHeaders(type) {
+  return { 'Content-Type': type, 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'", 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow' };
+}
+function secure(response, protectedContent) {
+  const result = new Response(response.body, response);
+  result.headers.set('Cache-Control', protectedContent ? 'private, no-store' : 'public, max-age=3600');
+  result.headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+  result.headers.set('Referrer-Policy', 'no-referrer');
+  result.headers.set('X-Content-Type-Options', 'nosniff');
+  result.headers.set('X-Frame-Options', 'DENY');
+  result.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  return result;
+}

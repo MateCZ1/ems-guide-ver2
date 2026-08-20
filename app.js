@@ -648,7 +648,32 @@
     window.addEventListener('hashchange', route);
   }
 
+  async function loadDiscordSession() {
+    try {
+      const response = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) return;
+      const session = await response.json();
+      if (!session.authenticated || !session.user) return;
+      const name = session.user.displayName || session.user.username || 'Discord uživatel';
+      $('#userName').textContent = name;
+      $('#userAvatar').textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
+      $('#userPanel').hidden = false;
+    } catch {
+      // Lokální verze bez Cloudflare Workeru panel jednoduše nezobrazí.
+    }
+  }
+
+  $('#logoutBtn').onclick = async () => {
+    $('#logoutBtn').disabled = true;
+    try {
+      await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } finally {
+      location.assign('/');
+    }
+  };
+
   renderNavigation();
   bindGlobalEvents();
+  loadDiscordSession();
   route();
 })();
