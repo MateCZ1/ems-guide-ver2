@@ -150,6 +150,19 @@
     <p id="lightboxCaption"></p>
   </dialog>
 
+  <dialog class="report-dialog" id="reportDialog">
+    <form class="report-box" id="reportForm">
+      <b>Nahlásit nepřesnost</b>
+      <p id="reportTopicLabel"></p>
+      <textarea id="reportNote" maxlength="500" placeholder="Co je špatně? (nepovinné, ale pomůže to opravit)" rows="4"></textarea>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="reportCancel">Zrušit</button>
+        <button type="submit" class="btn primary" id="reportSubmit">Odeslat</button>
+      </div>
+      <small id="reportStatus" role="status"></small>
+    </form>
+  </dialog>
+
   <div class="mobile-overlay" id="mobileOverlay" hidden></div>
 
   <script src="data.js"></script>

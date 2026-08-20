@@ -58,14 +58,60 @@ async function route(request, env) {
     return json({
       authenticated: true,
       user: { id: session.sub, username: session.username, displayName: session.displayName },
+      realms: session.realms,
       expiresAt: new Date(session.exp * 1000).toISOString(),
     });
   }
+  if (url.pathname === '/api/report' && request.method === 'POST') {
+    return reportInaccuracy(request, env, session);
+  }
+  if (session.realms.length === 0 && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
   }
   if (url.pathname === '/data.js') return secure(await personalizedData(request, env, session), true);
   return secure(await env.ASSETS.fetch(request), true);
+}
+
+async function reportInaccuracy(request, env, session) {
+  const webhook = String(env.DISCORD_REPORT_WEBHOOK_URL || '').trim();
+  if (!webhook) return json({ ok: false, error: 'Hlášení nepřesností zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+
+  const topicId = String(body?.topicId || '').slice(0, 200).trim();
+  const topicTitle = String(body?.topicTitle || '').slice(0, 200).trim();
+  const note = String(body?.note || '').slice(0, 500).trim();
+  if (!topicId) return json({ ok: false, error: 'Chybí téma, ke kterému hlášení patří.' }, 400);
+
+  const payload = {
+    embeds: [{
+      title: '🚩 Nahlášena nepřesnost',
+      color: 0xffbd5b,
+      fields: [
+        { name: 'Téma', value: `${topicTitle || topicId}\n\`${topicId}\`` },
+        { name: 'Nahlásil', value: `${session.displayName} (@${session.username})` },
+        { name: 'Poznámka', value: note || '_bez poznámky_' },
+      ],
+      timestamp: new Date().toISOString(),
+    }],
+  };
+
+  const webhookResponse = await fetch(webhook, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!webhookResponse.ok) {
+    console.error('report webhook failed:', webhookResponse.status);
+    return json({ ok: false, error: 'Odeslání selhalo, zkus to za chvíli znovu.' }, 502);
+  }
+  return json({ ok: true });
 }
 
 async function personalizedData(request, env, session) {
@@ -317,6 +363,15 @@ function loginPage(request, env) {
 
 function configPage(missing) {
   return messagePage('Web ještě není nastavený', `V Cloudflare chybí: ${missing.join(', ')}.`, 503, false);
+}
+
+function noAccessPage(request) {
+  return page('Bez přiřazené sekce · EMS Field Guide', `
+    <img class="logo" src="/assets/server-icon.png" alt="EMS Field Guide">
+    <span class="eyebrow">PŘÍSTUP OMEZEN</span><h1>Zatím nemáš přiřazenou sekci</h1>
+    <p>Tvůj Discord účet je ověřený, ale nemáš žádnou z rolí, které odemykají obsah (terénní péče, nemocniční péče, psychiatrie, školení). Ozvi se administrátorovi serveru, ať ti přiřadí roli.</p>
+    <form method="post" action="/auth/logout"><button class="discord-button" type="submit">Odhlásit se a zkusit znovu <span>→</span></button></form>
+    <small>Jakmile roli dostaneš, stačí se znovu přihlásit přes Discord.</small>`, 200);
 }
 
 function messagePage(title, message, status, retry = true) {

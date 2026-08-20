@@ -346,10 +346,14 @@
     $('#topicHeader').innerHTML = `
       <div class="topic-title-row">
         <div><div class="eyebrow"><span></span>${escapeHtml(category.title.toLocaleUpperCase('cs'))}</div><h1>${escapeHtml(topic.title)}</h1></div>
-        <button class="bookmark-btn${saved ? ' saved' : ''}" data-bookmark="${topic.id}">${saved ? '★ Uloženo' : '☆ Uložit'}</button>
+        <div class="topic-actions">
+          <button class="bookmark-btn${saved ? ' saved' : ''}" data-bookmark="${topic.id}">${saved ? '★ Uloženo' : '☆ Uložit'}</button>
+          <button class="bookmark-btn" data-report="${topic.id}">🚩 Nahlásit</button>
+        </div>
       </div>
       <p>${escapeHtml(topic.simple)}</p>`;
     $('[data-bookmark]').onclick = () => toggleBookmark(topic.id, true);
+    $('[data-report]').onclick = () => openReportDialog(topic);
 
     $('#articleContent').innerHTML = topic.messages.map((message, index) => renderMessage(message, topic, index)).join('');
     bindArticleImages();
@@ -420,6 +424,43 @@
     else state.bookmarks.add(id);
     localStorage.setItem('ems-bookmarks', JSON.stringify([...state.bookmarks]));
     if (rerender) renderTopic(id);
+  }
+
+  let reportTopic = null;
+
+  function openReportDialog(topic) {
+    reportTopic = topic;
+    $('#reportTopicLabel').textContent = topic.title;
+    $('#reportNote').value = '';
+    $('#reportStatus').textContent = '';
+    $('#reportSubmit').disabled = false;
+    $('#reportDialog').showModal();
+  }
+
+  async function submitReport(event) {
+    event.preventDefault();
+    if (!reportTopic) return;
+    $('#reportSubmit').disabled = true;
+    $('#reportStatus').textContent = 'Odesílám…';
+    try {
+      const response = await fetch('/api/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          topicId: reportTopic.id,
+          topicTitle: reportTopic.title,
+          note: $('#reportNote').value.trim(),
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Odeslání selhalo.');
+      $('#reportStatus').textContent = 'Díky, nahlášeno správcům!';
+      setTimeout(() => $('#reportDialog').close(), 1000);
+    } catch (error) {
+      $('#reportStatus').textContent = error.message || 'Odeslání selhalo, zkus to znovu.';
+      $('#reportSubmit').disabled = false;
+    }
   }
 
   function renderSpecial(type) {
@@ -644,6 +685,11 @@
     $('.image-close').onclick = () => $('#imageDialog').close();
     $('#imageDialog').addEventListener('click', (event) => {
       if (event.target === $('#imageDialog')) $('#imageDialog').close();
+    });
+    $('#reportForm').addEventListener('submit', submitReport);
+    $('#reportCancel').onclick = () => $('#reportDialog').close();
+    $('#reportDialog').addEventListener('click', (event) => {
+      if (event.target === $('#reportDialog')) $('#reportDialog').close();
     });
     window.addEventListener('hashchange', route);
   }
