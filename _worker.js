@@ -131,7 +131,7 @@ async function finishLogin(request, env) {
     kind: 'session',
     sub: String(user.id),
     username: String(user.username || 'Discord uživatel'),
-    displayName: String(user.global_name || member.nick || user.username || 'Discord uživatel'),
+    displayName: String(member.nick || user.global_name || user.username || 'Discord uživatel'),
     guild: env.DISCORD_GUILD_ID.trim(),
     requiredRole,
     exp: now() + hours * 3600,
