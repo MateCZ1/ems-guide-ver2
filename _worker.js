@@ -75,6 +75,39 @@ async function route(request, env) {
   return secure(await env.ASSETS.fetch(request), true);
 }
 
+function describeRoles(roles) {
+  if (!roles.length) return '_žádné role_';
+  return roles.map((id) => {
+    if (id === ALL_ACCESS_ROLE) return `\`${id}\` (vše)`;
+    if (REALM_ROLES[id]) return `\`${id}\` (${REALM_ROLES[id]})`;
+    return `\`${id}\``;
+  }).join('\n');
+}
+
+async function logLoginAttempt(env, user, roles, allowed) {
+  const webhook = String(env.DISCORD_LOGIN_LOG_WEBHOOK_URL || '').trim();
+  if (!webhook) return;
+  try {
+    await fetch(webhook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        embeds: [{
+          title: allowed ? '✅ Přihlášení povoleno' : '⛔ Přihlášení odmítnuto — chybí role',
+          color: allowed ? 0x46d7bb : 0xff6e72,
+          fields: [
+            { name: 'Discord účet', value: `${user.global_name || user.username} (@${user.username})\n\`${user.id}\`` },
+            { name: 'Role', value: describeRoles(roles) },
+          ],
+          timestamp: new Date().toISOString(),
+        }],
+      }),
+    });
+  } catch (error) {
+    console.error('login log webhook failed:', error?.message || error);
+  }
+}
+
 async function reportInaccuracy(request, env, session) {
   const webhook = String(env.DISCORD_REPORT_WEBHOOK_URL || '').trim();
   if (!webhook) return json({ ok: false, error: 'Hlášení nepřesností zatím není na serveru nastavené.' }, 503);
@@ -265,7 +298,9 @@ async function finishLogin(request, env) {
   const [user, member] = await Promise.all([userResponse.json(), memberResponse.json()]);
   const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
   const roles = Array.isArray(member.roles) ? member.roles.map(String) : [];
-  if (requiredRole && !roles.includes(requiredRole)) {
+  const allowed = !requiredRole || roles.includes(requiredRole);
+  await logLoginAttempt(env, user, roles, allowed);
+  if (!allowed) {
     return messagePage('Chybí požadovaná role', 'Jsi členem serveru, ale nemáš roli potřebnou pro přístup k materiálům.', 403);
   }
 
