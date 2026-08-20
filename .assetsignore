@@ -1,0 +1,17 @@
+_worker.js
+.assetsignore
+wrangler.jsonc
+.dev.vars
+.dev.vars.example
+.gitignore
+.git/
+node_modules/
+.wrangler/
+tests/
+package.json
+package-lock.json
+bun.lock
+bun.lockb
+README.md
+NASAZENI-CLOUDFLARE.md
+.DS_Store
