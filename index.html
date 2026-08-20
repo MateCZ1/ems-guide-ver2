@@ -24,6 +24,7 @@
       <a class="nav-link active" href="#home" data-home><span>⌂</span>Přehled</a>
       <a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
+      <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
       <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
     </nav>
 
@@ -122,6 +123,10 @@
       <article class="topic-view" id="topicView" hidden>
         <nav class="breadcrumbs" id="breadcrumbs" aria-label="Drobečková navigace"></nav>
         <header class="topic-header" id="topicHeader"></header>
+        <section class="note-card">
+          <div class="note-card-head"><b>📝 Moje poznámka</b><small id="noteStatus"></small></div>
+          <textarea id="noteText" maxlength="2000" placeholder="Soukromá poznámka jen pro tebe — nikdo jiný ji neuvidí."></textarea>
+        </section>
         <div class="topic-layout">
           <aside class="toc-card">
             <b>Na této stránce</b>

@@ -12,7 +12,8 @@
   const categoryByKey = new Map(categories.map((category) => [category.key, category]));
   const state = {
     realm: localStorage.getItem('ems-realm') || 'all',
-    bookmarks: new Set(JSON.parse(localStorage.getItem('ems-bookmarks') || '[]')),
+    bookmarks: new Set(),
+    notes: {},
     searchIndex: -1,
     searchResults: [],
   };
@@ -192,7 +193,7 @@
     $('#mainNav').innerHTML = `
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>⌂</span>Přehled</a>
       ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>' : ''}
-      ${!selectedRealm ? '<a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a><a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>' : ''}
+      ${!selectedRealm ? '<a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a><a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a><a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>' : ''}
     `;
 
     $('#realmNav').innerHTML = selectedRealm
@@ -354,6 +355,7 @@
       <p>${escapeHtml(topic.simple)}</p>`;
     $('[data-bookmark]').onclick = () => toggleBookmark(topic.id, true);
     $('[data-report]').onclick = () => openReportDialog(topic);
+    bindNoteEditor(topic);
 
     $('#articleContent').innerHTML = topic.messages.map((message, index) => renderMessage(message, topic, index)).join('');
     bindArticleImages();
@@ -422,8 +424,63 @@
   function toggleBookmark(id, rerender = false) {
     if (state.bookmarks.has(id)) state.bookmarks.delete(id);
     else state.bookmarks.add(id);
-    localStorage.setItem('ems-bookmarks', JSON.stringify([...state.bookmarks]));
+    persistUserData();
     if (rerender) renderTopic(id);
+  }
+
+  async function loadUserData() {
+    try {
+      const response = await fetch('/api/userdata', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) return;
+      const result = await response.json();
+      state.bookmarks = new Set(result.favorites || []);
+      state.notes = result.notes || {};
+      renderSidebarNavigation();
+      if (location.hash.startsWith('#topic/')) renderTopic(location.hash.slice('#topic/'.length));
+      if (location.hash === '#bookmarks' || location.hash === '#notes') renderSpecial(location.hash.slice(1));
+    } catch {
+      // Lokální verze bez Cloudflare Workeru poznámky ani oblíbené nenačte.
+    }
+  }
+
+  async function persistUserData() {
+    try {
+      await fetch('/api/userdata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ favorites: [...state.bookmarks], notes: state.notes }),
+      });
+    } catch {
+      // Best effort — offline nebo lokální vývoj bez Workeru.
+    }
+  }
+
+  let noteSaveTimer = null;
+
+  function bindNoteEditor(topic) {
+    const textarea = $('#noteText');
+    const status = $('#noteStatus');
+    textarea.value = state.notes[topic.id] || '';
+    status.textContent = '';
+    textarea.oninput = () => {
+      clearTimeout(noteSaveTimer);
+      status.textContent = 'Píšu…';
+      noteSaveTimer = setTimeout(() => saveNote(topic.id, textarea.value, status), 700);
+    };
+    textarea.onblur = () => {
+      clearTimeout(noteSaveTimer);
+      saveNote(topic.id, textarea.value, status);
+    };
+  }
+
+  async function saveNote(topicId, value, status) {
+    const trimmed = value.trim();
+    if (trimmed) state.notes[topicId] = trimmed;
+    else delete state.notes[topicId];
+    await persistUserData();
+    status.textContent = 'Uloženo';
+    setTimeout(() => { if (status.textContent === 'Uloženo') status.textContent = ''; }, 1500);
   }
 
   let reportTopic = null;
@@ -473,6 +530,7 @@
     closeSidebar();
     if (type === 'xabcde') renderXabcde();
     else if (type === 'bookmarks') renderBookmarks();
+    else if (type === 'notes') renderNotes();
     else renderSources();
   }
 
@@ -504,6 +562,20 @@
           <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
           <span class="level-pill">Otevřít</span>
         </button>`).join('') : '<div class="empty-card">Zatím tu nic není. U tématu klikni na „☆ Uložit“.</div>'}</div>`;
+    $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
+  }
+
+  function renderNotes() {
+    document.title = 'Moje poznámky · EMS Field Guide';
+    const noted = topics.filter((topic) => state.notes[topic.id]);
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>SOUKROMÉ POZNÁMKY</div><h1>Moje poznámky</h1><p>Poznámky vidíš jen ty, jsou vázané na tvůj Discord účet.</p></header>
+      <div class="bookmark-grid">${noted.length ? noted.map((topic) => `
+        <button class="topic-row" data-topic-id="${topic.id}">
+          <span class="topic-row-icon">${topicIcon(topic)}</span>
+          <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(state.notes[topic.id])}</span></span>
+          <span class="level-pill">Otevřít</span>
+        </button>`).join('') : '<div class="empty-card">Zatím žádné poznámky. U tématu napiš text do „📝 Moje poznámka“, uloží se automaticky.</div>'}</div>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
 
@@ -639,7 +711,7 @@
     }
     if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
     if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
-    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'sources') return renderSpecial(hash);
+    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources') return renderSpecial(hash);
     routeHome();
   }
 
@@ -721,5 +793,6 @@
   renderNavigation();
   bindGlobalEvents();
   loadDiscordSession();
+  loadUserData();
   route();
 })();

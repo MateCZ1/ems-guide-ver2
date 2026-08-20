@@ -65,6 +65,8 @@ async function route(request, env) {
   if (url.pathname === '/api/report' && request.method === 'POST') {
     return reportInaccuracy(request, env, session);
   }
+  if (url.pathname === '/api/userdata' && request.method === 'GET') return getUserData(env, session);
+  if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
   if (session.realms.length === 0 && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -111,6 +113,41 @@ async function reportInaccuracy(request, env, session) {
     console.error('report webhook failed:', webhookResponse.status);
     return json({ ok: false, error: 'Odeslání selhalo, zkus to za chvíli znovu.' }, 502);
   }
+  return json({ ok: true });
+}
+
+async function getUserData(env, session) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+  const stored = await env.USER_DATA.get(session.sub, 'json');
+  return json({ favorites: stored?.favorites || [], notes: stored?.notes || {} });
+}
+
+async function saveUserData(request, env, session) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+
+  const favorites = Array.isArray(body?.favorites)
+    ? [...new Set(body.favorites.map((value) => String(value).slice(0, 200)))].slice(0, 500)
+    : [];
+
+  const notesInput = body && typeof body.notes === 'object' && body.notes !== null && !Array.isArray(body.notes) ? body.notes : {};
+  const notes = {};
+  let count = 0;
+  for (const [topicId, text] of Object.entries(notesInput)) {
+    if (count >= 500) break;
+    const trimmed = String(text || '').slice(0, 2000).trim();
+    if (!trimmed) continue;
+    notes[String(topicId).slice(0, 200)] = trimmed;
+    count += 1;
+  }
+
+  await env.USER_DATA.put(session.sub, JSON.stringify({ favorites, notes }));
   return json({ ok: true });
 }
 

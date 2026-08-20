@@ -355,6 +355,13 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .topic-header p { position: relative; z-index: 1; max-width: 850px; margin: 16px 0 0; color: var(--muted); font-size: 14px; }
 .bookmark-btn { position: relative; z-index: 2; display: flex; align-items: center; gap: 7px; flex: 0 0 auto; min-height: 42px; padding: 0 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); color: var(--muted); font-size: 10px; font-weight: 800; }
 .bookmark-btn:hover, .bookmark-btn.saved { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 35%, transparent); background: var(--amber-soft); }
+
+.note-card { margin-top: 16px; padding: 18px 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.note-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.note-card-head b { font-size: 12px; }
+.note-card-head small { color: var(--subtle); font-size: 10px; }
+.note-card textarea { width: 100%; min-height: 70px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13px; line-height: 1.6; resize: vertical; }
+.note-card textarea:focus { outline: 0; border-color: var(--accent); }
 .topic-layout { display: grid; grid-template-columns: 220px minmax(0, 820px); justify-content: center; align-items: start; gap: 38px; padding: 36px 0; }
 .toc-card { position: sticky; top: 96px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 .toc-card > b { display: block; margin-bottom: 9px; color: var(--text); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
