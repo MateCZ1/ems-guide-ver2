@@ -15,6 +15,9 @@
     "SESSION_TTL_HOURS": "2",
     "SITE_URL": "https://ems-guide-ver2.ems-siderp.workers.dev"
   },
+  "kv_namespaces": [
+    { "binding": "USER_DATA", "id": "6c6fe48e3f3e4c58a561bd382636fe51" }
+  ],
   "observability": {
     "enabled": true
   }
