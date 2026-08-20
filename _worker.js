@@ -4,6 +4,24 @@ const TOKEN_URL = 'https://discord.com/api/oauth2/token';
 const SESSION_COOKIE = 'ems_session';
 const STATE_COOKIE = 'ems_oauth_state';
 
+const REALM_ROLES = {
+  '1539150570407989358': 'field',
+  '1539189213461876766': 'hospital',
+  '1539275064271442040': 'psychiatry',
+  '1539543485802352722': 'training',
+};
+const ALL_ACCESS_ROLE = '1539150568981794827';
+
+function resolveRealms(roles) {
+  if (roles.includes(ALL_ACCESS_ROLE)) return ['all'];
+  const realms = new Set();
+  for (const roleId of roles) {
+    const realm = REALM_ROLES[roleId];
+    if (realm) realms.add(realm);
+  }
+  return [...realms];
+}
+
 export default {
   async fetch(request, env) {
     try {
@@ -46,7 +64,49 @@ async function route(request, env) {
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
   }
+  if (url.pathname === '/data.js') return secure(await personalizedData(request, env, session), true);
   return secure(await env.ASSETS.fetch(request), true);
+}
+
+async function personalizedData(request, env, session) {
+  const assetResponse = await env.ASSETS.fetch(request);
+  const raw = await assetResponse.text();
+  const jsonText = raw.replace(/^window\.EMS_DATA\s*=\s*/, '').replace(/;\s*$/, '');
+
+  let data;
+  try {
+    data = JSON.parse(jsonText);
+  } catch (error) {
+    console.error('data.js parse error:', error?.message || error);
+    return new Response(raw, { headers: { 'Content-Type': 'application/javascript; charset=utf-8' } });
+  }
+
+  const realms = Array.isArray(session.realms) ? session.realms : [];
+  const hasAllAccess = realms.includes('all');
+  const categories = hasAllAccess ? data.categories : data.categories.filter((category) => realms.includes(category.realm));
+
+  let topics = 0;
+  let searchableEntries = 0;
+  let images = 0;
+  for (const category of categories) {
+    for (const topic of category.topics) {
+      searchableEntries += 1;
+      if (!topic.reference) topics += 1;
+      for (const message of topic.messages || []) {
+        if (message.kind === 'image') images += 1;
+      }
+    }
+  }
+
+  const filtered = {
+    ...data,
+    categories,
+    stats: { categories: categories.length, topics, searchableEntries, images },
+  };
+
+  return new Response(`window.EMS_DATA = ${JSON.stringify(filtered)};`, {
+    headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
+  });
 }
 
 async function beginLogin(request, env) {
@@ -134,6 +194,7 @@ async function finishLogin(request, env) {
     displayName: String(member.nick || user.global_name || user.username || 'Discord uživatel'),
     guild: env.DISCORD_GUILD_ID.trim(),
     requiredRole,
+    realms: resolveRealms(roles),
     exp: now() + hours * 3600,
   }, env.SESSION_SECRET);
 
@@ -155,6 +216,7 @@ async function readSession(request, env) {
   const session = await verify(cookies(request)[SESSION_COOKIE], env.SESSION_SECRET, 'session');
   if (!session || session.guild !== env.DISCORD_GUILD_ID.trim()) return null;
   if (String(session.requiredRole || '') !== String(env.DISCORD_REQUIRED_ROLE_ID || '').trim()) return null;
+  if (!Array.isArray(session.realms)) return null;
   return session;
 }
 
