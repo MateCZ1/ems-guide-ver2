@@ -75,13 +75,18 @@ async function route(request, env) {
   return secure(await env.ASSETS.fetch(request), true);
 }
 
+const ROLE_NAMES = {
+  '1539903073705787454': 'web access',
+  '1539150568981794827': 'správce',
+  '1539150570407989358': 'terénní péče',
+  '1539189213461876766': 'interní péče',
+  '1539275064271442040': 'psychiatrie',
+  '1539543485802352722': 'instruktor',
+};
+
 function describeRoles(roles) {
   if (!roles.length) return '_žádné role_';
-  return roles.map((id) => {
-    if (id === ALL_ACCESS_ROLE) return `\`${id}\` (vše)`;
-    if (REALM_ROLES[id]) return `\`${id}\` (${REALM_ROLES[id]})`;
-    return `\`${id}\``;
-  }).join('\n');
+  return roles.map((id) => (ROLE_NAMES[id] ? `**${ROLE_NAMES[id]}**` : `\`${id}\``)).join('\n');
 }
 
 async function logLoginAttempt(env, user, roles, allowed) {
