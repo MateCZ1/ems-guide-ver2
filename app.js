@@ -15,6 +15,7 @@
     bookmarks: new Set(),
     notes: {},
     recent: [],
+    read: new Set(),
     isAdmin: false,
     userId: null,
     adminTab: 'users',
@@ -376,6 +377,7 @@
     $('[data-bookmark]').onclick = () => toggleBookmark(topic.id, true);
     $('[data-report]').onclick = () => openReportDialog(topic);
     bindNoteEditor(topic);
+    bindReadToggle(topic);
 
     $('#articleContent').innerHTML = topic.messages.map((message, index) => renderMessage(message, topic, index)).join('');
     bindArticleImages();
@@ -456,6 +458,7 @@
       state.bookmarks = new Set(result.favorites || []);
       state.notes = result.notes || {};
       state.recent = Array.isArray(result.recent) ? result.recent : [];
+      state.read = new Set(result.read || []);
       renderSidebarNavigation();
       if (location.hash === '#home' || !location.hash) renderHome();
       if (location.hash.startsWith('#topic/')) renderTopic(location.hash.slice('#topic/'.length));
@@ -470,13 +473,20 @@
     persistUserData();
   }
 
+  function toggleRead(id, rerender = false) {
+    if (state.read.has(id)) state.read.delete(id);
+    else state.read.add(id);
+    persistUserData();
+    if (rerender) renderTopic(id);
+  }
+
   async function persistUserData() {
     try {
       await fetch('/api/userdata', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ favorites: [...state.bookmarks], notes: state.notes, recent: state.recent }),
+        body: JSON.stringify({ favorites: [...state.bookmarks], notes: state.notes, recent: state.recent, read: [...state.read] }),
       });
     } catch {
       // Best effort — offline nebo lokální vývoj bez Workeru.
@@ -484,6 +494,21 @@
   }
 
   let noteSaveTimer = null;
+
+  function bindReadToggle(topic) {
+    const button = $('#readToggleBtn');
+    const applyState = () => {
+      const isRead = state.read.has(topic.id);
+      button.classList.toggle('read-done', isRead);
+      button.textContent = isRead ? '✅ Přečteno' : '✅ Označit jako přečtené';
+      $('#readSub').textContent = isRead ? 'Skvělé, tohle téma máš za sebou.' : 'Přehled si pamatuje, co sis už prošel/a.';
+    };
+    applyState();
+    button.onclick = () => {
+      toggleRead(topic.id);
+      applyState();
+    };
+  }
 
   function bindNoteEditor(topic) {
     const textarea = $('#noteText');
@@ -637,11 +662,15 @@
           <div class="admin-row-info">
             <b>${escapeHtml(user.displayName || user.username || 'Neznámý uživatel')}</b>
             <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
-            <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
+            <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek · ${user.read ?? 0} přečteno${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
           </div>
-          <button class="btn ghost admin-delete" type="button">Smazat data</button>
+          <div class="admin-row-actions">
+            <button class="btn ghost admin-view-read" type="button">Zobrazit přečtené</button>
+            <button class="btn ghost admin-delete" type="button">Smazat data</button>
+          </div>
         </div>`).join('')}</div>`;
       $$('.admin-delete', container).forEach((button) => button.onclick = () => deleteAdminUser(button.closest('.admin-row').dataset.discordId, button));
+      $$('.admin-view-read', container).forEach((button) => button.onclick = () => openReadDialog(button.closest('.admin-row').dataset.discordId));
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
     }
@@ -665,6 +694,33 @@
       alert(error.message || 'Smazání selhalo.');
       button.disabled = false;
       button.textContent = 'Smazat data';
+    }
+  }
+
+  async function openReadDialog(discordId) {
+    const body = $('#readListBody');
+    $('#readListTitle').textContent = 'Přečtená témata';
+    body.innerHTML = '<div class="empty-card">Načítám…</div>';
+    $('#readListDialog').showModal();
+    try {
+      const response = await fetch(`/api/admin/users?discordId=${encodeURIComponent(discordId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst data.');
+      const readTopics = (result.read || []).map((id) => topicById.get(id)).filter(Boolean);
+      const row = $(`.admin-row[data-discord-id="${CSS.escape(discordId)}"] b`);
+      $('#readListTitle').textContent = row ? `Přečtená témata — ${row.textContent}` : 'Přečtená témata';
+      body.innerHTML = readTopics.length ? readTopics.map((topic) => `
+        <button class="topic-row" type="button" data-topic-id="${topic.id}">
+          <span class="topic-row-icon">${topicIcon(topic)}</span>
+          <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
+          <span class="level-pill">Otevřít</span>
+        </button>`).join('') : '<div class="empty-card">Zatím nic neoznačil/a jako přečtené.</div>';
+      $$('[data-topic-id]', body).forEach((btn) => btn.onclick = () => {
+        $('#readListDialog').close();
+        location.hash = `topic/${btn.dataset.topicId}`;
+      });
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
     }
   }
 
@@ -940,6 +996,10 @@
     $('#ticketCancel').onclick = () => $('#ticketDialog').close();
     $('#ticketDialog').addEventListener('click', (event) => {
       if (event.target === $('#ticketDialog')) $('#ticketDialog').close();
+    });
+    $('#readListClose').onclick = () => $('#readListDialog').close();
+    $('#readListDialog').addEventListener('click', (event) => {
+      if (event.target === $('#readListDialog')) $('#readListDialog').close();
     });
     window.addEventListener('hashchange', route);
   }

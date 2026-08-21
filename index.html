@@ -141,6 +141,10 @@
           </aside>
           <div class="article-content" id="articleContent"></div>
         </div>
+        <section class="read-card">
+          <div><b id="readLabel">Prošel/a jsi tohle téma?</b><span id="readSub">Přehled si pamatuje, co sis už prošel/a.</span></div>
+          <button class="btn ghost" type="button" id="readToggleBtn">✅ Označit jako přečtené</button>
+        </section>
         <footer class="topic-footer" id="topicFooter"></footer>
       </article>
 
@@ -205,6 +209,16 @@
       </div>
       <small id="ticketStatusMsg" role="status"></small>
     </form>
+  </dialog>
+
+  <dialog class="report-dialog ticket-dialog" id="readListDialog">
+    <div class="report-box">
+      <b id="readListTitle">Přečtená témata</b>
+      <div class="bookmark-grid" id="readListBody"></div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="readListClose">Zavřít</button>
+      </div>
+    </div>
   </dialog>
 
   <div class="mobile-overlay" id="mobileOverlay" hidden></div>

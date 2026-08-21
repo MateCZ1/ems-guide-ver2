@@ -397,7 +397,12 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .spoiler-wrap.revealed img { filter: none; transform: none; pointer-events: auto; }
 .spoiler-button { position: absolute; z-index: 2; inset: 50% auto auto 50%; min-width: 235px; padding: 15px 18px; transform: translate(-50%, -50%); border: 1px solid rgba(255,255,255,.18); border-radius: 12px; background: rgba(4,11,20,.86); color: #fff; font-size: 11px; font-weight: 800; backdrop-filter: blur(12px); }
 .spoiler-wrap.revealed .spoiler-button { display: none; }
-.topic-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 1080px; margin: 0 auto 30px; }
+.read-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 1080px; margin: 8px auto 0; padding: 18px 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.read-card b { display: block; font-size: 13px; }
+.read-card span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.read-card .btn { flex: 0 0 auto; min-height: 42px; padding: 0 16px; font-size: 12px; }
+.read-card .btn.read-done { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); color: var(--accent); }
+.topic-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 1080px; margin: 20px auto 30px; }
 .pager { display: grid; gap: 3px; min-height: 74px; padding: 15px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); cursor: pointer; text-decoration: none; }
 .pager.next { text-align: right; }
 .pager small { color: var(--subtle); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .09em; }
@@ -420,6 +425,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .admin-row-info { display: grid; gap: 3px; min-width: 0; }
 .admin-row-info b { font-size: 13px; }
 .admin-row-info small { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-row-actions { display: flex; flex: 0 0 auto; gap: 8px; }
 .admin-delete { flex: 0 0 auto; color: var(--red); border-color: color-mix(in srgb, var(--red) 30%, var(--line)); }
 .admin-delete:hover { border-color: var(--red); background: var(--red-soft); }
 .admin-delete:disabled { cursor: wait; opacity: .6; }

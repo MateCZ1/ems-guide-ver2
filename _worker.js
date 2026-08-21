@@ -67,7 +67,10 @@ async function route(request, env) {
   }
   if (url.pathname === '/api/userdata' && request.method === 'GET') return getUserData(env, session);
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
-  if (url.pathname === '/api/admin/users' && request.method === 'GET') return listStoredUsers(env, session);
+  if (url.pathname === '/api/admin/users' && request.method === 'GET') {
+    const discordId = url.searchParams.get('discordId');
+    return discordId ? getStoredUserDetail(env, session, discordId) : listStoredUsers(env, session);
+  }
   if (url.pathname === '/api/admin/users' && request.method === 'DELETE') return deleteStoredUser(request, env, session);
   if (url.pathname === '/api/admin/reports' && request.method === 'GET') {
     const id = url.searchParams.get('id');
@@ -265,20 +268,23 @@ async function updateReport(request, env, session) {
   return json({ ok: true, report: ticket });
 }
 
+function userMetadata(session, data) {
+  return {
+    username: session.username,
+    displayName: session.displayName,
+    updatedAt: new Date().toISOString(),
+    favorites: (data.favorites || []).length,
+    notes: Object.keys(data.notes || {}).length,
+    read: (data.read || []).length,
+  };
+}
+
 async function touchUserRecord(env, session) {
   if (!env.USER_DATA) return;
   try {
     const stored = await env.USER_DATA.get(session.sub, 'json');
-    const data = stored || { favorites: [], notes: {}, recent: [] };
-    await env.USER_DATA.put(session.sub, JSON.stringify(data), {
-      metadata: {
-        username: session.username,
-        displayName: session.displayName,
-        updatedAt: new Date().toISOString(),
-        favorites: (data.favorites || []).length,
-        notes: Object.keys(data.notes || {}).length,
-      },
-    });
+    const data = stored || { favorites: [], notes: {}, recent: [], read: [] };
+    await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
   } catch (error) {
     console.error('touchUserRecord failed:', error?.message || error);
   }
@@ -287,7 +293,12 @@ async function touchUserRecord(env, session) {
 async function getUserData(env, session) {
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
   const stored = await env.USER_DATA.get(session.sub, 'json');
-  return json({ favorites: stored?.favorites || [], notes: stored?.notes || {}, recent: stored?.recent || [] });
+  return json({
+    favorites: stored?.favorites || [],
+    notes: stored?.notes || {},
+    recent: stored?.recent || [],
+    read: stored?.read || [],
+  });
 }
 
 async function saveUserData(request, env, session) {
@@ -319,15 +330,12 @@ async function saveUserData(request, env, session) {
     ? [...new Set(body.recent.map((value) => String(value).slice(0, 200)))].slice(0, 15)
     : [];
 
-  await env.USER_DATA.put(session.sub, JSON.stringify({ favorites, notes, recent }), {
-    metadata: {
-      username: session.username,
-      displayName: session.displayName,
-      updatedAt: new Date().toISOString(),
-      favorites: favorites.length,
-      notes: Object.keys(notes).length,
-    },
-  });
+  const read = Array.isArray(body?.read)
+    ? [...new Set(body.read.map((value) => String(value).slice(0, 200)))].slice(0, 500)
+    : [];
+
+  const data = { favorites, notes, recent, read };
+  await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
   return json({ ok: true });
 }
 
@@ -352,6 +360,7 @@ async function listStoredUsers(env, session) {
         updatedAt: key.metadata?.updatedAt || null,
         favorites: key.metadata?.favorites ?? null,
         notes: key.metadata?.notes ?? null,
+        read: key.metadata?.read ?? null,
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -359,6 +368,20 @@ async function listStoredUsers(env, session) {
 
   users.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   return json({ ok: true, users });
+}
+
+async function getStoredUserDetail(env, session, discordId) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+  const stored = await env.USER_DATA.get(discordId, 'json');
+  if (!stored) return json({ ok: false, error: 'Uživatel nemá žádná uložená data.' }, 404);
+  return json({
+    ok: true,
+    favorites: stored.favorites || [],
+    notes: stored.notes || {},
+    recent: stored.recent || [],
+    read: stored.read || [],
+  });
 }
 
 async function deleteStoredUser(request, env, session) {
