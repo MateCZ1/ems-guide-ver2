@@ -91,6 +91,11 @@ async function route(request, env) {
     const id = url.searchParams.get('id');
     return (discordId && id) ? getTestDetail(env, session, discordId, id) : listTests(env, session);
   }
+  if (url.pathname === '/api/admin/test/grade' && request.method === 'POST') return gradeTest(request, env, session);
+  if (url.pathname === '/api/mytests' && request.method === 'GET') {
+    const id = url.searchParams.get('id');
+    return id ? getMyTest(env, session, id) : listMyTests(env, session);
+  }
   if (session.realms.length === 0 && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -321,6 +326,7 @@ function testMetadata(record) {
     userName: record.userName,
     assignedByName: record.assignedBy?.name || null,
     status: record.status,
+    grade: record.grade || null,
     questionCount: record.questions.length,
     assignedAt: record.assignedAt,
     submittedAt: record.submittedAt || null,
@@ -588,6 +594,9 @@ async function assignTest(request, env, session) {
     status: 'in_progress',
     assignedAt: nowIso,
     submittedAt: null,
+    grade: null,
+    gradedAt: null,
+    gradedBy: null,
   };
 
   await env.USER_DATA.put(testRecordKey(discordId, testId), JSON.stringify(record), { metadata: testMetadata(record) });
@@ -640,6 +649,7 @@ async function listTests(env, session) {
         userName: key.metadata?.userName || null,
         assignedByName: key.metadata?.assignedByName || null,
         status: key.metadata?.status || 'in_progress',
+        grade: key.metadata?.grade || null,
         questionCount: key.metadata?.questionCount ?? null,
         assignedAt: key.metadata?.assignedAt || null,
         submittedAt: key.metadata?.submittedAt || null,
@@ -656,6 +666,65 @@ async function getTestDetail(env, session, discordId, testId) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
   const record = await env.USER_DATA.get(testRecordKey(discordId, testId), 'json');
+  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  return json({ ok: true, test: record });
+}
+
+async function gradeTest(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const testId = String(body?.testId || '').trim();
+  const grade = body?.grade === 'passed' || body?.grade === 'failed' ? body.grade : null;
+  if (!discordId || !testId) return json({ ok: false, error: 'Chybí identifikace testu.' }, 400);
+
+  const key = testRecordKey(discordId, testId);
+  const record = await env.USER_DATA.get(key, 'json');
+  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  if (record.status !== 'submitted') return json({ ok: false, error: 'Test ještě nebyl odevzdán.' }, 400);
+
+  record.grade = grade;
+  record.gradedAt = grade ? new Date().toISOString() : null;
+  record.gradedBy = grade ? { id: session.sub, name: session.displayName } : null;
+
+  await env.USER_DATA.put(key, JSON.stringify(record), { metadata: testMetadata(record) });
+  return json({ ok: true, test: record });
+}
+
+async function listMyTests(env, session) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  const prefix = testRecordKey(session.sub, '');
+  const tests = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix, cursor });
+    for (const key of page.keys) {
+      tests.push({
+        id: key.name.slice(prefix.length),
+        assignedByName: key.metadata?.assignedByName || null,
+        status: key.metadata?.status || 'in_progress',
+        grade: key.metadata?.grade || null,
+        questionCount: key.metadata?.questionCount ?? null,
+        assignedAt: key.metadata?.assignedAt || null,
+        submittedAt: key.metadata?.submittedAt || null,
+      });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  tests.sort((a, b) => (b.assignedAt || '').localeCompare(a.assignedAt || ''));
+  return json({ ok: true, tests });
+}
+
+async function getMyTest(env, session, testId) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  const record = await env.USER_DATA.get(testRecordKey(session.sub, testId), 'json');
   if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
   return json({ ok: true, test: record });
 }

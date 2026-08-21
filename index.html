@@ -25,6 +25,7 @@
       <a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
+      <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
       <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
     </nav>
 
@@ -245,9 +246,27 @@
     <div class="report-box">
       <b id="testDetailTitle">Test</b>
       <div id="testDetailBody"></div>
+      <div class="ticket-assign" id="testDetailGrade" hidden>
+        <span id="testDetailGradeInfo">Zatím nevyhodnoceno</span>
+        <div class="grade-buttons">
+          <button type="button" class="btn ghost grade-pass" id="testDetailPassBtn">✅ Prošel</button>
+          <button type="button" class="btn ghost grade-fail" id="testDetailFailBtn">❌ Neprošel</button>
+        </div>
+      </div>
       <div class="report-actions">
         <button type="button" class="btn ghost" id="testDetailClose">Zavřít</button>
         <button type="button" class="btn ghost admin-delete" id="testDetailCancelBtn" hidden>Zrušit test</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="report-dialog ticket-dialog" id="myTestDialog">
+    <div class="report-box">
+      <b id="myTestTitle">Test</b>
+      <p class="dialog-hint" id="myTestMeta"></p>
+      <div id="myTestBody"></div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="myTestClose">Zavřít</button>
       </div>
     </div>
   </dialog>

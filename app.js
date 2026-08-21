@@ -200,7 +200,7 @@
     $('#mainNav').innerHTML = `
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>⌂</span>Přehled</a>
       ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>' : ''}
-      ${!selectedRealm ? '<a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a><a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a><a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>' : ''}
+      ${!selectedRealm ? '<a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a><a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a><a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a><a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>' : ''}
       ${state.isAdmin ? '<a class="nav-link" href="#admin" data-special="admin"><span>⚙</span>Administrace</a>' : ''}
     `;
 
@@ -587,6 +587,7 @@
     else if (type === 'bookmarks') renderBookmarks();
     else if (type === 'notes') renderNotes();
     else if (type === 'admin') renderAdmin();
+    else if (type === 'mytests') renderMyTests();
     else renderSources();
   }
 
@@ -1022,13 +1023,13 @@
       }
       container.innerHTML = `<div class="admin-list">${result.tests.map((test) => `
         <button class="admin-row admin-report-row" type="button" data-discord-id="${escapeHtml(test.discordId)}" data-test-id="${escapeHtml(test.id)}">
-          <span class="status-dot status-${testStatusDotClass(test.status)}" aria-hidden="true"></span>
+          <span class="status-dot status-${myTestDotClass(test)}" aria-hidden="true"></span>
           <div class="admin-row-info">
             <b>${escapeHtml(test.userName || test.discordId)}</b>
             <small>Zadal ${escapeHtml(test.assignedByName || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''}</small>
             <small>${test.questionCount ?? '?'} otázek</small>
           </div>
-          <span class="status-pill status-${testStatusDotClass(test.status)}">${testStatusLabel(test.status)}</span>
+          <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
         </button>`).join('')}</div>`;
       $$('[data-test-id]', container).forEach((button) => button.onclick = () => openTestDetail(button.dataset.discordId, button.dataset.testId));
     } catch (error) {
@@ -1036,16 +1037,20 @@
     }
   }
 
+  let currentTestDetail = null;
+
   async function openTestDetail(discordId, testId) {
     const body = $('#testDetailBody');
     body.innerHTML = '<div class="empty-card">Načítám…</div>';
     $('#testDetailCancelBtn').hidden = true;
+    $('#testDetailGrade').hidden = true;
     $('#testDetailDialog').showModal();
     try {
       const response = await fetch(`/api/admin/tests?discordId=${encodeURIComponent(discordId)}&id=${encodeURIComponent(testId)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst test.');
       const test = result.test;
+      currentTestDetail = test;
       $('#testDetailTitle').textContent = `Test — ${test.userName || test.discordId}`;
       $('#testDetailCancelBtn').hidden = test.status !== 'in_progress';
       $('#testDetailCancelBtn').dataset.discordId = discordId;
@@ -1056,6 +1061,106 @@
             <b>${index + 1}. ${escapeHtml(question.text)}</b>
             <div class="ticket-note-block"><p>${escapeHtml(test.answers?.[question.id] || '(zatím bez odpovědi)')}</p></div>
           </div>`).join('')}`;
+      $('#testDetailGrade').hidden = test.status !== 'submitted';
+      updateGradeButtons(test.grade);
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst test.')}</div>`;
+    }
+  }
+
+  function updateGradeButtons(grade) {
+    $('#testDetailGradeInfo').textContent = grade === 'passed' ? '✅ Označeno jako prošel/a' : grade === 'failed' ? '❌ Označeno jako neprošel/a' : 'Zatím nevyhodnoceno';
+    $('#testDetailPassBtn').classList.toggle('active', grade === 'passed');
+    $('#testDetailFailBtn').classList.toggle('active', grade === 'failed');
+  }
+
+  async function gradeCurrentTest(grade) {
+    if (!currentTestDetail) return;
+    const nextGrade = currentTestDetail.grade === grade ? null : grade;
+    try {
+      const response = await fetch('/api/admin/test/grade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ discordId: currentTestDetail.discordId, testId: currentTestDetail.id, grade: nextGrade }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení hodnocení selhalo.');
+      currentTestDetail = result.test;
+      updateGradeButtons(currentTestDetail.grade);
+      if (state.adminTab === 'tests') loadAdminTests();
+    } catch (error) {
+      alert(error.message || 'Uložení hodnocení selhalo.');
+    }
+  }
+
+  function myTestLabel(test) {
+    if (test.status === 'in_progress') return 'Probíhá';
+    if (test.status === 'cancelled') return 'Zrušeno';
+    if (test.grade === 'passed') return '✅ Prošel/a';
+    if (test.grade === 'failed') return '❌ Neprošel/a';
+    return 'Čeká na vyhodnocení';
+  }
+
+  function myTestDotClass(test) {
+    if (test.status === 'in_progress') return 'in_progress';
+    if (test.status === 'cancelled') return 'new';
+    if (test.grade === 'passed') return 'done';
+    if (test.grade === 'failed') return 'new';
+    return 'in_progress';
+  }
+
+  async function renderMyTests() {
+    document.title = 'Moje testy · EMS Field Guide';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Moje testy</h1><p>Testy, které ti zadal správce, a jejich výsledky.</p></header>
+      <div id="myTestsList"><div class="empty-card">Načítám…</div></div>`;
+    await loadMyTests();
+  }
+
+  async function loadMyTests() {
+    const container = $('#myTestsList');
+    try {
+      const response = await fetch('/api/mytests', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst testy.');
+      if (!result.tests.length) {
+        container.innerHTML = '<div class="empty-card">Zatím ti nikdo nezadal žádný test.</div>';
+        return;
+      }
+      container.innerHTML = `<div class="admin-list">${result.tests.map((test) => `
+        <button class="admin-row admin-report-row" type="button" data-test-id="${escapeHtml(test.id)}">
+          <span class="status-dot status-${myTestDotClass(test)}" aria-hidden="true"></span>
+          <div class="admin-row-info">
+            <b>Test od ${escapeHtml(test.assignedByName || '?')}</b>
+            <small>${test.assignedAt ? 'Zadáno ' + new Date(test.assignedAt).toLocaleString('cs') : ''}</small>
+            <small>${test.questionCount ?? '?'} otázek${test.submittedAt ? ' · odevzdáno ' + new Date(test.submittedAt).toLocaleString('cs') : ''}</small>
+          </div>
+          <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
+        </button>`).join('')}</div>`;
+      $$('[data-test-id]', container).forEach((button) => button.onclick = () => openMyTestDetail(button.dataset.testId));
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst testy.')}</div>`;
+    }
+  }
+
+  async function openMyTestDetail(testId) {
+    const body = $('#myTestBody');
+    body.innerHTML = '<div class="empty-card">Načítám…</div>';
+    $('#myTestMeta').textContent = '';
+    $('#myTestDialog').showModal();
+    try {
+      const response = await fetch(`/api/mytests?id=${encodeURIComponent(testId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst test.');
+      const test = result.test;
+      $('#myTestTitle').textContent = `Test od ${test.assignedBy?.name || '?'}`;
+      $('#myTestMeta').textContent = `Zadáno ${test.assignedAt ? new Date(test.assignedAt).toLocaleString('cs') : '?'}${test.submittedAt ? ' · odevzdáno ' + new Date(test.submittedAt).toLocaleString('cs') : ''} · ${myTestLabel(test)}`;
+      body.innerHTML = test.questions.map((question, index) => `
+        <div class="test-question">
+          <b>${index + 1}. ${escapeHtml(question.text)}</b>
+          <div class="ticket-note-block"><p>${escapeHtml(test.answers?.[question.id] || '(bez odpovědi)')}</p></div>
+        </div>`).join('');
     } catch (error) {
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst test.')}</div>`;
     }
@@ -1212,7 +1317,7 @@
     }
     if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
     if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
-    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'admin') return renderSpecial(hash);
+    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'admin' || hash === 'mytests') return renderSpecial(hash);
     routeHome();
   }
 
@@ -1299,8 +1404,14 @@
     });
     $('#testDetailClose').onclick = () => $('#testDetailDialog').close();
     $('#testDetailCancelBtn').onclick = () => cancelActiveTest($('#testDetailCancelBtn').dataset.discordId);
+    $('#testDetailPassBtn').onclick = () => gradeCurrentTest('passed');
+    $('#testDetailFailBtn').onclick = () => gradeCurrentTest('failed');
     $('#testDetailDialog').addEventListener('click', (event) => {
       if (event.target === $('#testDetailDialog')) $('#testDetailDialog').close();
+    });
+    $('#myTestClose').onclick = () => $('#myTestDialog').close();
+    $('#myTestDialog').addEventListener('click', (event) => {
+      if (event.target === $('#myTestDialog')) $('#myTestDialog').close();
     });
     window.addEventListener('hashchange', route);
   }
