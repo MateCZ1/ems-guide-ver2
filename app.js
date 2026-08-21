@@ -201,7 +201,10 @@
     $('#mainNav').innerHTML = `
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>⌂</span>Přehled</a>
       ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>' : ''}
-      ${!selectedRealm ? '<a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a><a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a><a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a><a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>' : ''}
+      <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
+      <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
+      <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
+      <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
       ${state.isAdmin ? '<a class="nav-link" href="#admin" data-special="admin"><span>⚙</span>Administrace</a>' : ''}
     `;
 
