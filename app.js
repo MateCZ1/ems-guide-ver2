@@ -812,7 +812,6 @@
     const userName = dialog.dataset.userName;
     const checked = $$('.test-select-checkbox:checked', $('#readListBody'));
     const topicIds = checked.map((checkbox) => checkbox.value);
-    const categoryKeys = [...new Set(checked.map((checkbox) => checkbox.dataset.category))];
     if (topicIds.length < 5) return;
     if (!confirm(`Zadat test uživateli ${userName}? Přepne se do testovacího režimu a nebude moct procházet materiály, dokud test neodešle.`)) return;
 
@@ -825,7 +824,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ discordId, userName, topicIds, categoryKeys }),
+        body: JSON.stringify({ discordId, userName, topicIds }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Zadání testu selhalo.');
@@ -922,27 +921,36 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
       const banks = result.banks || {};
       container.innerHTML = `<div class="admin-list">${categories.map((category) => {
-        const questions = banks[category.key] || [];
-        const countLabel = questions.length === 1 ? '1 otázka' : `${questions.length} otázek`;
+        const ready = category.topics.filter((topic) => (banks[topic.id] || []).length >= 2).length;
         return `
-        <div class="admin-row" data-category-key="${category.key}">
-          <div class="admin-row-info">
-            <b>${escapeHtml(category.title)}</b>
-            <small>${countLabel}${questions.length < 2 ? ' — potřeba minimálně 2 pro použití v testu' : ''}</small>
+        <details class="question-category-group">
+          <summary><b>${escapeHtml(category.title)}</b><small>${ready}/${category.topics.length} témat má otázky</small></summary>
+          <div class="question-topic-list">
+            ${category.topics.map((topic) => {
+              const questions = banks[topic.id] || [];
+              const countLabel = questions.length === 1 ? '1 otázka' : `${questions.length} otázek`;
+              return `
+              <div class="admin-row" data-topic-id="${topic.id}">
+                <div class="admin-row-info">
+                  <b>${escapeHtml(topic.title)}</b>
+                  <small>${countLabel}${questions.length < 2 ? ' — potřeba minimálně 2 pro použití v testu' : ''}</small>
+                </div>
+                <button class="btn ghost question-bank-edit" type="button">Upravit otázky</button>
+              </div>`;
+            }).join('')}
           </div>
-          <button class="btn ghost question-bank-edit" type="button">Upravit otázky</button>
-        </div>`;
+        </details>`;
       }).join('')}</div>`;
       $$('.question-bank-edit', container).forEach((button) => {
-        const categoryKey = button.closest('.admin-row').dataset.categoryKey;
-        button.onclick = () => openQuestionEditor(categoryKey, banks[categoryKey] || []);
+        const topicId = button.closest('.admin-row').dataset.topicId;
+        button.onclick = () => openQuestionEditor(topicId, banks[topicId] || []);
       });
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst otázky.')}</div>`;
     }
   }
 
-  let questionEditorCategory = null;
+  let questionEditorTopic = null;
 
   function questionEditorRow(text) {
     return `<div class="question-editor-row">
@@ -958,10 +966,10 @@
     $('#questionEditorCount').textContent = `${rows.length}/5 otázek`;
   }
 
-  function openQuestionEditor(categoryKey, questions) {
-    questionEditorCategory = categoryKey;
-    const category = categoryByKey.get(categoryKey);
-    $('#questionEditorTitle').textContent = `Otázky — ${category ? category.title : categoryKey}`;
+  function openQuestionEditor(topicId, questions) {
+    questionEditorTopic = topicId;
+    const topic = topicById.get(topicId);
+    $('#questionEditorTitle').textContent = `Otázky — ${topic ? topic.title : topicId}`;
     const texts = questions.map((question) => question.text);
     while (texts.length < 2) texts.push('');
     $('#questionEditorList').innerHTML = texts.map((text) => questionEditorRow(text)).join('');
@@ -983,7 +991,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ categoryKey: questionEditorCategory, questions: texts }),
+        body: JSON.stringify({ topicId: questionEditorTopic, questions: texts }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení selhalo.');

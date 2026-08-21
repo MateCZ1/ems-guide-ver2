@@ -421,6 +421,14 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .xabcde-step p { margin: 0; color: var(--muted); font-size: 12px; }
 .bookmark-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .admin-list { display: grid; gap: 10px; max-width: 760px; }
+.question-category-group { max-width: 760px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.question-category-group:last-child { border-bottom: 0; }
+.question-category-group summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 4px; cursor: pointer; list-style: none; }
+.question-category-group summary::-webkit-details-marker { display: none; }
+.question-category-group summary b { font-size: 13px; }
+.question-category-group summary small { color: var(--muted); font-size: 10.5px; }
+.question-category-group[open] summary { border-bottom: 1px solid var(--line); }
+.question-topic-list { display: grid; gap: 8px; padding: 10px 0 14px; }
 .admin-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 .admin-row-info { display: grid; gap: 3px; min-width: 0; }
 .admin-row-info b { font-size: 13px; }

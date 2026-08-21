@@ -515,8 +515,8 @@ async function saveQuestionBank(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const categoryKey = String(body?.categoryKey || '').trim();
-  if (!categoryKey) return json({ ok: false, error: 'Chybí kapitola.' }, 400);
+  const topicId = String(body?.topicId || '').trim();
+  if (!topicId) return json({ ok: false, error: 'Chybí téma.' }, 400);
 
   const questionsInput = Array.isArray(body?.questions) ? body.questions : [];
   const questions = questionsInput
@@ -527,7 +527,7 @@ async function saveQuestionBank(request, env, session) {
 
   if (questions.length < 2) return json({ ok: false, error: 'Potřeba jsou minimálně 2 otázky.' }, 400);
 
-  await env.USER_DATA.put(`questions:${categoryKey}`, JSON.stringify({ questions, updatedAt: new Date().toISOString() }));
+  await env.USER_DATA.put(`questions:${topicId}`, JSON.stringify({ questions, updatedAt: new Date().toISOString() }));
   return json({ ok: true, questions });
 }
 
@@ -544,31 +544,29 @@ async function assignTest(request, env, session) {
   const discordId = String(body?.discordId || '').trim();
   const userName = body?.userName ? String(body.userName).slice(0, 200) : null;
   const topicIds = Array.isArray(body?.topicIds) ? [...new Set(body.topicIds.map((v) => String(v).slice(0, 200)))] : [];
-  const categoryKeys = Array.isArray(body?.categoryKeys) ? [...new Set(body.categoryKeys.map((v) => String(v).slice(0, 100)))] : [];
 
   if (!discordId) return json({ ok: false, error: 'Chybí uživatel.' }, 400);
   if (topicIds.length < 5) return json({ ok: false, error: 'Vyber minimálně 5 přečtených témat.' }, 400);
-  if (categoryKeys.length < 1) return json({ ok: false, error: 'Nepodařilo se určit kapitoly z vybraných témat.' }, 400);
 
   const existingActive = await env.USER_DATA.get(activeTestKey(discordId));
   if (existingActive) return json({ ok: false, error: 'Uživatel už má aktivní test — nejdřív ho zruš nebo počkej na odevzdání.' }, 409);
 
   const pool = [];
   const missing = [];
-  for (const categoryKey of categoryKeys) {
-    const bank = await env.USER_DATA.get(`questions:${categoryKey}`, 'json');
+  for (const topicId of topicIds) {
+    const bank = await env.USER_DATA.get(`questions:${topicId}`, 'json');
     const questions = bank?.questions || [];
     if (questions.length < 2) {
-      missing.push(categoryKey);
+      missing.push(topicId);
       continue;
     }
-    for (const q of questions) pool.push({ id: q.id, text: q.text, categoryKey });
+    for (const q of questions) pool.push({ id: q.id, text: q.text, topicId });
   }
   if (missing.length) {
-    return json({ ok: false, error: `Tyto kapitoly ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}` }, 400);
+    return json({ ok: false, error: `Tato témata ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}` }, 400);
   }
   if (pool.length < 10) {
-    return json({ ok: false, error: 'Vybrané kapitoly dohromady nemají dost otázek (potřeba alespoň 10).' }, 400);
+    return json({ ok: false, error: 'Vybraná témata dohromady nemají dost otázek (potřeba alespoň 10).' }, 400);
   }
 
   for (let i = pool.length - 1; i > 0; i -= 1) {
@@ -585,7 +583,6 @@ async function assignTest(request, env, session) {
     userName,
     assignedBy: { id: session.sub, name: session.displayName },
     sourceTopics: topicIds,
-    categories: categoryKeys,
     questions: selected,
     answers: {},
     status: 'in_progress',
