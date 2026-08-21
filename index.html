@@ -214,9 +214,40 @@
   <dialog class="report-dialog ticket-dialog" id="readListDialog">
     <div class="report-box">
       <b id="readListTitle">Přečtená témata</b>
-      <div class="bookmark-grid" id="readListBody"></div>
+      <p class="dialog-hint">Zaškrtni alespoň 5 témat, ze kterých se sestaví test (otázky se berou z jejich kapitol).</p>
+      <div class="admin-list" id="readListBody"></div>
       <div class="report-actions">
         <button type="button" class="btn ghost" id="readListClose">Zavřít</button>
+        <button type="button" class="btn primary" id="readListAssignBtn" disabled>Zadat test z vybraných (0/5+)</button>
+      </div>
+      <small id="readListAssignMsg" role="status"></small>
+    </div>
+  </dialog>
+
+  <dialog class="report-dialog ticket-dialog" id="questionEditorDialog">
+    <form class="report-box" id="questionEditorForm">
+      <b id="questionEditorTitle">Otázky</b>
+      <p class="dialog-hint">Nejméně 2, nejvýše 5 otázek. Uloží se jen vyplněné.</p>
+      <div id="questionEditorList"></div>
+      <div class="ticket-assign">
+        <span id="questionEditorCount"></span>
+        <button type="button" class="btn ghost" id="questionEditorAdd">+ Přidat otázku</button>
+      </div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="questionEditorCancel">Zavřít</button>
+        <button type="submit" class="btn primary">Uložit</button>
+      </div>
+      <small id="questionEditorMsg" role="status"></small>
+    </form>
+  </dialog>
+
+  <dialog class="report-dialog ticket-dialog" id="testDetailDialog">
+    <div class="report-box">
+      <b id="testDetailTitle">Test</b>
+      <div id="testDetailBody"></div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="testDetailClose">Zavřít</button>
+        <button type="button" class="btn ghost admin-delete" id="testDetailCancelBtn" hidden>Zrušit test</button>
       </div>
     </div>
   </dialog>

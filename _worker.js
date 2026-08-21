@@ -54,14 +54,19 @@ async function route(request, env) {
     });
   }
 
+  const activeTestId = await getActiveTestId(env, session.sub);
+
   if (url.pathname === '/api/session') {
     return json({
       authenticated: true,
       user: { id: session.sub, username: session.username, displayName: session.displayName },
       realms: session.realms,
+      activeTest: Boolean(activeTestId),
       expiresAt: new Date(session.exp * 1000).toISOString(),
     });
   }
+  if (url.pathname === '/api/test' && request.method === 'GET') return getActiveTest(env, session, activeTestId);
+  if (url.pathname === '/api/test/submit' && request.method === 'POST') return submitActiveTest(request, env, session, activeTestId);
   if (url.pathname === '/api/report' && request.method === 'POST') {
     return reportInaccuracy(request, env, session);
   }
@@ -77,11 +82,20 @@ async function route(request, env) {
     return id ? getReport(env, session, id) : listReports(env, session);
   }
   if (url.pathname === '/api/admin/reports' && request.method === 'POST') return updateReport(request, env, session);
+  if (url.pathname === '/api/admin/questions' && request.method === 'GET') return listQuestionBanks(env, session);
+  if (url.pathname === '/api/admin/questions' && request.method === 'POST') return saveQuestionBank(request, env, session);
+  if (url.pathname === '/api/admin/test/assign' && request.method === 'POST') return assignTest(request, env, session);
+  if (url.pathname === '/api/admin/test/cancel' && request.method === 'POST') return cancelTest(request, env, session);
+  if (url.pathname === '/api/admin/tests' && request.method === 'GET') {
+    const discordId = url.searchParams.get('discordId');
+    const id = url.searchParams.get('id');
+    return (discordId && id) ? getTestDetail(env, session, discordId, id) : listTests(env, session);
+  }
   if (session.realms.length === 0 && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
   }
-  if (url.pathname === '/data.js') return secure(await personalizedData(request, env, session), true);
+  if (url.pathname === '/data.js') return secure(await personalizedData(request, env, session, activeTestId), true);
   return secure(await env.ASSETS.fetch(request), true);
 }
 
@@ -290,6 +304,77 @@ async function touchUserRecord(env, session) {
   }
 }
 
+function activeTestKey(discordId) { return `activetest:${discordId}`; }
+function testRecordKey(discordId, testId) { return `test:${discordId}:${testId}`; }
+
+async function getActiveTestId(env, discordId) {
+  if (!env.USER_DATA) return null;
+  try {
+    return await env.USER_DATA.get(activeTestKey(discordId));
+  } catch {
+    return null;
+  }
+}
+
+function testMetadata(record) {
+  return {
+    userName: record.userName,
+    assignedByName: record.assignedBy?.name || null,
+    status: record.status,
+    questionCount: record.questions.length,
+    assignedAt: record.assignedAt,
+    submittedAt: record.submittedAt || null,
+  };
+}
+
+async function getActiveTest(env, session, activeTestId) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!activeTestId) return json({ ok: false, error: 'Nemáš žádný aktivní test.' }, 404);
+  const record = await env.USER_DATA.get(testRecordKey(session.sub, activeTestId), 'json');
+  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  return json({
+    ok: true,
+    test: {
+      id: record.id,
+      questions: record.questions.map((q) => ({ id: q.id, text: q.text })),
+      assignedAt: record.assignedAt,
+    },
+  });
+}
+
+async function submitActiveTest(request, env, session, activeTestId) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!activeTestId) return json({ ok: false, error: 'Nemáš žádný aktivní test.' }, 404);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+
+  const key = testRecordKey(session.sub, activeTestId);
+  const record = await env.USER_DATA.get(key, 'json');
+  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+
+  const answersInput = body && typeof body.answers === 'object' && body.answers !== null && !Array.isArray(body.answers) ? body.answers : {};
+  const validIds = new Set(record.questions.map((q) => q.id));
+  const answers = {};
+  for (const [questionId, text] of Object.entries(answersInput)) {
+    if (!validIds.has(questionId)) continue;
+    answers[questionId] = String(text || '').slice(0, 4000).trim();
+  }
+
+  record.answers = answers;
+  record.status = 'submitted';
+  record.submittedAt = new Date().toISOString();
+
+  await env.USER_DATA.put(key, JSON.stringify(record), { metadata: testMetadata(record) });
+  await env.USER_DATA.delete(activeTestKey(session.sub));
+
+  return json({ ok: true });
+}
+
 async function getUserData(env, session) {
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
   const stored = await env.USER_DATA.get(session.sub, 'json');
@@ -352,7 +437,7 @@ async function listStoredUsers(env, session) {
   do {
     const page = await env.USER_DATA.list({ cursor });
     for (const key of page.keys) {
-      if (key.name.startsWith('report:')) continue;
+      if (key.name.includes(':')) continue;
       users.push({
         discordId: key.name,
         username: key.metadata?.username || null,
@@ -401,7 +486,184 @@ async function deleteStoredUser(request, env, session) {
   return json({ ok: true });
 }
 
-async function personalizedData(request, env, session) {
+async function listQuestionBanks(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+
+  const banks = {};
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'questions:', cursor });
+    for (const key of page.keys) {
+      const categoryKey = key.name.slice('questions:'.length);
+      const record = await env.USER_DATA.get(key.name, 'json');
+      banks[categoryKey] = record?.questions || [];
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  return json({ ok: true, banks });
+}
+
+async function saveQuestionBank(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const categoryKey = String(body?.categoryKey || '').trim();
+  if (!categoryKey) return json({ ok: false, error: 'Chybí kapitola.' }, 400);
+
+  const questionsInput = Array.isArray(body?.questions) ? body.questions : [];
+  const questions = questionsInput
+    .map((text) => String(text || '').slice(0, 500).trim())
+    .filter(Boolean)
+    .slice(0, 5)
+    .map((text) => ({ id: crypto.randomUUID(), text }));
+
+  if (questions.length < 2) return json({ ok: false, error: 'Potřeba jsou minimálně 2 otázky.' }, 400);
+
+  await env.USER_DATA.put(`questions:${categoryKey}`, JSON.stringify({ questions, updatedAt: new Date().toISOString() }));
+  return json({ ok: true, questions });
+}
+
+async function assignTest(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const userName = body?.userName ? String(body.userName).slice(0, 200) : null;
+  const topicIds = Array.isArray(body?.topicIds) ? [...new Set(body.topicIds.map((v) => String(v).slice(0, 200)))] : [];
+  const categoryKeys = Array.isArray(body?.categoryKeys) ? [...new Set(body.categoryKeys.map((v) => String(v).slice(0, 100)))] : [];
+
+  if (!discordId) return json({ ok: false, error: 'Chybí uživatel.' }, 400);
+  if (topicIds.length < 5) return json({ ok: false, error: 'Vyber minimálně 5 přečtených témat.' }, 400);
+  if (categoryKeys.length < 1) return json({ ok: false, error: 'Nepodařilo se určit kapitoly z vybraných témat.' }, 400);
+
+  const existingActive = await env.USER_DATA.get(activeTestKey(discordId));
+  if (existingActive) return json({ ok: false, error: 'Uživatel už má aktivní test — nejdřív ho zruš nebo počkej na odevzdání.' }, 409);
+
+  const pool = [];
+  const missing = [];
+  for (const categoryKey of categoryKeys) {
+    const bank = await env.USER_DATA.get(`questions:${categoryKey}`, 'json');
+    const questions = bank?.questions || [];
+    if (questions.length < 2) {
+      missing.push(categoryKey);
+      continue;
+    }
+    for (const q of questions) pool.push({ id: q.id, text: q.text, categoryKey });
+  }
+  if (missing.length) {
+    return json({ ok: false, error: `Tyto kapitoly ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}` }, 400);
+  }
+  if (pool.length < 10) {
+    return json({ ok: false, error: 'Vybrané kapitoly dohromady nemají dost otázek (potřeba alespoň 10).' }, 400);
+  }
+
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const selected = pool.slice(0, 10);
+
+  const testId = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  const record = {
+    id: testId,
+    discordId,
+    userName,
+    assignedBy: { id: session.sub, name: session.displayName },
+    sourceTopics: topicIds,
+    categories: categoryKeys,
+    questions: selected,
+    answers: {},
+    status: 'in_progress',
+    assignedAt: nowIso,
+    submittedAt: null,
+  };
+
+  await env.USER_DATA.put(testRecordKey(discordId, testId), JSON.stringify(record), { metadata: testMetadata(record) });
+  await env.USER_DATA.put(activeTestKey(discordId), testId);
+
+  return json({ ok: true, test: record });
+}
+
+async function cancelTest(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  if (!discordId) return json({ ok: false, error: 'Chybí uživatel.' }, 400);
+
+  const testId = await env.USER_DATA.get(activeTestKey(discordId));
+  if (!testId) return json({ ok: false, error: 'Uživatel nemá aktivní test.' }, 404);
+
+  const key = testRecordKey(discordId, testId);
+  const record = await env.USER_DATA.get(key, 'json');
+  if (record) {
+    record.status = 'cancelled';
+    record.submittedAt = new Date().toISOString();
+    await env.USER_DATA.put(key, JSON.stringify(record), { metadata: testMetadata(record) });
+  }
+  await env.USER_DATA.delete(activeTestKey(discordId));
+
+  return json({ ok: true });
+}
+
+async function listTests(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  const tests = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'test:', cursor });
+    for (const key of page.keys) {
+      const parts = key.name.split(':');
+      tests.push({
+        discordId: parts[1],
+        id: parts[2],
+        userName: key.metadata?.userName || null,
+        assignedByName: key.metadata?.assignedByName || null,
+        status: key.metadata?.status || 'in_progress',
+        questionCount: key.metadata?.questionCount ?? null,
+        assignedAt: key.metadata?.assignedAt || null,
+        submittedAt: key.metadata?.submittedAt || null,
+      });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  tests.sort((a, b) => (b.assignedAt || '').localeCompare(a.assignedAt || ''));
+  return json({ ok: true, tests });
+}
+
+async function getTestDetail(env, session, discordId, testId) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  const record = await env.USER_DATA.get(testRecordKey(discordId, testId), 'json');
+  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  return json({ ok: true, test: record });
+}
+
+async function personalizedData(request, env, session, activeTestId) {
   const assetResponse = await env.ASSETS.fetch(request);
   const raw = await assetResponse.text();
   const jsonText = raw.replace(/^window\.EMS_DATA\s*=\s*/, '').replace(/;\s*$/, '');
@@ -412,6 +674,13 @@ async function personalizedData(request, env, session) {
   } catch (error) {
     console.error('data.js parse error:', error?.message || error);
     return new Response(raw, { headers: { 'Content-Type': 'application/javascript; charset=utf-8' } });
+  }
+
+  if (activeTestId) {
+    const locked = { ...data, categories: [], stats: { categories: 0, topics: 0, searchableEntries: 0, images: 0 } };
+    return new Response(`window.EMS_DATA = ${JSON.stringify(locked)};`, {
+      headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
+    });
   }
 
   const realms = Array.isArray(session.realms) ? session.realms : [];

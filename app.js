@@ -19,6 +19,8 @@
     isAdmin: false,
     userId: null,
     adminTab: 'users',
+    testLocked: false,
+    activeTest: null,
     searchIndex: -1,
     searchResults: [],
   };
@@ -459,6 +461,7 @@
       state.notes = result.notes || {};
       state.recent = Array.isArray(result.recent) ? result.recent : [];
       state.read = new Set(result.read || []);
+      if (state.testLocked) return;
       renderSidebarNavigation();
       if (location.hash === '#home' || !location.hash) renderHome();
       if (location.hash.startsWith('#topic/')) renderTopic(location.hash.slice('#topic/'.length));
@@ -587,6 +590,65 @@
     else renderSources();
   }
 
+  async function loadActiveTest() {
+    try {
+      const response = await fetch('/api/test', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (response.ok && result.ok) state.activeTest = result.test;
+    } catch {
+      // Best effort.
+    }
+  }
+
+  function renderTestView() {
+    setView('special');
+    setActiveNav('special', 'test');
+    document.title = 'Test znalostí · EMS Field Guide';
+    closeSidebar();
+    const test = state.activeTest;
+    if (!test) {
+      $('#specialView').innerHTML = '<div class="empty-card">Načítám test…</div>';
+      return;
+    }
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Test znalostí</h1><p>Odpověz vlastními slovy na všechny otázky. Dokud test neodešleš, nejde procházet materiály.</p></header>
+      <form class="test-form" id="testForm">
+        ${test.questions.map((question, index) => `
+          <div class="test-question">
+            <b>${index + 1}. ${escapeHtml(question.text)}</b>
+            <textarea data-question-id="${question.id}" rows="3" placeholder="Tvoje odpověď…" required></textarea>
+          </div>`).join('')}
+        <button type="submit" class="btn primary">Odeslat test</button>
+        <small id="testStatusMsg" role="status"></small>
+      </form>`;
+    $('#testForm').addEventListener('submit', submitTest);
+  }
+
+  async function submitTest(event) {
+    event.preventDefault();
+    const answers = {};
+    $$('[data-question-id]', $('#testForm')).forEach((textarea) => { answers[textarea.dataset.questionId] = textarea.value.trim(); });
+    if (Object.values(answers).some((value) => !value)) {
+      $('#testStatusMsg').textContent = 'Vyplň prosím všechny otázky.';
+      return;
+    }
+    if (!confirm('Opravdu odeslat test? Po odeslání se odpovědi už nedají změnit.')) return;
+    $('#testStatusMsg').textContent = 'Odesílám…';
+    try {
+      const response = await fetch('/api/test/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ answers }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Odeslání selhalo.');
+      location.reload();
+    } catch (error) {
+      $('#testStatusMsg').textContent = error.message || 'Odeslání selhalo, zkus to znovu.';
+    }
+  }
+
   function renderXabcde() {
     document.title = 'XABCDE · EMS Field Guide';
     const steps = [
@@ -640,10 +702,14 @@
       <div class="admin-tabs">
         <button class="admin-tab${state.adminTab === 'users' ? ' active' : ''}" type="button" data-admin-tab="users">Uživatelská data</button>
         <button class="admin-tab${state.adminTab === 'reports' ? ' active' : ''}" type="button" data-admin-tab="reports">Nahlášené nepřesnosti</button>
+        <button class="admin-tab${state.adminTab === 'questions' ? ' active' : ''}" type="button" data-admin-tab="questions">Otázky ke kapitolám</button>
+        <button class="admin-tab${state.adminTab === 'tests' ? ' active' : ''}" type="button" data-admin-tab="tests">Testy</button>
       </div>
       <div id="adminList"><div class="empty-card">Načítám…</div></div>`;
     $$('[data-admin-tab]').forEach((button) => button.onclick = () => renderAdmin(button.dataset.adminTab));
     if (state.adminTab === 'reports') await loadAdminReports();
+    else if (state.adminTab === 'questions') await loadAdminQuestions();
+    else if (state.adminTab === 'tests') await loadAdminTests();
     else await loadAdminUsers();
   }
 
@@ -699,28 +765,75 @@
 
   async function openReadDialog(discordId) {
     const body = $('#readListBody');
+    const dialog = $('#readListDialog');
     $('#readListTitle').textContent = 'Přečtená témata';
+    $('#readListAssignMsg').textContent = '';
     body.innerHTML = '<div class="empty-card">Načítám…</div>';
-    $('#readListDialog').showModal();
+    dialog.dataset.discordId = discordId;
+    dialog.showModal();
     try {
       const response = await fetch(`/api/admin/users?discordId=${encodeURIComponent(discordId)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst data.');
       const readTopics = (result.read || []).map((id) => topicById.get(id)).filter(Boolean);
       const row = $(`.admin-row[data-discord-id="${CSS.escape(discordId)}"] b`);
-      $('#readListTitle').textContent = row ? `Přečtená témata — ${row.textContent}` : 'Přečtená témata';
-      body.innerHTML = readTopics.length ? readTopics.map((topic) => `
-        <button class="topic-row" type="button" data-topic-id="${topic.id}">
+      const userName = row ? row.textContent : 'uživatele';
+      dialog.dataset.userName = userName;
+      $('#readListTitle').textContent = `Přečtená témata — ${userName}`;
+      if (!readTopics.length) {
+        body.innerHTML = '<div class="empty-card">Zatím nic neoznačil/a jako přečtené.</div>';
+        updateAssignButtonState();
+        return;
+      }
+      body.innerHTML = readTopics.map((topic) => `
+        <label class="topic-row test-select-row">
           <span class="topic-row-icon">${topicIcon(topic)}</span>
           <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
-          <span class="level-pill">Otevřít</span>
-        </button>`).join('') : '<div class="empty-card">Zatím nic neoznačil/a jako přečtené.</div>';
-      $$('[data-topic-id]', body).forEach((btn) => btn.onclick = () => {
-        $('#readListDialog').close();
-        location.hash = `topic/${btn.dataset.topicId}`;
-      });
+          <input type="checkbox" class="test-select-checkbox" value="${topic.id}" data-category="${topic.categoryData.key}">
+        </label>`).join('');
+      $$('.test-select-checkbox', body).forEach((checkbox) => checkbox.onchange = updateAssignButtonState);
+      updateAssignButtonState();
     } catch (error) {
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
+      updateAssignButtonState();
+    }
+  }
+
+  function updateAssignButtonState() {
+    const checked = $$('.test-select-checkbox:checked', $('#readListBody'));
+    const btn = $('#readListAssignBtn');
+    btn.disabled = checked.length < 5;
+    btn.textContent = `Zadat test z vybraných (${checked.length}/5+)`;
+  }
+
+  async function assignSelectedTest() {
+    const dialog = $('#readListDialog');
+    const discordId = dialog.dataset.discordId;
+    const userName = dialog.dataset.userName;
+    const checked = $$('.test-select-checkbox:checked', $('#readListBody'));
+    const topicIds = checked.map((checkbox) => checkbox.value);
+    const categoryKeys = [...new Set(checked.map((checkbox) => checkbox.dataset.category))];
+    if (topicIds.length < 5) return;
+    if (!confirm(`Zadat test uživateli ${userName}? Přepne se do testovacího režimu a nebude moct procházet materiály, dokud test neodešle.`)) return;
+
+    const btn = $('#readListAssignBtn');
+    btn.disabled = true;
+    btn.textContent = 'Zadávám…';
+    $('#readListAssignMsg').textContent = '';
+    try {
+      const response = await fetch('/api/admin/test/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ discordId, userName, topicIds, categoryKeys }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Zadání testu selhalo.');
+      $('#readListAssignMsg').textContent = `Test zadán (${result.test.questions.length} otázek). Uživatel je teď v testovém režimu.`;
+      updateAssignButtonState();
+    } catch (error) {
+      $('#readListAssignMsg').textContent = error.message || 'Zadání testu selhalo.';
+      updateAssignButtonState();
     }
   }
 
@@ -798,6 +911,163 @@
       if (state.adminTab === 'reports') loadAdminReports();
     } catch (error) {
       $('#ticketStatusMsg').textContent = error.message || 'Uložení selhalo.';
+    }
+  }
+
+  async function loadAdminQuestions() {
+    const container = $('#adminList');
+    try {
+      const response = await fetch('/api/admin/questions', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
+      const banks = result.banks || {};
+      container.innerHTML = `<div class="admin-list">${categories.map((category) => {
+        const questions = banks[category.key] || [];
+        const countLabel = questions.length === 1 ? '1 otázka' : `${questions.length} otázek`;
+        return `
+        <div class="admin-row" data-category-key="${category.key}">
+          <div class="admin-row-info">
+            <b>${escapeHtml(category.title)}</b>
+            <small>${countLabel}${questions.length < 2 ? ' — potřeba minimálně 2 pro použití v testu' : ''}</small>
+          </div>
+          <button class="btn ghost question-bank-edit" type="button">Upravit otázky</button>
+        </div>`;
+      }).join('')}</div>`;
+      $$('.question-bank-edit', container).forEach((button) => {
+        const categoryKey = button.closest('.admin-row').dataset.categoryKey;
+        button.onclick = () => openQuestionEditor(categoryKey, banks[categoryKey] || []);
+      });
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst otázky.')}</div>`;
+    }
+  }
+
+  let questionEditorCategory = null;
+
+  function questionEditorRow(text) {
+    return `<div class="question-editor-row">
+      <textarea class="question-editor-text" rows="2" maxlength="500" placeholder="Znění otázky…">${escapeHtml(text)}</textarea>
+      <button type="button" class="btn ghost question-editor-remove">✕</button>
+    </div>`;
+  }
+
+  function updateQuestionEditorButtons() {
+    const rows = $$('.question-editor-row', $('#questionEditorList'));
+    $$('.question-editor-remove', $('#questionEditorList')).forEach((button) => { button.disabled = rows.length <= 2; });
+    $('#questionEditorAdd').disabled = rows.length >= 5;
+    $('#questionEditorCount').textContent = `${rows.length}/5 otázek`;
+  }
+
+  function openQuestionEditor(categoryKey, questions) {
+    questionEditorCategory = categoryKey;
+    const category = categoryByKey.get(categoryKey);
+    $('#questionEditorTitle').textContent = `Otázky — ${category ? category.title : categoryKey}`;
+    const texts = questions.map((question) => question.text);
+    while (texts.length < 2) texts.push('');
+    $('#questionEditorList').innerHTML = texts.map((text) => questionEditorRow(text)).join('');
+    $('#questionEditorMsg').textContent = '';
+    updateQuestionEditorButtons();
+    $('#questionEditorDialog').showModal();
+  }
+
+  async function saveQuestionEditor(event) {
+    event.preventDefault();
+    const texts = $$('.question-editor-text', $('#questionEditorList')).map((textarea) => textarea.value.trim()).filter(Boolean);
+    if (texts.length < 2) {
+      $('#questionEditorMsg').textContent = 'Potřeba jsou minimálně 2 otázky.';
+      return;
+    }
+    $('#questionEditorMsg').textContent = 'Ukládám…';
+    try {
+      const response = await fetch('/api/admin/questions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ categoryKey: questionEditorCategory, questions: texts }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení selhalo.');
+      $('#questionEditorMsg').textContent = 'Uloženo.';
+      setTimeout(() => { $('#questionEditorDialog').close(); loadAdminQuestions(); }, 500);
+    } catch (error) {
+      $('#questionEditorMsg').textContent = error.message || 'Uložení selhalo.';
+    }
+  }
+
+  function testStatusLabel(status) {
+    return { in_progress: 'Probíhá', submitted: 'Odevzdáno', cancelled: 'Zrušeno' }[status] || status;
+  }
+
+  function testStatusDotClass(status) {
+    return { in_progress: 'in_progress', submitted: 'done', cancelled: 'new' }[status] || 'new';
+  }
+
+  async function loadAdminTests() {
+    const container = $('#adminList');
+    try {
+      const response = await fetch('/api/admin/tests', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst testy.');
+      if (!result.tests.length) {
+        container.innerHTML = '<div class="empty-card">Zatím žádný zadaný test.</div>';
+        return;
+      }
+      container.innerHTML = `<div class="admin-list">${result.tests.map((test) => `
+        <button class="admin-row admin-report-row" type="button" data-discord-id="${escapeHtml(test.discordId)}" data-test-id="${escapeHtml(test.id)}">
+          <span class="status-dot status-${testStatusDotClass(test.status)}" aria-hidden="true"></span>
+          <div class="admin-row-info">
+            <b>${escapeHtml(test.userName || test.discordId)}</b>
+            <small>Zadal ${escapeHtml(test.assignedByName || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''}</small>
+            <small>${test.questionCount ?? '?'} otázek</small>
+          </div>
+          <span class="status-pill status-${testStatusDotClass(test.status)}">${testStatusLabel(test.status)}</span>
+        </button>`).join('')}</div>`;
+      $$('[data-test-id]', container).forEach((button) => button.onclick = () => openTestDetail(button.dataset.discordId, button.dataset.testId));
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst testy.')}</div>`;
+    }
+  }
+
+  async function openTestDetail(discordId, testId) {
+    const body = $('#testDetailBody');
+    body.innerHTML = '<div class="empty-card">Načítám…</div>';
+    $('#testDetailCancelBtn').hidden = true;
+    $('#testDetailDialog').showModal();
+    try {
+      const response = await fetch(`/api/admin/tests?discordId=${encodeURIComponent(discordId)}&id=${encodeURIComponent(testId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst test.');
+      const test = result.test;
+      $('#testDetailTitle').textContent = `Test — ${test.userName || test.discordId}`;
+      $('#testDetailCancelBtn').hidden = test.status !== 'in_progress';
+      $('#testDetailCancelBtn').dataset.discordId = discordId;
+      body.innerHTML = `
+        <p class="dialog-hint">Zadal ${escapeHtml(test.assignedBy?.name || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''} · stav: ${testStatusLabel(test.status)}</p>
+        ${test.questions.map((question, index) => `
+          <div class="test-question">
+            <b>${index + 1}. ${escapeHtml(question.text)}</b>
+            <div class="ticket-note-block"><p>${escapeHtml(test.answers?.[question.id] || '(zatím bez odpovědi)')}</p></div>
+          </div>`).join('')}`;
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst test.')}</div>`;
+    }
+  }
+
+  async function cancelActiveTest(discordId) {
+    if (!confirm('Opravdu zrušit tento test? Uživatel se vrátí k normálnímu prohlížení.')) return;
+    try {
+      const response = await fetch('/api/admin/test/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ discordId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Zrušení selhalo.');
+      $('#testDetailDialog').close();
+      loadAdminTests();
+    } catch (error) {
+      alert(error.message || 'Zrušení selhalo.');
     }
   }
 
@@ -922,6 +1192,7 @@
   }
 
   function route() {
+    if (state.testLocked) return renderTestView();
     const hash = location.hash.replace(/^#\/?/, '') || 'home';
     if (hash === 'home') {
       setView('home');
@@ -998,8 +1269,30 @@
       if (event.target === $('#ticketDialog')) $('#ticketDialog').close();
     });
     $('#readListClose').onclick = () => $('#readListDialog').close();
+    $('#readListAssignBtn').onclick = assignSelectedTest;
     $('#readListDialog').addEventListener('click', (event) => {
       if (event.target === $('#readListDialog')) $('#readListDialog').close();
+    });
+    $('#questionEditorForm').addEventListener('submit', saveQuestionEditor);
+    $('#questionEditorAdd').onclick = () => {
+      $('#questionEditorList').insertAdjacentHTML('beforeend', questionEditorRow(''));
+      updateQuestionEditorButtons();
+    };
+    $('#questionEditorCancel').onclick = () => $('#questionEditorDialog').close();
+    $('#questionEditorDialog').addEventListener('click', (event) => {
+      if (event.target === $('#questionEditorDialog')) $('#questionEditorDialog').close();
+      if (event.target.classList.contains('question-editor-remove')) {
+        const rows = $$('.question-editor-row', $('#questionEditorList'));
+        if (rows.length > 2) {
+          event.target.closest('.question-editor-row').remove();
+          updateQuestionEditorButtons();
+        }
+      }
+    });
+    $('#testDetailClose').onclick = () => $('#testDetailDialog').close();
+    $('#testDetailCancelBtn').onclick = () => cancelActiveTest($('#testDetailCancelBtn').dataset.discordId);
+    $('#testDetailDialog').addEventListener('click', (event) => {
+      if (event.target === $('#testDetailDialog')) $('#testDetailDialog').close();
     });
     window.addEventListener('hashchange', route);
   }
@@ -1017,6 +1310,11 @@
       state.userId = session.user.id;
       state.isAdmin = Array.isArray(session.realms) && session.realms.includes('all');
       if (state.isAdmin) renderSidebarNavigation();
+      if (session.activeTest) {
+        state.testLocked = true;
+        await loadActiveTest();
+        renderTestView();
+      }
     } catch {
       // Lokální verze bez Cloudflare Workeru panel jednoduše nezobrazí.
     }
