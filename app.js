@@ -17,6 +17,7 @@
     recent: [],
     read: new Set(),
     isAdmin: false,
+    isSuperAdmin: false,
     userId: null,
     adminTab: 'users',
     testLocked: false,
@@ -891,7 +892,28 @@
     $('#ticketAdminNote').value = ticket.adminNote || '';
     $('#ticketAssignInfo').textContent = ticket.assignedTo ? `Převzal: ${ticket.assignedTo.name}` : 'Nepřiděleno';
     $('#ticketClaimBtn').textContent = ticket.assignedTo && ticket.assignedTo.id === state.userId ? 'Uvolnit' : 'Převzít';
+    $('#ticketDeleteBtn').hidden = !state.isSuperAdmin;
     $('#ticketStatusMsg').textContent = '';
+  }
+
+  async function deleteCurrentTicket() {
+    if (!currentTicket) return;
+    if (!confirm('Opravdu trvale smazat toto hlášení?')) return;
+    try {
+      const response = await fetch('/api/admin/reports', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id: currentTicket.id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání hlášení selhalo.');
+      $('#ticketDialog').close();
+      currentTicket = null;
+      if (state.adminTab === 'reports') loadAdminReports();
+    } catch (error) {
+      alert(error.message || 'Smazání hlášení selhalo.');
+    }
   }
 
   async function updateTicket(body) {
@@ -1044,6 +1066,7 @@
     body.innerHTML = '<div class="empty-card">Načítám…</div>';
     $('#testDetailCancelBtn').hidden = true;
     $('#testDetailGrade').hidden = true;
+    $('#testDetailDeleteBtn').hidden = !state.isSuperAdmin;
     $('#testDetailDialog').showModal();
     try {
       const response = await fetch(`/api/admin/tests?discordId=${encodeURIComponent(discordId)}&id=${encodeURIComponent(testId)}`, { credentials: 'same-origin', cache: 'no-store' });
@@ -1072,6 +1095,26 @@
     $('#testDetailGradeInfo').textContent = grade === 'passed' ? '✅ Označeno jako prošel/a' : grade === 'failed' ? '❌ Označeno jako neprošel/a' : 'Zatím nevyhodnoceno';
     $('#testDetailPassBtn').classList.toggle('active', grade === 'passed');
     $('#testDetailFailBtn').classList.toggle('active', grade === 'failed');
+  }
+
+  async function deleteCurrentTestRecord() {
+    if (!currentTestDetail) return;
+    if (!confirm('Opravdu trvale smazat tento test?')) return;
+    try {
+      const response = await fetch('/api/admin/tests', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ discordId: currentTestDetail.discordId, testId: currentTestDetail.id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání testu selhalo.');
+      $('#testDetailDialog').close();
+      currentTestDetail = null;
+      if (state.adminTab === 'tests') loadAdminTests();
+    } catch (error) {
+      alert(error.message || 'Smazání testu selhalo.');
+    }
   }
 
   async function gradeCurrentTest(grade) {
@@ -1378,6 +1421,7 @@
       updateTicket(claimedBySelf ? { id: currentTicket.id, release: true } : { id: currentTicket.id, claim: true });
     };
     $('#ticketCancel').onclick = () => $('#ticketDialog').close();
+    $('#ticketDeleteBtn').onclick = deleteCurrentTicket;
     $('#ticketDialog').addEventListener('click', (event) => {
       if (event.target === $('#ticketDialog')) $('#ticketDialog').close();
     });
@@ -1406,6 +1450,7 @@
     $('#testDetailCancelBtn').onclick = () => cancelActiveTest($('#testDetailCancelBtn').dataset.discordId);
     $('#testDetailPassBtn').onclick = () => gradeCurrentTest('passed');
     $('#testDetailFailBtn').onclick = () => gradeCurrentTest('failed');
+    $('#testDetailDeleteBtn').onclick = deleteCurrentTestRecord;
     $('#testDetailDialog').addEventListener('click', (event) => {
       if (event.target === $('#testDetailDialog')) $('#testDetailDialog').close();
     });
@@ -1427,7 +1472,8 @@
       $('#userAvatar').textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
       $('#userPanel').hidden = false;
       state.userId = session.user.id;
-      state.isAdmin = Array.isArray(session.realms) && session.realms.includes('all');
+      state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
+      state.isSuperAdmin = Boolean(session.isSuperAdmin);
       if (state.isAdmin) renderSidebarNavigation();
       if (session.activeTest) {
         state.testLocked = true;

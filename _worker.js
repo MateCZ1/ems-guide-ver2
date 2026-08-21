@@ -11,6 +11,7 @@ const REALM_ROLES = {
   '1539543485802352722': 'training',
 };
 const ALL_ACCESS_ROLE = '1539150568981794827';
+const SUPER_ADMIN_ROLE = '1539518101597462669';
 
 function resolveRealms(roles) {
   if (roles.includes(ALL_ACCESS_ROLE)) return ['all'];
@@ -61,6 +62,8 @@ async function route(request, env) {
       authenticated: true,
       user: { id: session.sub, username: session.username, displayName: session.displayName },
       realms: session.realms,
+      isAdmin: isAdmin(session),
+      isSuperAdmin: isSuperAdmin(session),
       activeTest: Boolean(activeTestId),
       expiresAt: new Date(session.exp * 1000).toISOString(),
     });
@@ -82,6 +85,7 @@ async function route(request, env) {
     return id ? getReport(env, session, id) : listReports(env, session);
   }
   if (url.pathname === '/api/admin/reports' && request.method === 'POST') return updateReport(request, env, session);
+  if (url.pathname === '/api/admin/reports' && request.method === 'DELETE') return deleteReport(request, env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'GET') return listQuestionBanks(env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'POST') return saveQuestionBank(request, env, session);
   if (url.pathname === '/api/admin/test/assign' && request.method === 'POST') return assignTest(request, env, session);
@@ -92,11 +96,12 @@ async function route(request, env) {
     return (discordId && id) ? getTestDetail(env, session, discordId, id) : listTests(env, session);
   }
   if (url.pathname === '/api/admin/test/grade' && request.method === 'POST') return gradeTest(request, env, session);
+  if (url.pathname === '/api/admin/tests' && request.method === 'DELETE') return deleteTestRecord(request, env, session);
   if (url.pathname === '/api/mytests' && request.method === 'GET') {
     const id = url.searchParams.get('id');
     return id ? getMyTest(env, session, id) : listMyTests(env, session);
   }
-  if (session.realms.length === 0 && isPage(url)) return noAccessPage(request);
+  if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
   }
@@ -111,6 +116,7 @@ const ROLE_NAMES = {
   '1539189213461876766': 'interní péče',
   '1539275064271442040': 'psychiatrie',
   '1539543485802352722': 'instruktor',
+  '1539518101597462669': 'super admin',
 };
 
 function describeRoles(roles) {
@@ -287,6 +293,27 @@ async function updateReport(request, env, session) {
   return json({ ok: true, report: ticket });
 }
 
+async function deleteReport(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí ID hlášení.' }, 400);
+
+  const key = `report:${id}`;
+  const ticket = await env.USER_DATA.get(key, 'json');
+  if (!ticket) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
+
+  await env.USER_DATA.delete(key);
+  return json({ ok: true });
+}
+
 function userMetadata(session, data) {
   return {
     username: session.username,
@@ -431,7 +458,11 @@ async function saveUserData(request, env, session) {
 }
 
 function isAdmin(session) {
-  return Array.isArray(session.realms) && session.realms.includes('all');
+  return (Array.isArray(session.realms) && session.realms.includes('all')) || isSuperAdmin(session);
+}
+
+function isSuperAdmin(session) {
+  return Boolean(session.superAdmin);
 }
 
 async function listStoredUsers(env, session) {
@@ -670,6 +701,32 @@ async function getTestDetail(env, session, discordId, testId) {
   return json({ ok: true, test: record });
 }
 
+async function deleteTestRecord(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const testId = String(body?.testId || '').trim();
+  if (!discordId || !testId) return json({ ok: false, error: 'Chybí identifikace testu.' }, 400);
+
+  const key = testRecordKey(discordId, testId);
+  const record = await env.USER_DATA.get(key, 'json');
+  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+
+  await env.USER_DATA.delete(key);
+
+  const activeId = await env.USER_DATA.get(activeTestKey(discordId));
+  if (activeId === testId) await env.USER_DATA.delete(activeTestKey(discordId));
+
+  return json({ ok: true });
+}
+
 async function gradeTest(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
@@ -865,6 +922,7 @@ async function finishLogin(request, env) {
     guild: env.DISCORD_GUILD_ID.trim(),
     requiredRole,
     realms: resolveRealms(roles),
+    superAdmin: roles.includes(SUPER_ADMIN_ROLE),
     exp: now() + hours * 3600,
   };
   const session = await sign(sessionPayload, env.SESSION_SECRET);
