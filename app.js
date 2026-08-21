@@ -524,8 +524,10 @@
     $('#flashcardTopicTitle').textContent = topic.title;
     $('#flashcardCount').textContent = '';
     $('#flashcardQuestion').textContent = 'Načítám…';
+    $('#flashcardQuestion').classList.remove('flipped');
     $('#flashcardPrevBtn').hidden = true;
     $('#flashcardNextBtn').hidden = true;
+    $('#flashcardFlipBtn').hidden = true;
     $('#flashcardDialog').showModal();
     try {
       const response = await fetch(`/api/questions?topicId=${encodeURIComponent(topic.id)}`, { credentials: 'same-origin', cache: 'no-store' });
@@ -537,7 +539,7 @@
         $('#flashcardCount').textContent = '';
         return;
       }
-      flashcardState = { questions: result.questions, index: 0 };
+      flashcardState = { questions: result.questions, index: 0, flipped: false };
       $('#flashcardPrevBtn').hidden = false;
       $('#flashcardNextBtn').hidden = false;
       renderFlashcard();
@@ -549,15 +551,31 @@
 
   function renderFlashcard() {
     if (!flashcardState) return;
-    const { questions, index } = flashcardState;
+    const { questions, index, flipped } = flashcardState;
+    const question = questions[index];
     $('#flashcardCount').textContent = `Otázka ${index + 1}/${questions.length}`;
-    $('#flashcardQuestion').textContent = questions[index].text;
+    $('#flashcardFlipBtn').hidden = false;
+    $('#flashcardQuestion').classList.toggle('flipped', flipped);
+    if (flipped) {
+      $('#flashcardQuestion').textContent = question.answer || 'Pro tuto otázku není uložená odpověď.';
+      $('#flashcardFlipBtn').textContent = '↺ Zpět na otázku';
+    } else {
+      $('#flashcardQuestion').textContent = question.text;
+      $('#flashcardFlipBtn').textContent = '🔄 Zobrazit odpověď';
+    }
   }
 
   function stepFlashcard(delta) {
     if (!flashcardState) return;
     const total = flashcardState.questions.length;
     flashcardState.index = (flashcardState.index + delta + total) % total;
+    flashcardState.flipped = false;
+    renderFlashcard();
+  }
+
+  function toggleFlashcardFlip() {
+    if (!flashcardState) return;
+    flashcardState.flipped = !flashcardState.flipped;
     renderFlashcard();
   }
 
@@ -1065,9 +1083,12 @@
 
   let questionEditorTopic = null;
 
-  function questionEditorRow(text) {
+  function questionEditorRow(text, answer) {
     return `<div class="question-editor-row">
-      <textarea class="question-editor-text" rows="2" maxlength="500" placeholder="Znění otázky…">${escapeHtml(text)}</textarea>
+      <div class="question-editor-fields">
+        <textarea class="question-editor-text" rows="2" maxlength="500" placeholder="Znění otázky…">${escapeHtml(text)}</textarea>
+        <textarea class="question-editor-answer" rows="2" maxlength="1000" placeholder="Odpověď (nepovinné — ukáže se na kartičkách při procvičování a adminům u hodnocení testu, v testu samotném se nezobrazí)…">${escapeHtml(answer || '')}</textarea>
+      </div>
       <button type="button" class="btn ghost question-editor-remove">✕</button>
     </div>`;
   }
@@ -1083,9 +1104,9 @@
     questionEditorTopic = topicId;
     const topic = topicById.get(topicId);
     $('#questionEditorTitle').textContent = `Otázky — ${topic ? topic.title : topicId}`;
-    const texts = questions.map((question) => question.text);
-    while (texts.length < 2) texts.push('');
-    $('#questionEditorList').innerHTML = texts.map((text) => questionEditorRow(text)).join('');
+    const rows = questions.map((question) => ({ text: question.text, answer: question.answer || '' }));
+    while (rows.length < 2) rows.push({ text: '', answer: '' });
+    $('#questionEditorList').innerHTML = rows.map((row) => questionEditorRow(row.text, row.answer)).join('');
     $('#questionEditorMsg').textContent = '';
     updateQuestionEditorButtons();
     $('#questionEditorDialog').showModal();
@@ -1093,8 +1114,14 @@
 
   async function saveQuestionEditor(event) {
     event.preventDefault();
-    const texts = $$('.question-editor-text', $('#questionEditorList')).map((textarea) => textarea.value.trim()).filter(Boolean);
-    if (texts.length < 2) {
+    const rows = $$('.question-editor-row', $('#questionEditorList'));
+    const questions = rows
+      .map((row) => ({
+        text: $('.question-editor-text', row).value.trim(),
+        answer: $('.question-editor-answer', row).value.trim(),
+      }))
+      .filter((row) => row.text);
+    if (questions.length < 2) {
       $('#questionEditorMsg').textContent = 'Potřeba jsou minimálně 2 otázky.';
       return;
     }
@@ -1104,7 +1131,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ topicId: questionEditorTopic, questions: texts }),
+        body: JSON.stringify({ topicId: questionEditorTopic, questions }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení selhalo.');
@@ -1167,17 +1194,52 @@
       $('#testDetailTitle').textContent = `Test — ${test.userName || test.discordId}`;
       $('#testDetailCancelBtn').hidden = test.status !== 'in_progress';
       $('#testDetailCancelBtn').dataset.discordId = discordId;
-      body.innerHTML = `
-        <p class="dialog-hint">Zadal ${escapeHtml(test.assignedBy?.name || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''} · stav: ${testStatusLabel(test.status)}</p>
-        ${test.questions.map((question, index) => `
-          <div class="test-question">
-            <b>${index + 1}. ${escapeHtml(question.text)}</b>
-            <div class="ticket-note-block"><p>${escapeHtml(test.answers?.[question.id] || '(zatím bez odpovědi)')}</p></div>
-          </div>`).join('')}`;
+      renderTestDetailBody(test);
       $('#testDetailGrade').hidden = test.status !== 'submitted';
       updateGradeButtons(test.grade);
     } catch (error) {
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst test.')}</div>`;
+    }
+  }
+
+  function renderTestDetailBody(test) {
+    const body = $('#testDetailBody');
+    const canMark = test.status === 'submitted';
+    body.innerHTML = `
+      <p class="dialog-hint">Zadal ${escapeHtml(test.assignedBy?.name || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''} · stav: ${testStatusLabel(test.status)}</p>
+      ${test.questions.map((question, index) => `
+        <div class="test-question">
+          <b>${index + 1}. ${escapeHtml(question.text)}</b>
+          <div class="ticket-note-block"><small>Odpověď uživatele</small><p>${escapeHtml(test.answers?.[question.id] || '(zatím bez odpovědi)')}</p></div>
+          ${question.answer ? `<div class="ticket-note-block answer-key"><small>Správná odpověď (vidí jen admini)</small><p>${escapeHtml(question.answer)}</p></div>` : ''}
+          ${canMark ? `
+          <div class="grade-buttons">
+            <button type="button" class="btn ghost grade-pass question-mark-btn${question.markedCorrect === true ? ' active' : ''}" data-question-id="${question.id}" data-correct="true">✅ Správně</button>
+            <button type="button" class="btn ghost grade-fail question-mark-btn${question.markedCorrect === false ? ' active' : ''}" data-question-id="${question.id}" data-correct="false">❌ Špatně</button>
+          </div>` : ''}
+        </div>`).join('')}`;
+    $$('.question-mark-btn', body).forEach((button) => {
+      button.onclick = () => markCurrentTestQuestion(button.dataset.questionId, button.dataset.correct === 'true');
+    });
+  }
+
+  async function markCurrentTestQuestion(questionId, correct) {
+    if (!currentTestDetail) return;
+    const question = currentTestDetail.questions.find((item) => item.id === questionId);
+    const nextCorrect = question && question.markedCorrect === correct ? null : correct;
+    try {
+      const response = await fetch('/api/admin/test/mark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ discordId: currentTestDetail.discordId, testId: currentTestDetail.id, questionId, correct: nextCorrect }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Označení selhalo.');
+      currentTestDetail = result.test;
+      renderTestDetailBody(currentTestDetail);
+    } catch (error) {
+      alert(error.message || 'Označení selhalo.');
     }
   }
 
@@ -1243,6 +1305,12 @@
     return 'in_progress';
   }
 
+  function questionMarkBadge(markedCorrect) {
+    if (markedCorrect === true) return ' <span class="mark-badge mark-correct">✅ Správně</span>';
+    if (markedCorrect === false) return ' <span class="mark-badge mark-incorrect">❌ Špatně</span>';
+    return '';
+  }
+
   async function renderMyTests() {
     document.title = 'Moje testy · EMS Field Guide';
     $('#specialView').innerHTML = `
@@ -1291,7 +1359,7 @@
       $('#myTestMeta').textContent = `Zadáno ${test.assignedAt ? new Date(test.assignedAt).toLocaleString('cs') : '?'}${test.submittedAt ? ' · odevzdáno ' + new Date(test.submittedAt).toLocaleString('cs') : ''} · ${myTestLabel(test)}`;
       body.innerHTML = test.questions.map((question, index) => `
         <div class="test-question">
-          <b>${index + 1}. ${escapeHtml(question.text)}</b>
+          <b>${index + 1}. ${escapeHtml(question.text)}${questionMarkBadge(question.markedCorrect)}</b>
           <div class="ticket-note-block"><p>${escapeHtml(test.answers?.[question.id] || '(bez odpovědi)')}</p></div>
         </div>`).join('');
     } catch (error) {
@@ -1503,6 +1571,7 @@
       if (event.target === $('#reportDialog')) $('#reportDialog').close();
     });
     $('#flashcardClose').onclick = () => $('#flashcardDialog').close();
+    $('#flashcardFlipBtn').onclick = () => toggleFlashcardFlip();
     $('#flashcardPrevBtn').onclick = () => stepFlashcard(-1);
     $('#flashcardNextBtn').onclick = () => stepFlashcard(1);
     $('#flashcardDialog').addEventListener('click', (event) => {

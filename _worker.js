@@ -98,6 +98,7 @@ async function route(request, env) {
     return (discordId && id) ? getTestDetail(env, session, discordId, id) : listTests(env, session);
   }
   if (url.pathname === '/api/admin/test/grade' && request.method === 'POST') return gradeTest(request, env, session);
+  if (url.pathname === '/api/admin/test/mark' && request.method === 'POST') return markTestQuestion(request, env, session);
   if (url.pathname === '/api/admin/tests' && request.method === 'DELETE') return deleteTestRecord(request, env, session);
   if (url.pathname === '/api/mytests' && request.method === 'GET') {
     const id = url.searchParams.get('id');
@@ -489,7 +490,7 @@ async function getTopicQuestions(request, env, session, activeTestId) {
   if (!topic) return json({ ok: false, error: 'Téma nenalezeno nebo k němu nemáš přístup.' }, 404);
 
   const bank = await env.USER_DATA.get(`questions:${topicId}`, 'json');
-  const questions = (bank?.questions || []).map((q) => ({ id: q.id, text: q.text }));
+  const questions = (bank?.questions || []).map((q) => ({ id: q.id, text: q.text, answer: q.answer || '' }));
   return json({ ok: true, topicTitle: topic.title, questions });
 }
 
@@ -617,10 +618,13 @@ async function saveQuestionBank(request, env, session) {
 
   const questionsInput = Array.isArray(body?.questions) ? body.questions : [];
   const questions = questionsInput
-    .map((text) => String(text || '').slice(0, 500).trim())
-    .filter(Boolean)
+    .map((item) => ({
+      text: String(item?.text || '').slice(0, 500).trim(),
+      answer: String(item?.answer || '').slice(0, 1000).trim(),
+    }))
+    .filter((item) => item.text)
     .slice(0, 5)
-    .map((text) => ({ id: crypto.randomUUID(), text }));
+    .map((item) => ({ id: crypto.randomUUID(), text: item.text, answer: item.answer }));
 
   if (questions.length < 2) return json({ ok: false, error: 'Potřeba jsou minimálně 2 otázky.' }, 400);
 
@@ -657,7 +661,7 @@ async function assignTest(request, env, session) {
       missing.push(topicId);
       continue;
     }
-    for (const q of questions) pool.push({ id: q.id, text: q.text, topicId });
+    for (const q of questions) pool.push({ id: q.id, text: q.text, answer: q.answer || '', topicId });
   }
   if (missing.length) {
     return json({ ok: false, error: `Tato témata ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}` }, 400);
@@ -815,6 +819,34 @@ async function gradeTest(request, env, session) {
   return json({ ok: true, test: record });
 }
 
+async function markTestQuestion(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const testId = String(body?.testId || '').trim();
+  const questionId = String(body?.questionId || '').trim();
+  const correct = body?.correct === true ? true : body?.correct === false ? false : null;
+  if (!discordId || !testId || !questionId) return json({ ok: false, error: 'Chybí identifikace otázky.' }, 400);
+
+  const key = testRecordKey(discordId, testId);
+  const record = await env.USER_DATA.get(key, 'json');
+  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+
+  const question = record.questions.find((item) => item.id === questionId);
+  if (!question) return json({ ok: false, error: 'Otázka nenalezena.' }, 404);
+  question.markedCorrect = correct;
+
+  await env.USER_DATA.put(key, JSON.stringify(record), { metadata: testMetadata(record) });
+  return json({ ok: true, test: record });
+}
+
 async function listMyTests(env, session) {
   if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
   const prefix = testRecordKey(session.sub, '');
@@ -843,7 +875,13 @@ async function getMyTest(env, session, testId) {
   if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
   const record = await env.USER_DATA.get(testRecordKey(session.sub, testId), 'json');
   if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
-  return json({ ok: true, test: record });
+  return json({
+    ok: true,
+    test: {
+      ...record,
+      questions: record.questions.map((q) => ({ id: q.id, text: q.text, markedCorrect: q.markedCorrect ?? null })),
+    },
+  });
 }
 
 async function personalizedData(request, env, session, activeTestId) {
