@@ -156,6 +156,25 @@ async function reportInaccuracy(request, env, session) {
   return json({ ok: true });
 }
 
+async function touchUserRecord(env, session) {
+  if (!env.USER_DATA) return;
+  try {
+    const stored = await env.USER_DATA.get(session.sub, 'json');
+    const data = stored || { favorites: [], notes: {}, recent: [] };
+    await env.USER_DATA.put(session.sub, JSON.stringify(data), {
+      metadata: {
+        username: session.username,
+        displayName: session.displayName,
+        updatedAt: new Date().toISOString(),
+        favorites: (data.favorites || []).length,
+        notes: Object.keys(data.notes || {}).length,
+      },
+    });
+  } catch (error) {
+    console.error('touchUserRecord failed:', error?.message || error);
+  }
+}
+
 async function getUserData(env, session) {
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
   const stored = await env.USER_DATA.get(session.sub, 'json');
@@ -370,7 +389,7 @@ async function finishLogin(request, env) {
   }
 
   const hours = sessionHours(env.SESSION_TTL_HOURS);
-  const session = await sign({
+  const sessionPayload = {
     kind: 'session',
     sub: String(user.id),
     username: String(user.username || 'Discord uživatel'),
@@ -379,7 +398,9 @@ async function finishLogin(request, env) {
     requiredRole,
     realms: resolveRealms(roles),
     exp: now() + hours * 3600,
-  }, env.SESSION_SECRET);
+  };
+  const session = await sign(sessionPayload, env.SESSION_SECRET);
+  await touchUserRecord(env, sessionPayload);
 
   const headers = new Headers({ Location: state.returnTo || '/', 'Cache-Control': 'no-store' });
   headers.append('Set-Cookie', cookie(SESSION_COOKIE, session, hours * 3600, request));
