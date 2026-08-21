@@ -69,6 +69,11 @@ async function route(request, env) {
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
   if (url.pathname === '/api/admin/users' && request.method === 'GET') return listStoredUsers(env, session);
   if (url.pathname === '/api/admin/users' && request.method === 'DELETE') return deleteStoredUser(request, env, session);
+  if (url.pathname === '/api/admin/reports' && request.method === 'GET') {
+    const id = url.searchParams.get('id');
+    return id ? getReport(env, session, id) : listReports(env, session);
+  }
+  if (url.pathname === '/api/admin/reports' && request.method === 'POST') return updateReport(request, env, session);
   if (session.realms.length === 0 && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -116,9 +121,6 @@ async function logLoginAttempt(env, user, roles, allowed) {
 }
 
 async function reportInaccuracy(request, env, session) {
-  const webhook = String(env.DISCORD_REPORT_WEBHOOK_URL || '').trim();
-  if (!webhook) return json({ ok: false, error: 'Hlášení nepřesností zatím není na serveru nastavené.' }, 503);
-
   let body;
   try {
     body = await request.json();
@@ -131,29 +133,136 @@ async function reportInaccuracy(request, env, session) {
   const note = String(body?.note || '').slice(0, 500).trim();
   if (!topicId) return json({ ok: false, error: 'Chybí téma, ke kterému hlášení patří.' }, 400);
 
-  const payload = {
-    embeds: [{
-      title: '🚩 Nahlášena nepřesnost',
-      color: 0xffbd5b,
-      fields: [
-        { name: 'Téma', value: `${topicTitle || topicId}\n\`${topicId}\`` },
-        { name: 'Nahlásil', value: `${session.displayName} (@${session.username})` },
-        { name: 'Poznámka', value: note || '_bez poznámky_' },
-      ],
-      timestamp: new Date().toISOString(),
-    }],
+  const nowIso = new Date().toISOString();
+  const ticket = {
+    id: crypto.randomUUID(),
+    topicId,
+    topicTitle,
+    note,
+    reporterId: session.sub,
+    reporterName: session.displayName,
+    status: 'new',
+    assignedTo: null,
+    adminNote: '',
+    createdAt: nowIso,
+    updatedAt: nowIso,
   };
 
-  const webhookResponse = await fetch(webhook, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!webhookResponse.ok) {
-    console.error('report webhook failed:', webhookResponse.status);
-    return json({ ok: false, error: 'Odeslání selhalo, zkus to za chvíli znovu.' }, 502);
+  if (env.USER_DATA) {
+    try {
+      await env.USER_DATA.put(`report:${ticket.id}`, JSON.stringify(ticket), { metadata: reportMetadata(ticket) });
+    } catch (error) {
+      console.error('report ticket save failed:', error?.message || error);
+    }
   }
+
+  const webhook = String(env.DISCORD_REPORT_WEBHOOK_URL || '').trim();
+  if (webhook) {
+    try {
+      await fetch(webhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          embeds: [{
+            title: '🚩 Nahlášena nepřesnost',
+            color: 0xffbd5b,
+            fields: [
+              { name: 'Téma', value: `${topicTitle || topicId}\n\`${topicId}\`` },
+              { name: 'Nahlásil', value: `${session.displayName} (@${session.username})` },
+              { name: 'Poznámka', value: note || '_bez poznámky_' },
+            ],
+            timestamp: nowIso,
+          }],
+        }),
+      });
+    } catch (error) {
+      console.error('report webhook failed:', error?.message || error);
+    }
+  }
+
   return json({ ok: true });
+}
+
+function reportMetadata(ticket) {
+  return {
+    topicId: ticket.topicId,
+    topicTitle: ticket.topicTitle,
+    status: ticket.status,
+    reporterName: ticket.reporterName,
+    assignedToName: ticket.assignedTo?.name || null,
+    createdAt: ticket.createdAt,
+    updatedAt: ticket.updatedAt,
+  };
+}
+
+async function listReports(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+
+  const reports = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'report:', cursor });
+    for (const key of page.keys) {
+      reports.push({
+        id: key.name.slice('report:'.length),
+        topicId: key.metadata?.topicId || '',
+        topicTitle: key.metadata?.topicTitle || '',
+        status: key.metadata?.status || 'new',
+        reporterName: key.metadata?.reporterName || '',
+        assignedToName: key.metadata?.assignedToName || null,
+        createdAt: key.metadata?.createdAt || null,
+        updatedAt: key.metadata?.updatedAt || null,
+      });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  reports.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return json({ ok: true, reports });
+}
+
+async function getReport(env, session, id) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+  const ticket = await env.USER_DATA.get(`report:${id}`, 'json');
+  if (!ticket) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
+  return json({ ok: true, report: ticket });
+}
+
+async function updateReport(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí ID hlášení.' }, 400);
+
+  const key = `report:${id}`;
+  const ticket = await env.USER_DATA.get(key, 'json');
+  if (!ticket) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
+
+  const validStatuses = ['new', 'in_progress', 'done'];
+  if (typeof body.status === 'string' && validStatuses.includes(body.status)) {
+    ticket.status = body.status;
+  }
+  if (typeof body.adminNote === 'string') {
+    ticket.adminNote = body.adminNote.slice(0, 2000);
+  }
+  if (body.claim === true) {
+    ticket.assignedTo = { id: session.sub, name: session.displayName };
+  } else if (body.release === true) {
+    ticket.assignedTo = null;
+  }
+  ticket.updatedAt = new Date().toISOString();
+
+  await env.USER_DATA.put(key, JSON.stringify(ticket), { metadata: reportMetadata(ticket) });
+  return json({ ok: true, report: ticket });
 }
 
 async function touchUserRecord(env, session) {
@@ -235,6 +344,7 @@ async function listStoredUsers(env, session) {
   do {
     const page = await env.USER_DATA.list({ cursor });
     for (const key of page.keys) {
+      if (key.name.startsWith('report:')) continue;
       users.push({
         discordId: key.name,
         username: key.metadata?.username || null,

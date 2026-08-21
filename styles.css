@@ -423,6 +423,16 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .admin-delete { flex: 0 0 auto; color: var(--red); border-color: color-mix(in srgb, var(--red) 30%, var(--line)); }
 .admin-delete:hover { border-color: var(--red); background: var(--red-soft); }
 .admin-delete:disabled { cursor: wait; opacity: .6; }
+.admin-tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+.admin-tab { min-height: 38px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
+.admin-tab:hover { border-color: var(--line-strong); color: var(--text); }
+.admin-tab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.admin-report-row { width: 100%; border: 1px solid var(--line); background: var(--panel); cursor: pointer; font: inherit; text-align: left; }
+.admin-report-row:hover { border-color: var(--line-strong); background: var(--panel-soft); }
+.status-pill { flex: 0 0 auto; padding: 5px 11px; border-radius: 8px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+.status-pill.status-new { background: var(--red-soft); color: var(--red); }
+.status-pill.status-in_progress { background: var(--amber-soft); color: var(--amber); }
+.status-pill.status-done { background: var(--accent-soft); color: var(--accent); }
 .source-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 .source-card { padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
 .source-card h2 { margin: 0 0 14px; font-size: 18px; }
@@ -461,6 +471,18 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .report-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .report-actions .btn { min-height: 40px; padding: 0 16px; font-size: 12px; }
 #reportStatus { min-height: 14px; color: var(--muted); font-size: 11px; text-align: right; }
+.ticket-dialog { width: min(560px, calc(100% - 24px)); }
+#ticketMeta { margin: 0; color: var(--muted); font-size: 11px; }
+.ticket-note-block { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); }
+.ticket-note-block small { display: block; margin-bottom: 5px; color: var(--subtle); font-size: 9.5px; text-transform: uppercase; letter-spacing: .06em; }
+.ticket-note-block p { margin: 0; color: var(--text); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
+.ticket-field { display: grid; gap: 6px; }
+.ticket-field > small { color: var(--subtle); font-size: 9.5px; text-transform: uppercase; letter-spacing: .06em; }
+.ticket-field select { min-height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; }
+.ticket-field textarea { min-height: 70px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+.ticket-field textarea:focus, .ticket-field select:focus { outline: 0; border-color: var(--accent); }
+.ticket-assign { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 12px; color: var(--muted); }
+.ticket-assign .btn { min-height: 36px; padding: 0 14px; font-size: 11px; }
 
 @media (max-width: 1180px) {
   :root { --sidebar: 250px; }

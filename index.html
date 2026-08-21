@@ -175,6 +175,38 @@
     </form>
   </dialog>
 
+  <dialog class="report-dialog ticket-dialog" id="ticketDialog">
+    <form class="report-box" id="ticketForm">
+      <b id="ticketTitle"></b>
+      <p id="ticketMeta"></p>
+      <div class="ticket-note-block">
+        <small>Poznámka nahlašovatele</small>
+        <p id="ticketReporterNote"></p>
+      </div>
+      <label class="ticket-field">
+        <small>Stav</small>
+        <select id="ticketStatus">
+          <option value="new">Nové hlášení</option>
+          <option value="in_progress">Probíhá zpracování</option>
+          <option value="done">Zpracováno</option>
+        </select>
+      </label>
+      <label class="ticket-field">
+        <small>Poznámka správce</small>
+        <textarea id="ticketAdminNote" maxlength="2000" placeholder="Interní poznámka pro ostatní správce…" rows="3"></textarea>
+      </label>
+      <div class="ticket-assign">
+        <span id="ticketAssignInfo"></span>
+        <button type="button" class="btn ghost" id="ticketClaimBtn">Převzít</button>
+      </div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="ticketCancel">Zavřít</button>
+        <button type="submit" class="btn primary" id="ticketSave">Uložit</button>
+      </div>
+      <small id="ticketStatusMsg" role="status"></small>
+    </form>
+  </dialog>
+
   <div class="mobile-overlay" id="mobileOverlay" hidden></div>
 
   <script src="data.js"></script>

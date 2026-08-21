@@ -16,6 +16,8 @@
     notes: {},
     recent: [],
     isAdmin: false,
+    userId: null,
+    adminTab: 'users',
     searchIndex: -1,
     searchResults: [],
   };
@@ -605,12 +607,19 @@
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
 
-  async function renderAdmin() {
+  async function renderAdmin(tab) {
+    state.adminTab = tab || state.adminTab || 'users';
     document.title = 'Administrace · EMS Field Guide';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SPRÁVA DAT</div><h1>Uložená data uživatelů</h1><p>Poznámky, oblíbené a naposledy navštívené položky uložené jednotlivými Discord účty. Smazání je nevratné.</p></header>
-      <div class="admin-list" id="adminList"><div class="empty-card">Načítám…</div></div>`;
-    await loadAdminUsers();
+      <header class="special-head"><div class="eyebrow"><span></span>SPRÁVA</div><h1>Administrace</h1><p>Data uživatelů a nahlášené nepřesnosti na jednom místě.</p></header>
+      <div class="admin-tabs">
+        <button class="admin-tab${state.adminTab === 'users' ? ' active' : ''}" type="button" data-admin-tab="users">Uživatelská data</button>
+        <button class="admin-tab${state.adminTab === 'reports' ? ' active' : ''}" type="button" data-admin-tab="reports">Nahlášené nepřesnosti</button>
+      </div>
+      <div id="adminList"><div class="empty-card">Načítám…</div></div>`;
+    $$('[data-admin-tab]').forEach((button) => button.onclick = () => renderAdmin(button.dataset.adminTab));
+    if (state.adminTab === 'reports') await loadAdminReports();
+    else await loadAdminUsers();
   }
 
   async function loadAdminUsers() {
@@ -623,7 +632,7 @@
         container.innerHTML = '<div class="empty-card">Zatím tu nikdo nemá uložená žádná data.</div>';
         return;
       }
-      container.innerHTML = result.users.map((user) => `
+      container.innerHTML = `<div class="admin-list">${result.users.map((user) => `
         <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}">
           <div class="admin-row-info">
             <b>${escapeHtml(user.displayName || user.username || 'Neznámý uživatel')}</b>
@@ -631,7 +640,7 @@
             <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
           </div>
           <button class="btn ghost admin-delete" type="button">Smazat data</button>
-        </div>`).join('');
+        </div>`).join('')}</div>`;
       $$('.admin-delete', container).forEach((button) => button.onclick = () => deleteAdminUser(button.closest('.admin-row').dataset.discordId, button));
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
@@ -656,6 +665,82 @@
       alert(error.message || 'Smazání selhalo.');
       button.disabled = false;
       button.textContent = 'Smazat data';
+    }
+  }
+
+  function statusLabel(status) {
+    return { new: 'Nové', in_progress: 'Probíhá', done: 'Zpracováno' }[status] || status;
+  }
+
+  async function loadAdminReports() {
+    const container = $('#adminList');
+    try {
+      const response = await fetch('/api/admin/reports', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst hlášení.');
+      if (!result.reports.length) {
+        container.innerHTML = '<div class="empty-card">Zatím žádná nahlášená nepřesnost.</div>';
+        return;
+      }
+      container.innerHTML = `<div class="admin-list">${result.reports.map((report) => `
+        <button class="admin-row admin-report-row" type="button" data-report-id="${escapeHtml(report.id)}">
+          <div class="admin-row-info">
+            <b>${escapeHtml(report.topicTitle || report.topicId)}</b>
+            <small>Nahlásil ${escapeHtml(report.reporterName || '?')}${report.createdAt ? ' · ' + new Date(report.createdAt).toLocaleString('cs') : ''}</small>
+            <small>${report.assignedToName ? 'Převzal ' + escapeHtml(report.assignedToName) : 'Nepřiděleno'}</small>
+          </div>
+          <span class="status-pill status-${report.status}">${statusLabel(report.status)}</span>
+        </button>`).join('')}</div>`;
+      $$('[data-report-id]', container).forEach((button) => button.onclick = () => openTicketDialog(button.dataset.reportId));
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst hlášení.')}</div>`;
+    }
+  }
+
+  let currentTicket = null;
+
+  async function openTicketDialog(id) {
+    try {
+      const response = await fetch(`/api/admin/reports?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst hlášení.');
+      currentTicket = result.report;
+      fillTicketDialog();
+      $('#ticketDialog').showModal();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se načíst hlášení.');
+    }
+  }
+
+  function fillTicketDialog() {
+    const ticket = currentTicket;
+    $('#ticketTitle').textContent = ticket.topicTitle || ticket.topicId;
+    $('#ticketMeta').textContent = `Nahlásil ${ticket.reporterName || '?'}${ticket.createdAt ? ' · ' + new Date(ticket.createdAt).toLocaleString('cs') : ''}`;
+    $('#ticketReporterNote').textContent = ticket.note || '(bez poznámky)';
+    $('#ticketStatus').value = ticket.status;
+    $('#ticketAdminNote').value = ticket.adminNote || '';
+    $('#ticketAssignInfo').textContent = ticket.assignedTo ? `Převzal: ${ticket.assignedTo.name}` : 'Nepřiděleno';
+    $('#ticketClaimBtn').textContent = ticket.assignedTo && ticket.assignedTo.id === state.userId ? 'Uvolnit' : 'Převzít';
+    $('#ticketStatusMsg').textContent = '';
+  }
+
+  async function updateTicket(body) {
+    $('#ticketStatusMsg').textContent = 'Ukládám…';
+    try {
+      const response = await fetch('/api/admin/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(body),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení selhalo.');
+      currentTicket = result.report;
+      fillTicketDialog();
+      $('#ticketStatusMsg').textContent = 'Uloženo';
+      if (state.adminTab === 'reports') loadAdminReports();
+    } catch (error) {
+      $('#ticketStatusMsg').textContent = error.message || 'Uložení selhalo.';
     }
   }
 
@@ -843,6 +928,18 @@
     $('#reportDialog').addEventListener('click', (event) => {
       if (event.target === $('#reportDialog')) $('#reportDialog').close();
     });
+    $('#ticketForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      updateTicket({ id: currentTicket.id, status: $('#ticketStatus').value, adminNote: $('#ticketAdminNote').value });
+    });
+    $('#ticketClaimBtn').onclick = () => {
+      const claimedBySelf = currentTicket.assignedTo && currentTicket.assignedTo.id === state.userId;
+      updateTicket(claimedBySelf ? { id: currentTicket.id, release: true } : { id: currentTicket.id, claim: true });
+    };
+    $('#ticketCancel').onclick = () => $('#ticketDialog').close();
+    $('#ticketDialog').addEventListener('click', (event) => {
+      if (event.target === $('#ticketDialog')) $('#ticketDialog').close();
+    });
     window.addEventListener('hashchange', route);
   }
 
@@ -856,6 +953,7 @@
       $('#userName').textContent = name;
       $('#userAvatar').textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
       $('#userPanel').hidden = false;
+      state.userId = session.user.id;
       state.isAdmin = Array.isArray(session.realms) && session.realms.includes('all');
       if (state.isAdmin) renderSidebarNavigation();
     } catch {
