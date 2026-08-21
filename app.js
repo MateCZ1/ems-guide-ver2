@@ -384,6 +384,7 @@
     $('[data-report]').onclick = () => openReportDialog(topic);
     bindNoteEditor(topic);
     bindReadToggle(topic);
+    $('#flashcardBtn').onclick = () => openFlashcards(topic);
 
     $('#articleContent').innerHTML = topic.messages.map((message, index) => renderMessage(message, topic, index)).join('');
     bindArticleImages();
@@ -515,6 +516,49 @@
       toggleRead(topic.id);
       applyState();
     };
+  }
+
+  let flashcardState = null;
+
+  async function openFlashcards(topic) {
+    $('#flashcardTopicTitle').textContent = topic.title;
+    $('#flashcardCount').textContent = '';
+    $('#flashcardQuestion').textContent = 'Načítám…';
+    $('#flashcardPrevBtn').hidden = true;
+    $('#flashcardNextBtn').hidden = true;
+    $('#flashcardDialog').showModal();
+    try {
+      const response = await fetch(`/api/questions?topicId=${encodeURIComponent(topic.id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
+      if (!result.questions.length) {
+        flashcardState = null;
+        $('#flashcardQuestion').textContent = 'Pro toto téma zatím nejsou k dispozici žádné procvičovací otázky.';
+        $('#flashcardCount').textContent = '';
+        return;
+      }
+      flashcardState = { questions: result.questions, index: 0 };
+      $('#flashcardPrevBtn').hidden = false;
+      $('#flashcardNextBtn').hidden = false;
+      renderFlashcard();
+    } catch (error) {
+      flashcardState = null;
+      $('#flashcardQuestion').textContent = error.message || 'Nepodařilo se načíst otázky.';
+    }
+  }
+
+  function renderFlashcard() {
+    if (!flashcardState) return;
+    const { questions, index } = flashcardState;
+    $('#flashcardCount').textContent = `Otázka ${index + 1}/${questions.length}`;
+    $('#flashcardQuestion').textContent = questions[index].text;
+  }
+
+  function stepFlashcard(delta) {
+    if (!flashcardState) return;
+    const total = flashcardState.questions.length;
+    flashcardState.index = (flashcardState.index + delta + total) % total;
+    renderFlashcard();
   }
 
   function bindNoteEditor(topic) {
@@ -709,13 +753,56 @@
         <button class="admin-tab${state.adminTab === 'reports' ? ' active' : ''}" type="button" data-admin-tab="reports">Nahlášené nepřesnosti</button>
         <button class="admin-tab${state.adminTab === 'questions' ? ' active' : ''}" type="button" data-admin-tab="questions">Otázky ke kapitolám</button>
         <button class="admin-tab${state.adminTab === 'tests' ? ' active' : ''}" type="button" data-admin-tab="tests">Testy</button>
+        <button class="admin-tab${state.adminTab === 'progress' ? ' active' : ''}" type="button" data-admin-tab="progress">Postup</button>
       </div>
       <div id="adminList"><div class="empty-card">Načítám…</div></div>`;
     $$('[data-admin-tab]').forEach((button) => button.onclick = () => renderAdmin(button.dataset.adminTab));
     if (state.adminTab === 'reports') await loadAdminReports();
     else if (state.adminTab === 'questions') await loadAdminQuestions();
     else if (state.adminTab === 'tests') await loadAdminTests();
+    else if (state.adminTab === 'progress') await loadAdminProgress();
     else await loadAdminUsers();
+  }
+
+  async function loadAdminProgress() {
+    const container = $('#adminList');
+    try {
+      const response = await fetch('/api/admin/progress', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst postup.');
+      const users = result.users || [];
+      if (!users.length) {
+        container.innerHTML = '<div class="empty-card">Zatím nemáme o žádném uživateli uložená data.</div>';
+        return;
+      }
+      container.innerHTML = `<div class="admin-list">${categories.map((category) => {
+        const eligible = users.filter((user) => user.realms.includes(category.realm) || user.realms.includes('all'));
+        const realTopics = category.topics.filter((topic) => !topic.reference);
+        const avgPercent = eligible.length && realTopics.length
+          ? Math.round(realTopics.reduce((sum, topic) => sum + eligible.filter((user) => user.read.includes(topic.id)).length, 0) / (eligible.length * realTopics.length) * 100)
+          : 0;
+        return `
+        <details class="question-category-group">
+          <summary><b>${escapeHtml(category.title)}</b><small>${eligible.length} lidí s přístupem · průměr ${avgPercent}%</small></summary>
+          <div class="question-topic-list">
+            ${eligible.length ? realTopics.map((topic) => {
+              const readCount = eligible.filter((user) => user.read.includes(topic.id)).length;
+              const percent = Math.round((readCount / eligible.length) * 100);
+              return `
+              <div class="admin-row progress-row">
+                <div class="admin-row-info">
+                  <b>${escapeHtml(topic.title)}</b>
+                  <small>${readCount}/${eligible.length} přečteno · ${percent}%</small>
+                </div>
+                <div class="progress-bar"><span style="width:${percent}%"></span></div>
+              </div>`;
+            }).join('') : '<span class="nav-empty">Zatím nikdo s přístupem do této oblasti nemá uložená data.</span>'}
+          </div>
+        </details>`;
+      }).join('')}</div>`;
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst postup.')}</div>`;
+    }
   }
 
   async function loadAdminUsers() {
@@ -1414,6 +1501,12 @@
     $('#reportCancel').onclick = () => $('#reportDialog').close();
     $('#reportDialog').addEventListener('click', (event) => {
       if (event.target === $('#reportDialog')) $('#reportDialog').close();
+    });
+    $('#flashcardClose').onclick = () => $('#flashcardDialog').close();
+    $('#flashcardPrevBtn').onclick = () => stepFlashcard(-1);
+    $('#flashcardNextBtn').onclick = () => stepFlashcard(1);
+    $('#flashcardDialog').addEventListener('click', (event) => {
+      if (event.target === $('#flashcardDialog')) $('#flashcardDialog').close();
     });
     $('#ticketForm').addEventListener('submit', (event) => {
       event.preventDefault();

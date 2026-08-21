@@ -75,10 +75,12 @@ async function route(request, env) {
   }
   if (url.pathname === '/api/userdata' && request.method === 'GET') return getUserData(env, session);
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
+  if (url.pathname === '/api/questions' && request.method === 'GET') return getTopicQuestions(request, env, session, activeTestId);
   if (url.pathname === '/api/admin/users' && request.method === 'GET') {
     const discordId = url.searchParams.get('discordId');
     return discordId ? getStoredUserDetail(env, session, discordId) : listStoredUsers(env, session);
   }
+  if (url.pathname === '/api/admin/progress' && request.method === 'GET') return listProgress(env, session);
   if (url.pathname === '/api/admin/users' && request.method === 'DELETE') return deleteStoredUser(request, env, session);
   if (url.pathname === '/api/admin/reports' && request.method === 'GET') {
     const id = url.searchParams.get('id');
@@ -322,6 +324,7 @@ function userMetadata(session, data) {
     favorites: (data.favorites || []).length,
     notes: Object.keys(data.notes || {}).length,
     read: (data.read || []).length,
+    realms: Array.isArray(session.realms) ? session.realms : [],
   };
 }
 
@@ -457,6 +460,39 @@ async function saveUserData(request, env, session) {
   return json({ ok: true });
 }
 
+async function getTopicQuestions(request, env, session, activeTestId) {
+  if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+
+  const url = new URL(request.url);
+  const topicId = String(url.searchParams.get('topicId') || '').trim();
+  if (!topicId) return json({ ok: false, error: 'Chybí téma.' }, 400);
+
+  let data;
+  try {
+    const dataUrl = new URL('/data.js', request.url);
+    const assetResponse = await env.ASSETS.fetch(new Request(dataUrl));
+    const raw = await assetResponse.text();
+    data = JSON.parse(raw.replace(/^window\.EMS_DATA\s*=\s*/, '').replace(/;\s*$/, ''));
+  } catch {
+    return json({ ok: false, error: 'Nepodařilo se načíst materiály.' }, 500);
+  }
+
+  const realms = Array.isArray(session.realms) ? session.realms : [];
+  const hasAllAccess = realms.includes('all');
+  let topic = null;
+  for (const category of data.categories) {
+    if (!hasAllAccess && !realms.includes(category.realm)) continue;
+    const match = category.topics.find((item) => item.id === topicId);
+    if (match) { topic = match; break; }
+  }
+  if (!topic) return json({ ok: false, error: 'Téma nenalezeno nebo k němu nemáš přístup.' }, 404);
+
+  const bank = await env.USER_DATA.get(`questions:${topicId}`, 'json');
+  const questions = (bank?.questions || []).map((q) => ({ id: q.id, text: q.text }));
+  return json({ ok: true, topicTitle: topic.title, questions });
+}
+
 function isAdmin(session) {
   return (Array.isArray(session.realms) && session.realms.includes('all')) || isSuperAdmin(session);
 }
@@ -489,6 +525,30 @@ async function listStoredUsers(env, session) {
   } while (cursor);
 
   users.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  return json({ ok: true, users });
+}
+
+async function listProgress(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+
+  const knownUsers = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      knownUsers.push({ discordId: key.name, realms: key.metadata?.realms || [] });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  const users = [];
+  for (const user of knownUsers) {
+    const stored = await env.USER_DATA.get(user.discordId, 'json');
+    users.push({ discordId: user.discordId, realms: user.realms, read: stored?.read || [] });
+  }
+
   return json({ ok: true, users });
 }
 

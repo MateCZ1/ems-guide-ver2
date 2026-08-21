@@ -400,6 +400,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .read-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 1080px; margin: 8px auto 0; padding: 18px 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
 .read-card b { display: block; font-size: 13px; }
 .read-card span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.read-card-actions { display: flex; flex: 0 0 auto; gap: 10px; }
 .read-card .btn { flex: 0 0 auto; min-height: 42px; padding: 0 16px; font-size: 12px; }
 .read-card .btn.read-done { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); color: var(--accent); }
 .topic-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 1080px; margin: 20px auto 30px; }
@@ -434,6 +435,9 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .admin-row-info b { font-size: 13px; }
 .admin-row-info small { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admin-row-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+.progress-row { gap: 20px; }
+.progress-bar { flex: 0 0 100px; height: 6px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.progress-bar span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .admin-delete { flex: 0 0 auto; color: var(--red); border-color: color-mix(in srgb, var(--red) 30%, var(--line)); }
 .admin-delete:hover { border-color: var(--red); background: var(--red-soft); }
 .admin-delete:disabled { cursor: wait; opacity: .6; }
@@ -514,6 +518,8 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .test-question b { font-size: 13px; line-height: 1.5; }
 .test-question textarea { min-height: 76px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13px; line-height: 1.6; resize: vertical; }
 .test-question textarea:focus { outline: 0; border-color: var(--accent); }
+.flashcard-question { display: grid; place-items: center; min-height: 120px; padding: 26px 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); text-align: center; font: 700 16px/1.5 var(--display); }
+.flashcard-info { text-align: center; }
 .test-form > .btn { justify-self: start; }
 
 .question-editor-row { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }

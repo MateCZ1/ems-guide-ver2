@@ -144,7 +144,10 @@
         </div>
         <section class="read-card">
           <div><b id="readLabel">Prošel/a jsi tohle téma?</b><span id="readSub">Přehled si pamatuje, co sis už prošel/a.</span></div>
-          <button class="btn ghost" type="button" id="readToggleBtn">✅ Označit jako přečtené</button>
+          <div class="read-card-actions">
+            <button class="btn ghost" type="button" id="flashcardBtn">🎓 Procvičit otázky</button>
+            <button class="btn ghost" type="button" id="readToggleBtn">✅ Označit jako přečtené</button>
+          </div>
         </section>
         <footer class="topic-footer" id="topicFooter"></footer>
       </article>
@@ -178,6 +181,20 @@
       </div>
       <small id="reportStatus" role="status"></small>
     </form>
+  </dialog>
+
+  <dialog class="report-dialog ticket-dialog" id="flashcardDialog">
+    <div class="report-box">
+      <b id="flashcardTopicTitle">Procvičování</b>
+      <p class="dialog-hint" id="flashcardCount"></p>
+      <div class="flashcard-question" id="flashcardQuestion"></div>
+      <p class="dialog-hint flashcard-info">V přiřazeném testu bys na tuto otázku psal/a vlastní odpověď — tady si ji jen v duchu nebo nahlas zkus zopakovat.</p>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="flashcardClose">Zavřít</button>
+        <button type="button" class="btn ghost" id="flashcardPrevBtn">← Předchozí</button>
+        <button type="button" class="btn primary" id="flashcardNextBtn">Další →</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog class="report-dialog ticket-dialog" id="ticketDialog">
