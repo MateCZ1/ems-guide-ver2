@@ -67,6 +67,8 @@ async function route(request, env) {
   }
   if (url.pathname === '/api/userdata' && request.method === 'GET') return getUserData(env, session);
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
+  if (url.pathname === '/api/admin/users' && request.method === 'GET') return listStoredUsers(env, session);
+  if (url.pathname === '/api/admin/users' && request.method === 'DELETE') return deleteStoredUser(request, env, session);
   if (session.realms.length === 0 && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -157,7 +159,7 @@ async function reportInaccuracy(request, env, session) {
 async function getUserData(env, session) {
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
   const stored = await env.USER_DATA.get(session.sub, 'json');
-  return json({ favorites: stored?.favorites || [], notes: stored?.notes || {} });
+  return json({ favorites: stored?.favorites || [], notes: stored?.notes || {}, recent: stored?.recent || [] });
 }
 
 async function saveUserData(request, env, session) {
@@ -185,7 +187,65 @@ async function saveUserData(request, env, session) {
     count += 1;
   }
 
-  await env.USER_DATA.put(session.sub, JSON.stringify({ favorites, notes }));
+  const recent = Array.isArray(body?.recent)
+    ? [...new Set(body.recent.map((value) => String(value).slice(0, 200)))].slice(0, 15)
+    : [];
+
+  await env.USER_DATA.put(session.sub, JSON.stringify({ favorites, notes, recent }), {
+    metadata: {
+      username: session.username,
+      displayName: session.displayName,
+      updatedAt: new Date().toISOString(),
+      favorites: favorites.length,
+      notes: Object.keys(notes).length,
+    },
+  });
+  return json({ ok: true });
+}
+
+function isAdmin(session) {
+  return Array.isArray(session.realms) && session.realms.includes('all');
+}
+
+async function listStoredUsers(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+
+  const users = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      users.push({
+        discordId: key.name,
+        username: key.metadata?.username || null,
+        displayName: key.metadata?.displayName || null,
+        updatedAt: key.metadata?.updatedAt || null,
+        favorites: key.metadata?.favorites ?? null,
+        notes: key.metadata?.notes ?? null,
+      });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  users.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  return json({ ok: true, users });
+}
+
+async function deleteStoredUser(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  if (!discordId) return json({ ok: false, error: 'Chybí ID uživatele.' }, 400);
+
+  await env.USER_DATA.delete(discordId);
   return json({ ok: true });
 }
 

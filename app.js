@@ -14,6 +14,8 @@
     realm: localStorage.getItem('ems-realm') || 'all',
     bookmarks: new Set(),
     notes: {},
+    recent: [],
+    isAdmin: false,
     searchIndex: -1,
     searchResults: [],
   };
@@ -194,6 +196,7 @@
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>⌂</span>Přehled</a>
       ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>' : ''}
       ${!selectedRealm ? '<a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a><a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a><a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>' : ''}
+      ${state.isAdmin ? '<a class="nav-link" href="#admin" data-special="admin"><span>⚙</span>Administrace</a>' : ''}
     `;
 
     $('#realmNav').innerHTML = selectedRealm
@@ -253,7 +256,21 @@
       renderLibrary();
       $('#library').scrollIntoView({ behavior: 'smooth' });
     }));
+    renderRecent();
     renderLibrary();
+  }
+
+  function renderRecent() {
+    const recentTopics = state.recent.map((id) => topicById.get(id)).filter(Boolean);
+    $('#recentSection').hidden = recentTopics.length === 0;
+    if (recentTopics.length === 0) return;
+    $('#recentList').innerHTML = recentTopics.map((topic) => `
+      <button class="topic-row" data-topic-id="${topic.id}">
+        <span class="topic-row-icon">${topicIcon(topic)}</span>
+        <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
+        <span class="level-pill">Otevřít</span>
+      </button>`).join('');
+    $$('[data-topic-id]', $('#recentList')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
 
   function renderLibrary() {
@@ -332,6 +349,7 @@
     const category = topic.categoryData;
     state.realm = category.realm;
     localStorage.setItem('ems-realm', state.realm);
+    trackRecent(topic.id);
     renderSidebarNavigation();
     setView('topic');
     setActiveNav('topic', topic.category);
@@ -435,12 +453,19 @@
       const result = await response.json();
       state.bookmarks = new Set(result.favorites || []);
       state.notes = result.notes || {};
+      state.recent = Array.isArray(result.recent) ? result.recent : [];
       renderSidebarNavigation();
+      if (location.hash === '#home' || !location.hash) renderHome();
       if (location.hash.startsWith('#topic/')) renderTopic(location.hash.slice('#topic/'.length));
       if (location.hash === '#bookmarks' || location.hash === '#notes') renderSpecial(location.hash.slice(1));
     } catch {
       // Lokální verze bez Cloudflare Workeru poznámky ani oblíbené nenačte.
     }
+  }
+
+  function trackRecent(id) {
+    state.recent = [id, ...state.recent.filter((existing) => existing !== id)].slice(0, 10);
+    persistUserData();
   }
 
   async function persistUserData() {
@@ -449,7 +474,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ favorites: [...state.bookmarks], notes: state.notes }),
+        body: JSON.stringify({ favorites: [...state.bookmarks], notes: state.notes, recent: state.recent }),
       });
     } catch {
       // Best effort — offline nebo lokální vývoj bez Workeru.
@@ -531,6 +556,7 @@
     if (type === 'xabcde') renderXabcde();
     else if (type === 'bookmarks') renderBookmarks();
     else if (type === 'notes') renderNotes();
+    else if (type === 'admin') renderAdmin();
     else renderSources();
   }
 
@@ -577,6 +603,60 @@
           <span class="level-pill">Otevřít</span>
         </button>`).join('') : '<div class="empty-card">Zatím žádné poznámky. U tématu napiš text do „📝 Moje poznámka“, uloží se automaticky.</div>'}</div>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
+  }
+
+  async function renderAdmin() {
+    document.title = 'Administrace · EMS Field Guide';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>SPRÁVA DAT</div><h1>Uložená data uživatelů</h1><p>Poznámky, oblíbené a naposledy navštívené položky uložené jednotlivými Discord účty. Smazání je nevratné.</p></header>
+      <div class="admin-list" id="adminList"><div class="empty-card">Načítám…</div></div>`;
+    await loadAdminUsers();
+  }
+
+  async function loadAdminUsers() {
+    const container = $('#adminList');
+    try {
+      const response = await fetch('/api/admin/users', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst data.');
+      if (!result.users.length) {
+        container.innerHTML = '<div class="empty-card">Zatím tu nikdo nemá uložená žádná data.</div>';
+        return;
+      }
+      container.innerHTML = result.users.map((user) => `
+        <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}">
+          <div class="admin-row-info">
+            <b>${escapeHtml(user.displayName || user.username || 'Neznámý uživatel')}</b>
+            <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
+            <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
+          </div>
+          <button class="btn ghost admin-delete" type="button">Smazat data</button>
+        </div>`).join('');
+      $$('.admin-delete', container).forEach((button) => button.onclick = () => deleteAdminUser(button.closest('.admin-row').dataset.discordId, button));
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
+    }
+  }
+
+  async function deleteAdminUser(discordId, button) {
+    if (!confirm('Opravdu trvale smazat poznámky a oblíbené tohoto uživatele?')) return;
+    button.disabled = true;
+    button.textContent = 'Mažu…';
+    try {
+      const response = await fetch('/api/admin/users', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ discordId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání selhalo.');
+      await loadAdminUsers();
+    } catch (error) {
+      alert(error.message || 'Smazání selhalo.');
+      button.disabled = false;
+      button.textContent = 'Smazat data';
+    }
   }
 
   function renderSources() {
@@ -711,7 +791,7 @@
     }
     if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
     if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
-    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources') return renderSpecial(hash);
+    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'admin') return renderSpecial(hash);
     routeHome();
   }
 
@@ -776,6 +856,8 @@
       $('#userName').textContent = name;
       $('#userAvatar').textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
       $('#userPanel').hidden = false;
+      state.isAdmin = Array.isArray(session.realms) && session.realms.includes('all');
+      if (state.isAdmin) renderSidebarNavigation();
     } catch {
       // Lokální verze bez Cloudflare Workeru panel jednoduše nezobrazí.
     }
