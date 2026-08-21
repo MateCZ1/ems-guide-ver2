@@ -684,6 +684,7 @@
       }
       container.innerHTML = `<div class="admin-list">${result.reports.map((report) => `
         <button class="admin-row admin-report-row" type="button" data-report-id="${escapeHtml(report.id)}">
+          <span class="status-dot status-${report.status}" aria-hidden="true"></span>
           <div class="admin-row-info">
             <b>${escapeHtml(report.topicTitle || report.topicId)}</b>
             <small>Nahlásil ${escapeHtml(report.reporterName || '?')}${report.createdAt ? ' · ' + new Date(report.createdAt).toLocaleString('cs') : ''}</small>
