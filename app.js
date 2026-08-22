@@ -254,6 +254,8 @@
       [4, 'oblasti'],
     ].map(([value, label]) => `<div class="hero-stat"><b>${value}</b><span>${label}</span></div>`).join('');
     $('#disclaimerText').textContent = data.disclaimer;
+    renderHomeProgress();
+    renderContinueBanner();
     $('#realmCards').innerHTML = data.realms.filter((realm) => realm.key !== 'all').map((realm) => {
       const count = categories.filter((category) => category.realm === realm.key).reduce((sum, category) => sum + categoryCount(category), 0);
       return `<button class="realm-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" style="--realm-color:${realmColors[realm.key]}">
@@ -284,6 +286,33 @@
     $$('[data-topic-id]', $('#recentList')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
 
+  function renderHomeProgress() {
+    const realTopics = topics.filter((topic) => !topic.reference);
+    if (!state.userId || !realTopics.length) { $('#homeProgress').hidden = true; return; }
+    const readCount = realTopics.filter((topic) => state.read.has(topic.id)).length;
+    const percent = Math.round((readCount / realTopics.length) * 100);
+    $('#homeProgressBar').style.width = `${percent}%`;
+    $('#homeProgressLabel').textContent = `${readCount}/${realTopics.length} přečteno napříč tvými oblastmi (${percent} %)`;
+    $('#homeProgress').hidden = false;
+  }
+
+  function renderContinueBanner() {
+    const lastId = state.recent[0];
+    const topic = lastId ? topicById.get(lastId) : null;
+    if (!topic) { $('#continueBanner').hidden = true; return; }
+    $('#continueTitle').textContent = topic.title;
+    $('#continueMeta').textContent = topic.categoryData.title;
+    $('#continueCard').onclick = () => { location.hash = `topic/${topic.id}`; };
+    $('#continueBanner').hidden = false;
+  }
+
+  function categoryCompletion(category) {
+    const realTopics = category.topics.filter((topic) => !topic.reference);
+    const readCount = realTopics.filter((topic) => state.read.has(topic.id)).length;
+    const percent = realTopics.length ? Math.round((readCount / realTopics.length) * 100) : 0;
+    return { readCount, total: realTopics.length, percent };
+  }
+
   function renderLibrary() {
     const selected = data.realms.find((realm) => realm.key === state.realm) || data.realms[0];
     const visible = state.realm === 'all' ? [] : categories.filter((category) => category.realm === state.realm);
@@ -294,11 +323,14 @@
     renderSidebarNavigation();
     $$('[data-realm-link]').forEach((link) => link.classList.toggle('active', link.dataset.realmLink === state.realm));
     $$('.realm-card').forEach((button) => button.classList.toggle('active', button.dataset.realm === state.realm));
-    $('#categoryGrid').innerHTML = visible.length ? visible.map((category) => `
+    $('#categoryGrid').innerHTML = visible.length ? visible.map((category) => {
+      const completion = categoryCompletion(category);
+      return `
       <article class="category-card" data-open-category="${category.key}" tabindex="0" role="link">
         <div class="category-image">
           <img src="${category.image.file}" alt="${escapeHtml(category.image.alt)}" loading="lazy">
           <span class="category-tag">${escapeHtml(realmNames[category.realm])}</span>
+          ${completion.total && completion.percent === 100 ? '<span class="category-done-badge">✓ Hotovo</span>' : ''}
         </div>
         <div class="category-body">
           <h3>${categoryIcons[category.key]} ${escapeHtml(category.title)}</h3>
@@ -306,7 +338,8 @@
           <div class="category-meta"><span>${categoryCount(category)} témat + slovník</span><i>Otevřít →</i></div>
         </div>
       </article>
-    `).join('') : '<div class="empty-card">Vyber nahoře oblast, kterou chceš otevřít. Ostatní materiály se potom skryjí.</div>';
+    `;
+    }).join('') : '<div class="empty-card">Vyber nahoře oblast, kterou chceš otevřít. Ostatní materiály se potom skryjí.</div>';
     $$('[data-open-category]').forEach((card) => {
       const open = () => { location.hash = `category/${card.dataset.openCategory}`; };
       card.addEventListener('click', open);
@@ -323,18 +356,16 @@
     setView('category');
     setActiveNav('category', key);
     document.title = `${category.title} · EMS Field Guide`;
-    const realTopics = category.topics.filter((topic) => !topic.reference);
-    const readCount = realTopics.filter((topic) => state.read.has(topic.id)).length;
-    const percent = realTopics.length ? Math.round((readCount / realTopics.length) * 100) : 0;
+    const completion = categoryCompletion(category);
     $('#categoryHero').innerHTML = `
       <img src="${category.image.file}" alt="${escapeHtml(category.image.alt)}">
       <div class="category-hero-copy">
         <span class="access-pill">${escapeHtml(category.accessLabel)}</span>
-        <h1>${categoryIcons[key]} ${escapeHtml(category.title)}</h1>
+        <h1>${categoryIcons[key]} ${escapeHtml(category.title)}${completion.total && completion.percent === 100 ? ' <span class="category-done-badge inline">✓ Hotovo</span>' : ''}</h1>
         <p>${escapeHtml(category.description)}</p>
-        ${realTopics.length ? `<div class="category-progress">
-          <div class="progress-bar"><span style="width:${percent}%"></span></div>
-          <small>${readCount}/${realTopics.length} přečteno</small>
+        ${completion.total ? `<div class="category-progress">
+          <div class="progress-bar"><span style="width:${completion.percent}%"></span></div>
+          <small>${completion.readCount}/${completion.total} přečteno</small>
         </div>` : ''}
       </div>`;
     $('#categoryFilter').value = '';
@@ -400,7 +431,6 @@
 
     $('#articleContent').innerHTML = topic.messages.map((message, index) => renderMessage(message, topic, index)).join('');
     bindArticleImages();
-    if (!topic.reference) highlightAbbreviations($('#articleContent'));
     resetPageFind();
     buildToc();
     renderPager(topic);
@@ -472,127 +502,14 @@
         }
       });
     });
-    const keys = [...map.keys()].sort((a, b) => b.length - a.length);
-    const wordClass = 'A-Za-z0-9À-ž';
-    const regex = keys.length
-      ? new RegExp(keys.map((k) => `(?<![${wordClass}])${escapeRegExp(k)}(?![${wordClass}])`).join('|'), 'g')
-      : null;
-    abbrevIndex = { map, regex };
+    const normalizedMap = new Map();
+    map.forEach((info, abbr) => {
+      const words = normalize(`${info.full} ${info.simple}`).split(' ').filter((w) => w.length >= 4);
+      normalizedMap.set(normalize(abbr), words);
+    });
+    abbrevIndex = { map, normalizedMap };
     return abbrevIndex;
   }
-
-  const ABBR_SKIP_TAGS = new Set(['A', 'BUTTON', 'SCRIPT', 'STYLE', 'SVG', 'TEXTAREA', 'INPUT', 'CODE', 'PRE']);
-
-  function collectAbbrevTextNodes(root) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
-        let parent = node.parentElement;
-        while (parent && parent !== root) {
-          if (ABBR_SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
-          if (parent.classList && parent.classList.contains('abbr-hl')) return NodeFilter.FILTER_REJECT;
-          parent = parent.parentElement;
-        }
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    const nodes = [];
-    let node;
-    while ((node = walker.nextNode())) nodes.push(node);
-    return nodes;
-  }
-
-  function highlightAbbreviations(root) {
-    const { map, regex } = buildAbbrevIndex();
-    if (!regex) return;
-    collectAbbrevTextNodes(root).forEach((textNode) => {
-      if (!textNode.parentNode) return;
-      const text = textNode.nodeValue;
-      regex.lastIndex = 0;
-      let match;
-      let lastIndex = 0;
-      const frags = [];
-      while ((match = regex.exec(text))) {
-        const info = map.get(match[0]);
-        if (!info) { if (regex.lastIndex === match.index) regex.lastIndex++; continue; }
-        if (match.index > lastIndex) frags.push(document.createTextNode(text.slice(lastIndex, match.index)));
-        const span = document.createElement('span');
-        span.className = 'abbr-hl';
-        span.tabIndex = 0;
-        span.dataset.abbr = match[0];
-        span.dataset.full = info.full;
-        span.dataset.def = info.simple;
-        span.textContent = match[0];
-        frags.push(span);
-        lastIndex = match.index + match[0].length;
-        if (regex.lastIndex === match.index) regex.lastIndex++;
-      }
-      if (!frags.length) return;
-      if (lastIndex < text.length) frags.push(document.createTextNode(text.slice(lastIndex)));
-      const parent = textNode.parentNode;
-      frags.forEach((frag) => parent.insertBefore(frag, textNode));
-      parent.removeChild(textNode);
-    });
-  }
-
-  const $abbrPopover = document.createElement('div');
-  $abbrPopover.className = 'abbr-popover';
-  $abbrPopover.hidden = true;
-  document.body.appendChild($abbrPopover);
-  let abbrHideTimer = null;
-
-  function showAbbrPopover(target) {
-    clearTimeout(abbrHideTimer);
-    const abbr = target.dataset.abbr;
-    const full = target.dataset.full;
-    const def = target.dataset.def;
-    $abbrPopover.innerHTML = `<div class="abbr-popover-term">${escapeHtml(abbr)}${full ? ` <span class="abbr-popover-full">— ${escapeHtml(full)}</span>` : ''}</div><div class="abbr-popover-def">${escapeHtml(def)}</div>`;
-    $abbrPopover.hidden = false;
-    $abbrPopover.dataset.forAbbr = abbr;
-    const rect = target.getBoundingClientRect();
-    const pw = $abbrPopover.offsetWidth;
-    const ph = $abbrPopover.offsetHeight;
-    let top = rect.top - ph - 10;
-    $abbrPopover.classList.remove('placement-bottom');
-    if (top < 8) { top = rect.bottom + 10; $abbrPopover.classList.add('placement-bottom'); }
-    let left = rect.left + rect.width / 2 - pw / 2;
-    left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
-    $abbrPopover.style.top = `${top}px`;
-    $abbrPopover.style.left = `${left}px`;
-  }
-
-  function hideAbbrPopover() {
-    $abbrPopover.hidden = true;
-    delete $abbrPopover.dataset.forAbbr;
-  }
-
-  document.addEventListener('mouseover', (event) => {
-    const target = event.target.closest && event.target.closest('.abbr-hl');
-    if (target) showAbbrPopover(target);
-  });
-  document.addEventListener('mouseout', (event) => {
-    const target = event.target.closest && event.target.closest('.abbr-hl');
-    if (target) abbrHideTimer = setTimeout(hideAbbrPopover, 150);
-  });
-  document.addEventListener('focusin', (event) => {
-    if (event.target.classList && event.target.classList.contains('abbr-hl')) showAbbrPopover(event.target);
-  });
-  document.addEventListener('focusout', (event) => {
-    if (event.target.classList && event.target.classList.contains('abbr-hl')) hideAbbrPopover();
-  });
-  document.addEventListener('click', (event) => {
-    const target = event.target.closest && event.target.closest('.abbr-hl');
-    if (target) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!$abbrPopover.hidden && $abbrPopover.dataset.forAbbr === target.dataset.abbr) hideAbbrPopover();
-      else showAbbrPopover(target);
-      return;
-    }
-    if (!event.target.closest || !event.target.closest('.abbr-popover')) hideAbbrPopover();
-  });
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') hideAbbrPopover(); });
-  window.addEventListener('scroll', () => hideAbbrPopover(), true);
 
   function renderPager(topic) {
     const categoryTopics = topic.categoryData.topics;
@@ -1113,31 +1030,58 @@
     }
   }
 
+  function groupedTopicsHtml(topicList, rowHtml) {
+    const realmList = data.realms.filter((realm) => realm.key !== 'all');
+    return realmList.map((realm) => {
+      const realmTopics = topicList.filter((topic) => topic.categoryData.realm === realm.key);
+      if (!realmTopics.length) return '';
+      const byCategory = new Map();
+      realmTopics.forEach((topic) => {
+        const key = topic.categoryData.key;
+        if (!byCategory.has(key)) byCategory.set(key, []);
+        byCategory.get(key).push(topic);
+      });
+      return `
+        <details class="question-realm-group" open>
+          <summary><b>${realm.icon} ${escapeHtml(realm.title)}</b><small>${realmTopics.length}</small></summary>
+          <div class="question-category-list">
+            ${[...byCategory.values()].map((catTopics) => `
+              <details class="question-category-group" open>
+                <summary><b>${escapeHtml(catTopics[0].categoryData.title)}</b><small>${catTopics.length}</small></summary>
+                <div class="question-topic-list">${catTopics.map(rowHtml).join('')}</div>
+              </details>`).join('')}
+          </div>
+        </details>`;
+    }).join('');
+  }
+
   function renderBookmarks() {
     document.title = 'Uložené materiály · EMS Field Guide';
     const saved = topics.filter((topic) => state.bookmarks.has(topic.id));
+    const rowHtml = (topic) => `
+      <button class="topic-row" data-topic-id="${topic.id}">
+        <span class="topic-row-icon">${topicIcon(topic)}</span>
+        <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
+        <span class="level-pill">Otevřít</span>
+      </button>`;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>RYCHLÝ PŘÍSTUP</div><h1>Uložené materiály</h1><p>Oblíbená témata zůstávají uložená pouze v tomto prohlížeči.</p></header>
-      <div class="bookmark-grid">${saved.length ? saved.map((topic) => `
-        <button class="topic-row" data-topic-id="${topic.id}">
-          <span class="topic-row-icon">${topicIcon(topic)}</span>
-          <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
-          <span class="level-pill">Otevřít</span>
-        </button>`).join('') : '<div class="empty-card">Zatím tu nic není. U tématu klikni na „☆ Uložit“.</div>'}</div>`;
+      <header class="special-head"><div class="eyebrow"><span></span>RYCHLÝ PŘÍSTUP</div><h1>Uložené materiály</h1><p>Oblíbená témata jsou uložená u tvého účtu.</p></header>
+      <div class="admin-list">${saved.length ? groupedTopicsHtml(saved, rowHtml) : '<div class="empty-card">Zatím tu nic není. U tématu klikni na „☆ Uložit“.</div>'}</div>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
 
   function renderNotes() {
     document.title = 'Moje poznámky · EMS Field Guide';
     const noted = topics.filter((topic) => state.notes[topic.id]);
+    const rowHtml = (topic) => `
+      <button class="topic-row" data-topic-id="${topic.id}">
+        <span class="topic-row-icon">${topicIcon(topic)}</span>
+        <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(state.notes[topic.id])}</span></span>
+        <span class="level-pill">Otevřít</span>
+      </button>`;
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>SOUKROMÉ POZNÁMKY</div><h1>Moje poznámky</h1><p>Poznámky vidíš jen ty, jsou vázané na tvůj Discord účet.</p></header>
-      <div class="bookmark-grid">${noted.length ? noted.map((topic) => `
-        <button class="topic-row" data-topic-id="${topic.id}">
-          <span class="topic-row-icon">${topicIcon(topic)}</span>
-          <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(state.notes[topic.id])}</span></span>
-          <span class="level-pill">Otevřít</span>
-        </button>`).join('') : '<div class="empty-card">Zatím žádné poznámky. U tématu napiš text do „📝 Moje poznámka“, uloží se automaticky.</div>'}</div>`;
+      <div class="admin-list">${noted.length ? groupedTopicsHtml(noted, rowHtml) : '<div class="empty-card">Zatím žádné poznámky. U tématu napiš text do „📝 Moje poznámka“, uloží se automaticky.</div>'}</div>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
 
@@ -2302,15 +2246,54 @@
     return topic._searchCorpus;
   }
 
+  function stripDiacriticsKeepCase(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function buildSnippetCorpus(topic) {
+    if (!topic._snippetCorpus) {
+      const raw = [
+        topic.simple,
+        topic.remember.join(' '),
+        topic.rp,
+        ...topic.messages.map((message) => message.content || message.image?.caption || ''),
+      ].map(stripMarkdown).join('   ');
+      const key = stripDiacriticsKeepCase(raw).toLocaleLowerCase('cs');
+      topic._snippetCorpus = { raw, key };
+    }
+    return topic._snippetCorpus;
+  }
+
+  function findSnippet(topic, words) {
+    const { raw, key } = buildSnippetCorpus(topic);
+    for (const word of words) {
+      const idx = key.indexOf(word);
+      if (idx === -1) continue;
+      const start = Math.max(0, idx - 40);
+      const end = Math.min(raw.length, idx + word.length + 70);
+      let snippet = raw.slice(start, end).replace(/\s+/g, ' ').trim();
+      if (start > 0) snippet = `…${snippet}`;
+      if (end < raw.length) snippet += '…';
+      return snippet;
+    }
+    return null;
+  }
+
   function search(query) {
     const needle = normalize(query);
     if (needle.length < 2) return [];
     const words = needle.split(' ').filter(Boolean);
+    const { normalizedMap } = buildAbbrevIndex();
     return topics.map((topic) => {
       const title = normalize(topic.title);
       const simple = normalize(topic.simple);
       const corpus = buildSearchCorpus(topic);
-      if (!words.every((word) => corpus.includes(word))) return null;
+      const wordMatches = (word) => {
+        if (corpus.includes(word)) return true;
+        const expansion = normalizedMap.get(word);
+        return expansion ? expansion.some((w) => corpus.includes(w)) : false;
+      };
+      if (!words.every(wordMatches)) return null;
       let score = 0;
       for (const word of words) {
         if (title === word) score += 100;
@@ -2335,14 +2318,18 @@
   function renderSearchResults(query) {
     state.searchResults = search(query);
     state.searchIndex = state.searchResults.length ? 0 : -1;
+    const words = normalize(query).split(' ').filter(Boolean);
     $('#searchMeta').textContent = query.trim().length < 2
       ? 'Napiš alespoň dva znaky.'
       : `Nalezeno ${state.searchResults.length} výsledků`;
-    $('#searchResults').innerHTML = state.searchResults.length ? state.searchResults.map(({ topic }, index) => `
+    $('#searchResults').innerHTML = state.searchResults.length ? state.searchResults.map(({ topic }, index) => {
+      const snippet = findSnippet(topic, words) || topic.simple;
+      return `
       <button class="search-result${index === state.searchIndex ? ' selected' : ''}" data-search-index="${index}">
-        <span>${topicIcon(topic)}</span><span><b>${escapeHtml(topic.title)}</b><small>${escapeHtml(topic.categoryData.title)} · ${escapeHtml(topic.simple)}</small></span><i>→</i>
+        <span>${topicIcon(topic)}</span><span><b>${escapeHtml(topic.title)}</b><small>${escapeHtml(topic.categoryData.title)} · ${escapeHtml(snippet)}</small></span><i>→</i>
       </button>
-    `).join('') : query.trim().length >= 2 ? '<div class="search-empty">Nic jsem nenašel. Zkus kratší nebo obecnější výraz.</div>' : '';
+    `;
+    }).join('') : query.trim().length >= 2 ? '<div class="search-empty">Nic jsem nenašel. Zkus kratší nebo obecnější výraz.</div>' : '';
     $$('[data-search-index]').forEach((button) => button.onclick = () => openSearchResult(Number(button.dataset.searchIndex)));
   }
 
@@ -2416,8 +2403,44 @@
       if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === 'k') {
         event.preventDefault();
         openSearch();
+        return;
       }
-      if (event.key === 'Escape' && $('#sidebar').classList.contains('open')) closeSidebar();
+      if (event.key === 'Escape') {
+        if ($('#sidebar').classList.contains('open')) closeSidebar();
+        return;
+      }
+      const target = event.target;
+      const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      if (typing || document.querySelector('dialog[open]') || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === '/') {
+        event.preventDefault();
+        openSearch();
+        return;
+      }
+      if (event.key === '?') {
+        event.preventDefault();
+        $('#shortcutsDialog').showModal();
+        return;
+      }
+      const key = event.key.toLocaleLowerCase();
+      if (key === 'j') {
+        const next = $('.pager.next');
+        if (next?.getAttribute('href')) location.hash = next.getAttribute('href').slice(1);
+        return;
+      }
+      if (key === 'k') {
+        const prev = $('.pager:not(.next)');
+        if (prev?.getAttribute('href')) location.hash = prev.getAttribute('href').slice(1);
+        return;
+      }
+      if (key === 'b') {
+        const hash = location.hash.replace(/^#\/?/, '');
+        if (hash.startsWith('topic/')) toggleBookmark(hash.slice('topic/'.length), true);
+      }
+    });
+    $('#shortcutsClose').onclick = () => $('#shortcutsDialog').close();
+    $('#shortcutsDialog').addEventListener('click', (event) => {
+      if (event.target === $('#shortcutsDialog')) $('#shortcutsDialog').close();
     });
     $('#searchDialog').addEventListener('click', (event) => {
       if (event.target === $('#searchDialog')) $('#searchDialog').close();
@@ -2521,6 +2544,7 @@
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
       if (state.isAdmin) renderSidebarNavigation();
+      checkWelcomeSplash(name);
       if (session.activeTest) {
         state.testLocked = true;
         await loadActiveTest();
@@ -2529,6 +2553,49 @@
     } catch {
       // Lokální verze bez Cloudflare Workeru panel jednoduše nezobrazí.
     }
+  }
+
+  function checkWelcomeSplash(name) {
+    const params = new URLSearchParams(location.search);
+    const welcome = params.get('welcome');
+    if (welcome !== 'first' && welcome !== 'back') return;
+    params.delete('welcome');
+    const rest = params.toString();
+    history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash);
+    showWelcomeSplash(welcome === 'first', name);
+  }
+
+  let welcomeDismissTimer = null;
+  let welcomeAbortController = null;
+
+  function showWelcomeSplash(isFirst, name) {
+    const el = $('#welcomeSplash');
+    if (isFirst) {
+      $('#welcomeSplashTitle').textContent = 'Vítej v EMS Field Guide!';
+      $('#welcomeSplashText').textContent = 'Materiály najdeš rozdělené podle oblastí — stačí si jednu vybrat v postranním menu. Témata si můžeš označovat jako přečtená, procvičovat u nich otázky, projít modelové situace, a když ti správce zadá test, uvidíš ho hned po přihlášení. Klidně se rozkoukej.';
+    } else {
+      $('#welcomeSplashTitle').textContent = name ? `Vítej zpět, ${name}!` : 'Vítej zpět!';
+      $('#welcomeSplashText').textContent = 'Přejeme příjemné prohlížení.';
+    }
+    el.hidden = false;
+    requestAnimationFrame(() => el.classList.add('visible'));
+
+    clearTimeout(welcomeDismissTimer);
+    welcomeDismissTimer = setTimeout(hideWelcomeSplash, 5 * 60 * 1000);
+    if (welcomeAbortController) welcomeAbortController.abort();
+    welcomeAbortController = new AbortController();
+    const opts = { once: true, passive: true, signal: welcomeAbortController.signal };
+    ['click', 'keydown', 'scroll', 'touchstart'].forEach((evt) => document.addEventListener(evt, hideWelcomeSplash, opts));
+  }
+
+  function hideWelcomeSplash() {
+    clearTimeout(welcomeDismissTimer);
+    if (welcomeAbortController) { welcomeAbortController.abort(); welcomeAbortController = null; }
+    const el = $('#welcomeSplash');
+    if (el.hidden || el.classList.contains('hiding')) return;
+    el.classList.remove('visible');
+    el.classList.add('hiding');
+    setTimeout(() => { el.hidden = true; el.classList.remove('hiding'); }, 500);
   }
 
   $('#logoutBtn').onclick = async () => {

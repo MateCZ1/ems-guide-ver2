@@ -1275,10 +1275,14 @@ async function finishLogin(request, env) {
     superAdmin: roles.includes(SUPER_ADMIN_ROLE),
     exp: now() + hours * 3600,
   };
+  const existedBefore = env.USER_DATA ? Boolean(await env.USER_DATA.get(sessionPayload.sub)) : true;
   const session = await sign(sessionPayload, env.SESSION_SECRET);
   await touchUserRecord(env, sessionPayload);
 
-  const headers = new Headers({ Location: state.returnTo || '/', 'Cache-Control': 'no-store' });
+  const returnTo = state.returnTo || '/';
+  const separator = returnTo.includes('?') ? '&' : '?';
+  const welcomeFlag = existedBefore ? 'back' : 'first';
+  const headers = new Headers({ Location: `${returnTo}${separator}welcome=${welcomeFlag}`, 'Cache-Control': 'no-store' });
   headers.append('Set-Cookie', cookie(SESSION_COOKIE, session, hours * 3600, request));
   headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, request));
   return new Response(null, { status: 302, headers });
