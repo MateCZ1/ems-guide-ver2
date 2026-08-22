@@ -1038,13 +1038,37 @@
         updateAssignButtonState();
         return;
       }
-      body.innerHTML = readTopics.map((topic) => `
-        <label class="topic-row test-select-row">
-          <span class="topic-row-icon">${topicIcon(topic)}</span>
-          <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
-          <input type="checkbox" class="test-select-checkbox" value="${topic.id}" data-category="${topic.categoryData.key}">
-        </label>`).join('');
+      const realmList = data.realms.filter((realm) => realm.key !== 'all');
+      body.innerHTML = realmList.map((realm) => {
+        const realmTopics = readTopics.filter((topic) => topic.categoryData.realm === realm.key);
+        if (!realmTopics.length) return '';
+        const topicsByCategory = new Map();
+        realmTopics.forEach((topic) => {
+          const key = topic.categoryData.key;
+          if (!topicsByCategory.has(key)) topicsByCategory.set(key, []);
+          topicsByCategory.get(key).push(topic);
+        });
+        return `
+        <details class="question-realm-group" open>
+          <summary><b>${realm.icon} ${escapeHtml(realm.title)}</b><small>${realmTopics.length} přečteno</small></summary>
+          <div class="question-category-list">
+            ${[...topicsByCategory.entries()].map(([categoryKey, topics]) => `
+              <details class="question-category-group" open>
+                <summary><b>${escapeHtml(topics[0].categoryData.title)}</b><small>${topics.length} přečteno</small></summary>
+                <div class="question-topic-list">
+                  ${topics.map((topic) => `
+                    <label class="topic-row test-select-row" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
+                      <span class="topic-row-icon">${topicIcon(topic)}</span>
+                      <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
+                      <input type="checkbox" class="test-select-checkbox" value="${topic.id}" data-category="${topic.categoryData.key}">
+                    </label>`).join('')}
+                </div>
+              </details>`).join('')}
+          </div>
+        </details>`;
+      }).join('');
       $$('.test-select-checkbox', body).forEach((checkbox) => checkbox.onchange = updateAssignButtonState);
+      $('#readListSearchInput').value = '';
       updateAssignButtonState();
     } catch (error) {
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
@@ -1243,20 +1267,20 @@
     }
   }
 
-  function filterAdminNestedList(listSelector, query) {
+  function filterAdminNestedList(listSelector, query, rowSelector = '.admin-row[data-search]') {
     const list = $(listSelector);
     if (!list) return;
     const normalized = query.trim().toLocaleLowerCase('cs');
-    $$('.admin-row[data-search]', list).forEach((row) => {
+    $$(rowSelector, list).forEach((row) => {
       row.hidden = Boolean(normalized) && !(row.dataset.search || '').includes(normalized);
     });
     $$('.question-category-group', list).forEach((group) => {
-      const anyVisible = $$('.admin-row[data-search]', group).some((row) => !row.hidden);
+      const anyVisible = $$(rowSelector, group).some((row) => !row.hidden);
       group.hidden = Boolean(normalized) && !anyVisible;
       if (normalized) group.open = anyVisible;
     });
     $$('.question-realm-group', list).forEach((group) => {
-      const anyVisible = $$('.admin-row[data-search]', group).some((row) => !row.hidden);
+      const anyVisible = $$(rowSelector, group).some((row) => !row.hidden);
       group.hidden = Boolean(normalized) && !anyVisible;
       group.open = normalized ? anyVisible : true;
     });
@@ -2037,6 +2061,7 @@
     });
     $('#readListClose').onclick = () => $('#readListDialog').close();
     $('#readListAssignBtn').onclick = assignSelectedTest;
+    $('#readListSearchInput').oninput = (event) => filterAdminNestedList('#readListBody', event.target.value, '.test-select-row[data-search]');
     $('#readListDialog').addEventListener('click', (event) => {
       if (event.target === $('#readListDialog')) $('#readListDialog').close();
     });
