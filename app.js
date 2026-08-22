@@ -385,8 +385,11 @@
     $('[data-bookmark]').onclick = () => toggleBookmark(topic.id, true);
     $('[data-report]').onclick = () => openReportDialog(topic);
     bindNoteEditor(topic);
-    bindReadToggle(topic);
-    $('#flashcardBtn').onclick = () => openFlashcards(topic);
+    $('.read-card').hidden = Boolean(topic.reference);
+    if (!topic.reference) {
+      bindReadToggle(topic);
+      $('#flashcardBtn').onclick = () => openFlashcards(topic);
+    }
 
     $('#articleContent').innerHTML = topic.messages.map((message, index) => renderMessage(message, topic, index)).join('');
     bindArticleImages();
@@ -996,7 +999,7 @@
       const response = await fetch(`/api/admin/users?discordId=${encodeURIComponent(discordId)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst data.');
-      const readTopics = (result.read || []).map((id) => topicById.get(id)).filter(Boolean);
+      const readTopics = (result.read || []).map((id) => topicById.get(id)).filter((topic) => topic && !topic.reference);
       const row = $(`.admin-row[data-discord-id="${CSS.escape(discordId)}"] b`);
       const userName = row ? row.textContent : 'uživatele';
       dialog.dataset.userName = userName;
@@ -1163,12 +1166,13 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
       const banks = result.banks || {};
       container.innerHTML = `<div class="admin-list">${categories.map((category) => {
-        const ready = category.topics.filter((topic) => (banks[topic.id] || []).length >= 2).length;
+        const questionableTopics = category.topics.filter((topic) => !topic.reference);
+        const ready = questionableTopics.filter((topic) => (banks[topic.id] || []).length >= 2).length;
         return `
         <details class="question-category-group">
-          <summary><b>${escapeHtml(category.title)}</b><small>${ready}/${category.topics.length} témat má otázky</small></summary>
+          <summary><b>${escapeHtml(category.title)}</b><small>${ready}/${questionableTopics.length} témat má otázky</small></summary>
           <div class="question-topic-list">
-            ${category.topics.map((topic) => {
+            ${questionableTopics.map((topic) => {
               const questions = banks[topic.id] || [];
               const countLabel = questions.length === 1 ? '1 otázka' : `${questions.length} otázek`;
               return `
