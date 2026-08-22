@@ -907,34 +907,60 @@
         container.innerHTML = '<div class="empty-card">Zatím nemáme o žádném uživateli uložená data.</div>';
         return;
       }
-      container.innerHTML = `<div class="admin-list">${categories.map((category) => {
-        const eligible = users.filter((user) => user.realms.includes(category.realm) || user.realms.includes('all'));
-        const realTopics = category.topics.filter((topic) => !topic.reference);
-        const avgPercent = eligible.length && realTopics.length
-          ? Math.round(realTopics.reduce((sum, topic) => sum + eligible.filter((user) => user.read.includes(topic.id)).length, 0) / (eligible.length * realTopics.length) * 100)
-          : 0;
-        return `
-        <details class="question-category-group">
-          <summary><b>${escapeHtml(category.title)}</b><small>${eligible.length} lidí s přístupem · průměr ${avgPercent}%</small></summary>
-          <div class="question-topic-list">
-            ${eligible.length ? realTopics.map((topic) => {
-              const readCount = eligible.filter((user) => user.read.includes(topic.id)).length;
-              const percent = Math.round((readCount / eligible.length) * 100);
-              return `
-              <div class="admin-row progress-row">
-                <div class="admin-row-info">
-                  <b>${escapeHtml(topic.title)}</b>
-                  <small>${readCount}/${eligible.length} přečteno · ${percent}%</small>
-                </div>
-                <div class="progress-bar"><span style="width:${percent}%"></span></div>
-              </div>`;
-            }).join('') : '<span class="nav-empty">Zatím nikdo s přístupem do této oblasti nemá uložená data.</span>'}
-          </div>
-        </details>`;
-      }).join('')}</div>`;
+      const realmList = data.realms.filter((realm) => realm.key !== 'all');
+      container.innerHTML = `
+        <div class="admin-toolbar"><input type="search" class="admin-search" id="progressSearchInput" placeholder="Hledat téma…"></div>
+        <div class="admin-list" id="progressRealmList">${realmList.map((realm) => {
+          const realmCategories = categories.filter((category) => category.realm === realm.key);
+          const realmEligible = users.filter((user) => user.realms.includes(realm.key) || user.realms.includes('all'));
+          return `
+          <details class="question-realm-group" open>
+            <summary><b>${realm.icon} ${escapeHtml(realm.title)}</b><small>${realmEligible.length} lidí s přístupem</small></summary>
+            <div class="question-category-list">
+              ${realmCategories.map((category) => {
+                const eligible = users.filter((user) => user.realms.includes(category.realm) || user.realms.includes('all'));
+                const realTopics = category.topics.filter((topic) => !topic.reference);
+                const avgPercent = eligible.length && realTopics.length
+                  ? Math.round(realTopics.reduce((sum, topic) => sum + eligible.filter((user) => user.read.includes(topic.id)).length, 0) / (eligible.length * realTopics.length) * 100)
+                  : 0;
+                return `
+                <details class="question-category-group">
+                  <summary><b>${escapeHtml(category.title)}</b><small>${eligible.length} lidí s přístupem · průměr ${avgPercent}%</small></summary>
+                  <div class="question-topic-list">
+                    ${eligible.length ? realTopics.map((topic) => {
+                      const readCount = eligible.filter((user) => user.read.includes(topic.id)).length;
+                      const percent = Math.round((readCount / eligible.length) * 100);
+                      return `
+                      <div class="admin-row progress-row" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
+                        <div class="admin-row-info">
+                          <b>${escapeHtml(topic.title)}</b>
+                          <small>${readCount}/${eligible.length} přečteno · ${percent}%</small>
+                        </div>
+                        <div class="progress-bar"><span style="width:${percent}%"></span></div>
+                      </div>`;
+                    }).join('') : '<span class="nav-empty">Zatím nikdo s přístupem do této oblasti nemá uložená data.</span>'}
+                  </div>
+                </details>`;
+              }).join('')}
+            </div>
+          </details>`;
+        }).join('')}</div>`;
+      $('#progressSearchInput').oninput = (event) => filterAdminNestedList('#progressRealmList', event.target.value);
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst postup.')}</div>`;
     }
+  }
+
+  function bindSimpleAdminSearch(inputId, listSelector, rowSelector) {
+    const input = $(`#${inputId}`);
+    const list = $(listSelector);
+    if (!input || !list) return;
+    input.oninput = () => {
+      const normalized = input.value.trim().toLocaleLowerCase('cs');
+      $$(rowSelector, list).forEach((row) => {
+        row.hidden = Boolean(normalized) && !row.textContent.toLocaleLowerCase('cs').includes(normalized);
+      });
+    };
   }
 
   async function loadAdminUsers() {
@@ -947,7 +973,9 @@
         container.innerHTML = '<div class="empty-card">Zatím tu nikdo nemá uložená žádná data.</div>';
         return;
       }
-      container.innerHTML = `<div class="admin-list">${result.users.map((user) => `
+      container.innerHTML = `
+        <div class="admin-toolbar"><input type="search" class="admin-search" id="userSearchInput" placeholder="Hledat uživatele…"></div>
+        <div class="admin-list" id="userListBody">${result.users.map((user) => `
         <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}">
           <div class="admin-row-info">
             <b>${escapeHtml(user.displayName || user.username || 'Neznámý uživatel')}</b>
@@ -961,6 +989,7 @@
         </div>`).join('')}</div>`;
       $$('.admin-delete', container).forEach((button) => button.onclick = () => deleteAdminUser(button.closest('.admin-row').dataset.discordId, button));
       $$('.admin-view-read', container).forEach((button) => button.onclick = () => openReadDialog(button.closest('.admin-row').dataset.discordId));
+      bindSimpleAdminSearch('userSearchInput', '#userListBody', '.admin-row');
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
     }
@@ -1074,7 +1103,9 @@
         container.innerHTML = '<div class="empty-card">Zatím žádná nahlášená nepřesnost.</div>';
         return;
       }
-      container.innerHTML = `<div class="admin-list">${result.reports.map((report) => `
+      container.innerHTML = `
+        <div class="admin-toolbar"><input type="search" class="admin-search" id="reportSearchInput" placeholder="Hledat hlášení…"></div>
+        <div class="admin-list" id="reportListBody">${result.reports.map((report) => `
         <button class="admin-row admin-report-row" type="button" data-report-id="${escapeHtml(report.id)}">
           <span class="status-dot status-${report.status}" aria-hidden="true"></span>
           <div class="admin-row-info">
@@ -1085,6 +1116,7 @@
           <span class="status-pill status-${report.status}">${statusLabel(report.status)}</span>
         </button>`).join('')}</div>`;
       $$('[data-report-id]', container).forEach((button) => button.onclick = () => openTicketDialog(button.dataset.reportId));
+      bindSimpleAdminSearch('reportSearchInput', '#reportListBody', '.admin-row');
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst hlášení.')}</div>`;
     }
@@ -1165,35 +1197,69 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
       const banks = result.banks || {};
-      container.innerHTML = `<div class="admin-list">${categories.map((category) => {
-        const questionableTopics = category.topics.filter((topic) => !topic.reference);
-        const ready = questionableTopics.filter((topic) => (banks[topic.id] || []).length >= 2).length;
-        return `
-        <details class="question-category-group">
-          <summary><b>${escapeHtml(category.title)}</b><small>${ready}/${questionableTopics.length} témat má otázky</small></summary>
-          <div class="question-topic-list">
-            ${questionableTopics.map((topic) => {
-              const questions = banks[topic.id] || [];
-              const countLabel = questions.length === 1 ? '1 otázka' : `${questions.length} otázek`;
-              return `
-              <div class="admin-row" data-topic-id="${topic.id}">
-                <div class="admin-row-info">
-                  <b>${escapeHtml(topic.title)}</b>
-                  <small>${countLabel}${questions.length < 2 ? ' — potřeba minimálně 2 pro použití v testu' : ''}</small>
-                </div>
-                <button class="btn ghost question-bank-edit" type="button">Upravit otázky</button>
-              </div>`;
-            }).join('')}
-          </div>
-        </details>`;
-      }).join('')}</div>`;
+      const realmList = data.realms.filter((realm) => realm.key !== 'all');
+      container.innerHTML = `
+        <div class="admin-toolbar"><input type="search" class="admin-search" id="questionSearchInput" placeholder="Hledat téma…"></div>
+        <div class="admin-list" id="questionRealmList">${realmList.map((realm) => {
+          const realmCategories = categories.filter((category) => category.realm === realm.key);
+          const questionableCount = realmCategories.reduce((sum, category) => sum + category.topics.filter((topic) => !topic.reference).length, 0);
+          const readyCount = realmCategories.reduce((sum, category) => sum + category.topics.filter((topic) => !topic.reference && (banks[topic.id] || []).length >= 2).length, 0);
+          return `
+          <details class="question-realm-group" open>
+            <summary><b>${realm.icon} ${escapeHtml(realm.title)}</b><small>${readyCount}/${questionableCount} témat má otázky</small></summary>
+            <div class="question-category-list">
+              ${realmCategories.map((category) => {
+                const questionableTopics = category.topics.filter((topic) => !topic.reference);
+                const ready = questionableTopics.filter((topic) => (banks[topic.id] || []).length >= 2).length;
+                return `
+                <details class="question-category-group">
+                  <summary><b>${escapeHtml(category.title)}</b><small>${ready}/${questionableTopics.length} témat má otázky</small></summary>
+                  <div class="question-topic-list">
+                    ${questionableTopics.map((topic) => {
+                      const questions = banks[topic.id] || [];
+                      const countLabel = questions.length === 1 ? '1 otázka' : `${questions.length} otázek`;
+                      return `
+                      <div class="admin-row" data-topic-id="${topic.id}" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
+                        <div class="admin-row-info">
+                          <b>${escapeHtml(topic.title)}</b>
+                          <small>${countLabel}${questions.length < 2 ? ' — potřeba minimálně 2 pro použití v testu' : ''}</small>
+                        </div>
+                        <button class="btn ghost question-bank-edit" type="button">Upravit otázky</button>
+                      </div>`;
+                    }).join('')}
+                  </div>
+                </details>`;
+              }).join('')}
+            </div>
+          </details>`;
+        }).join('')}</div>`;
       $$('.question-bank-edit', container).forEach((button) => {
         const topicId = button.closest('.admin-row').dataset.topicId;
         button.onclick = () => openQuestionEditor(topicId, banks[topicId] || []);
       });
+      $('#questionSearchInput').oninput = (event) => filterAdminNestedList('#questionRealmList', event.target.value);
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst otázky.')}</div>`;
     }
+  }
+
+  function filterAdminNestedList(listSelector, query) {
+    const list = $(listSelector);
+    if (!list) return;
+    const normalized = query.trim().toLocaleLowerCase('cs');
+    $$('.admin-row[data-search]', list).forEach((row) => {
+      row.hidden = Boolean(normalized) && !(row.dataset.search || '').includes(normalized);
+    });
+    $$('.question-category-group', list).forEach((group) => {
+      const anyVisible = $$('.admin-row[data-search]', group).some((row) => !row.hidden);
+      group.hidden = Boolean(normalized) && !anyVisible;
+      if (normalized) group.open = anyVisible;
+    });
+    $$('.question-realm-group', list).forEach((group) => {
+      const anyVisible = $$('.admin-row[data-search]', group).some((row) => !row.hidden);
+      group.hidden = Boolean(normalized) && !anyVisible;
+      group.open = normalized ? anyVisible : true;
+    });
   }
 
   let questionEditorTopic = null;
@@ -1265,8 +1331,11 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst situace.');
       const scenarios = result.scenarios || [];
       container.innerHTML = `
-        <div class="admin-toolbar"><button class="btn primary" type="button" id="scenarioAddBtn">+ Nová situace</button></div>
-        <div class="admin-list">${scenarios.length ? scenarios.map((scenario) => `
+        <div class="admin-toolbar">
+          <input type="search" class="admin-search" id="scenarioSearchInput" placeholder="Hledat situaci…">
+          <button class="btn primary" type="button" id="scenarioAddBtn">+ Nová situace</button>
+        </div>
+        <div class="admin-list" id="adminScenarioListBody">${scenarios.length ? scenarios.map((scenario) => `
           <div class="admin-row" data-scenario-id="${escapeHtml(scenario.id)}">
             <div class="admin-row-info">
               <b>${escapeHtml(scenario.title)}</b>
@@ -1286,6 +1355,7 @@
         const id = button.closest('.admin-row').dataset.scenarioId;
         button.onclick = () => deleteScenarioAdmin(id, button);
       });
+      bindSimpleAdminSearch('scenarioSearchInput', '#adminScenarioListBody', '.admin-row');
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</div>`;
     }
@@ -1531,7 +1601,9 @@
         container.innerHTML = '<div class="empty-card">Zatím žádný zadaný test.</div>';
         return;
       }
-      container.innerHTML = `<div class="admin-list">${result.tests.map((test) => `
+      container.innerHTML = `
+        <div class="admin-toolbar"><input type="search" class="admin-search" id="testSearchInput" placeholder="Hledat test…"></div>
+        <div class="admin-list" id="testListBody">${result.tests.map((test) => `
         <button class="admin-row admin-report-row" type="button" data-discord-id="${escapeHtml(test.discordId)}" data-test-id="${escapeHtml(test.id)}">
           <span class="status-dot status-${myTestDotClass(test)}" aria-hidden="true"></span>
           <div class="admin-row-info">
@@ -1542,6 +1614,7 @@
           <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
         </button>`).join('')}</div>`;
       $$('[data-test-id]', container).forEach((button) => button.onclick = () => openTestDetail(button.dataset.discordId, button.dataset.testId));
+      bindSimpleAdminSearch('testSearchInput', '#testListBody', '.admin-row');
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst testy.')}</div>`;
     }
