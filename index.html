@@ -26,6 +26,7 @@
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
+      <a class="nav-link" href="#scenarios" data-special="scenarios"><span>🧭</span>Modelové situace</a>
       <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
     </nav>
 
@@ -258,6 +259,40 @@
         <button type="submit" class="btn primary">Uložit</button>
       </div>
       <small id="questionEditorMsg" role="status"></small>
+    </form>
+  </dialog>
+
+  <dialog class="report-dialog ticket-dialog scenario-editor-dialog" id="scenarioEditorDialog">
+    <form class="report-box" id="scenarioEditorForm">
+      <b id="scenarioEditorTitle">Nová modelová situace</b>
+      <label class="ticket-field">
+        <small>Název situace</small>
+        <input type="text" id="scenarioTitleInput" maxlength="200" placeholder="Např. Bezvědomý pacient na chodníku…">
+      </label>
+      <label class="ticket-field">
+        <small>Oblast</small>
+        <select id="scenarioRealmSelect">
+          <option value="field">Terénní péče</option>
+          <option value="hospital">Interní péče</option>
+          <option value="psychiatry">Psychiatrie</option>
+          <option value="training">Školení PD a FD</option>
+        </select>
+      </label>
+      <label class="ticket-field">
+        <small>Krátký úvod (nepovinné)</small>
+        <textarea id="scenarioIntroInput" maxlength="500" rows="2" placeholder="Jedna–dvě věty o tom, co situace prověřuje…"></textarea>
+      </label>
+      <p class="dialog-hint">Postav situaci z uzlů. První uzel je vždy začátek. Uzel je buď konec (se shrnutím a hodnocením), nebo má 2–4 možnosti, z nichž každá vede do dalšího uzlu.</p>
+      <div id="scenarioNodeList"></div>
+      <div class="ticket-assign">
+        <span></span>
+        <button type="button" class="btn ghost" id="scenarioNodeAddBtn">+ Přidat uzel</button>
+      </div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="scenarioEditorCancel">Zavřít</button>
+        <button type="submit" class="btn primary">Uložit situaci</button>
+      </div>
+      <small id="scenarioEditorMsg" role="status"></small>
     </form>
   </dialog>
 

@@ -16,6 +16,7 @@
     notes: {},
     recent: [],
     read: new Set(),
+    completedScenarios: new Set(),
     isAdmin: false,
     isSuperAdmin: false,
     userId: null,
@@ -204,6 +205,7 @@
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
+      <a class="nav-link" href="#scenarios" data-special="scenarios"><span>🧭</span>Modelové situace</a>
       <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
       ${state.isAdmin ? '<a class="nav-link" href="#admin" data-special="admin"><span>⚙</span>Administrace</a>' : ''}
     `;
@@ -466,6 +468,7 @@
       state.notes = result.notes || {};
       state.recent = Array.isArray(result.recent) ? result.recent : [];
       state.read = new Set(result.read || []);
+      state.completedScenarios = new Set(result.completedScenarios || []);
       if (state.testLocked) return;
       renderSidebarNavigation();
       if (location.hash === '#home' || !location.hash) renderHome();
@@ -488,13 +491,19 @@
     if (rerender) renderTopic(id);
   }
 
+  function markScenarioCompleted(id) {
+    if (state.completedScenarios.has(id)) return;
+    state.completedScenarios.add(id);
+    persistUserData();
+  }
+
   async function persistUserData() {
     try {
       await fetch('/api/userdata', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ favorites: [...state.bookmarks], notes: state.notes, recent: state.recent, read: [...state.read] }),
+        body: JSON.stringify({ favorites: [...state.bookmarks], notes: state.notes, recent: state.recent, read: [...state.read], completedScenarios: [...state.completedScenarios] }),
       });
     } catch {
       // Best effort — offline nebo lokální vývoj bez Workeru.
@@ -654,6 +663,7 @@
     else if (type === 'notes') renderNotes();
     else if (type === 'admin') renderAdmin();
     else if (type === 'mytests') renderMyTests();
+    else if (type === 'scenarios') renderScenariosList();
     else renderSources();
   }
 
@@ -733,6 +743,105 @@
       `).join('')}</div>`;
   }
 
+  async function renderScenariosList() {
+    document.title = 'Modelové situace · EMS Field Guide';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>NACVIČ SI ROZHODOVÁNÍ</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p></header>
+      <div id="scenarioListBody"><div class="empty-card">Načítám…</div></div>`;
+    const container = $('#scenarioListBody');
+    try {
+      const response = await fetch('/api/scenarios', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst situace.');
+      if (!result.scenarios.length) {
+        container.innerHTML = '<div class="empty-card">Zatím tu nejsou žádné modelové situace pro tvé oblasti.</div>';
+        return;
+      }
+      container.innerHTML = `<div class="bookmark-grid">${result.scenarios.map((scenario) => `
+        <button class="topic-row" data-scenario-id="${escapeHtml(scenario.id)}">
+          <span class="topic-row-icon">🧭</span>
+          <span class="topic-row-copy"><b>${escapeHtml(scenario.title)}${state.completedScenarios.has(scenario.id) ? ' <span class="mark-badge mark-correct">✅ Dokončeno</span>' : ''}</b><span>${escapeHtml(scenario.intro || realmNames[scenario.realm] || '')}</span></span>
+          <span class="level-pill">Spustit</span>
+        </button>`).join('')}</div>`;
+      $$('[data-scenario-id]', container).forEach((button) => button.onclick = () => { location.hash = `scenario/${button.dataset.scenarioId}`; });
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</div>`;
+    }
+  }
+
+  let scenarioPlayState = null;
+
+  const scenarioOutcomeCopy = {
+    good: { label: '✅ Dobrý konec', className: 'good' },
+    neutral: { label: '➖ Neutrální konec', className: 'neutral' },
+    bad: { label: '❌ Špatný konec', className: 'bad' },
+  };
+
+  async function renderScenarioPlayer(id) {
+    setView('special');
+    setActiveNav('special', 'scenarios');
+    closeSidebar();
+    document.title = 'Modelová situace · EMS Field Guide';
+    $('#specialView').innerHTML = '<div class="empty-card">Načítám…</div>';
+    try {
+      const response = await fetch(`/api/scenarios?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst situaci.');
+      scenarioPlayState = { scenario: result.scenario, nodeId: result.scenario.startNode, feedback: null };
+      renderScenarioNode();
+    } catch (error) {
+      $('#specialView').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situaci.')}</div>`;
+    }
+  }
+
+  function renderScenarioNode() {
+    if (!scenarioPlayState) return;
+    const { scenario, nodeId, feedback } = scenarioPlayState;
+    const node = scenario.nodes[nodeId];
+    if (!node) {
+      $('#specialView').innerHTML = '<div class="empty-card">Tato situace má poškozená data. Nahlas to prosím správci.</div>';
+      return;
+    }
+    if (node.terminal && !state.completedScenarios.has(scenario.id)) markScenarioCompleted(scenario.id);
+
+    const outcome = scenarioOutcomeCopy[node.outcome] || scenarioOutcomeCopy.neutral;
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>MODELOVÁ SITUACE</div><h1>${escapeHtml(scenario.title)}</h1><p>${escapeHtml(scenario.intro || '')}</p></header>
+      ${feedback ? `<p class="scenario-feedback">💬 ${escapeHtml(feedback)}</p>` : ''}
+      <div class="scenario-node-prompt-box${node.terminal ? ' terminal ' + outcome.className : ''}">
+        ${node.terminal ? `<span class="scenario-outcome-badge ${outcome.className}">${outcome.label}</span>` : ''}
+        <p>${escapeHtml(node.prompt)}</p>
+        ${node.terminal ? `<p class="scenario-debrief">${escapeHtml(node.debrief)}</p>` : ''}
+      </div>
+      ${node.terminal ? `
+        <div class="report-actions">
+          <button type="button" class="btn ghost" id="scenarioBackBtn">← Zpět na seznam</button>
+          <button type="button" class="btn primary" id="scenarioRestartBtn">🔁 Zkusit znovu</button>
+        </div>` : `
+        <div class="scenario-choice-buttons">
+          ${node.choices.map((choice, index) => `<button type="button" class="btn ghost scenario-choice-pick" data-choice-index="${index}">${escapeHtml(choice.label)}</button>`).join('')}
+        </div>`}
+    `;
+    if (node.terminal) {
+      $('#scenarioBackBtn').onclick = () => { location.hash = 'scenarios'; };
+      $('#scenarioRestartBtn').onclick = () => {
+        scenarioPlayState.nodeId = scenario.startNode;
+        scenarioPlayState.feedback = null;
+        renderScenarioNode();
+      };
+    } else {
+      $$('.scenario-choice-pick', $('#specialView')).forEach((button) => {
+        button.onclick = () => {
+          const choice = node.choices[Number(button.dataset.choiceIndex)];
+          if (!choice) return;
+          scenarioPlayState.nodeId = choice.next;
+          scenarioPlayState.feedback = choice.feedback || null;
+          renderScenarioNode();
+        };
+      });
+    }
+  }
+
   function renderBookmarks() {
     document.title = 'Uložené materiály · EMS Field Guide';
     const saved = topics.filter((topic) => state.bookmarks.has(topic.id));
@@ -771,6 +880,7 @@
         <button class="admin-tab${state.adminTab === 'reports' ? ' active' : ''}" type="button" data-admin-tab="reports">Nahlášené nepřesnosti</button>
         <button class="admin-tab${state.adminTab === 'questions' ? ' active' : ''}" type="button" data-admin-tab="questions">Otázky ke kapitolám</button>
         <button class="admin-tab${state.adminTab === 'tests' ? ' active' : ''}" type="button" data-admin-tab="tests">Testy</button>
+        <button class="admin-tab${state.adminTab === 'scenarios' ? ' active' : ''}" type="button" data-admin-tab="scenarios">Modelové situace</button>
         <button class="admin-tab${state.adminTab === 'progress' ? ' active' : ''}" type="button" data-admin-tab="progress">Postup</button>
       </div>
       <div id="adminList"><div class="empty-card">Načítám…</div></div>`;
@@ -778,6 +888,7 @@
     if (state.adminTab === 'reports') await loadAdminReports();
     else if (state.adminTab === 'questions') await loadAdminQuestions();
     else if (state.adminTab === 'tests') await loadAdminTests();
+    else if (state.adminTab === 'scenarios') await loadAdminScenarios();
     else if (state.adminTab === 'progress') await loadAdminProgress();
     else await loadAdminUsers();
   }
@@ -1139,6 +1250,262 @@
       setTimeout(() => { $('#questionEditorDialog').close(); loadAdminQuestions(); }, 500);
     } catch (error) {
       $('#questionEditorMsg').textContent = error.message || 'Uložení selhalo.';
+    }
+  }
+
+  async function loadAdminScenarios() {
+    const container = $('#adminList');
+    try {
+      const response = await fetch('/api/admin/scenarios', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst situace.');
+      const scenarios = result.scenarios || [];
+      container.innerHTML = `
+        <div class="admin-toolbar"><button class="btn primary" type="button" id="scenarioAddBtn">+ Nová situace</button></div>
+        <div class="admin-list">${scenarios.length ? scenarios.map((scenario) => `
+          <div class="admin-row" data-scenario-id="${escapeHtml(scenario.id)}">
+            <div class="admin-row-info">
+              <b>${escapeHtml(scenario.title)}</b>
+              <small>${escapeHtml(realmNames[scenario.realm] || scenario.realm)} · ${Object.keys(scenario.nodes || {}).length} uzlů</small>
+            </div>
+            <div class="admin-row-actions">
+              <button class="btn ghost scenario-edit" type="button">Upravit</button>
+              <button class="btn ghost admin-delete scenario-delete" type="button">Smazat</button>
+            </div>
+          </div>`).join('') : '<div class="empty-card">Zatím žádné modelové situace.</div>'}</div>`;
+      $('#scenarioAddBtn').onclick = () => openScenarioEditor(null);
+      $$('.scenario-edit', container).forEach((button) => {
+        const id = button.closest('.admin-row').dataset.scenarioId;
+        button.onclick = () => openScenarioEditor(scenarios.find((item) => item.id === id));
+      });
+      $$('.scenario-delete', container).forEach((button) => {
+        const id = button.closest('.admin-row').dataset.scenarioId;
+        button.onclick = () => deleteScenarioAdmin(id, button);
+      });
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</div>`;
+    }
+  }
+
+  async function deleteScenarioAdmin(id, button) {
+    if (!confirm('Opravdu trvale smazat tuto modelovou situaci?')) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/admin/scenarios', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání selhalo.');
+      loadAdminScenarios();
+    } catch (error) {
+      alert(error.message || 'Smazání selhalo.');
+      button.disabled = false;
+    }
+  }
+
+  let scenarioEditorId = null;
+
+  function newScenarioNodeData(prompt = '') {
+    return {
+      id: 'n' + Math.random().toString(36).slice(2, 10),
+      prompt,
+      terminal: false,
+      outcome: 'good',
+      debrief: '',
+      choices: [{ label: '', next: '', feedback: '' }, { label: '', next: '', feedback: '' }],
+    };
+  }
+
+  function scenarioChoiceRowHtml(choice) {
+    return `<div class="scenario-choice-row" data-next="${escapeHtml(choice.next || '')}">
+      <input class="scenario-choice-label" type="text" maxlength="200" placeholder="Text volby…" value="${escapeHtml(choice.label || '')}">
+      <select class="scenario-choice-next"></select>
+      <input class="scenario-choice-feedback" type="text" maxlength="300" placeholder="Krátká zpětná vazba (nepovinné)…" value="${escapeHtml(choice.feedback || '')}">
+      <button type="button" class="btn ghost scenario-choice-remove">✕</button>
+    </div>`;
+  }
+
+  function scenarioNodeCardHtml(node, index) {
+    const choices = node.choices && node.choices.length ? node.choices : [{ label: '', next: '', feedback: '' }, { label: '', next: '', feedback: '' }];
+    return `<div class="scenario-node-card" data-node-id="${escapeHtml(node.id)}">
+      <div class="scenario-node-head">
+        <b>Uzel ${index + 1}${index === 0 ? ' (start)' : ''}</b>
+        <button type="button" class="btn ghost scenario-node-remove">✕ Smazat uzel</button>
+      </div>
+      <textarea class="scenario-node-prompt" rows="3" maxlength="800" placeholder="Co se děje / co vidíš na místě…">${escapeHtml(node.prompt || '')}</textarea>
+      <label class="scenario-terminal-toggle"><input type="checkbox" class="scenario-node-terminal"${node.terminal ? ' checked' : ''}> Toto je konec situace</label>
+      <div class="scenario-terminal-fields"${node.terminal ? '' : ' hidden'}>
+        <select class="scenario-node-outcome">
+          <option value="good"${node.outcome === 'good' ? ' selected' : ''}>✅ Dobrý konec</option>
+          <option value="neutral"${node.outcome === 'neutral' ? ' selected' : ''}>➖ Neutrální konec</option>
+          <option value="bad"${node.outcome === 'bad' ? ' selected' : ''}>❌ Špatný konec</option>
+        </select>
+        <textarea class="scenario-node-debrief" rows="3" maxlength="800" placeholder="Shrnutí / vysvětlení konce…">${escapeHtml(node.debrief || '')}</textarea>
+      </div>
+      <div class="scenario-choice-list"${node.terminal ? ' hidden' : ''}>
+        ${choices.map((choice) => scenarioChoiceRowHtml(choice)).join('')}
+      </div>
+      <button type="button" class="btn ghost scenario-choice-add"${node.terminal ? ' hidden' : ''}>+ Přidat možnost</button>
+    </div>`;
+  }
+
+  function refreshScenarioNodeOptions() {
+    const list = $('#scenarioNodeList');
+    const cards = $$('.scenario-node-card', list);
+    const options = cards.map((card, index) => {
+      const promptText = $('.scenario-node-prompt', card).value.trim();
+      $('.scenario-node-head b', card).textContent = `Uzel ${index + 1}${index === 0 ? ' (start)' : ''}`;
+      return { id: card.dataset.nodeId, label: `Uzel ${index + 1}${promptText ? ' — ' + promptText.slice(0, 30) : ''}` };
+    });
+    $$('.scenario-choice-row', list).forEach((row) => {
+      const select = $('.scenario-choice-next', row);
+      const wanted = row.dataset.next || '';
+      select.innerHTML = '<option value="">— vyber uzel —</option>' + options.map((opt) => `<option value="${escapeHtml(opt.id)}">${escapeHtml(opt.label)}</option>`).join('');
+      select.value = options.some((opt) => opt.id === wanted) ? wanted : '';
+    });
+    $$('.scenario-node-remove', list).forEach((button) => { button.disabled = cards.length <= 2; });
+  }
+
+  function updateScenarioChoiceButtons(card) {
+    const rows = $$('.scenario-choice-row', card);
+    $$('.scenario-choice-remove', card).forEach((button) => { button.disabled = rows.length <= 2; });
+    $('.scenario-choice-add', card).disabled = rows.length >= 4;
+  }
+
+  function bindScenarioChoiceRowEvents(row, card) {
+    const select = $('.scenario-choice-next', row);
+    select.onchange = () => { row.dataset.next = select.value; };
+    $('.scenario-choice-remove', row).onclick = () => {
+      if ($$('.scenario-choice-row', card).length <= 2) return;
+      row.remove();
+      updateScenarioChoiceButtons(card);
+    };
+  }
+
+  function bindScenarioNodeCardEvents(card) {
+    const terminalCheckbox = $('.scenario-node-terminal', card);
+    const terminalFields = $('.scenario-terminal-fields', card);
+    const choiceList = $('.scenario-choice-list', card);
+    const addChoiceBtn = $('.scenario-choice-add', card);
+
+    terminalCheckbox.onchange = () => {
+      const isTerminal = terminalCheckbox.checked;
+      terminalFields.hidden = !isTerminal;
+      choiceList.hidden = isTerminal;
+      addChoiceBtn.hidden = isTerminal;
+    };
+    $('.scenario-node-prompt', card).addEventListener('input', refreshScenarioNodeOptions);
+    $('.scenario-node-remove', card).onclick = () => {
+      if ($$('.scenario-node-card', $('#scenarioNodeList')).length <= 2) return;
+      card.remove();
+      refreshScenarioNodeOptions();
+    };
+    addChoiceBtn.onclick = () => {
+      if ($$('.scenario-choice-row', choiceList).length >= 4) return;
+      choiceList.insertAdjacentHTML('beforeend', scenarioChoiceRowHtml({ label: '', next: '', feedback: '' }));
+      bindScenarioChoiceRowEvents(choiceList.lastElementChild, card);
+      refreshScenarioNodeOptions();
+      updateScenarioChoiceButtons(card);
+    };
+    $$('.scenario-choice-row', choiceList).forEach((row) => bindScenarioChoiceRowEvents(row, card));
+    updateScenarioChoiceButtons(card);
+  }
+
+  function openScenarioEditor(scenario) {
+    scenarioEditorId = scenario ? scenario.id : null;
+    $('#scenarioEditorTitle').textContent = scenario ? `Upravit — ${scenario.title}` : 'Nová modelová situace';
+    $('#scenarioTitleInput').value = scenario?.title || '';
+    $('#scenarioRealmSelect').value = scenario?.realm || 'field';
+    $('#scenarioIntroInput').value = scenario?.intro || '';
+
+    let nodes;
+    if (scenario) {
+      nodes = Object.entries(scenario.nodes).map(([id, node]) => ({ id, ...node }));
+      nodes.sort((a, b) => (a.id === scenario.startNode ? -1 : b.id === scenario.startNode ? 1 : 0));
+    } else {
+      nodes = [newScenarioNodeData(), { ...newScenarioNodeData(), terminal: true, choices: [] }];
+    }
+
+    $('#scenarioNodeList').innerHTML = nodes.map((node, index) => scenarioNodeCardHtml(node, index)).join('');
+    $$('.scenario-node-card', $('#scenarioNodeList')).forEach((card) => bindScenarioNodeCardEvents(card));
+    refreshScenarioNodeOptions();
+    $('#scenarioEditorMsg').textContent = '';
+    $('#scenarioEditorDialog').showModal();
+  }
+
+  async function saveScenarioEditor(event) {
+    event.preventDefault();
+    const title = $('#scenarioTitleInput').value.trim();
+    const realm = $('#scenarioRealmSelect').value;
+    const intro = $('#scenarioIntroInput').value.trim();
+    if (!title) {
+      $('#scenarioEditorMsg').textContent = 'Zadej název situace.';
+      return;
+    }
+
+    const cards = $$('.scenario-node-card', $('#scenarioNodeList'));
+    if (cards.length < 2) {
+      $('#scenarioEditorMsg').textContent = 'Situace potřebuje alespoň 2 uzly.';
+      return;
+    }
+
+    const nodes = cards.map((card) => {
+      const id = card.dataset.nodeId;
+      const prompt = $('.scenario-node-prompt', card).value.trim();
+      const terminal = $('.scenario-node-terminal', card).checked;
+      if (terminal) {
+        return {
+          id,
+          prompt,
+          terminal: true,
+          outcome: $('.scenario-node-outcome', card).value,
+          debrief: $('.scenario-node-debrief', card).value.trim(),
+        };
+      }
+      const choices = $$('.scenario-choice-row', card)
+        .map((row) => ({
+          label: $('.scenario-choice-label', row).value.trim(),
+          next: $('.scenario-choice-next', row).value,
+          feedback: $('.scenario-choice-feedback', row).value.trim(),
+        }))
+        .filter((choice) => choice.label && choice.next);
+      return { id, prompt, terminal: false, choices };
+    });
+
+    if (nodes.some((node) => !node.prompt)) {
+      $('#scenarioEditorMsg').textContent = 'Každý uzel potřebuje text.';
+      return;
+    }
+    if (nodes.some((node) => node.terminal && !node.debrief)) {
+      $('#scenarioEditorMsg').textContent = 'Každý konec potřebuje shrnutí.';
+      return;
+    }
+    if (nodes.some((node) => !node.terminal && node.choices.length < 2)) {
+      $('#scenarioEditorMsg').textContent = 'Každý uzel, který není konec, potřebuje alespoň 2 vyplněné možnosti (text i cílový uzel).';
+      return;
+    }
+    if (!nodes.some((node) => node.terminal)) {
+      $('#scenarioEditorMsg').textContent = 'Situace potřebuje alespoň jeden konec.';
+      return;
+    }
+
+    $('#scenarioEditorMsg').textContent = 'Ukládám…';
+    try {
+      const response = await fetch('/api/admin/scenarios', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id: scenarioEditorId, title, realm, intro, nodes }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení selhalo.');
+      $('#scenarioEditorMsg').textContent = 'Uloženo.';
+      setTimeout(() => { $('#scenarioEditorDialog').close(); loadAdminScenarios(); }, 500);
+    } catch (error) {
+      $('#scenarioEditorMsg').textContent = error.message || 'Uložení selhalo.';
     }
   }
 
@@ -1518,7 +1885,8 @@
     }
     if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
     if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
-    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'admin' || hash === 'mytests') return renderSpecial(hash);
+    if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
+    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
     routeHome();
   }
 
@@ -1622,6 +1990,18 @@
     $('#myTestClose').onclick = () => $('#myTestDialog').close();
     $('#myTestDialog').addEventListener('click', (event) => {
       if (event.target === $('#myTestDialog')) $('#myTestDialog').close();
+    });
+    $('#scenarioEditorForm').addEventListener('submit', saveScenarioEditor);
+    $('#scenarioNodeAddBtn').onclick = () => {
+      const list = $('#scenarioNodeList');
+      if ($$('.scenario-node-card', list).length >= 12) return;
+      list.insertAdjacentHTML('beforeend', scenarioNodeCardHtml(newScenarioNodeData(), $$('.scenario-node-card', list).length));
+      bindScenarioNodeCardEvents(list.lastElementChild);
+      refreshScenarioNodeOptions();
+    };
+    $('#scenarioEditorCancel').onclick = () => $('#scenarioEditorDialog').close();
+    $('#scenarioEditorDialog').addEventListener('click', (event) => {
+      if (event.target === $('#scenarioEditorDialog')) $('#scenarioEditorDialog').close();
     });
     window.addEventListener('hashchange', route);
   }

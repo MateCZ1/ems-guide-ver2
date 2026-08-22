@@ -76,6 +76,13 @@ async function route(request, env) {
   if (url.pathname === '/api/userdata' && request.method === 'GET') return getUserData(env, session);
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
   if (url.pathname === '/api/questions' && request.method === 'GET') return getTopicQuestions(request, env, session, activeTestId);
+  if (url.pathname === '/api/scenarios' && request.method === 'GET') {
+    const scenarioId = url.searchParams.get('id');
+    return scenarioId ? getScenarioPublic(env, session, scenarioId, activeTestId) : listScenariosPublic(env, session, activeTestId);
+  }
+  if (url.pathname === '/api/admin/scenarios' && request.method === 'GET') return listScenariosAdmin(env, session);
+  if (url.pathname === '/api/admin/scenarios' && request.method === 'POST') return saveScenario(request, env, session);
+  if (url.pathname === '/api/admin/scenarios' && request.method === 'DELETE') return deleteScenario(request, env, session);
   if (url.pathname === '/api/admin/users' && request.method === 'GET') {
     const discordId = url.searchParams.get('discordId');
     return discordId ? getStoredUserDetail(env, session, discordId) : listStoredUsers(env, session);
@@ -420,6 +427,7 @@ async function getUserData(env, session) {
     notes: stored?.notes || {},
     recent: stored?.recent || [],
     read: stored?.read || [],
+    completedScenarios: stored?.completedScenarios || [],
   });
 }
 
@@ -456,7 +464,11 @@ async function saveUserData(request, env, session) {
     ? [...new Set(body.read.map((value) => String(value).slice(0, 200)))].slice(0, 500)
     : [];
 
-  const data = { favorites, notes, recent, read };
+  const completedScenarios = Array.isArray(body?.completedScenarios)
+    ? [...new Set(body.completedScenarios.map((value) => String(value).slice(0, 200)))].slice(0, 200)
+    : [];
+
+  const data = { favorites, notes, recent, read, completedScenarios };
   await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
   return json({ ok: true });
 }
@@ -492,6 +504,149 @@ async function getTopicQuestions(request, env, session, activeTestId) {
   const bank = await env.USER_DATA.get(`questions:${topicId}`, 'json');
   const questions = (bank?.questions || []).map((q) => ({ id: q.id, text: q.text, answer: q.answer || '' }));
   return json({ ok: true, topicTitle: topic.title, questions });
+}
+
+const SCENARIO_REALMS = ['field', 'hospital', 'psychiatry', 'training'];
+
+async function listScenariosPublic(env, session, activeTestId) {
+  if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+
+  const realms = Array.isArray(session.realms) ? session.realms : [];
+  const hasAllAccess = realms.includes('all');
+  const scenarios = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'scenario:', cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (!record) continue;
+      if (!hasAllAccess && !realms.includes(record.realm)) continue;
+      scenarios.push({ id: record.id, title: record.title, realm: record.realm, intro: record.intro });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  scenarios.sort((a, b) => a.title.localeCompare(b.title, 'cs'));
+  return json({ ok: true, scenarios });
+}
+
+async function getScenarioPublic(env, session, id, activeTestId) {
+  if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+
+  const record = await env.USER_DATA.get(`scenario:${id}`, 'json');
+  if (!record) return json({ ok: false, error: 'Situace nenalezena.' }, 404);
+
+  const realms = Array.isArray(session.realms) ? session.realms : [];
+  const hasAllAccess = realms.includes('all');
+  if (!hasAllAccess && !realms.includes(record.realm)) return json({ ok: false, error: 'K této situaci nemáš přístup.' }, 403);
+
+  return json({ ok: true, scenario: record });
+}
+
+async function listScenariosAdmin(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+
+  const scenarios = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'scenario:', cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (record) scenarios.push(record);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  scenarios.sort((a, b) => a.title.localeCompare(b.title, 'cs'));
+  return json({ ok: true, scenarios });
+}
+
+async function saveScenario(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+
+  const title = String(body?.title || '').slice(0, 200).trim();
+  const realm = SCENARIO_REALMS.includes(body?.realm) ? body.realm : null;
+  const intro = String(body?.intro || '').slice(0, 500).trim();
+  const nodesInput = Array.isArray(body?.nodes) ? body.nodes : [];
+
+  if (!title) return json({ ok: false, error: 'Chybí název situace.' }, 400);
+  if (!realm) return json({ ok: false, error: 'Vyber platnou oblast.' }, 400);
+  if (nodesInput.length < 2) return json({ ok: false, error: 'Situace potřebuje alespoň 2 uzly (začátek a konec).' }, 400);
+  if (nodesInput.length > 12) return json({ ok: false, error: 'Nejvýše 12 uzlů na situaci.' }, 400);
+
+  const nodeIds = new Set();
+  for (const raw of nodesInput) {
+    const id = String(raw?.id || '').trim();
+    if (!id || nodeIds.has(id)) return json({ ok: false, error: 'Neplatné nebo duplicitní ID uzlu.' }, 400);
+    nodeIds.add(id);
+  }
+
+  const nodes = {};
+  for (const raw of nodesInput) {
+    const id = String(raw.id).trim();
+    const prompt = String(raw?.prompt || '').slice(0, 800).trim();
+    if (!prompt) return json({ ok: false, error: 'Každý uzel potřebuje text.' }, 400);
+    const terminal = Boolean(raw?.terminal);
+    if (terminal) {
+      const outcome = ['good', 'neutral', 'bad'].includes(raw?.outcome) ? raw.outcome : 'neutral';
+      const debrief = String(raw?.debrief || '').slice(0, 800).trim();
+      if (!debrief) return json({ ok: false, error: `Konec "${prompt.slice(0, 30)}" potřebuje shrnutí.` }, 400);
+      nodes[id] = { prompt, terminal: true, outcome, debrief };
+    } else {
+      const choicesInput = Array.isArray(raw?.choices) ? raw.choices : [];
+      const choices = choicesInput
+        .map((choice) => ({
+          label: String(choice?.label || '').slice(0, 200).trim(),
+          next: String(choice?.next || '').trim(),
+          feedback: String(choice?.feedback || '').slice(0, 300).trim(),
+        }))
+        .filter((choice) => choice.label && choice.next)
+        .slice(0, 4);
+      if (choices.length < 2) return json({ ok: false, error: `Uzel "${prompt.slice(0, 30)}" potřebuje alespoň 2 možnosti.` }, 400);
+      for (const choice of choices) {
+        if (!nodeIds.has(choice.next)) return json({ ok: false, error: `Možnost "${choice.label}" vede na neexistující uzel.` }, 400);
+      }
+      nodes[id] = { prompt, terminal: false, choices };
+    }
+  }
+
+  const hasTerminal = Object.values(nodes).some((node) => node.terminal);
+  if (!hasTerminal) return json({ ok: false, error: 'Situace potřebuje alespoň jeden konec.' }, 400);
+
+  const startNode = String(nodesInput[0].id).trim();
+  const id = body?.id ? String(body.id).trim().slice(0, 100) : `s-${crypto.randomUUID().slice(0, 8)}`;
+
+  const record = { id, title, realm, intro, startNode, nodes, updatedAt: new Date().toISOString() };
+  await env.USER_DATA.put(`scenario:${id}`, JSON.stringify(record));
+  return json({ ok: true, scenario: record });
+}
+
+async function deleteScenario(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí ID situace.' }, 400);
+
+  await env.USER_DATA.delete(`scenario:${id}`);
+  return json({ ok: true });
 }
 
 function isAdmin(session) {
