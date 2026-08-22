@@ -138,6 +138,14 @@
         </section>
         <div class="topic-layout">
           <aside class="toc-card">
+            <div class="page-find">
+              <input type="search" id="pageFindInput" placeholder="⌕ Najít na stránce…">
+              <div class="page-find-nav" id="pageFindNav" hidden>
+                <button type="button" id="pageFindPrev" aria-label="Předchozí výskyt">↑</button>
+                <span id="pageFindCount"></span>
+                <button type="button" id="pageFindNext" aria-label="Další výskyt">↓</button>
+              </div>
+            </div>
             <b>Na této stránce</b>
             <nav id="topicToc"></nav>
           </aside>
@@ -149,6 +157,10 @@
             <button class="btn ghost" type="button" id="flashcardBtn">🎓 Procvičit otázky</button>
             <button class="btn ghost" type="button" id="readToggleBtn">✅ Označit jako přečtené</button>
           </div>
+        </section>
+        <section class="related-topics" id="relatedTopics" hidden>
+          <b>Související témata</b>
+          <div class="related-topics-grid" id="relatedTopicsGrid"></div>
         </section>
         <footer class="topic-footer" id="topicFooter"></footer>
       </article>

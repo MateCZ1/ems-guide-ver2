@@ -20,7 +20,7 @@
     isAdmin: false,
     isSuperAdmin: false,
     userId: null,
-    adminTab: 'users',
+    adminTab: 'overview',
     testLocked: false,
     activeTest: null,
     searchIndex: -1,
@@ -323,12 +323,19 @@
     setView('category');
     setActiveNav('category', key);
     document.title = `${category.title} · EMS Field Guide`;
+    const realTopics = category.topics.filter((topic) => !topic.reference);
+    const readCount = realTopics.filter((topic) => state.read.has(topic.id)).length;
+    const percent = realTopics.length ? Math.round((readCount / realTopics.length) * 100) : 0;
     $('#categoryHero').innerHTML = `
       <img src="${category.image.file}" alt="${escapeHtml(category.image.alt)}">
       <div class="category-hero-copy">
         <span class="access-pill">${escapeHtml(category.accessLabel)}</span>
         <h1>${categoryIcons[key]} ${escapeHtml(category.title)}</h1>
         <p>${escapeHtml(category.description)}</p>
+        ${realTopics.length ? `<div class="category-progress">
+          <div class="progress-bar"><span style="width:${percent}%"></span></div>
+          <small>${readCount}/${realTopics.length} přečteno</small>
+        </div>` : ''}
       </div>`;
     $('#categoryFilter').value = '';
     renderTopicList(category, '');
@@ -393,8 +400,11 @@
 
     $('#articleContent').innerHTML = topic.messages.map((message, index) => renderMessage(message, topic, index)).join('');
     bindArticleImages();
+    if (!topic.reference) highlightAbbreviations($('#articleContent'));
+    resetPageFind();
     buildToc();
     renderPager(topic);
+    renderRelatedTopics(topic);
     scrollTo({ top: 0, behavior: 'smooth' });
     closeSidebar();
   }
@@ -445,6 +455,145 @@
     $('.toc-card').hidden = headings.length === 0;
   }
 
+  let abbrevIndex = null;
+
+  function buildAbbrevIndex() {
+    if (abbrevIndex) return abbrevIndex;
+    const map = new Map();
+    const entryRe = /^## (.+)\n(?:\*\*Celý název:\*\* (.+)\n)?\*\*Jednoduše:\*\* (.+)$/gm;
+    topics.forEach((topic) => {
+      (topic.messages || []).forEach((message) => {
+        if (message.kind !== 'abbreviations') return;
+        entryRe.lastIndex = 0;
+        let match;
+        while ((match = entryRe.exec(message.content || ''))) {
+          const abbr = match[1].trim();
+          if (abbr.length >= 2 && !map.has(abbr)) map.set(abbr, { full: (match[2] || '').trim(), simple: match[3].trim() });
+        }
+      });
+    });
+    const keys = [...map.keys()].sort((a, b) => b.length - a.length);
+    const wordClass = 'A-Za-z0-9À-ž';
+    const regex = keys.length
+      ? new RegExp(keys.map((k) => `(?<![${wordClass}])${escapeRegExp(k)}(?![${wordClass}])`).join('|'), 'g')
+      : null;
+    abbrevIndex = { map, regex };
+    return abbrevIndex;
+  }
+
+  const ABBR_SKIP_TAGS = new Set(['A', 'BUTTON', 'SCRIPT', 'STYLE', 'SVG', 'TEXTAREA', 'INPUT', 'CODE', 'PRE']);
+
+  function collectAbbrevTextNodes(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        let parent = node.parentElement;
+        while (parent && parent !== root) {
+          if (ABBR_SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
+          if (parent.classList && parent.classList.contains('abbr-hl')) return NodeFilter.FILTER_REJECT;
+          parent = parent.parentElement;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const nodes = [];
+    let node;
+    while ((node = walker.nextNode())) nodes.push(node);
+    return nodes;
+  }
+
+  function highlightAbbreviations(root) {
+    const { map, regex } = buildAbbrevIndex();
+    if (!regex) return;
+    collectAbbrevTextNodes(root).forEach((textNode) => {
+      if (!textNode.parentNode) return;
+      const text = textNode.nodeValue;
+      regex.lastIndex = 0;
+      let match;
+      let lastIndex = 0;
+      const frags = [];
+      while ((match = regex.exec(text))) {
+        const info = map.get(match[0]);
+        if (!info) { if (regex.lastIndex === match.index) regex.lastIndex++; continue; }
+        if (match.index > lastIndex) frags.push(document.createTextNode(text.slice(lastIndex, match.index)));
+        const span = document.createElement('span');
+        span.className = 'abbr-hl';
+        span.tabIndex = 0;
+        span.dataset.abbr = match[0];
+        span.dataset.full = info.full;
+        span.dataset.def = info.simple;
+        span.textContent = match[0];
+        frags.push(span);
+        lastIndex = match.index + match[0].length;
+        if (regex.lastIndex === match.index) regex.lastIndex++;
+      }
+      if (!frags.length) return;
+      if (lastIndex < text.length) frags.push(document.createTextNode(text.slice(lastIndex)));
+      const parent = textNode.parentNode;
+      frags.forEach((frag) => parent.insertBefore(frag, textNode));
+      parent.removeChild(textNode);
+    });
+  }
+
+  const $abbrPopover = document.createElement('div');
+  $abbrPopover.className = 'abbr-popover';
+  $abbrPopover.hidden = true;
+  document.body.appendChild($abbrPopover);
+  let abbrHideTimer = null;
+
+  function showAbbrPopover(target) {
+    clearTimeout(abbrHideTimer);
+    const abbr = target.dataset.abbr;
+    const full = target.dataset.full;
+    const def = target.dataset.def;
+    $abbrPopover.innerHTML = `<div class="abbr-popover-term">${escapeHtml(abbr)}${full ? ` <span class="abbr-popover-full">— ${escapeHtml(full)}</span>` : ''}</div><div class="abbr-popover-def">${escapeHtml(def)}</div>`;
+    $abbrPopover.hidden = false;
+    $abbrPopover.dataset.forAbbr = abbr;
+    const rect = target.getBoundingClientRect();
+    const pw = $abbrPopover.offsetWidth;
+    const ph = $abbrPopover.offsetHeight;
+    let top = rect.top - ph - 10;
+    $abbrPopover.classList.remove('placement-bottom');
+    if (top < 8) { top = rect.bottom + 10; $abbrPopover.classList.add('placement-bottom'); }
+    let left = rect.left + rect.width / 2 - pw / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - pw - 8));
+    $abbrPopover.style.top = `${top}px`;
+    $abbrPopover.style.left = `${left}px`;
+  }
+
+  function hideAbbrPopover() {
+    $abbrPopover.hidden = true;
+    delete $abbrPopover.dataset.forAbbr;
+  }
+
+  document.addEventListener('mouseover', (event) => {
+    const target = event.target.closest && event.target.closest('.abbr-hl');
+    if (target) showAbbrPopover(target);
+  });
+  document.addEventListener('mouseout', (event) => {
+    const target = event.target.closest && event.target.closest('.abbr-hl');
+    if (target) abbrHideTimer = setTimeout(hideAbbrPopover, 150);
+  });
+  document.addEventListener('focusin', (event) => {
+    if (event.target.classList && event.target.classList.contains('abbr-hl')) showAbbrPopover(event.target);
+  });
+  document.addEventListener('focusout', (event) => {
+    if (event.target.classList && event.target.classList.contains('abbr-hl')) hideAbbrPopover();
+  });
+  document.addEventListener('click', (event) => {
+    const target = event.target.closest && event.target.closest('.abbr-hl');
+    if (target) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!$abbrPopover.hidden && $abbrPopover.dataset.forAbbr === target.dataset.abbr) hideAbbrPopover();
+      else showAbbrPopover(target);
+      return;
+    }
+    if (!event.target.closest || !event.target.closest('.abbr-popover')) hideAbbrPopover();
+  });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') hideAbbrPopover(); });
+  window.addEventListener('scroll', () => hideAbbrPopover(), true);
+
   function renderPager(topic) {
     const categoryTopics = topic.categoryData.topics;
     const index = categoryTopics.findIndex((item) => item.id === topic.id);
@@ -453,6 +602,124 @@
     $('#topicFooter').innerHTML = `
       ${previous ? `<a class="pager" href="#topic/${previous.id}"><small>← Předchozí</small><b>${escapeHtml(previous.title)}</b></a>` : '<span></span>'}
       ${next ? `<a class="pager next" href="#topic/${next.id}"><small>Další →</small><b>${escapeHtml(next.title)}</b></a>` : ''}`;
+  }
+
+  function renderRelatedTopics(topic) {
+    const section = $('#relatedTopics');
+    if (topic.reference) { section.hidden = true; return; }
+    const categoryTopics = topic.categoryData.topics;
+    const siblings = categoryTopics.filter((item) => !item.reference && item.id !== topic.id);
+    if (!siblings.length) { section.hidden = true; return; }
+    const selfIndex = categoryTopics.findIndex((item) => item.id === topic.id);
+    const total = categoryTopics.length;
+    const ordered = [...siblings].sort((a, b) => {
+      const distance = (item) => (categoryTopics.indexOf(item) - selfIndex + total) % total;
+      return distance(a) - distance(b);
+    });
+    const picks = ordered.slice(0, 4);
+    $('#relatedTopicsGrid').innerHTML = picks.map((item) => `
+      <button class="related-topic-card" type="button" data-topic-id="${item.id}">
+        <span class="related-topic-icon">${topicIcon(item)}</span>
+        <span class="related-topic-copy"><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.simple)}</span></span>
+      </button>`).join('');
+    $$('[data-topic-id]', $('#relatedTopicsGrid')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
+    section.hidden = false;
+  }
+
+  let pageFindMatches = [];
+  let pageFindCurrent = -1;
+
+  function resetPageFind() {
+    $('#pageFindInput').value = '';
+    $('#pageFindNav').hidden = true;
+    pageFindMatches = [];
+    pageFindCurrent = -1;
+  }
+
+  function collectPageFindTextNodes(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        let parent = node.parentElement;
+        while (parent && parent !== root) {
+          if (parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE') return NodeFilter.FILTER_REJECT;
+          parent = parent.parentElement;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const nodes = [];
+    let node;
+    while ((node = walker.nextNode())) nodes.push(node);
+    return nodes;
+  }
+
+  function clearPageFindMarks() {
+    const root = $('#articleContent');
+    $$('mark.search-hit', root).forEach((mark) => {
+      const parent = mark.parentNode;
+      if (!parent) return;
+      parent.replaceChild(document.createTextNode(mark.textContent), mark);
+      parent.normalize();
+    });
+  }
+
+  function runPageFind(query) {
+    clearPageFindMarks();
+    const nav = $('#pageFindNav');
+    const countEl = $('#pageFindCount');
+    const needle = query.trim();
+    if (!needle) {
+      nav.hidden = true;
+      pageFindMatches = [];
+      pageFindCurrent = -1;
+      return;
+    }
+    const root = $('#articleContent');
+    const lowerNeedle = needle.toLocaleLowerCase('cs');
+    collectPageFindTextNodes(root).forEach((textNode) => {
+      if (!textNode.parentNode) return;
+      const text = textNode.nodeValue;
+      const lowerText = text.toLocaleLowerCase('cs');
+      let searchFrom = 0;
+      let idx;
+      let lastIndex = 0;
+      let found = false;
+      const frags = [];
+      while ((idx = lowerText.indexOf(lowerNeedle, searchFrom)) !== -1) {
+        found = true;
+        if (idx > lastIndex) frags.push(document.createTextNode(text.slice(lastIndex, idx)));
+        const mark = document.createElement('mark');
+        mark.className = 'search-hit';
+        mark.textContent = text.slice(idx, idx + needle.length);
+        frags.push(mark);
+        lastIndex = idx + needle.length;
+        searchFrom = lastIndex;
+      }
+      if (!found) return;
+      if (lastIndex < text.length) frags.push(document.createTextNode(text.slice(lastIndex)));
+      const parent = textNode.parentNode;
+      frags.forEach((frag) => parent.insertBefore(frag, textNode));
+      parent.removeChild(textNode);
+    });
+    pageFindMatches = $$('mark.search-hit', root);
+    nav.hidden = false;
+    if (!pageFindMatches.length) {
+      countEl.textContent = '0/0';
+      pageFindCurrent = -1;
+      return;
+    }
+    gotoPageFindMatch(0);
+  }
+
+  function gotoPageFindMatch(index) {
+    if (!pageFindMatches.length) return;
+    if (pageFindCurrent >= 0 && pageFindMatches[pageFindCurrent]) pageFindMatches[pageFindCurrent].classList.remove('search-hit-current');
+    pageFindCurrent = (index + pageFindMatches.length) % pageFindMatches.length;
+    const mark = pageFindMatches[pageFindCurrent];
+    mark.classList.add('search-hit-current');
+    mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('#pageFindCount').textContent = `${pageFindCurrent + 1}/${pageFindMatches.length}`;
   }
 
   function toggleBookmark(id, rerender = false) {
@@ -476,6 +743,7 @@
       renderSidebarNavigation();
       if (location.hash === '#home' || !location.hash) renderHome();
       if (location.hash.startsWith('#topic/')) renderTopic(location.hash.slice('#topic/'.length));
+      if (location.hash.startsWith('#category/')) renderCategory(location.hash.slice('#category/'.length));
       if (location.hash === '#bookmarks' || location.hash === '#notes') renderSpecial(location.hash.slice(1));
     } catch {
       // Lokální verze bez Cloudflare Workeru poznámky ani oblíbené nenačte.
@@ -874,11 +1142,12 @@
   }
 
   async function renderAdmin(tab) {
-    state.adminTab = tab || state.adminTab || 'users';
+    state.adminTab = tab || state.adminTab || 'overview';
     document.title = 'Administrace · EMS Field Guide';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>SPRÁVA</div><h1>Administrace</h1><p>Data uživatelů a nahlášené nepřesnosti na jednom místě.</p></header>
       <div class="admin-tabs">
+        <button class="admin-tab${state.adminTab === 'overview' ? ' active' : ''}" type="button" data-admin-tab="overview">Přehled</button>
         <button class="admin-tab${state.adminTab === 'users' ? ' active' : ''}" type="button" data-admin-tab="users">Uživatelská data</button>
         <button class="admin-tab${state.adminTab === 'reports' ? ' active' : ''}" type="button" data-admin-tab="reports">Nahlášené nepřesnosti</button>
         <button class="admin-tab${state.adminTab === 'questions' ? ' active' : ''}" type="button" data-admin-tab="questions">Otázky ke kapitolám</button>
@@ -893,7 +1162,32 @@
     else if (state.adminTab === 'tests') await loadAdminTests();
     else if (state.adminTab === 'scenarios') await loadAdminScenarios();
     else if (state.adminTab === 'progress') await loadAdminProgress();
-    else await loadAdminUsers();
+    else if (state.adminTab === 'users') await loadAdminUsers();
+    else await loadAdminOverview();
+  }
+
+  async function loadAdminOverview() {
+    const container = $('#adminList');
+    try {
+      const response = await fetch('/api/admin/overview', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst přehled.');
+      const cards = [
+        { value: result.unresolvedReports, label: 'Nevyřešená hlášení', jump: 'reports' },
+        { value: result.inProgressTests, label: 'Testy v běhu', jump: 'tests' },
+        { value: result.pendingGradeTests, label: 'Čeká na vyhodnocení', jump: 'tests' },
+        { value: result.totalUsers, label: 'Sledovaných uživatelů', jump: 'users' },
+        { value: result.totalScenarios, label: 'Modelových situací', jump: 'scenarios' },
+      ];
+      container.innerHTML = `<div class="overview-grid">${cards.map((card) => `
+        <button class="overview-card" type="button" data-jump="${card.jump}">
+          <span class="overview-value">${card.value}</span>
+          <span class="overview-label">${escapeHtml(card.label)}</span>
+        </button>`).join('')}</div>`;
+      $$('[data-jump]', container).forEach((button) => button.onclick = () => renderAdmin(button.dataset.jump));
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst přehled.')}</div>`;
+    }
   }
 
   async function loadAdminProgress() {
@@ -961,6 +1255,35 @@
         row.hidden = Boolean(normalized) && !row.textContent.toLocaleLowerCase('cs').includes(normalized);
       });
     };
+  }
+
+  function bindBulkSelect({ listSelector, selectAllId, countId, actionButtons }) {
+    const list = $(listSelector);
+    const selectAll = $(`#${selectAllId}`);
+    const countEl = $(`#${countId}`);
+    if (!list || !selectAll) return;
+
+    function checkedBoxes() {
+      return $$('.bulk-select-checkbox', list).filter((box) => box.checked);
+    }
+    function refresh() {
+      const checked = checkedBoxes();
+      const visible = $$('.bulk-select-checkbox', list).filter((box) => !box.closest('[hidden]'));
+      selectAll.checked = visible.length > 0 && visible.every((box) => box.checked);
+      selectAll.indeterminate = checked.length > 0 && !selectAll.checked;
+      countEl.textContent = checked.length ? `${checked.length} vybráno` : '';
+      actionButtons.forEach(({ id }) => { $(`#${id}`).disabled = checked.length === 0; });
+    }
+    $$('.bulk-select-checkbox', list).forEach((box) => { box.onchange = refresh; });
+    selectAll.onchange = () => {
+      const visible = $$('.bulk-select-checkbox', list).filter((box) => !box.closest('[hidden]'));
+      visible.forEach((box) => { box.checked = selectAll.checked; });
+      refresh();
+    };
+    actionButtons.forEach(({ id, handler }) => {
+      $(`#${id}`).onclick = () => handler(checkedBoxes().map((box) => box.value));
+    });
+    refresh();
   }
 
   async function loadAdminUsers() {
@@ -1129,20 +1452,51 @@
       }
       container.innerHTML = `
         <div class="admin-toolbar"><input type="search" class="admin-search" id="reportSearchInput" placeholder="Hledat hlášení…"></div>
+        <div class="bulk-bar" id="reportBulkBar">
+          <label class="bulk-select-all"><input type="checkbox" id="reportSelectAll"> Vybrat vše</label>
+          <span class="bulk-count" id="reportBulkCount"></span>
+          <button class="btn ghost" type="button" id="reportBulkResolve" disabled>✅ Označit vybrané jako vyřešené</button>
+        </div>
         <div class="admin-list" id="reportListBody">${result.reports.map((report) => `
-        <button class="admin-row admin-report-row" type="button" data-report-id="${escapeHtml(report.id)}">
-          <span class="status-dot status-${report.status}" aria-hidden="true"></span>
-          <div class="admin-row-info">
-            <b>${escapeHtml(report.topicTitle || report.topicId)}</b>
-            <small>Nahlásil ${escapeHtml(report.reporterName || '?')}${report.createdAt ? ' · ' + new Date(report.createdAt).toLocaleString('cs') : ''}</small>
-            <small>${report.assignedToName ? 'Převzal ' + escapeHtml(report.assignedToName) : 'Nepřiděleno'}</small>
-          </div>
-          <span class="status-pill status-${report.status}">${statusLabel(report.status)}</span>
-        </button>`).join('')}</div>`;
+        <div class="admin-row-wrap" data-search="${escapeHtml((report.topicTitle || report.topicId || '').toLocaleLowerCase('cs'))}">
+          <input type="checkbox" class="bulk-select-checkbox" value="${escapeHtml(report.id)}">
+          <button class="admin-row admin-report-row" type="button" data-report-id="${escapeHtml(report.id)}">
+            <span class="status-dot status-${report.status}" aria-hidden="true"></span>
+            <div class="admin-row-info">
+              <b>${escapeHtml(report.topicTitle || report.topicId)}</b>
+              <small>Nahlásil ${escapeHtml(report.reporterName || '?')}${report.createdAt ? ' · ' + new Date(report.createdAt).toLocaleString('cs') : ''}</small>
+              <small>${report.assignedToName ? 'Převzal ' + escapeHtml(report.assignedToName) : 'Nepřiděleno'}</small>
+            </div>
+            <span class="status-pill status-${report.status}">${statusLabel(report.status)}</span>
+          </button>
+        </div>`).join('')}</div>`;
       $$('[data-report-id]', container).forEach((button) => button.onclick = () => openTicketDialog(button.dataset.reportId));
-      bindSimpleAdminSearch('reportSearchInput', '#reportListBody', '.admin-row');
+      bindSimpleAdminSearch('reportSearchInput', '#reportListBody', '.admin-row-wrap');
+      bindBulkSelect({
+        listSelector: '#reportListBody',
+        selectAllId: 'reportSelectAll',
+        countId: 'reportBulkCount',
+        actionButtons: [{ id: 'reportBulkResolve', handler: bulkResolveReports }],
+      });
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst hlášení.')}</div>`;
+    }
+  }
+
+  async function bulkResolveReports(ids) {
+    if (!confirm(`Označit ${ids.length} hlášení jako vyřešené?`)) return;
+    try {
+      const response = await fetch('/api/admin/reports/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ids, status: 'done' }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Hromadná úprava selhala.');
+      loadAdminReports();
+    } catch (error) {
+      alert(error.message || 'Hromadná úprava selhala.');
     }
   }
 
@@ -1627,20 +1981,58 @@
       }
       container.innerHTML = `
         <div class="admin-toolbar"><input type="search" class="admin-search" id="testSearchInput" placeholder="Hledat test…"></div>
+        ${state.isSuperAdmin ? `
+        <div class="bulk-bar" id="testBulkBar">
+          <label class="bulk-select-all"><input type="checkbox" id="testSelectAll"> Vybrat vše</label>
+          <span class="bulk-count" id="testBulkCount"></span>
+          <button class="btn ghost admin-delete" type="button" id="testBulkDelete" disabled>🗑 Smazat vybrané</button>
+        </div>` : ''}
         <div class="admin-list" id="testListBody">${result.tests.map((test) => `
-        <button class="admin-row admin-report-row" type="button" data-discord-id="${escapeHtml(test.discordId)}" data-test-id="${escapeHtml(test.id)}">
-          <span class="status-dot status-${myTestDotClass(test)}" aria-hidden="true"></span>
-          <div class="admin-row-info">
-            <b>${escapeHtml(test.userName || test.discordId)}</b>
-            <small>Zadal ${escapeHtml(test.assignedByName || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''}</small>
-            <small>${test.questionCount ?? '?'} otázek</small>
-          </div>
-          <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
-        </button>`).join('')}</div>`;
+        <div class="admin-row-wrap">
+          ${state.isSuperAdmin ? `<input type="checkbox" class="bulk-select-checkbox" value="${escapeHtml(test.discordId)}::${escapeHtml(test.id)}">` : ''}
+          <button class="admin-row admin-report-row" type="button" data-discord-id="${escapeHtml(test.discordId)}" data-test-id="${escapeHtml(test.id)}">
+            <span class="status-dot status-${myTestDotClass(test)}" aria-hidden="true"></span>
+            <div class="admin-row-info">
+              <b>${escapeHtml(test.userName || test.discordId)}</b>
+              <small>Zadal ${escapeHtml(test.assignedByName || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''}</small>
+              <small>${test.questionCount ?? '?'} otázek</small>
+            </div>
+            <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
+          </button>
+        </div>`).join('')}</div>`;
       $$('[data-test-id]', container).forEach((button) => button.onclick = () => openTestDetail(button.dataset.discordId, button.dataset.testId));
-      bindSimpleAdminSearch('testSearchInput', '#testListBody', '.admin-row');
+      bindSimpleAdminSearch('testSearchInput', '#testListBody', '.admin-row-wrap');
+      if (state.isSuperAdmin) {
+        bindBulkSelect({
+          listSelector: '#testListBody',
+          selectAllId: 'testSelectAll',
+          countId: 'testBulkCount',
+          actionButtons: [{ id: 'testBulkDelete', handler: bulkDeleteTests }],
+        });
+      }
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst testy.')}</div>`;
+    }
+  }
+
+  async function bulkDeleteTests(compositeIds) {
+    if (!confirm(`Opravdu trvale smazat ${compositeIds.length} testů?`)) return;
+    const items = compositeIds.map((value) => {
+      const [discordId, testId] = value.split('::');
+      return { discordId, testId };
+    });
+    try {
+      const response = await fetch('/api/admin/tests/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ items }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Hromadné smazání selhalo.');
+      loadAdminTests();
+    } catch (error) {
+      alert(error.message || 'Hromadné smazání selhalo.');
     }
   }
 
@@ -2105,6 +2497,13 @@
     $('#scenarioEditorDialog').addEventListener('click', (event) => {
       if (event.target === $('#scenarioEditorDialog')) $('#scenarioEditorDialog').close();
     });
+    $('#pageFindInput').oninput = (event) => runPageFind(event.target.value);
+    $('#pageFindInput').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); gotoPageFindMatch(pageFindCurrent + (event.shiftKey ? -1 : 1)); }
+      if (event.key === 'Escape') { event.target.value = ''; runPageFind(''); event.target.blur(); }
+    });
+    $('#pageFindNext').onclick = () => gotoPageFindMatch(pageFindCurrent + 1);
+    $('#pageFindPrev').onclick = () => gotoPageFindMatch(pageFindCurrent - 1);
     window.addEventListener('hashchange', route);
   }
 

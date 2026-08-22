@@ -95,6 +95,7 @@ async function route(request, env) {
   }
   if (url.pathname === '/api/admin/reports' && request.method === 'POST') return updateReport(request, env, session);
   if (url.pathname === '/api/admin/reports' && request.method === 'DELETE') return deleteReport(request, env, session);
+  if (url.pathname === '/api/admin/reports/bulk' && request.method === 'POST') return bulkUpdateReports(request, env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'GET') return listQuestionBanks(env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'POST') return saveQuestionBank(request, env, session);
   if (url.pathname === '/api/admin/test/assign' && request.method === 'POST') return assignTest(request, env, session);
@@ -107,6 +108,8 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/test/grade' && request.method === 'POST') return gradeTest(request, env, session);
   if (url.pathname === '/api/admin/test/mark' && request.method === 'POST') return markTestQuestion(request, env, session);
   if (url.pathname === '/api/admin/tests' && request.method === 'DELETE') return deleteTestRecord(request, env, session);
+  if (url.pathname === '/api/admin/tests/bulk' && request.method === 'POST') return bulkDeleteTests(request, env, session);
+  if (url.pathname === '/api/admin/overview' && request.method === 'GET') return getAdminOverview(env, session);
   if (url.pathname === '/api/mytests' && request.method === 'GET') {
     const id = url.searchParams.get('id');
     return id ? getMyTest(env, session, id) : listMyTests(env, session);
@@ -301,6 +304,35 @@ async function updateReport(request, env, session) {
 
   await env.USER_DATA.put(key, JSON.stringify(ticket), { metadata: reportMetadata(ticket) });
   return json({ ok: true, report: ticket });
+}
+
+async function bulkUpdateReports(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const ids = Array.isArray(body?.ids) ? [...new Set(body.ids.map((v) => String(v).trim()).filter(Boolean))].slice(0, 200) : [];
+  const validStatuses = ['new', 'in_progress', 'done'];
+  const status = validStatuses.includes(body?.status) ? body.status : null;
+  if (!ids.length) return json({ ok: false, error: 'Nevybral jsi žádná hlášení.' }, 400);
+  if (!status) return json({ ok: false, error: 'Chybí platný stav.' }, 400);
+
+  let updated = 0;
+  for (const id of ids) {
+    const key = `report:${id}`;
+    const ticket = await env.USER_DATA.get(key, 'json');
+    if (!ticket) continue;
+    ticket.status = status;
+    ticket.updatedAt = new Date().toISOString();
+    await env.USER_DATA.put(key, JSON.stringify(ticket), { metadata: reportMetadata(ticket) });
+    updated += 1;
+  }
+  return json({ ok: true, updated });
 }
 
 async function deleteReport(request, env, session) {
@@ -657,6 +689,40 @@ function isSuperAdmin(session) {
   return Boolean(session.superAdmin);
 }
 
+async function getAdminOverview(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+
+  let totalUsers = 0;
+  let unresolvedReports = 0;
+  let inProgressTests = 0;
+  let pendingGradeTests = 0;
+  let totalScenarios = 0;
+
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      const name = key.name;
+      if (!name.includes(':')) {
+        totalUsers += 1;
+      } else if (name.startsWith('report:')) {
+        const status = key.metadata?.status || 'new';
+        if (status === 'new' || status === 'in_progress') unresolvedReports += 1;
+      } else if (name.startsWith('test:')) {
+        const status = key.metadata?.status || 'in_progress';
+        if (status === 'in_progress') inProgressTests += 1;
+        if (status === 'submitted' && !key.metadata?.grade) pendingGradeTests += 1;
+      } else if (name.startsWith('scenario:')) {
+        totalScenarios += 1;
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  return json({ ok: true, totalUsers, unresolvedReports, inProgressTests, pendingGradeTests, totalScenarios });
+}
+
 async function listStoredUsers(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
@@ -944,6 +1010,37 @@ async function deleteTestRecord(request, env, session) {
   if (activeId === testId) await env.USER_DATA.delete(activeTestKey(discordId));
 
   return json({ ok: true });
+}
+
+async function bulkDeleteTests(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const items = Array.isArray(body?.items)
+    ? body.items
+        .map((item) => ({ discordId: String(item?.discordId || '').trim(), testId: String(item?.testId || '').trim() }))
+        .filter((item) => item.discordId && item.testId)
+        .slice(0, 200)
+    : [];
+  if (!items.length) return json({ ok: false, error: 'Nevybral jsi žádné testy.' }, 400);
+
+  let deleted = 0;
+  for (const { discordId, testId } of items) {
+    const key = testRecordKey(discordId, testId);
+    const record = await env.USER_DATA.get(key, 'json');
+    if (!record) continue;
+    await env.USER_DATA.delete(key);
+    const activeId = await env.USER_DATA.get(activeTestKey(discordId));
+    if (activeId === testId) await env.USER_DATA.delete(activeTestKey(discordId));
+    deleted += 1;
+  }
+  return json({ ok: true, deleted });
 }
 
 async function gradeTest(request, env, session) {
