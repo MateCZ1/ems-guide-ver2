@@ -547,7 +547,7 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .admin-delete { flex: 0 0 auto; color: var(--red); border-color: color-mix(in srgb, var(--red) 30%, var(--line)); }
 .admin-delete:hover { border-color: var(--red); background: var(--red-soft); }
 .admin-delete:disabled { cursor: wait; opacity: .6; }
-.admin-tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+.admin-tabs, .scenario-realm-tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
 .admin-tab { min-height: 38px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
 .admin-tab:hover { border-color: var(--line-strong); color: var(--text); }
 .admin-tab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }

@@ -21,6 +21,8 @@
     isSuperAdmin: false,
     userId: null,
     adminTab: 'overview',
+    scenarioRealm: 'all',
+    scenariosCache: [],
     testLocked: false,
     activeTest: null,
     searchIndex: -1,
@@ -937,26 +939,63 @@
     document.title = 'Modelové situace · EMS Field Guide';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>NACVIČ SI ROZHODOVÁNÍ</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p></header>
+      <div id="scenarioRealmFilter"></div>
       <div id="scenarioListBody"><div class="empty-card">Načítám…</div></div>`;
     const container = $('#scenarioListBody');
     try {
       const response = await fetch('/api/scenarios', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst situace.');
+      state.scenariosCache = result.scenarios;
       if (!result.scenarios.length) {
         container.innerHTML = '<div class="empty-card">Zatím tu nejsou žádné modelové situace pro tvé oblasti.</div>';
         return;
       }
-      container.innerHTML = `<div class="bookmark-grid">${result.scenarios.map((scenario) => `
-        <button class="topic-row" data-scenario-id="${escapeHtml(scenario.id)}">
-          <span class="topic-row-icon">🧭</span>
-          <span class="topic-row-copy"><b>${escapeHtml(scenario.title)}${state.completedScenarios.has(scenario.id) ? ' <span class="mark-badge mark-correct">✅ Dokončeno</span>' : ''}</b><span>${escapeHtml(scenario.intro || realmNames[scenario.realm] || '')}</span></span>
-          <span class="level-pill">Spustit</span>
-        </button>`).join('')}</div>`;
-      $$('[data-scenario-id]', container).forEach((button) => button.onclick = () => { location.hash = `scenario/${button.dataset.scenarioId}`; });
+      const presentRealms = [...new Set(result.scenarios.map((scenario) => scenario.realm))];
+      if (!presentRealms.includes(state.scenarioRealm)) state.scenarioRealm = 'all';
+      renderScenarioRealmFilter(presentRealms);
+      renderScenarioListBody();
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</div>`;
     }
+  }
+
+  function renderScenarioRealmFilter(presentRealms) {
+    const filterBox = $('#scenarioRealmFilter');
+    if (!filterBox) return;
+    if (presentRealms.length < 2) {
+      filterBox.innerHTML = '';
+      return;
+    }
+    const tabs = [{ key: 'all', label: 'Vše' }, ...presentRealms.map((key) => {
+      const realm = data.realms.find((r) => r.key === key);
+      return { key, label: `${realm?.icon || ''} ${realmNames[key] || key}` };
+    })];
+    filterBox.innerHTML = `<div class="scenario-realm-tabs">${tabs.map((tab) => `
+      <button type="button" class="admin-tab${state.scenarioRealm === tab.key ? ' active' : ''}" data-scenario-realm="${tab.key}">${escapeHtml(tab.label)}</button>
+    `).join('')}</div>`;
+    $$('[data-scenario-realm]', filterBox).forEach((button) => button.onclick = () => {
+      state.scenarioRealm = button.dataset.scenarioRealm;
+      renderScenarioRealmFilter(presentRealms);
+      renderScenarioListBody();
+    });
+  }
+
+  function renderScenarioListBody() {
+    const container = $('#scenarioListBody');
+    if (!container) return;
+    const scenarios = (state.scenariosCache || []).filter((scenario) => state.scenarioRealm === 'all' || scenario.realm === state.scenarioRealm);
+    if (!scenarios.length) {
+      container.innerHTML = '<div class="empty-card">V této oblasti zatím nejsou žádné modelové situace.</div>';
+      return;
+    }
+    container.innerHTML = `<div class="bookmark-grid">${scenarios.map((scenario) => `
+      <button class="topic-row" data-scenario-id="${escapeHtml(scenario.id)}">
+        <span class="topic-row-icon">🧭</span>
+        <span class="topic-row-copy"><b>${escapeHtml(scenario.title)}${state.completedScenarios.has(scenario.id) ? ' <span class="mark-badge mark-correct">✅ Dokončeno</span>' : ''}</b><span>${escapeHtml(scenario.intro || realmNames[scenario.realm] || '')}</span></span>
+        <span class="level-pill">Spustit</span>
+      </button>`).join('')}</div>`;
+    $$('[data-scenario-id]', container).forEach((button) => button.onclick = () => { location.hash = `scenario/${button.dataset.scenarioId}`; });
   }
 
   let scenarioPlayState = null;
