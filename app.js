@@ -1016,26 +1016,30 @@
       const response = await fetch(`/api/scenarios?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst situaci.');
-      scenarioPlayState = { scenario: result.scenario, nodeId: result.scenario.startNode, feedback: null };
-      renderScenarioNode();
+      scenarioPlayState = { scenario: result.scenario, nodeId: result.scenario.startNode, feedback: null, step: 1 };
+      renderScenarioShell();
+      renderScenarioNode(false);
     } catch (error) {
       $('#specialView').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situaci.')}</div>`;
     }
   }
 
-  function renderScenarioNode() {
-    if (!scenarioPlayState) return;
-    const { scenario, nodeId, feedback } = scenarioPlayState;
-    const node = scenario.nodes[nodeId];
-    if (!node) {
-      $('#specialView').innerHTML = '<div class="empty-card">Tato situace má poškozená data. Nahlas to prosím správci.</div>';
-      return;
-    }
-    if (node.terminal && !state.completedScenarios.has(scenario.id)) markScenarioCompleted(scenario.id);
-
-    const outcome = scenarioOutcomeCopy[node.outcome] || scenarioOutcomeCopy.neutral;
+  function renderScenarioShell() {
+    const { scenario } = scenarioPlayState;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MODELOVÁ SITUACE</div><h1>${escapeHtml(scenario.title)}</h1><p>${escapeHtml(scenario.intro || '')}</p></header>
+      <header class="special-head">
+        <div class="eyebrow"><span></span>MODELOVÁ SITUACE · <span id="scenarioStepLabel">KROK 1</span></div>
+        <h1>${escapeHtml(scenario.title)}</h1>
+        <p>${escapeHtml(scenario.intro || '')}</p>
+      </header>
+      <div class="scenario-stage" id="scenarioStage"></div>`;
+  }
+
+  const CHOICE_LETTERS = ['A', 'B', 'C', 'D'];
+
+  function scenarioStageHtml(node, feedback) {
+    const outcome = scenarioOutcomeCopy[node.outcome] || scenarioOutcomeCopy.neutral;
+    return `
       ${feedback ? `<p class="scenario-feedback">💬 ${escapeHtml(feedback)}</p>` : ''}
       <div class="scenario-node-prompt-box${node.terminal ? ' terminal ' + outcome.className : ''}">
         ${node.terminal ? `<span class="scenario-outcome-badge ${outcome.className}">${outcome.label}</span>` : ''}
@@ -1048,27 +1052,68 @@
           <button type="button" class="btn primary" id="scenarioRestartBtn">🔁 Zkusit znovu</button>
         </div>` : `
         <div class="scenario-choice-buttons">
-          ${node.choices.map((choice, index) => `<button type="button" class="btn ghost scenario-choice-pick" data-choice-index="${index}">${escapeHtml(choice.label)}</button>`).join('')}
+          ${node.choices.map((choice, index) => `
+            <button type="button" class="btn ghost scenario-choice-pick" data-choice-index="${index}">
+              <span class="scenario-choice-letter">${CHOICE_LETTERS[index] || index + 1}</span>
+              <span class="scenario-choice-text">${escapeHtml(choice.label)}</span>
+            </button>`).join('')}
         </div>`}
     `;
+  }
+
+  function bindScenarioStageEvents(node) {
     if (node.terminal) {
       $('#scenarioBackBtn').onclick = () => { location.hash = 'scenarios'; };
       $('#scenarioRestartBtn').onclick = () => {
-        scenarioPlayState.nodeId = scenario.startNode;
+        scenarioPlayState.nodeId = scenarioPlayState.scenario.startNode;
         scenarioPlayState.feedback = null;
-        renderScenarioNode();
+        scenarioPlayState.step = 1;
+        renderScenarioNode(false);
       };
     } else {
-      $$('.scenario-choice-pick', $('#specialView')).forEach((button) => {
+      $$('.scenario-choice-pick', $('#scenarioStage')).forEach((button) => {
         button.onclick = () => {
           const choice = node.choices[Number(button.dataset.choiceIndex)];
           if (!choice) return;
           scenarioPlayState.nodeId = choice.next;
           scenarioPlayState.feedback = choice.feedback || null;
-          renderScenarioNode();
+          scenarioPlayState.step += 1;
+          renderScenarioNode(true);
         };
       });
     }
+  }
+
+  function renderScenarioNode(animate) {
+    if (!scenarioPlayState) return;
+    const { scenario, nodeId, feedback, step } = scenarioPlayState;
+    const node = scenario.nodes[nodeId];
+    const stage = $('#scenarioStage');
+    if (!stage) return;
+    if (!node) {
+      stage.innerHTML = '<div class="empty-card">Tato situace má poškozená data. Nahlas to prosím správci.</div>';
+      return;
+    }
+    if (node.terminal && !state.completedScenarios.has(scenario.id)) markScenarioCompleted(scenario.id);
+
+    const stepLabel = $('#scenarioStepLabel');
+    if (stepLabel) stepLabel.textContent = node.terminal ? 'KONEC' : `KROK ${step}`;
+
+    const html = scenarioStageHtml(node, feedback);
+    if (!animate) {
+      stage.innerHTML = html;
+      bindScenarioStageEvents(node);
+      return;
+    }
+    stage.classList.add('scenario-stage-leaving');
+    setTimeout(() => {
+      stage.innerHTML = html;
+      bindScenarioStageEvents(node);
+      stage.classList.remove('scenario-stage-leaving');
+      stage.classList.add('scenario-stage-entering');
+      void stage.offsetWidth;
+      stage.classList.remove('scenario-stage-entering');
+    }, 220);
   }
 
   function groupedTopicsHtml(topicList, rowHtml) {

@@ -691,7 +691,14 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .scenario-outcome-badge.neutral { background: var(--amber-soft); color: var(--amber); }
 .scenario-debrief { padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .scenario-choice-buttons { display: grid; gap: 8px; }
-.scenario-choice-buttons .btn { justify-content: flex-start; text-align: left; white-space: normal; height: auto; min-height: 44px; padding: 12px 16px; }
+.scenario-choice-buttons .btn { justify-content: flex-start; align-items: flex-start; text-align: left; white-space: normal; height: auto; min-height: 44px; padding: 12px 16px; gap: 12px; }
+.scenario-choice-buttons .btn:hover { border-color: var(--accent); background: var(--accent-soft); transform: translateX(2px); }
+.scenario-choice-letter { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-top: 1px; border-radius: 50%; background: var(--bg-deep); border: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 800; }
+.scenario-choice-buttons .btn:hover .scenario-choice-letter { border-color: var(--accent); color: var(--accent); }
+.scenario-choice-text { flex: 1 1 auto; line-height: 1.5; }
+.scenario-stage { display: grid; gap: 14px; transition: transform .22s ease, opacity .22s ease; }
+.scenario-stage-leaving { transform: translateX(-26px); opacity: 0; }
+.scenario-stage-entering { transform: translateX(26px); opacity: 0; }
 
 @media (max-width: 1180px) {
   :root { --sidebar: 250px; }
