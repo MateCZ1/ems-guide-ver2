@@ -207,6 +207,7 @@
       <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
       <a class="nav-link" href="#scenarios" data-special="scenarios"><span>🧭</span>Modelové situace</a>
       <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
+      <a class="nav-link" href="#help" data-special="help"><span>❓</span>Nápověda</a>
       ${state.isAdmin ? '<a class="nav-link" href="#admin" data-special="admin"><span>⚙</span>Administrace</a>' : ''}
     `;
 
@@ -852,6 +853,7 @@
     else if (type === 'admin') renderAdmin();
     else if (type === 'mytests') renderMyTests();
     else if (type === 'scenarios') renderScenariosList();
+    else if (type === 'help') renderHelp();
     else renderSources();
   }
 
@@ -2232,6 +2234,63 @@
       <div class="disclaimer-card"><span>🎭</span><div><b>Důležité omezení</b><p>${escapeHtml(data.disclaimer)}</p></div></div>`;
   }
 
+  function renderHelp() {
+    document.title = 'Nápověda · EMS Field Guide';
+    const groups = [
+      ['Hledání a orientace', [
+        ['🔎', 'Vyhledávání', 'Lupa nahoře (nebo Ctrl+K) prohledá názvy, obsah i zkratky napříč všemi materiály, ke kterým máš přístup — stačí napsat i jen rozepsanou zkratku.'],
+        ['⌕', 'Hledání na stránce', 'V pravém panelu na detailu tématu je pole „Najít na stránce" — projede přímo otevřený text a umožní skákat mezi jednotlivými výskyty.'],
+        ['🧭', 'Oblasti a kapitoly', 'V levém menu si nejdřív vybereš oblast (terén, nemocnice, psychiatrie, školení) a pak konkrétní kapitolu; vidíš vždy jen to, na co máš přidělený přístup.'],
+        ['🔗', 'Související témata', 'Na konci každého tématu najdeš odkazy na pár podobných témat ze stejné kapitoly, ať se snadno dostaneš k navazujícím postupům.'],
+      ]],
+      ['Tvůj postup', [
+        ['✅', 'Označit jako přečtené', 'U každého tématu (kromě sekcí se zkratkami a cizími pojmy) můžeš potvrdit, že sis ho prošel/a — přehled si to pamatuje i po odhlášení.'],
+        ['📊', 'Postup v kapitole a celkově', 'Na hlavní stránce vidíš celkové procento přečteného; kapitola, kterou máš hotovou celou, dostane odznak 100 %.'],
+        ['↩', 'Pokračovat ve čtení', 'Dlaždice na hlavní stránce tě jedním klikem vrátí přesně tam, kde jsi minule skončil/a.'],
+      ]],
+      ['Uložené a poznámky', [
+        ['☆', 'Oblíbené', 'Hvězdičkou u tématu si označíš to, co se ti bude hodit znovu — v sekci Uložené je pak najdeš přehledně roztříděné podle oblasti a kapitoly.'],
+        ['📝', 'Poznámky', 'Ke každému tématu si můžeš napsat soukromou poznámku jen pro sebe; je uložená u tvého účtu, takže ji uvidíš na jakémkoli zařízení.'],
+      ]],
+      ['Procvičování a testy', [
+        ['🎓', 'Kartičky (flashcards)', 'U témat s nahranými otázkami si je můžeš procvičit jako otáčecí kartičky — bez psaní odpovědi, jen pro vlastní ověření, jestli to víš.'],
+        ['🧾', 'Moje testy', 'Když ti admin zadá test, vidíš zadání, odešleš odpovědi vlastními slovy a po vyhodnocení i výsledek — u jednotlivých otázek uvidíš, jestli byla označená jako správně nebo špatně zodpovězená.'],
+        ['🧭', 'Modelové situace', 'Větvené scénáře, kde tvoje volby vedou k různým koncům — dobrému, neutrálnímu nebo špatnému — a na konci dostaneš krátký rozbor, proč to tak dopadlo.'],
+      ]],
+      ['Rychlé nástroje', [
+        ['＋', 'XABCDE', 'Rychlá připomínka postupu prvotního vyšetření pacienta se stručným popisem každého kroku a odkazy na plné postupy.'],
+        ['◐', 'Barevný motiv', 'Přepínač světlého a tmavého vzhledu najdeš v horní liště vpravo.'],
+      ]],
+    ];
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>NÁVOD</div><h1>Jak Field Guide funguje</h1><p>Rychlý přehled všech funkcí, které máš jako čtenář k dispozici — od vyhledávání až po testy a modelové situace.</p></header>
+      <div class="help-groups">${groups.map(([title, items]) => `
+        <section class="help-group">
+          <h2>${escapeHtml(title)}</h2>
+          <div class="help-grid">${items.map(([icon, name, desc]) => `
+            <div class="help-card">
+              <span class="help-card-icon">${icon}</span>
+              <b>${escapeHtml(name)}</b>
+              <p>${escapeHtml(desc)}</p>
+            </div>
+          `).join('')}</div>
+        </section>
+      `).join('')}
+        <section class="help-group">
+          <h2>Klávesové zkratky</h2>
+          <div class="shortcuts-list">
+            <div><kbd>J</kbd><span>Další téma v kapitole</span></div>
+            <div><kbd>K</kbd><span>Předchozí téma v kapitole</span></div>
+            <div><kbd>B</kbd><span>Uložit/odebrat z oblíbených</span></div>
+            <div><kbd>/</kbd><span>Otevřít hledání</span></div>
+            <div><kbd>Ctrl</kbd><kbd>K</kbd><span>Otevřít hledání</span></div>
+            <div><kbd>Esc</kbd><span>Zavřít okno / menu</span></div>
+            <div><kbd>?</kbd><span>Zobrazit tuto nápovědu</span></div>
+          </div>
+        </section>
+      </div>`;
+  }
+
   function buildSearchCorpus(topic) {
     if (!topic._searchCorpus) {
       topic._searchCorpus = normalize([
@@ -2366,7 +2425,7 @@
     if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
     if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
     if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
-    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
+    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
     routeHome();
   }
 
