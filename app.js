@@ -869,6 +869,8 @@
     }
   }
 
+  let testScenarioState = {};
+
   function renderTestView() {
     setView('special');
     setActiveNav('special', 'test');
@@ -879,26 +881,100 @@
       $('#specialView').innerHTML = '<div class="empty-card">Načítám test…</div>';
       return;
     }
+    testScenarioState = {};
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Test znalostí</h1><p>Odpověz vlastními slovy na všechny otázky. Dokud test neodešleš, nejde procházet materiály.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Test znalostí</h1><p>Odpověz vlastními slovy na všechny otázky a dokonči případnou modelovou situaci. Dokud test neodešleš, nejde procházet materiály.</p></header>
       <form class="test-form" id="testForm">
-        ${test.questions.map((question, index) => `
-          <div class="test-question">
-            <b>${index + 1}. ${escapeHtml(question.text)}</b>
-            <textarea data-question-id="${question.id}" rows="3" placeholder="Tvoje odpověď…" required></textarea>
-          </div>`).join('')}
+        ${test.questions.map((item, index) => renderTestItem(item, index)).join('')}
         <button type="submit" class="btn primary">Odeslat test</button>
         <small id="testStatusMsg" role="status"></small>
       </form>`;
+    test.questions.forEach((item) => {
+      if (item.type === 'scenario' && item.scenario) {
+        testScenarioState[item.id] = { scenario: item.scenario, nodeId: item.scenario.startNode, path: [], done: false, outcome: null };
+        renderTestScenarioNode(item.id);
+      }
+    });
     $('#testForm').addEventListener('submit', submitTest);
+  }
+
+  function renderTestItem(item, index) {
+    if (item.type === 'scenario') {
+      if (!item.scenario) {
+        return `<div class="test-question test-scenario-item">
+          <b>${index + 1}. Modelová situace</b>
+          <p class="empty-card">Tato modelová situace už není dostupná. Napiš správci.</p>
+        </div>`;
+      }
+      return `<div class="test-question test-scenario-item">
+        <b>${index + 1}. Modelová situace: ${escapeHtml(item.scenario.title)}</b>
+        <p class="test-scenario-intro">${escapeHtml(item.scenario.intro || '')}</p>
+        <div class="test-scenario-stage" id="testScenarioStage-${item.id}"></div>
+      </div>`;
+    }
+    return `<div class="test-question">
+      <b>${index + 1}. ${escapeHtml(item.text)}</b>
+      <textarea data-question-id="${item.id}" rows="3" placeholder="Tvoje odpověď…" required></textarea>
+    </div>`;
+  }
+
+  function renderTestScenarioNode(itemId) {
+    const st = testScenarioState[itemId];
+    const stage = $(`#testScenarioStage-${itemId}`);
+    if (!st || !stage) return;
+    const node = st.scenario.nodes[st.nodeId];
+    if (!node) {
+      stage.innerHTML = '<div class="empty-card">Tato situace má poškozená data. Nahlas to prosím správci.</div>';
+      return;
+    }
+    if (node.terminal) {
+      st.done = true;
+      st.outcome = node.outcome;
+      const outcome = scenarioOutcomeCopy[node.outcome] || scenarioOutcomeCopy.neutral;
+      stage.innerHTML = `
+        <div class="scenario-node-prompt-box terminal ${outcome.className}">
+          <span class="scenario-outcome-badge ${outcome.className}">${outcome.label}</span>
+          <p>${escapeHtml(node.prompt)}</p>
+          <p class="scenario-debrief">${escapeHtml(node.debrief)}</p>
+        </div>
+        <p class="test-scenario-done">✅ Situace dokončena, pokračuj na další otázky testu.</p>`;
+    } else {
+      stage.innerHTML = `
+        <div class="scenario-node-prompt-box"><p>${escapeHtml(node.prompt)}</p></div>
+        <div class="scenario-choice-buttons">
+          ${node.choices.map((choice, i) => `
+            <button type="button" class="btn ghost scenario-choice-pick" data-choice-index="${i}">
+              <span class="scenario-choice-letter">${CHOICE_LETTERS[i] || i + 1}</span>
+              <span class="scenario-choice-text">${escapeHtml(choice.label)}</span>
+            </button>`).join('')}
+        </div>`;
+      $$('.scenario-choice-pick', stage).forEach((button) => {
+        button.onclick = () => {
+          const choice = node.choices[Number(button.dataset.choiceIndex)];
+          if (!choice) return;
+          st.path.push(choice.label);
+          st.nodeId = choice.next;
+          renderTestScenarioNode(itemId);
+        };
+      });
+    }
   }
 
   async function submitTest(event) {
     event.preventDefault();
     const answers = {};
-    $$('[data-question-id]', $('#testForm')).forEach((textarea) => { answers[textarea.dataset.questionId] = textarea.value.trim(); });
-    if (Object.values(answers).some((value) => !value)) {
-      $('#testStatusMsg').textContent = 'Vyplň prosím všechny otázky.';
+    let allValid = true;
+    $$('[data-question-id]', $('#testForm')).forEach((textarea) => {
+      const value = textarea.value.trim();
+      if (!value) allValid = false;
+      answers[textarea.dataset.questionId] = value;
+    });
+    for (const [itemId, st] of Object.entries(testScenarioState)) {
+      if (!st.done) { allValid = false; continue; }
+      answers[itemId] = { outcome: st.outcome, path: st.path };
+    }
+    if (!allValid) {
+      $('#testStatusMsg').textContent = 'Vyplň prosím všechny otázky a dokonči všechny modelové situace.';
       return;
     }
     if (!confirm('Opravdu odeslat test? Po odeslání se odpovědi už nedají změnit.')) return;
@@ -1376,6 +1452,7 @@
     $('#readListAssignMsg').textContent = '';
     body.innerHTML = '<div class="empty-card">Načítám…</div>';
     dialog.dataset.discordId = discordId;
+    setTestType('questions');
     dialog.showModal();
     try {
       const response = await fetch(`/api/admin/users?discordId=${encodeURIComponent(discordId)}`, { credentials: 'same-origin', cache: 'no-store' });
@@ -1432,8 +1509,48 @@
   function updateAssignButtonState() {
     const checked = $$('.test-select-checkbox:checked', $('#readListBody'));
     const btn = $('#readListAssignBtn');
-    btn.disabled = checked.length < 5;
+    const scenarioMode = $('#testTypeToggle').dataset.mode === 'scenario';
+    const scenarioOk = !scenarioMode || Boolean($('#testScenarioSelect').value);
+    btn.disabled = checked.length < 5 || !scenarioOk;
     btn.textContent = `Zadat test z vybraných (${checked.length}/5+)`;
+  }
+
+  function setTestType(mode) {
+    const toggle = $('#testTypeToggle');
+    toggle.dataset.mode = mode;
+    $$('.admin-tab', toggle).forEach((button) => button.classList.toggle('active', button.dataset.testType === mode));
+    $('#testScenarioPicker').hidden = mode !== 'scenario';
+    if (mode === 'scenario') loadTestScenarioOptions();
+    updateAssignButtonState();
+  }
+
+  let testScenarioOptionsLoaded = false;
+
+  async function loadTestScenarioOptions() {
+    if (testScenarioOptionsLoaded) return;
+    const select = $('#testScenarioSelect');
+    try {
+      const response = await fetch('/api/admin/scenarios', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst situace.');
+      const scenarios = result.scenarios || [];
+      if (!scenarios.length) {
+        select.innerHTML = '<option value="">Zatím nejsou žádné modelové situace</option>';
+        return;
+      }
+      const byRealm = new Map();
+      scenarios.forEach((scenario) => {
+        if (!byRealm.has(scenario.realm)) byRealm.set(scenario.realm, []);
+        byRealm.get(scenario.realm).push(scenario);
+      });
+      select.innerHTML = `<option value="">— vyber situaci —</option>${[...byRealm.entries()].map(([realmKey, list]) => `
+        <optgroup label="${escapeHtml(realmNames[realmKey] || realmKey)}">
+          ${list.map((scenario) => `<option value="${escapeHtml(scenario.id)}">${escapeHtml(scenario.title)}</option>`).join('')}
+        </optgroup>`).join('')}`;
+      testScenarioOptionsLoaded = true;
+    } catch (error) {
+      select.innerHTML = `<option value="">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</option>`;
+    }
   }
 
   async function assignSelectedTest() {
@@ -1443,7 +1560,11 @@
     const checked = $$('.test-select-checkbox:checked', $('#readListBody'));
     const topicIds = checked.map((checkbox) => checkbox.value);
     if (topicIds.length < 5) return;
-    if (!confirm(`Zadat test uživateli ${userName}? Přepne se do testovacího režimu a nebude moct procházet materiály, dokud test neodešle.`)) return;
+    const scenarioMode = $('#testTypeToggle').dataset.mode === 'scenario';
+    const scenarioId = scenarioMode ? $('#testScenarioSelect').value : null;
+    if (scenarioMode && !scenarioId) return;
+    const scenarioNote = scenarioMode ? ' a modelovou situaci' : '';
+    if (!confirm(`Zadat test uživateli ${userName}${scenarioNote}? Přepne se do testovacího režimu a nebude moct procházet materiály, dokud test neodešle.`)) return;
 
     const btn = $('#readListAssignBtn');
     btn.disabled = true;
@@ -1454,11 +1575,11 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ discordId, userName, topicIds }),
+        body: JSON.stringify({ discordId, userName, topicIds, scenarioId: scenarioId || undefined }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Zadání testu selhalo.');
-      $('#readListAssignMsg').textContent = `Test zadán (${result.test.questions.length} otázek). Uživatel je teď v testovém režimu.`;
+      $('#readListAssignMsg').textContent = `Test zadán (${result.test.questions.length} položek${scenarioMode ? ' včetně modelové situace' : ''}). Uživatel je teď v testovém režimu.`;
       updateAssignButtonState();
     } catch (error) {
       $('#readListAssignMsg').textContent = error.message || 'Zadání testu selhalo.';
@@ -2092,6 +2213,20 @@
     }
   }
 
+  function testScenarioAnswerBlock(question, answer) {
+    if (!answer || !answer.outcome) {
+      return '<div class="ticket-note-block"><small>Výsledek</small><p>(zatím nedokončeno)</p></div>';
+    }
+    const outcome = scenarioOutcomeCopy[answer.outcome] || scenarioOutcomeCopy.neutral;
+    const path = Array.isArray(answer.path) ? answer.path : [];
+    return `
+      <div class="ticket-note-block">
+        <small>Dosažený konec</small>
+        <p><span class="scenario-outcome-badge ${outcome.className}">${outcome.label}</span></p>
+      </div>
+      ${path.length ? `<div class="ticket-note-block"><small>Zvolené kroky</small><ol class="test-scenario-path">${path.map((step) => `<li>${escapeHtml(step)}</li>`).join('')}</ol></div>` : ''}`;
+  }
+
   function renderTestDetailBody(test) {
     const body = $('#testDetailBody');
     const canMark = test.status === 'submitted';
@@ -2099,9 +2234,11 @@
       <p class="dialog-hint">Zadal ${escapeHtml(test.assignedBy?.name || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''} · stav: ${testStatusLabel(test.status)}</p>
       ${test.questions.map((question, index) => `
         <div class="test-question">
-          <b>${index + 1}. ${escapeHtml(question.text)}</b>
-          <div class="ticket-note-block"><small>Odpověď uživatele</small><p>${escapeHtml(test.answers?.[question.id] || '(zatím bez odpovědi)')}</p></div>
-          ${question.answer ? `<div class="ticket-note-block answer-key"><small>Správná odpověď (vidí jen admini)</small><p>${escapeHtml(question.answer)}</p></div>` : ''}
+          <b>${index + 1}. ${question.type === 'scenario' ? 'Modelová situace: ' + escapeHtml(question.scenarioTitle || '') : escapeHtml(question.text)}</b>
+          ${question.type === 'scenario'
+            ? testScenarioAnswerBlock(question, test.answers?.[question.id])
+            : `<div class="ticket-note-block"><small>Odpověď uživatele</small><p>${escapeHtml(test.answers?.[question.id] || '(zatím bez odpovědi)')}</p></div>
+               ${question.answer ? `<div class="ticket-note-block answer-key"><small>Správná odpověď (vidí jen admini)</small><p>${escapeHtml(question.answer)}</p></div>` : ''}`}
           ${canMark ? `
           <div class="grade-buttons">
             <button type="button" class="btn ghost grade-pass question-mark-btn${question.markedCorrect === true ? ' active' : ''}" data-question-id="${question.id}" data-correct="true">✅ Správně</button>
@@ -2249,8 +2386,10 @@
       $('#myTestMeta').textContent = `Zadáno ${test.assignedAt ? new Date(test.assignedAt).toLocaleString('cs') : '?'}${test.submittedAt ? ' · odevzdáno ' + new Date(test.submittedAt).toLocaleString('cs') : ''} · ${myTestLabel(test)}`;
       body.innerHTML = test.questions.map((question, index) => `
         <div class="test-question">
-          <b>${index + 1}. ${escapeHtml(question.text)}${questionMarkBadge(question.markedCorrect)}</b>
-          <div class="ticket-note-block"><p>${escapeHtml(test.answers?.[question.id] || '(bez odpovědi)')}</p></div>
+          <b>${index + 1}. ${question.type === 'scenario' ? 'Modelová situace: ' + escapeHtml(question.scenarioTitle || '') : escapeHtml(question.text)}${questionMarkBadge(question.markedCorrect)}</b>
+          ${question.type === 'scenario'
+            ? testScenarioAnswerBlock(question, test.answers?.[question.id])
+            : `<div class="ticket-note-block"><p>${escapeHtml(test.answers?.[question.id] || '(bez odpovědi)')}</p></div>`}
         </div>`).join('');
     } catch (error) {
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst test.')}</div>`;
@@ -2620,6 +2759,8 @@
     $('#readListClose').onclick = () => $('#readListDialog').close();
     $('#readListAssignBtn').onclick = assignSelectedTest;
     $('#readListSearchInput').oninput = (event) => filterAdminNestedList('#readListBody', event.target.value, '.test-select-row[data-search]');
+    $$('.admin-tab', $('#testTypeToggle')).forEach((button) => button.onclick = () => setTestType(button.dataset.testType));
+    $('#testScenarioSelect').onchange = updateAssignButtonState;
     $('#readListDialog').addEventListener('click', (event) => {
       if (event.target === $('#readListDialog')) $('#readListDialog').close();
     });

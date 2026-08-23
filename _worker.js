@@ -408,11 +408,22 @@ async function getActiveTest(env, session, activeTestId) {
   if (!activeTestId) return json({ ok: false, error: 'Nemáš žádný aktivní test.' }, 404);
   const record = await env.USER_DATA.get(testRecordKey(session.sub, activeTestId), 'json');
   if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+
+  const questions = [];
+  for (const q of record.questions) {
+    if (q.type === 'scenario') {
+      const scenario = await env.USER_DATA.get(`scenario:${q.scenarioId}`, 'json');
+      questions.push({ id: q.id, type: 'scenario', scenario: scenario || null, scenarioTitle: q.scenarioTitle });
+    } else {
+      questions.push({ id: q.id, type: 'question', text: q.text });
+    }
+  }
+
   return json({
     ok: true,
     test: {
       id: record.id,
-      questions: record.questions.map((q) => ({ id: q.id, text: q.text })),
+      questions,
       assignedAt: record.assignedAt,
     },
   });
@@ -433,12 +444,23 @@ async function submitActiveTest(request, env, session, activeTestId) {
   const record = await env.USER_DATA.get(key, 'json');
   if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
 
+  const OUTCOME_VALUES = new Set(['good', 'neutral', 'bad']);
   const answersInput = body && typeof body.answers === 'object' && body.answers !== null && !Array.isArray(body.answers) ? body.answers : {};
-  const validIds = new Set(record.questions.map((q) => q.id));
+  const itemsById = new Map(record.questions.map((q) => [q.id, q]));
   const answers = {};
-  for (const [questionId, text] of Object.entries(answersInput)) {
-    if (!validIds.has(questionId)) continue;
-    answers[questionId] = String(text || '').slice(0, 4000).trim();
+  for (const [questionId, value] of Object.entries(answersInput)) {
+    const item = itemsById.get(questionId);
+    if (!item) continue;
+    if (item.type === 'scenario') {
+      const outcome = OUTCOME_VALUES.has(value?.outcome) ? value.outcome : null;
+      if (!outcome) continue;
+      const path = Array.isArray(value?.path)
+        ? value.path.map((step) => String(step || '').slice(0, 200)).slice(0, 20)
+        : [];
+      answers[questionId] = { outcome, path };
+    } else {
+      answers[questionId] = String(value || '').slice(0, 4000).trim();
+    }
   }
 
   record.answers = answers;
@@ -866,12 +888,20 @@ async function assignTest(request, env, session) {
   const discordId = String(body?.discordId || '').trim();
   const userName = body?.userName ? String(body.userName).slice(0, 200) : null;
   const topicIds = Array.isArray(body?.topicIds) ? [...new Set(body.topicIds.map((v) => String(v).slice(0, 200)))] : [];
+  const scenarioId = body?.scenarioId ? String(body.scenarioId).trim().slice(0, 100) : null;
 
   if (!discordId) return json({ ok: false, error: 'Chybí uživatel.' }, 400);
   if (topicIds.length < 5) return json({ ok: false, error: 'Vyber minimálně 5 přečtených témat.' }, 400);
 
   const existingActive = await env.USER_DATA.get(activeTestKey(discordId));
   if (existingActive) return json({ ok: false, error: 'Uživatel už má aktivní test — nejdřív ho zruš nebo počkej na odevzdání.' }, 409);
+
+  let scenarioItem = null;
+  if (scenarioId) {
+    const scenario = await env.USER_DATA.get(`scenario:${scenarioId}`, 'json');
+    if (!scenario) return json({ ok: false, error: 'Vybraná modelová situace nebyla nalezena.' }, 400);
+    scenarioItem = { id: crypto.randomUUID(), type: 'scenario', scenarioId, scenarioTitle: scenario.title };
+  }
 
   const pool = [];
   const missing = [];
@@ -882,7 +912,7 @@ async function assignTest(request, env, session) {
       missing.push(topicId);
       continue;
     }
-    for (const q of questions) pool.push({ id: q.id, text: q.text, answer: q.answer || '', topicId });
+    for (const q of questions) pool.push({ id: q.id, type: 'question', text: q.text, answer: q.answer || '', topicId });
   }
   if (missing.length) {
     return json({ ok: false, error: `Tato témata ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}` }, 400);
@@ -896,6 +926,7 @@ async function assignTest(request, env, session) {
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   const selected = pool.slice(0, 10);
+  if (scenarioItem) selected.push(scenarioItem);
 
   const testId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -1131,7 +1162,13 @@ async function getMyTest(env, session, testId) {
     ok: true,
     test: {
       ...record,
-      questions: record.questions.map((q) => ({ id: q.id, text: q.text, markedCorrect: q.markedCorrect ?? null })),
+      questions: record.questions.map((q) => ({
+        id: q.id,
+        type: q.type === 'scenario' ? 'scenario' : 'question',
+        text: q.text,
+        scenarioTitle: q.scenarioTitle,
+        markedCorrect: q.markedCorrect ?? null,
+      })),
     },
   });
 }
