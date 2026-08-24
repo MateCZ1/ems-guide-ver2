@@ -1034,6 +1034,16 @@ async function setCurrentTestChampionRecord(env, discordId, displayName) {
 
 async function getTestChampionInfo(env) {
   let champion = await getCurrentTestChampion(env);
+  if (champion?.discordId && env.USER_DATA) {
+    // Validate the cached pointer against the actual per-user record with a
+    // strongly-consistent single-key read — the pointer can drift stale (e.g.
+    // after a removal that didn't fully propagate), so don't just trust it.
+    const check = await env.USER_DATA.getWithMetadata(champion.discordId, 'json');
+    if (!check?.metadata?.isTestChampion) {
+      champion = null;
+      await setCurrentTestChampionRecord(env, null, null);
+    }
+  }
   if (!champion && env.USER_DATA) {
     // Self-heal: the cached pointer is missing or stale, derive it from
     // whoever's metadata still carries the flag and re-cache it.

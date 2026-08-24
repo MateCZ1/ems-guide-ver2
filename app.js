@@ -1517,7 +1517,7 @@
     { id: 'day-and-night', icon: '🌗', title: 'Denní i noční', desc: 'Získej odznak Noční sova i Ranní ptáče zároveň.', check: () => state.timeBadges.has('night-owl') && state.timeBadges.has('early-bird') },
     { id: 'holiday-trio', icon: '🎊', title: 'Sváteční trio', desc: 'Získej odznaky Halloween, Vánoce i Nový rok zároveň.', check: () => state.timeBadges.has('halloween') && state.timeBadges.has('christmas') && state.timeBadges.has('new-year') },
     { id: 'streak-50', icon: '👑', title: 'Pán majetku, stylu a hodnot', desc: 'Dosáhni streaku 50 dní u otázky dne.', check: () => state.dailyBonusBestStreak >= 50 },
-    { id: 'benge-easter-egg', icon: '😈', title: 'Udělej Bengemu radost', desc: 'Najdi skryté tlačítko schované někde v materiálech.', check: () => state.timeBadges.has('benge-easter-egg') },
+    { id: 'benge-easter-egg', icon: '😈', title: 'Udělej Bengemu radost', desc: 'Výborně, najebal jsi Javierovi', check: () => state.timeBadges.has('benge-easter-egg') },
   ];
 
   function buildQuickSecretCtx() {
