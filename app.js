@@ -204,6 +204,7 @@
     $('#mainNav').innerHTML = `
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>⌂</span>Přehled</a>
       ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>' : ''}
+      ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#als" data-special="als"><span>⚡</span>ALS tahák</a>' : ''}
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
@@ -842,7 +843,7 @@
   }
 
   function renderSpecial(type) {
-    state.realm = type === 'xabcde' ? 'field' : 'all';
+    state.realm = (type === 'xabcde' || type === 'als') ? 'field' : 'all';
     localStorage.setItem('ems-realm', state.realm);
     renderSidebarNavigation();
     setView('special');
@@ -850,6 +851,7 @@
     scrollTo({ top: 0, behavior: 'smooth' });
     closeSidebar();
     if (type === 'xabcde') renderXabcde();
+    else if (type === 'als') renderAls();
     else if (type === 'bookmarks') renderBookmarks();
     else if (type === 'notes') renderNotes();
     else if (type === 'admin') renderAdmin();
@@ -1011,10 +1013,27 @@
       `).join('')}</div>`;
   }
 
+  function renderAls() {
+    document.title = 'ALS tahák · EMS Field Guide';
+    const steps = [
+      ['🌬️', 'Pokročilé zajištění cest', 'Když základní opatření nestačí — zvaž pokročilé zajištění dýchacích cest v rozsahu kompetencí.', 'procedures/a-dychaci-cesty'],
+      ['💉', 'Žilní / kostní vstup', 'Zajisti vstup pro tekutiny a léky — periferní žíla jako první volba, intraoseální jako záloha.', 'medicbag/kapsa-c-obeh-a-zilni-vstup'],
+      ['📈', 'Monitorace a defibrilace', 'Napoj monitor, sleduj rytmus a buď připraven/a k časné defibrilaci u šokovatelných rytmů.', 'acute/resuscitace'],
+      ['💊', 'Léky — dávky', 'Rychlá dávkovací karta nejpoužívanějších léků při resuscitaci a akutních stavech.', 'acute/leky-rychla-reference'],
+      ['🫁', 'ETCO2 a kvalita KPR', 'Kapnografie potvrzuje polohu pomůcky a ukazuje kvalitu komprese i případný ROSC.', 'acute/resuscitace'],
+    ];
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>DOPLNĚK K XABCDE</div><h1>ALS tahák</h1><p>Rychlá připomínka pokročilých zákroků — používej vedle XABCDE, ne místo něj. XABCDE zůstává hlavním postupem prvotního vyšetření.</p></header>
+      <div class="xabcde-grid">${steps.map(([icon, title, text, id]) => `
+        <a class="xabcde-step" href="#topic/${id}"><strong>${icon}</strong><div><h2>${title}</h2><p>${text}</p></div></a>
+      `).join('')}</div>`;
+  }
+
   async function renderScenariosList() {
     document.title = 'Modelové situace · EMS Field Guide';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>NACVIČ SI ROZHODOVÁNÍ</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>NACVIČ SI ROZHODOVÁNÍ</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p>
+      <button type="button" class="btn primary" id="scenarioRandomBtn" style="display:none">🎲 Náhodná situace</button></header>
       <div id="scenarioRealmFilter"></div>
       <div id="scenarioListBody"><div class="empty-card">Načítám…</div></div>`;
     const container = $('#scenarioListBody');
@@ -1031,6 +1050,16 @@
       if (!presentRealms.includes(state.scenarioRealm)) state.scenarioRealm = 'all';
       renderScenarioRealmFilter(presentRealms);
       renderScenarioListBody();
+      const randomBtn = $('#scenarioRandomBtn');
+      if (randomBtn) {
+        randomBtn.style.display = '';
+        randomBtn.onclick = () => {
+          const pool = (state.scenariosCache || []).filter((scenario) => state.scenarioRealm === 'all' || scenario.realm === state.scenarioRealm);
+          if (!pool.length) return;
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          location.hash = `scenario/${pick.id}`;
+        };
+      }
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</div>`;
     }
@@ -1113,14 +1142,16 @@
 
   const CHOICE_LETTERS = ['A', 'B', 'C', 'D'];
 
-  function scenarioStageHtml(node, feedback) {
+  function scenarioStageHtml(node, feedback, relatedTopicId) {
     const outcome = scenarioOutcomeCopy[node.outcome] || scenarioOutcomeCopy.neutral;
+    const relatedTopic = relatedTopicId ? topics.find((t) => t.id === relatedTopicId) : null;
     return `
       ${feedback ? `<p class="scenario-feedback">💬 ${escapeHtml(feedback)}</p>` : ''}
       <div class="scenario-node-prompt-box${node.terminal ? ' terminal ' + outcome.className : ''}">
         ${node.terminal ? `<span class="scenario-outcome-badge ${outcome.className}">${outcome.label}</span>` : ''}
         <p>${escapeHtml(node.prompt)}</p>
         ${node.terminal ? `<p class="scenario-debrief">${escapeHtml(node.debrief)}</p>` : ''}
+        ${node.terminal && relatedTopic ? `<a class="scenario-related-topic" href="#topic/${relatedTopic.id}">📖 Související materiál: ${escapeHtml(relatedTopic.title)}</a>` : ''}
       </div>
       ${node.terminal ? `
         <div class="report-actions">
@@ -1175,7 +1206,7 @@
     const stepLabel = $('#scenarioStepLabel');
     if (stepLabel) stepLabel.textContent = node.terminal ? 'KONEC' : `KROK ${step}`;
 
-    const html = scenarioStageHtml(node, feedback);
+    const html = scenarioStageHtml(node, feedback, scenario.relatedTopicId);
     if (!animate) {
       stage.innerHTML = html;
       bindScenarioStageEvents(node);
@@ -2482,6 +2513,7 @@
       ]],
       ['Rychlé nástroje', [
         ['＋', 'XABCDE', 'Rychlá připomínka postupu prvotního vyšetření pacienta se stručným popisem každého kroku a odkazy na plné postupy.'],
+        ['⚡', 'ALS tahák', 'Doplněk k XABCDE s odkazy na pokročilé zákroky — zajištění cest, žilní/kostní vstup, monitoraci, léky a kapnografii. XABCDE zůstává hlavním postupem.'],
         ['◐', 'Barevný motiv', 'Přepínač světlého a tmavého vzhledu najdeš v horní liště vpravo.'],
       ]],
     ];
@@ -2648,7 +2680,7 @@
     if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
     if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
     if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
-    if (hash === 'xabcde' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
+    if (hash === 'xabcde' || hash === 'als' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
     routeHome();
   }
 
