@@ -3658,9 +3658,24 @@
     }
   };
 
+  async function loadChampionBanner() {
+    const el = $('#championBanner');
+    if (!el) return;
+    try {
+      const response = await fetch('/api/champion', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok || !result.champion?.discordId) { el.hidden = true; return; }
+      el.innerHTML = `<span class="champion-banner-label">🏆 Aktuální šampion:</span> <span class="champion-name">${escapeHtml(result.champion.displayName || 'Neznámý')}</span>`;
+      el.hidden = false;
+    } catch {
+      el.hidden = true;
+    }
+  }
+
   renderNavigation();
   bindGlobalEvents();
   loadDiscordSession();
   loadUserData();
+  loadChampionBanner();
   route();
 })();

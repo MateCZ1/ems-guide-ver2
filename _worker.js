@@ -125,6 +125,7 @@ async function route(request, env) {
   if (url.pathname === '/api/my-season-badges' && request.method === 'GET') return getMySeasonAchievements(env, session);
   if (url.pathname === '/api/admin/season/reset' && request.method === 'POST') return resetSeason(request, env, session);
   if (url.pathname === '/api/admin/champion' && request.method === 'POST') return setChampionByAdmin(request, env, session);
+  if (url.pathname === '/api/champion' && request.method === 'GET') return getChampionInfo(env);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -863,6 +864,7 @@ async function computeRawBadgeStats(env, request) {
         chapterBadges,
         realmBadges,
         scenarioBadges,
+        isChampion: Boolean(key.metadata?.isChampion),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -904,7 +906,10 @@ async function buildDisplayNameMap(env) {
     const page = await env.USER_DATA.list({ cursor });
     for (const key of page.keys) {
       if (key.name.includes(':')) continue;
-      map.set(key.name, key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel');
+      map.set(key.name, {
+        displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
+        isChampion: Boolean(key.metadata?.isChampion),
+      });
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
@@ -912,11 +917,31 @@ async function buildDisplayNameMap(env) {
 }
 
 const SEASON_KEY = 'season:current';
+const CHAMPION_KEY = 'champion:current';
 const TEST_LEADERBOARD_MIN_MARKED = 5;
 
 async function getCurrentSeason(env) {
   if (!env.USER_DATA) return null;
   return await env.USER_DATA.get(SEASON_KEY, 'json');
+}
+
+async function getCurrentChampion(env) {
+  if (!env.USER_DATA) return null;
+  return await env.USER_DATA.get(CHAMPION_KEY, 'json');
+}
+
+async function setCurrentChampionRecord(env, discordId, displayName) {
+  if (!env.USER_DATA) return;
+  if (discordId) {
+    await env.USER_DATA.put(CHAMPION_KEY, JSON.stringify({ discordId, displayName }));
+  } else {
+    await env.USER_DATA.delete(CHAMPION_KEY);
+  }
+}
+
+async function getChampionInfo(env) {
+  const champion = await getCurrentChampion(env);
+  return json({ ok: true, champion });
 }
 
 function seasonSummary(season) {
@@ -945,7 +970,7 @@ async function getLeaderboard(env, session, request) {
     const scenarioBadges = Math.max(0, entry.scenarioBadges - base.scenarioBadges);
     const totalBadges = chapterBadges + realmBadges + scenarioBadges;
     if (totalBadges === 0) continue;
-    leaderboard.push({ discordId, displayName: entry.displayName, chapterBadges, realmBadges, scenarioBadges, totalBadges, isChampion: discordId === season?.championDiscordId });
+    leaderboard.push({ discordId, displayName: entry.displayName, chapterBadges, realmBadges, scenarioBadges, totalBadges, isChampion: entry.isChampion });
   }
 
   leaderboard.sort((a, b) => b.totalBadges - a.totalBadges || a.displayName.localeCompare(b.displayName, 'cs'));
@@ -966,13 +991,14 @@ async function getTestLeaderboard(env, session) {
     const marked = Math.max(0, entry.marked - base.marked);
     const correct = Math.max(0, entry.correct - base.correct);
     if (marked < TEST_LEADERBOARD_MIN_MARKED) continue;
+    const who = displayNames.get(discordId);
     leaderboard.push({
       discordId,
-      displayName: displayNames.get(discordId) || 'Neznámý uživatel',
+      displayName: who?.displayName || 'Neznámý uživatel',
       marked,
       correct,
       accuracy: Math.round((correct / marked) * 100),
-      isChampion: discordId === season?.championDiscordId,
+      isChampion: Boolean(who?.isChampion),
     });
   }
 
@@ -1103,22 +1129,23 @@ async function setChampionByAdmin(request, env, session) {
   }
   const discordId = body?.discordId ? String(body.discordId).trim().slice(0, 64) : null;
 
-  const season = await getCurrentSeason(env);
-  const previousChampionId = season?.championDiscordId || null;
+  const currentChampion = await getCurrentChampion(env);
+  const previousChampionId = currentChampion?.discordId || null;
 
   if (previousChampionId && previousChampionId !== discordId) {
     await setChampionFlag(env, previousChampionId, false);
   }
+
+  let championDisplayName = null;
   if (discordId) {
     await setChampionFlag(env, discordId, true);
+    const displayNames = await buildDisplayNameMap(env);
+    championDisplayName = displayNames.get(discordId)?.displayName || null;
   }
+  await setCurrentChampionRecord(env, discordId, championDisplayName);
 
+  const season = await getCurrentSeason(env);
   if (season) {
-    let championDisplayName = null;
-    if (discordId) {
-      const displayNames = await buildDisplayNameMap(env);
-      championDisplayName = displayNames.get(discordId) || null;
-    }
     season.championDiscordId = discordId;
     season.championDisplayName = championDisplayName;
     await env.USER_DATA.put(SEASON_KEY, JSON.stringify(season));
@@ -1160,7 +1187,7 @@ async function resetSeason(request, env, session) {
     finalTests.sort((a, b) => b.accuracy - a.accuracy);
 
     const displayNames = await buildDisplayNameMap(env);
-    for (const entry of finalTests) entry.displayName = displayNames.get(entry.discordId) || 'Neznámý uživatel';
+    for (const entry of finalTests) entry.displayName = displayNames.get(entry.discordId)?.displayName || 'Neznámý uživatel';
 
     await env.USER_DATA.put(`season:archive:${previous.number}`, JSON.stringify({
       number: previous.number,
@@ -1174,13 +1201,15 @@ async function resetSeason(request, env, session) {
 
     newChampionId = finalBadges[0]?.discordId || null;
     newChampionDisplayName = finalBadges[0]?.displayName || null;
-    const previousChampionId = previous.championDiscordId || null;
+    const currentChampion = await getCurrentChampion(env);
+    const previousChampionId = currentChampion?.discordId || null;
     if (previousChampionId && previousChampionId !== newChampionId) {
       await setChampionFlag(env, previousChampionId, false);
     }
     if (newChampionId && newChampionId !== previousChampionId) {
       await setChampionFlag(env, newChampionId, true);
     }
+    await setCurrentChampionRecord(env, newChampionId, newChampionDisplayName);
   }
 
   const badgeBaselines = {};
@@ -1462,6 +1491,10 @@ async function deleteStoredUser(request, env, session) {
     season.championDiscordId = null;
     season.championDisplayName = null;
     await env.USER_DATA.put(SEASON_KEY, JSON.stringify(season));
+  }
+  const currentChampion = await getCurrentChampion(env);
+  if (currentChampion?.discordId === discordId) {
+    await setCurrentChampionRecord(env, null, null);
   }
 
   await env.USER_DATA.delete(discordId);
