@@ -2173,6 +2173,7 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to nastavit.');
       loadAdminUsers();
+      loadChampionBanner();
     } catch (error) {
       alert(error.message || 'Nepodařilo se to nastavit.');
       button.disabled = false;

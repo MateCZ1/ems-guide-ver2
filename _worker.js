@@ -407,6 +407,25 @@ async function setChampionFlag(env, discordId, isChampion) {
   await env.USER_DATA.put(discordId, JSON.stringify(data), { metadata });
 }
 
+// Scans every user record for a lingering isChampion flag and clears it, except
+// for keepDiscordId (if given). Doesn't rely on the champion:current pointer
+// being accurate, so it self-heals even if that record is missing or stale.
+async function clearAllChampionFlagsExcept(env, keepDiscordId) {
+  if (!env.USER_DATA) return;
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      if (key.name === keepDiscordId) continue;
+      if (key.metadata?.isChampion) {
+        await setChampionFlag(env, key.name, false);
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+}
+
 async function touchUserRecord(env, session) {
   if (!env.USER_DATA) return;
   try {
@@ -944,7 +963,24 @@ async function setCurrentChampionRecord(env, discordId, displayName) {
 }
 
 async function getChampionInfo(env) {
-  const champion = await getCurrentChampion(env);
+  let champion = await getCurrentChampion(env);
+  if (!champion && env.USER_DATA) {
+    // Self-heal: the cached pointer is missing or stale, derive it from
+    // whoever's metadata still carries the flag and re-cache it.
+    let cursor;
+    outer: do {
+      const page = await env.USER_DATA.list({ cursor });
+      for (const key of page.keys) {
+        if (key.name.includes(':')) continue;
+        if (key.metadata?.isChampion) {
+          champion = { discordId: key.name, displayName: key.metadata?.displayName || key.metadata?.username || null };
+          break outer;
+        }
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    if (champion) await setCurrentChampionRecord(env, champion.discordId, champion.displayName);
+  }
   return json({ ok: true, champion });
 }
 
@@ -1131,12 +1167,7 @@ async function setChampionByAdmin(request, env, session) {
   }
   const discordId = body?.discordId ? String(body.discordId).trim().slice(0, 64) : null;
 
-  const currentChampion = await getCurrentChampion(env);
-  const previousChampionId = currentChampion?.discordId || null;
-
-  if (previousChampionId && previousChampionId !== discordId) {
-    await setChampionFlag(env, previousChampionId, false);
-  }
+  await clearAllChampionFlagsExcept(env, discordId);
 
   let championDisplayName = null;
   if (discordId) {
@@ -1203,12 +1234,8 @@ async function resetSeason(request, env, session) {
 
     newChampionId = finalBadges[0]?.discordId || null;
     newChampionDisplayName = finalBadges[0]?.displayName || null;
-    const currentChampion = await getCurrentChampion(env);
-    const previousChampionId = currentChampion?.discordId || null;
-    if (previousChampionId && previousChampionId !== newChampionId) {
-      await setChampionFlag(env, previousChampionId, false);
-    }
-    if (newChampionId && newChampionId !== previousChampionId) {
+    await clearAllChampionFlagsExcept(env, newChampionId);
+    if (newChampionId) {
       await setChampionFlag(env, newChampionId, true);
     }
     await setCurrentChampionRecord(env, newChampionId, newChampionDisplayName);
