@@ -125,6 +125,7 @@ async function route(request, env) {
   if (url.pathname === '/api/my-season-badges' && request.method === 'GET') return getMySeasonAchievements(env, session);
   if (url.pathname === '/api/admin/season/reset' && request.method === 'POST') return resetSeason(request, env, session);
   if (url.pathname === '/api/admin/test-champion' && request.method === 'POST') return setTestChampionByAdmin(request, env, session);
+  if (url.pathname === '/api/admin/reset-streaks' && request.method === 'POST') return resetAllStreaks(env, session);
   if (url.pathname === '/api/champion' && request.method === 'GET') return getChampionInfo(env);
   if (url.pathname === '/api/test-champion' && request.method === 'GET') return getTestChampionInfo(env);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -982,6 +983,38 @@ async function getChampionInfo(env) {
   return json({ ok: true, champion });
 }
 
+// Wipes only the *current* daily-question streak (and its last-answered-date
+// marker) for every user, so the live gold title becomes vacant and everyone
+// starts the streak race fresh. Deliberately leaves dailyBonusBestStreak,
+// dailyBonusCorrectStreak/BestCorrectStreak, dailyBonusMonthlyBestStreak, and
+// the lifetime answered/correct counts untouched — those feed permanent
+// secret badges and history that shouldn't be erased by this.
+async function resetAllStreaks(env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+
+  let count = 0;
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      const result = await env.USER_DATA.getWithMetadata(key.name, 'json');
+      if (!result || !result.value) continue;
+      const data = result.value;
+      if (!data.dailyBonusStreak && !data.dailyBonusLastDate) continue;
+      data.dailyBonusStreak = 0;
+      data.dailyBonusLastDate = null;
+      const metadata = { ...(result.metadata || {}), updatedAt: new Date().toISOString() };
+      await env.USER_DATA.put(key.name, JSON.stringify(data), { metadata });
+      count += 1;
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  return json({ ok: true, count });
+}
+
 // Red title: "testovací šampion" — season-based, exactly like the gold title
 // used to work before it was switched to the live streak above. Crowned at
 // season reset from the test-accuracy leaderboard's #1.
@@ -1038,6 +1071,7 @@ async function getLeaderboard(env, session, request) {
   const raw = await computeRawBadgeStats(env, request);
   const season = await getCurrentSeason(env);
   const baselines = season?.badgeBaselines || {};
+  const liveChampion = await getLiveStreakChampion(env);
 
   const leaderboard = [];
   for (const [discordId, entry] of raw) {
@@ -1047,7 +1081,15 @@ async function getLeaderboard(env, session, request) {
     const scenarioBadges = Math.max(0, entry.scenarioBadges - base.scenarioBadges);
     const totalBadges = chapterBadges + realmBadges + scenarioBadges;
     if (totalBadges === 0) continue;
-    leaderboard.push({ discordId, displayName: entry.displayName, chapterBadges, realmBadges, scenarioBadges, totalBadges });
+    leaderboard.push({
+      discordId,
+      displayName: entry.displayName,
+      chapterBadges,
+      realmBadges,
+      scenarioBadges,
+      totalBadges,
+      isChampion: Boolean(liveChampion && liveChampion.discordId === discordId),
+    });
   }
 
   leaderboard.sort((a, b) => b.totalBadges - a.totalBadges || a.displayName.localeCompare(b.displayName, 'cs'));
@@ -1485,6 +1527,8 @@ async function listStoredUsers(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
 
+  const liveChampion = await getLiveStreakChampion(env);
+
   const users = [];
   let cursor;
   do {
@@ -1500,6 +1544,7 @@ async function listStoredUsers(env, session) {
         notes: key.metadata?.notes ?? null,
         read: key.metadata?.read ?? null,
         isTestChampion: Boolean(key.metadata?.isTestChampion),
+        isChampion: Boolean(liveChampion && liveChampion.discordId === key.name),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;

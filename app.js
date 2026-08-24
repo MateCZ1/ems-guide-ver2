@@ -97,14 +97,18 @@
     return isTestChampion ? `<span class="test-champion-name">🎯 ${safe}</span>` : safe;
   }
 
+  function crownedNameHtml(name, isChampion, isTestChampion) {
+    const safe = escapeHtml(name);
+    const emojis = [isChampion ? '🏆' : '', isTestChampion ? '🎯' : ''].join('');
+    if (!emojis) return safe;
+    const cls = isChampion ? 'champion-name' : 'test-champion-name';
+    return `<span class="${cls}">${emojis} ${safe}</span>`;
+  }
+
   function renderUserPanelName() {
     const el = $('#userName');
     if (!el || !state.displayName) return;
-    const safe = escapeHtml(state.displayName);
-    const emojis = [state.isChampion ? '🏆' : '', state.isTestChampion ? '🎯' : ''].join('');
-    if (!emojis) { el.textContent = state.displayName; return; }
-    const cls = state.isChampion ? 'champion-name' : 'test-champion-name';
-    el.innerHTML = `<span class="${cls}">${emojis} ${safe}</span>`;
+    el.innerHTML = crownedNameHtml(state.displayName, state.isChampion, state.isTestChampion);
   }
 
   function inlineMarkdown(value) {
@@ -1819,7 +1823,7 @@
         $('#badgesLeaderboard').innerHTML = `<div class="leaderboard-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
+            <span class="leaderboard-name">${championNameHtml(entry.displayName, entry.isChampion)}</span>
             <span class="leaderboard-counts">📚 ${entry.chapterBadges} · 🏅 ${entry.realmBadges} · 🧭 ${entry.scenarioBadges}</span>
             <span class="leaderboard-total">${entry.totalBadges}</span>
           </div>`).join('')}</div>`;
@@ -2144,11 +2148,14 @@
         return;
       }
       container.innerHTML = `
-        <div class="admin-toolbar"><input type="search" class="admin-search" id="userSearchInput" placeholder="Hledat uživatele…"></div>
+        <div class="admin-toolbar">
+          <input type="search" class="admin-search" id="userSearchInput" placeholder="Hledat uživatele…">
+          ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="resetStreaksBtn">🔄 Vynulovat streaky všem</button>' : ''}
+        </div>
         <div class="admin-list" id="userListBody">${result.users.map((user) => `
         <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}" data-is-test-champion="${user.isTestChampion ? '1' : '0'}">
           <div class="admin-row-info">
-            <b>${testChampionNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isTestChampion)}</b>
+            <b>${crownedNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion, user.isTestChampion)}</b>
             <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
             <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek · ${user.read ?? 0} přečteno${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
           </div>
@@ -2161,6 +2168,8 @@
       $$('.admin-delete', container).forEach((button) => button.onclick = () => deleteAdminUser(button.closest('.admin-row').dataset.discordId, button));
       $$('.admin-view-read', container).forEach((button) => button.onclick = () => openReadDialog(button.closest('.admin-row').dataset.discordId));
       $$('.admin-toggle-champion', container).forEach((button) => button.onclick = () => toggleAdminChampion(button));
+      const resetStreaksBtn = $('#resetStreaksBtn');
+      if (resetStreaksBtn) resetStreaksBtn.onclick = () => resetAllStreaks(resetStreaksBtn);
       bindSimpleAdminSearch('userSearchInput', '#userListBody', '.admin-row');
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
@@ -2187,6 +2196,24 @@
     } catch (error) {
       alert(error.message || 'Nepodařilo se to nastavit.');
       button.disabled = false;
+    }
+  }
+
+  async function resetAllStreaks(button) {
+    if (!confirm('Opravdu vynulovat aktuální sérii u otázky dne úplně všem čtenářům? Nejdelší dosažené série, odznaky a historie odpovědí zůstanou zachovány — smaže se jen živá série, takže zlatý titul zůstane dočasně neobsazený.')) return;
+    button.disabled = true;
+    const originalText = button.textContent;
+    button.textContent = 'Nuluji…';
+    try {
+      const response = await fetch('/api/admin/reset-streaks', { method: 'POST', credentials: 'same-origin' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to vynulovat.');
+      loadAdminUsers();
+      loadChampionBanner();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se to vynulovat.');
+      button.disabled = false;
+      button.textContent = originalText;
     }
   }
 
