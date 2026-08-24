@@ -115,6 +115,7 @@ async function route(request, env) {
     return id ? getMyTest(env, session, id) : listMyTests(env, session);
   }
   if (url.pathname === '/api/leaderboard' && request.method === 'GET') return getLeaderboard(env, session, request);
+  if (url.pathname === '/api/test-leaderboard' && request.method === 'GET') return getTestLeaderboard(env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -802,6 +803,66 @@ async function getLeaderboard(env, session, request) {
 
   leaderboard.sort((a, b) => b.totalBadges - a.totalBadges || a.displayName.localeCompare(b.displayName, 'cs'));
   return json({ ok: true, totalChapterBadges, leaderboard });
+}
+
+async function buildDisplayNameMap(env) {
+  const map = new Map();
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      map.set(key.name, key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel');
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return map;
+}
+
+const TEST_LEADERBOARD_MIN_MARKED = 5;
+
+async function getTestLeaderboard(env, session) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  const stats = new Map();
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'test:', cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (!record || !Array.isArray(record.questions) || !record.discordId) continue;
+      let entry = stats.get(record.discordId);
+      if (!entry) {
+        entry = { marked: 0, correct: 0 };
+        stats.set(record.discordId, entry);
+      }
+      for (const q of record.questions) {
+        if (q.markedCorrect === true) {
+          entry.marked += 1;
+          entry.correct += 1;
+        } else if (q.markedCorrect === false) {
+          entry.marked += 1;
+        }
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  const displayNames = await buildDisplayNameMap(env);
+  const leaderboard = [];
+  for (const [discordId, entry] of stats) {
+    if (entry.marked < TEST_LEADERBOARD_MIN_MARKED) continue;
+    leaderboard.push({
+      discordId,
+      displayName: displayNames.get(discordId) || 'Neznámý uživatel',
+      marked: entry.marked,
+      correct: entry.correct,
+      accuracy: Math.round((entry.correct / entry.marked) * 100),
+    });
+  }
+
+  leaderboard.sort((a, b) => b.accuracy - a.accuracy || b.marked - a.marked || a.displayName.localeCompare(b.displayName, 'cs'));
+  return json({ ok: true, minMarked: TEST_LEADERBOARD_MIN_MARKED, leaderboard });
 }
 
 async function listStoredUsers(env, session) {

@@ -1240,8 +1240,11 @@
       <div id="badgesChapters"></div>
       <h2 class="badge-section-title">🧭 Modelové situace</h2>
       <div id="badgesScenarios" class="empty-card">Načítám…</div>
-      <h2 class="badge-section-title">🏆 Žebříček</h2>
+      <h2 class="badge-section-title">🏆 Žebříček podle odznaků</h2>
       <div id="badgesLeaderboard" class="empty-card">Načítám…</div>
+      <h2 class="badge-section-title">🎯 Žebříček podle úspěšnosti testů</h2>
+      <p class="badge-section-hint">Počítá se z otázek, které ti admin v testu označil jako správně nebo špatně zodpovězené. Zobrazují se jen čtenáři s alespoň 5 ohodnocenými otázkami.</p>
+      <div id="testLeaderboard" class="empty-card">Načítám…</div>
     `;
 
     const chapterBadges = categories.map((category) => {
@@ -1321,6 +1324,25 @@
       }
     } catch (error) {
       $('#badgesLeaderboard').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst žebříček.')}</div>`;
+    }
+
+    try {
+      const response = await fetch('/api/test-leaderboard', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst žebříček.');
+      if (!result.leaderboard.length) {
+        $('#testLeaderboard').innerHTML = '<div class="empty-card">Zatím tu nikdo nemá dost ohodnocených otázek.</div>';
+      } else {
+        $('#testLeaderboard').innerHTML = `<div class="leaderboard-list">${result.leaderboard.map((entry, index) => `
+          <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
+            <span class="leaderboard-rank">${index + 1}.</span>
+            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
+            <span class="leaderboard-counts">${entry.correct}/${entry.marked} otázek</span>
+            <span class="leaderboard-total">${entry.accuracy} %</span>
+          </div>`).join('')}</div>`;
+      }
+    } catch (error) {
+      $('#testLeaderboard').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst žebříček.')}</div>`;
     }
   }
 
@@ -2620,7 +2642,8 @@
       ['Odznaky a žebříček', [
         ['🏅', 'Odznaky za kapitoly', 'Za každou kapitolu, kterou celou dočteš, dostaneš vlastní odznak — najdeš je v sekci Odznaky v levém menu.'],
         ['🧭', 'Odznaky za situace', 'Za dohrání každé modelové situace do konce (jakýkoli výsledek) dostaneš odznak dané situace.'],
-        ['🏆', 'Žebříček', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
+        ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
+        ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
       ]],
     ];
     $('#specialView').innerHTML = `
