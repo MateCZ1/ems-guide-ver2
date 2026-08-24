@@ -500,6 +500,7 @@ async function getUserData(env, session) {
     dailyBonusStreak: stored?.dailyBonusStreak || 0,
     dailyBonusBestStreak: stored?.dailyBonusBestStreak || 0,
     dailyBonusCount: stored?.dailyBonusCount || 0,
+    dailyBonusCorrectCount: stored?.dailyBonusCorrectCount || 0,
     dailyBonusLastDate: stored?.dailyBonusLastDate || null,
   });
 }
@@ -551,6 +552,8 @@ async function saveUserData(request, env, session) {
     dailyBonusStreak: existing?.dailyBonusStreak || 0,
     dailyBonusBestStreak: existing?.dailyBonusBestStreak || 0,
     dailyBonusCount: existing?.dailyBonusCount || 0,
+    dailyBonusCorrectCount: existing?.dailyBonusCorrectCount || 0,
+    dailyBonusLastCorrect: existing?.dailyBonusLastCorrect ?? null,
     dailyBonusLastDate: existing?.dailyBonusLastDate || null,
   };
   await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
@@ -1027,43 +1030,32 @@ function simpleHash(str) {
 async function getDailyQuestion(env, session, request) {
   if (!env.USER_DATA) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
 
+  const bank = await env.USER_DATA.get('dailyquiz:bank', 'json');
+  if (!Array.isArray(bank) || !bank.length) return json({ ok: true, question: null });
+
   const data = await fetchRawEmsData(env, request);
   const topicRealm = new Map();
-  const topicTitle = new Map();
   if (data && Array.isArray(data.categories)) {
     for (const category of data.categories) {
       for (const topic of category.topics || []) {
-        if (topic.reference) continue;
         topicRealm.set(topic.id, category.realm);
-        topicTitle.set(topic.id, topic.title);
       }
     }
   }
 
   const realms = Array.isArray(session.realms) ? session.realms : [];
   const hasAllAccess = realms.includes('all');
-  const candidateTopicIds = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'questions:', cursor });
-    for (const key of page.keys) {
-      const topicId = key.name.slice('questions:'.length);
-      const realm = topicRealm.get(topicId);
-      if (!realm) continue;
-      if (hasAllAccess || realms.includes(realm)) candidateTopicIds.push(topicId);
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  const candidates = bank
+    .filter((q) => {
+      const realm = topicRealm.get(q.topicId);
+      return realm && (hasAllAccess || realms.includes(realm));
+    })
+    .sort((a, b) => a.id.localeCompare(b.id));
 
-  if (!candidateTopicIds.length) return json({ ok: true, question: null });
-  candidateTopicIds.sort();
+  if (!candidates.length) return json({ ok: true, question: null });
 
   const todayKey = new Date().toISOString().slice(0, 10);
-  const topicId = candidateTopicIds[simpleHash(todayKey) % candidateTopicIds.length];
-  const bank = await env.USER_DATA.get(`questions:${topicId}`, 'json');
-  const questions = bank?.questions || [];
-  if (!questions.length) return json({ ok: true, question: null });
-  const question = questions[simpleHash(todayKey + topicId) % questions.length];
+  const picked = candidates[simpleHash(todayKey) % candidates.length];
 
   const stored = await env.USER_DATA.get(session.sub, 'json');
   const answeredToday = stored?.dailyBonusLastDate === todayKey;
@@ -1071,17 +1063,20 @@ async function getDailyQuestion(env, session, request) {
   return json({
     ok: true,
     question: {
-      id: question.id,
-      text: question.text,
-      answer: question.answer || '',
-      topicId,
-      topicTitle: topicTitle.get(topicId) || topicId,
+      id: picked.id,
+      question: picked.question,
+      options: picked.options,
+      topicId: picked.topicId,
+      topicTitle: picked.topicTitle,
       dateKey: todayKey,
     },
     answeredToday,
+    lastAnswerCorrect: answeredToday ? (stored?.dailyBonusLastCorrect ?? null) : null,
+    lastAnswerCorrectIndex: answeredToday ? picked.correctIndex : null,
     streak: stored?.dailyBonusStreak || 0,
     bestStreak: stored?.dailyBonusBestStreak || 0,
     totalAnswered: stored?.dailyBonusCount || 0,
+    totalCorrect: stored?.dailyBonusCorrectCount || 0,
   });
 }
 
@@ -1098,24 +1093,45 @@ async function answerDailyQuestion(request, env, session) {
   const todayKey = new Date().toISOString().slice(0, 10);
   if (dateKey !== todayKey) return json({ ok: false, error: 'Otázka dne už vypršela, načti si novou.' }, 400);
 
+  const questionId = String(body?.questionId || '').trim();
+  const selectedIndex = Number.isInteger(body?.selectedIndex) ? body.selectedIndex : -1;
+  if (!questionId || selectedIndex < 0 || selectedIndex > 3) return json({ ok: false, error: 'Chybí platná odpověď.' }, 400);
+
+  const bank = await env.USER_DATA.get('dailyquiz:bank', 'json');
+  const picked = Array.isArray(bank) ? bank.find((q) => q.id === questionId) : null;
+  if (!picked) return json({ ok: false, error: 'Otázka nenalezena.' }, 404);
+
   const stored = (await env.USER_DATA.get(session.sub, 'json')) || { favorites: [], notes: {}, recent: [], read: [], completedScenarios: [], timeBadges: [] };
   if (stored.dailyBonusLastDate === todayKey) {
-    return json({ ok: true, streak: stored.dailyBonusStreak || 0, bestStreak: stored.dailyBonusBestStreak || 0, totalAnswered: stored.dailyBonusCount || 0, alreadyAnswered: true });
+    return json({
+      ok: true,
+      alreadyAnswered: true,
+      correct: stored.dailyBonusLastCorrect ?? null,
+      correctIndex: picked.correctIndex,
+      streak: stored.dailyBonusStreak || 0,
+      bestStreak: stored.dailyBonusBestStreak || 0,
+      totalAnswered: stored.dailyBonusCount || 0,
+      totalCorrect: stored.dailyBonusCorrectCount || 0,
+    });
   }
 
+  const correct = selectedIndex === picked.correctIndex;
   const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const continuedStreak = stored.dailyBonusLastDate === yesterdayKey;
   const streak = continuedStreak ? (stored.dailyBonusStreak || 0) + 1 : 1;
   const totalAnswered = (stored.dailyBonusCount || 0) + 1;
+  const totalCorrect = (stored.dailyBonusCorrectCount || 0) + (correct ? 1 : 0);
   const bestStreak = Math.max(stored.dailyBonusBestStreak || 0, streak);
 
   stored.dailyBonusLastDate = todayKey;
   stored.dailyBonusStreak = streak;
   stored.dailyBonusBestStreak = bestStreak;
   stored.dailyBonusCount = totalAnswered;
+  stored.dailyBonusCorrectCount = totalCorrect;
+  stored.dailyBonusLastCorrect = correct;
 
   await env.USER_DATA.put(session.sub, JSON.stringify(stored), { metadata: userMetadata(session, stored) });
-  return json({ ok: true, streak, bestStreak, totalAnswered, alreadyAnswered: false });
+  return json({ ok: true, alreadyAnswered: false, correct, correctIndex: picked.correctIndex, streak, bestStreak, totalAnswered, totalCorrect });
 }
 
 async function getMyStats(env, session) {

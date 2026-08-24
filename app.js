@@ -21,6 +21,7 @@
     dailyBonusStreak: 0,
     dailyBonusBestStreak: 0,
     dailyBonusCount: 0,
+    dailyBonusCorrectCount: 0,
     dailyBonusLastDate: null,
     myStats: null,
     displayName: null,
@@ -347,6 +348,21 @@
     $('#continueBanner').hidden = false;
   }
 
+  function dailyQuestionOptionsHtml(options, opts) {
+    const { disabled, selectedIndex, correctIndex } = opts;
+    return `<div class="daily-question-options">${options.map((text, index) => {
+      let cls = 'daily-question-option';
+      if (correctIndex !== null && correctIndex !== undefined) {
+        if (index === correctIndex) cls += ' correct';
+        else if (index === selectedIndex) cls += ' incorrect';
+      }
+      return `<button type="button" class="${cls}" data-option-index="${index}" ${disabled ? 'disabled' : ''}>
+        <span class="daily-question-option-letter">${['A', 'B', 'C', 'D'][index] || index + 1}</span>
+        <span class="daily-question-option-text">${escapeHtml(text)}</span>
+      </button>`;
+    }).join('')}</div>`;
+  }
+
   async function renderDailyQuestion() {
     const section = $('#dailyQuestionSection');
     const card = $('#dailyQuestionCard');
@@ -356,7 +372,7 @@
       const response = await fetch('/api/daily-question', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok || !result.question) { section.hidden = true; return; }
-      const { question, answeredToday, streak, bestStreak } = result;
+      const { question, answeredToday, lastAnswerCorrect, lastAnswerCorrectIndex, streak, bestStreak } = result;
       section.hidden = false;
       card.innerHTML = `
         <div class="daily-question-box">
@@ -365,46 +381,51 @@
             <span class="daily-question-streak">🔥 ${streak} ${streak === 1 ? 'den' : streak >= 2 && streak <= 4 ? 'dny' : 'dní'} v řadě${bestStreak > streak ? ` · rekord ${bestStreak}` : ''}</span>
           </div>
           <p class="daily-question-topic">${escapeHtml(question.topicTitle)}</p>
-          <p class="daily-question-text">${escapeHtml(question.text)}</p>
-          ${answeredToday ? `
-            <p class="daily-question-done">✅ Dnešní otázku máš za sebou. Zítra je tu další!</p>
-          ` : `
-            <button type="button" class="btn ghost" id="dailyQuestionReveal">Zobrazit odpověď</button>
-            <div class="daily-question-answer" id="dailyQuestionAnswer" hidden>
-              <p>${escapeHtml(question.answer || 'Bez uložené odpovědi — porovnej s materiálem tématu.')}</p>
-              <div class="report-actions">
-                <button type="button" class="btn ghost" id="dailyQuestionWrong">Nevěděl/a jsem to</button>
-                <button type="button" class="btn primary" id="dailyQuestionRight">Věděl/a jsem to</button>
-              </div>
-            </div>
-          `}
+          <p class="daily-question-text">${escapeHtml(question.question)}</p>
+          <div id="dailyQuestionOptionsWrap">${dailyQuestionOptionsHtml(question.options, {
+            disabled: answeredToday,
+            selectedIndex: null,
+            correctIndex: answeredToday ? lastAnswerCorrectIndex : null,
+          })}</div>
+          <p class="daily-question-done" id="dailyQuestionFeedback" ${answeredToday ? '' : 'hidden'}>${answeredToday ? (lastAnswerCorrect ? '✅ Dnes jsi odpověděl/a správně. Zítra je tu další otázka!' : '❌ Dnešní odpověď nebyla správná — správnou možnost vidíš zeleně. Zítra zkus další.') : ''}</p>
         </div>`;
       if (!answeredToday) {
-        $('#dailyQuestionReveal').onclick = () => {
-          $('#dailyQuestionAnswer').hidden = false;
-          $('#dailyQuestionReveal').hidden = true;
-        };
-        const submitDaily = async () => {
-          try {
-            const res = await fetch('/api/daily-question/answer', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              credentials: 'same-origin',
-              body: JSON.stringify({ dateKey: question.dateKey }),
-            });
-            const answerResult = await res.json();
-            if (res.ok && answerResult.ok) {
-              state.dailyBonusStreak = answerResult.streak;
-              state.dailyBonusBestStreak = answerResult.bestStreak;
-              state.dailyBonusCount = answerResult.totalAnswered;
-              renderDailyQuestion();
+        $$('.daily-question-option', card).forEach((button) => {
+          button.onclick = async () => {
+            const selectedIndex = Number(button.dataset.optionIndex);
+            $$('.daily-question-option', card).forEach((b) => { b.disabled = true; });
+            try {
+              const res = await fetch('/api/daily-question/answer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                body: JSON.stringify({ dateKey: question.dateKey, questionId: question.id, selectedIndex }),
+              });
+              const answerResult = await res.json();
+              if (res.ok && answerResult.ok) {
+                state.dailyBonusStreak = answerResult.streak;
+                state.dailyBonusBestStreak = answerResult.bestStreak;
+                state.dailyBonusCount = answerResult.totalAnswered;
+                state.dailyBonusCorrectCount = answerResult.totalCorrect;
+                $('#dailyQuestionOptionsWrap').innerHTML = dailyQuestionOptionsHtml(question.options, {
+                  disabled: true,
+                  selectedIndex,
+                  correctIndex: answerResult.correctIndex,
+                });
+                const feedback = $('#dailyQuestionFeedback');
+                feedback.hidden = false;
+                feedback.textContent = answerResult.correct
+                  ? '✅ Správně! Zítra je tu další otázka.'
+                  : '❌ Tentokrát to nevyšlo — správnou možnost vidíš zeleně. Zítra zkus další.';
+                $('.daily-question-streak', card).textContent = `🔥 ${answerResult.streak} ${answerResult.streak === 1 ? 'den' : answerResult.streak >= 2 && answerResult.streak <= 4 ? 'dny' : 'dní'} v řadě${answerResult.bestStreak > answerResult.streak ? ` · rekord ${answerResult.bestStreak}` : ''}`;
+              } else {
+                $$('.daily-question-option', card).forEach((b) => { b.disabled = false; });
+              }
+            } catch {
+              $$('.daily-question-option', card).forEach((b) => { b.disabled = false; });
             }
-          } catch {
-            // Best effort — offline nebo lokální vývoj bez Workeru.
-          }
-        };
-        $('#dailyQuestionWrong').onclick = submitDaily;
-        $('#dailyQuestionRight').onclick = submitDaily;
+          };
+        });
       }
     } catch {
       section.hidden = true;
@@ -765,6 +786,7 @@
       state.dailyBonusStreak = result.dailyBonusStreak || 0;
       state.dailyBonusBestStreak = result.dailyBonusBestStreak || 0;
       state.dailyBonusCount = result.dailyBonusCount || 0;
+      state.dailyBonusCorrectCount = result.dailyBonusCorrectCount || 0;
       state.dailyBonusLastDate = result.dailyBonusLastDate || null;
       if (state.testLocked) return;
       renderSidebarNavigation();
@@ -2991,7 +3013,7 @@
         ['🌐', 'Odznaky za oblasti', 'Dočti úplně všechny kapitoly jedné oblasti (terén, nemocnice, psychiatrie, školení) a dostaneš velký odznak za celou oblast.'],
         ['🧭', 'Odznaky za situace', 'Za dohrání každé modelové situace do konce (jakýkoli výsledek) dostaneš odznak dané situace.'],
         ['🎁', 'Tajné odznaky', 'Pár desítek skrytých odznaků za neobvyklé věci — dokud je neodemkneš, vidíš jen otazník. Zkoušej různé věci a objevuj je postupně.'],
-        ['📮', 'Otázka dne', 'Na hlavní stránce každý den čeká jedna bonusová otázka. Odpovědi se sám/sama ohodnotíš a buduješ si sérii dní v řadě.'],
+        ['📮', 'Otázka dne', 'Na hlavní stránce každý den čeká jedna otázka s výběrem ze 4 možností, vlastní a oddělená od otázek do testů. Odpověď se vyhodnotí hned a buduješ si sérii dní v řadě.'],
         ['📤', 'Sdílitelná vizitka', 'Na stránce Odznaky si můžeš stáhnout obrázek se svými odznaky a pochlubit se jím třeba na Discordu.'],
         ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
