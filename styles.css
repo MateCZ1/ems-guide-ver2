@@ -783,6 +783,8 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
   .badge-toast-stack { left: 16px; right: 16px; bottom: 16px; }
   .badge-toast { width: 100%; }
 }
+
+.champion-name { background: linear-gradient(90deg, #ffd76a, #ffbd5b 60%, #ffd76a); background-clip: text; -webkit-background-clip: text; color: transparent; font-weight: 800; }
 .badge-card .badge-state { font-size: 10px; color: var(--muted); }
 .badge-scenario-grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 14px; }
 .badge-scenario-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg-deep); color: var(--text); font-size: 11.5px; cursor: pointer; max-width: 220px; }

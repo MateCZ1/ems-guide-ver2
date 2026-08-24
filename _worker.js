@@ -390,8 +390,19 @@ function userMetadata(session, data) {
     completedScenarios: (data.completedScenarios || []).length,
     timeBadges: (data.timeBadges || []).length,
     dailyBonusBestStreak: data.dailyBonusBestStreak || 0,
+    isChampion: Boolean(data.isChampion),
     realms: Array.isArray(session.realms) ? session.realms : [],
   };
+}
+
+async function setChampionFlag(env, discordId, isChampion) {
+  if (!discordId || !env.USER_DATA) return;
+  const result = await env.USER_DATA.getWithMetadata(discordId, 'json');
+  if (!result || !result.value) return;
+  const data = result.value;
+  data.isChampion = isChampion;
+  const metadata = { ...(result.metadata || {}), isChampion, updatedAt: new Date().toISOString() };
+  await env.USER_DATA.put(discordId, JSON.stringify(data), { metadata });
 }
 
 async function touchUserRecord(env, session) {
@@ -516,6 +527,7 @@ async function getUserData(env, session) {
     dailyBonusBestCorrectStreak: stored?.dailyBonusBestCorrectStreak || 0,
     dailyBonusLastDate: stored?.dailyBonusLastDate || null,
     seenSecretBadges: stored?.seenSecretBadges ?? null,
+    isChampion: Boolean(stored?.isChampion),
   });
 }
 
@@ -576,6 +588,7 @@ async function saveUserData(request, env, session) {
     dailyBonusBestCorrectStreak: existing?.dailyBonusBestCorrectStreak || 0,
     dailyBonusLastCorrect: existing?.dailyBonusLastCorrect ?? null,
     dailyBonusLastDate: existing?.dailyBonusLastDate || null,
+    isChampion: Boolean(existing?.isChampion),
   };
   await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
   return json({ ok: true });
@@ -906,7 +919,14 @@ async function getCurrentSeason(env) {
 }
 
 function seasonSummary(season) {
-  return season ? { number: season.number, startedAt: season.startedAt } : null;
+  return season
+    ? {
+      number: season.number,
+      startedAt: season.startedAt,
+      championDiscordId: season.championDiscordId || null,
+      championDisplayName: season.championDisplayName || null,
+    }
+    : null;
 }
 
 async function getLeaderboard(env, session, request) {
@@ -924,7 +944,7 @@ async function getLeaderboard(env, session, request) {
     const scenarioBadges = Math.max(0, entry.scenarioBadges - base.scenarioBadges);
     const totalBadges = chapterBadges + realmBadges + scenarioBadges;
     if (totalBadges === 0) continue;
-    leaderboard.push({ discordId, displayName: entry.displayName, chapterBadges, realmBadges, scenarioBadges, totalBadges });
+    leaderboard.push({ discordId, displayName: entry.displayName, chapterBadges, realmBadges, scenarioBadges, totalBadges, isChampion: discordId === season?.championDiscordId });
   }
 
   leaderboard.sort((a, b) => b.totalBadges - a.totalBadges || a.displayName.localeCompare(b.displayName, 'cs'));
@@ -951,6 +971,7 @@ async function getTestLeaderboard(env, session) {
       marked,
       correct,
       accuracy: Math.round((correct / marked) * 100),
+      isChampion: discordId === season?.championDiscordId,
     });
   }
 
@@ -979,6 +1000,7 @@ async function getDailyStreakLeaderboard(env) {
         discordId: key.name,
         displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
         streak,
+        isChampion: Boolean(key.metadata?.isChampion),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -1075,6 +1097,8 @@ async function resetSeason(request, env, session) {
   const previous = await getCurrentSeason(env);
   const rawBadges = await computeRawBadgeStats(env, request);
   const rawTests = await computeRawTestStats(env);
+  let newChampionId = null;
+  let newChampionDisplayName = null;
 
   if (previous) {
     const prevBadgeBase = previous.badgeBaselines || {};
@@ -1110,6 +1134,16 @@ async function resetSeason(request, env, session) {
     }));
 
     await announceSeasonEnd(env, previous.number, finalBadges.slice(0, 3), finalTests.slice(0, 3));
+
+    newChampionId = finalBadges[0]?.discordId || null;
+    newChampionDisplayName = finalBadges[0]?.displayName || null;
+    const previousChampionId = previous.championDiscordId || null;
+    if (previousChampionId && previousChampionId !== newChampionId) {
+      await setChampionFlag(env, previousChampionId, false);
+    }
+    if (newChampionId && newChampionId !== previousChampionId) {
+      await setChampionFlag(env, newChampionId, true);
+    }
   }
 
   const badgeBaselines = {};
@@ -1126,6 +1160,8 @@ async function resetSeason(request, env, session) {
     startedAt: new Date().toISOString(),
     badgeBaselines,
     testBaselines,
+    championDiscordId: newChampionId,
+    championDisplayName: newChampionDisplayName,
   };
   await env.USER_DATA.put(SEASON_KEY, JSON.stringify(nextSeason));
   return json({ ok: true, season: seasonSummary(nextSeason) });
@@ -1323,6 +1359,7 @@ async function listStoredUsers(env, session) {
         favorites: key.metadata?.favorites ?? null,
         notes: key.metadata?.notes ?? null,
         read: key.metadata?.read ?? null,
+        isChampion: Boolean(key.metadata?.isChampion),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;

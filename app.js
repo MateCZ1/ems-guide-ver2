@@ -25,6 +25,7 @@
     dailyBonusBestCorrectStreak: 0,
     dailyBonusLastDate: null,
     seenSecretBadges: null,
+    isChampion: false,
     myStats: null,
     displayName: null,
     isAdmin: false,
@@ -82,6 +83,17 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
+  }
+
+  function championNameHtml(name, isChampion) {
+    const safe = escapeHtml(name);
+    return isChampion ? `<span class="champion-name">🏆 ${safe}</span>` : safe;
+  }
+
+  function renderUserPanelName() {
+    const el = $('#userName');
+    if (!el || !state.displayName) return;
+    el.innerHTML = championNameHtml(state.displayName, state.isChampion);
   }
 
   function inlineMarkdown(value) {
@@ -453,7 +465,7 @@
         <div class="leaderboard-list top-streaks-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
+            <span class="leaderboard-name">${championNameHtml(entry.displayName, entry.isChampion)}</span>
             <span class="leaderboard-total">${entry.streak} 🔥</span>
           </div>`).join('')}</div>`;
     } catch {
@@ -819,6 +831,8 @@
       state.dailyBonusBestCorrectStreak = result.dailyBonusBestCorrectStreak || 0;
       state.dailyBonusLastDate = result.dailyBonusLastDate || null;
       state.seenSecretBadges = Array.isArray(result.seenSecretBadges) ? new Set(result.seenSecretBadges) : null;
+      state.isChampion = Boolean(result.isChampion);
+      renderUserPanelName();
       if (state.testLocked) return;
       renderSidebarNavigation();
       if (checkAndNotifySecretBadges()) persistUserData();
@@ -1792,7 +1806,7 @@
         $('#badgesLeaderboard').innerHTML = `<div class="leaderboard-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
+            <span class="leaderboard-name">${championNameHtml(entry.displayName, entry.isChampion)}</span>
             <span class="leaderboard-counts">📚 ${entry.chapterBadges} · 🏅 ${entry.realmBadges} · 🧭 ${entry.scenarioBadges}</span>
             <span class="leaderboard-total">${entry.totalBadges}</span>
           </div>`).join('')}</div>`;
@@ -1811,7 +1825,7 @@
         $('#testLeaderboard').innerHTML = `<div class="leaderboard-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
+            <span class="leaderboard-name">${championNameHtml(entry.displayName, entry.isChampion)}</span>
             <span class="leaderboard-counts">${entry.correct}/${entry.marked} otázek</span>
             <span class="leaderboard-total">${entry.accuracy} %</span>
           </div>`).join('')}</div>`;
@@ -2121,7 +2135,7 @@
         <div class="admin-list" id="userListBody">${result.users.map((user) => `
         <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}">
           <div class="admin-row-info">
-            <b>${escapeHtml(user.displayName || user.username || 'Neznámý uživatel')}</b>
+            <b>${championNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion)}</b>
             <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
             <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek · ${user.read ?? 0} přečteno${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
           </div>
@@ -3549,11 +3563,11 @@
       const session = await response.json();
       if (!session.authenticated || !session.user) return;
       const name = session.user.displayName || session.user.username || 'Discord uživatel';
-      $('#userName').textContent = name;
       $('#userAvatar').textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
       $('#userPanel').hidden = false;
       state.userId = session.user.id;
       state.displayName = name;
+      renderUserPanelName();
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
       if (state.isAdmin) renderSidebarNavigation();
