@@ -1605,22 +1605,46 @@
     ctx.font = '700 20px sans-serif';
     ctx.fillText('EMS FIELD GUIDE', 48, 56);
 
-    const nameColor = stats.isChampion ? '#ffbd5b' : (stats.isTestChampion ? '#ff6e72' : '#ffffff');
-    ctx.fillStyle = nameColor;
+    const nameText = stats.displayName || 'Záchranář';
     ctx.font = '800 42px sans-serif';
-    ctx.fillText(stats.displayName || 'Záchranář', 48, 116);
+    if (stats.isChampion && stats.isTestChampion) {
+      const nameWidth = ctx.measureText(nameText).width;
+      const nameGradient = ctx.createLinearGradient(48, 0, 48 + nameWidth, 0);
+      nameGradient.addColorStop(0, '#ffbd5b');
+      nameGradient.addColorStop(1, '#ff6e72');
+      ctx.fillStyle = nameGradient;
+    } else if (stats.isChampion) {
+      ctx.fillStyle = '#ffbd5b';
+    } else if (stats.isTestChampion) {
+      ctx.fillStyle = '#ff6e72';
+    } else {
+      ctx.fillStyle = '#ffffff';
+    }
+    ctx.fillText(nameText, 48, 116);
 
     ctx.fillStyle = '#aebdd0';
     ctx.font = '400 17px sans-serif';
     ctx.fillText(`Vizitka odznaků · ${new Date().toLocaleDateString('cs-CZ')}`, 48, 146);
 
-    const titleParts = [];
-    if (stats.isChampion) titleParts.push('🏆 Šampion série');
-    if (stats.isTestChampion) titleParts.push('🎯 Šampion testů');
-    if (titleParts.length) {
-      ctx.fillStyle = stats.isChampion ? '#ffbd5b' : '#ff6e72';
+    if (stats.isChampion || stats.isTestChampion) {
       ctx.font = '800 16px sans-serif';
-      ctx.fillText(titleParts.join('   ·   '), 48, 174);
+      let titleX = 48;
+      const titleY = 174;
+      if (stats.isChampion) {
+        const text = '🏆 Šampion série';
+        ctx.fillStyle = '#ffbd5b';
+        ctx.fillText(text, titleX, titleY);
+        titleX += ctx.measureText(text).width + 14;
+      }
+      if (stats.isChampion && stats.isTestChampion) {
+        ctx.fillStyle = '#5b6b80';
+        ctx.fillText('·', titleX, titleY);
+        titleX += ctx.measureText('·').width + 14;
+      }
+      if (stats.isTestChampion) {
+        ctx.fillStyle = '#ff6e72';
+        ctx.fillText('🎯 Šampion testů', titleX, titleY);
+      }
     }
 
     const items = [
