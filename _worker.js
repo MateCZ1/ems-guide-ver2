@@ -124,6 +124,7 @@ async function route(request, env) {
   if (url.pathname === '/api/season/archives' && request.method === 'GET') return listSeasonArchives(env);
   if (url.pathname === '/api/my-season-badges' && request.method === 'GET') return getMySeasonAchievements(env, session);
   if (url.pathname === '/api/admin/season/reset' && request.method === 'POST') return resetSeason(request, env, session);
+  if (url.pathname === '/api/admin/champion' && request.method === 'POST') return setChampionByAdmin(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -1088,6 +1089,42 @@ async function announceSeasonEnd(env, seasonNumber, topBadges, topTests) {
   } catch (error) {
     console.error('season webhook failed:', error?.message || error);
   }
+}
+
+async function setChampionByAdmin(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = body?.discordId ? String(body.discordId).trim().slice(0, 64) : null;
+
+  const season = await getCurrentSeason(env);
+  const previousChampionId = season?.championDiscordId || null;
+
+  if (previousChampionId && previousChampionId !== discordId) {
+    await setChampionFlag(env, previousChampionId, false);
+  }
+  if (discordId) {
+    await setChampionFlag(env, discordId, true);
+  }
+
+  if (season) {
+    let championDisplayName = null;
+    if (discordId) {
+      const displayNames = await buildDisplayNameMap(env);
+      championDisplayName = displayNames.get(discordId) || null;
+    }
+    season.championDiscordId = discordId;
+    season.championDisplayName = championDisplayName;
+    await env.USER_DATA.put(SEASON_KEY, JSON.stringify(season));
+  }
+
+  return json({ ok: true });
 }
 
 async function resetSeason(request, env, session) {

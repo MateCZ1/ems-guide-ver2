@@ -2133,7 +2133,7 @@
       container.innerHTML = `
         <div class="admin-toolbar"><input type="search" class="admin-search" id="userSearchInput" placeholder="Hledat uživatele…"></div>
         <div class="admin-list" id="userListBody">${result.users.map((user) => `
-        <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}">
+        <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}" data-is-champion="${user.isChampion ? '1' : '0'}">
           <div class="admin-row-info">
             <b>${championNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion)}</b>
             <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
@@ -2141,14 +2141,38 @@
           </div>
           <div class="admin-row-actions">
             <button class="btn ghost admin-view-read" type="button">Zobrazit přečtené</button>
+            ${state.isSuperAdmin ? `<button class="btn ghost admin-toggle-champion" type="button">${user.isChampion ? '🚫 Zrušit šampiona' : '👑 Nastavit jako šampiona'}</button>` : ''}
             <button class="btn ghost admin-delete" type="button">Smazat data</button>
           </div>
         </div>`).join('')}</div>`;
       $$('.admin-delete', container).forEach((button) => button.onclick = () => deleteAdminUser(button.closest('.admin-row').dataset.discordId, button));
       $$('.admin-view-read', container).forEach((button) => button.onclick = () => openReadDialog(button.closest('.admin-row').dataset.discordId));
+      $$('.admin-toggle-champion', container).forEach((button) => button.onclick = () => toggleAdminChampion(button));
       bindSimpleAdminSearch('userSearchInput', '#userListBody', '.admin-row');
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
+    }
+  }
+
+  async function toggleAdminChampion(button) {
+    const row = button.closest('.admin-row');
+    const discordId = row.dataset.discordId;
+    const isCurrentlyChampion = row.dataset.isChampion === '1';
+    if (!isCurrentlyChampion && !confirm('Nastavit tohoto uživatele jako šampiona sezóny? Odebere se tím titul komukoli, kdo ho měl teď.')) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/admin/champion', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ discordId: isCurrentlyChampion ? null : discordId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to nastavit.');
+      loadAdminUsers();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se to nastavit.');
+      button.disabled = false;
     }
   }
 
