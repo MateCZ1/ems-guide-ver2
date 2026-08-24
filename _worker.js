@@ -368,6 +368,16 @@ async function deleteReport(request, env, session) {
 }
 
 const TIME_BADGE_IDS = new Set(['night-owl', 'early-bird', 'halloween', 'christmas', 'new-year', 'weekend']);
+const SECRET_BADGE_IDS = new Set([
+  'night-owl', 'early-bird', 'halloween', 'christmas', 'new-year', 'weekend',
+  'reader-25', 'reader-75', 'reader-all', 'bookmarks-10', 'notes-5',
+  'scenarios-10', 'scenarios-40', 'scenarios-all', 'hard-5', 'easy-all',
+  'perfect-test', 'sharpshooter', 'first-test', 'week-streak', 'month-streak',
+  'first-daily', 'contributor', 'quality', 'all-realms', 'reader-first',
+  'scenario-first', 'medium-5', 'all-difficulties', 'half-chapters', 'tests-5',
+  'notes-15', 'bookmarks-25', 'daily-total-30', 'quiz-streak-5', 'day-and-night',
+  'holiday-trio',
+]);
 
 function userMetadata(session, data) {
   return {
@@ -505,6 +515,7 @@ async function getUserData(env, session) {
     dailyBonusCorrectCount: stored?.dailyBonusCorrectCount || 0,
     dailyBonusBestCorrectStreak: stored?.dailyBonusBestCorrectStreak || 0,
     dailyBonusLastDate: stored?.dailyBonusLastDate || null,
+    seenSecretBadges: stored?.seenSecretBadges ?? null,
   });
 }
 
@@ -550,8 +561,13 @@ async function saveUserData(request, env, session) {
     : [];
 
   const existing = await env.USER_DATA.get(session.sub, 'json');
+
+  const seenSecretBadges = Array.isArray(body?.seenSecretBadges)
+    ? [...new Set(body.seenSecretBadges.map((value) => String(value).slice(0, 40)))].filter((id) => SECRET_BADGE_IDS.has(id)).slice(0, 40)
+    : (existing?.seenSecretBadges ?? null);
+
   const data = {
-    favorites, notes, recent, read, completedScenarios, timeBadges,
+    favorites, notes, recent, read, completedScenarios, timeBadges, seenSecretBadges,
     dailyBonusStreak: existing?.dailyBonusStreak || 0,
     dailyBonusBestStreak: existing?.dailyBonusBestStreak || 0,
     dailyBonusCount: existing?.dailyBonusCount || 0,
@@ -1019,6 +1035,39 @@ async function getMySeasonAchievements(env, session) {
   return json({ ok: true, achievements });
 }
 
+async function announceSeasonEnd(env, seasonNumber, topBadges, topTests) {
+  const webhook = String(env.DISCORD_SEASON_WEBHOOK_URL || '').trim();
+  if (!webhook) return;
+
+  const medal = (rank) => ['🥇', '🥈', '🥉'][rank] || '';
+  const badgeLines = topBadges.length
+    ? topBadges.map((entry, index) => `${medal(index)} ${entry.displayName} — ${entry.totalBadges} odznaků`).join('\n')
+    : '_nikdo se nekvalifikoval_';
+  const testLines = topTests.length
+    ? topTests.map((entry, index) => `${medal(index)} ${entry.displayName} — ${entry.accuracy} % (${entry.correct}/${entry.marked})`).join('\n')
+    : '_nikdo se nekvalifikoval_';
+
+  try {
+    await fetch(webhook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        embeds: [{
+          title: `🏆 Sezóna ${seasonNumber} skončila!`,
+          color: 0xffbd5b,
+          fields: [
+            { name: '🏅 Top 3 — odznaky', value: badgeLines },
+            { name: '🎯 Top 3 — přesnost testů', value: testLines },
+          ],
+          timestamp: new Date().toISOString(),
+        }],
+      }),
+    });
+  } catch (error) {
+    console.error('season webhook failed:', error?.message || error);
+  }
+}
+
 async function resetSeason(request, env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště sezón zatím není na serveru nastavené.' }, 503);
@@ -1059,6 +1108,8 @@ async function resetSeason(request, env, session) {
       topBadges: finalBadges.slice(0, 20),
       topTests: finalTests.slice(0, 20),
     }));
+
+    await announceSeasonEnd(env, previous.number, finalBadges.slice(0, 3), finalTests.slice(0, 3));
   }
 
   const badgeBaselines = {};

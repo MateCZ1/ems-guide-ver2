@@ -24,6 +24,7 @@
     dailyBonusCorrectCount: 0,
     dailyBonusBestCorrectStreak: 0,
     dailyBonusLastDate: null,
+    seenSecretBadges: null,
     myStats: null,
     displayName: null,
     isAdmin: false,
@@ -422,6 +423,7 @@
                   : '❌ Tentokrát to nevyšlo — správnou možnost vidíš zeleně. Zítra zkus další.';
                 $('.daily-question-streak', card).textContent = `🔥 ${answerResult.streak} ${answerResult.streak === 1 ? 'den' : answerResult.streak >= 2 && answerResult.streak <= 4 ? 'dny' : 'dní'} v řadě${answerResult.bestStreak > answerResult.streak ? ` · rekord ${answerResult.bestStreak}` : ''}`;
                 renderTopStreaks();
+                if (checkAndNotifySecretBadges()) persistUserData();
               } else {
                 $$('.daily-question-option', card).forEach((b) => { b.disabled = false; });
               }
@@ -816,8 +818,10 @@
       state.dailyBonusCorrectCount = result.dailyBonusCorrectCount || 0;
       state.dailyBonusBestCorrectStreak = result.dailyBonusBestCorrectStreak || 0;
       state.dailyBonusLastDate = result.dailyBonusLastDate || null;
+      state.seenSecretBadges = Array.isArray(result.seenSecretBadges) ? new Set(result.seenSecretBadges) : null;
       if (state.testLocked) return;
       renderSidebarNavigation();
+      if (checkAndNotifySecretBadges()) persistUserData();
       if (location.hash === '#home' || !location.hash) renderHome();
       if (location.hash.startsWith('#topic/')) renderTopic(location.hash.slice('#topic/'.length));
       if (location.hash.startsWith('#category/')) renderCategory(location.hash.slice('#category/'.length));
@@ -836,6 +840,7 @@
     if (state.read.has(id)) state.read.delete(id);
     else state.read.add(id);
     checkTimeBadges();
+    checkAndNotifySecretBadges();
     persistUserData();
     if (rerender) renderTopic(id);
   }
@@ -844,6 +849,7 @@
     if (state.completedScenarios.has(id)) return;
     state.completedScenarios.add(id);
     checkTimeBadges();
+    checkAndNotifySecretBadges();
     persistUserData();
   }
 
@@ -870,18 +876,20 @@
 
   async function persistUserData() {
     try {
+      const payload = {
+        favorites: [...state.bookmarks],
+        notes: state.notes,
+        recent: state.recent,
+        read: [...state.read],
+        completedScenarios: [...state.completedScenarios],
+        timeBadges: [...state.timeBadges],
+      };
+      if (state.seenSecretBadges !== null) payload.seenSecretBadges = [...state.seenSecretBadges];
       await fetch('/api/userdata', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({
-          favorites: [...state.bookmarks],
-          notes: state.notes,
-          recent: state.recent,
-          read: [...state.read],
-          completedScenarios: [...state.completedScenarios],
-          timeBadges: [...state.timeBadges],
-        }),
+        body: JSON.stringify(payload),
       });
     } catch {
       // Best effort — offline nebo lokální vývoj bez Workeru.
@@ -1039,6 +1047,7 @@
     if (type === 'xabcde') renderXabcde();
     else if (type === 'als') renderAls();
     else if (type === 'badges') renderBadges();
+    else if (type === 'halloffame') renderHallOfFame();
     else if (type === 'bookmarks') renderBookmarks();
     else if (type === 'notes') renderNotes();
     else if (type === 'admin') renderAdmin();
@@ -1457,6 +1466,73 @@
     { id: 'holiday-trio', icon: '🎊', title: 'Sváteční trio', desc: 'Získej odznaky Halloween, Vánoce i Nový rok zároveň.', check: () => state.timeBadges.has('halloween') && state.timeBadges.has('christmas') && state.timeBadges.has('new-year') },
   ];
 
+  function buildQuickSecretCtx() {
+    const totalReal = topics.filter((topic) => !topic.reference).length;
+    const readCount = topics.filter((topic) => !topic.reference && state.read.has(topic.id)).length;
+    const realmList = data.realms.filter((realm) => realm.key !== 'all');
+    const realmsWithRead = realmList.filter((realm) => topics.some((topic) => !topic.reference && topic.categoryData.realm === realm.key && state.read.has(topic.id))).length;
+    const unlockedChapterCount = categories.filter((category) => {
+      const completion = categoryCompletion(category);
+      return completion.total > 0 && completion.percent === 100;
+    }).length;
+    const scenarios = state.scenariosCache || [];
+    const hardDone = scenarios.filter((s) => state.completedScenarios.has(s.id) && difficultyFromTitle(s.title).label === 'Těžká').length;
+    const easyScenarios = scenarios.filter((s) => difficultyFromTitle(s.title).label === 'Lehká');
+    const easyDone = easyScenarios.filter((s) => state.completedScenarios.has(s.id)).length;
+    const mediumDone = scenarios.filter((s) => state.completedScenarios.has(s.id) && difficultyFromTitle(s.title).label === 'Střední').length;
+
+    return {
+      readCount,
+      totalReal,
+      totalScenarios: scenarios.length,
+      hardDone,
+      easyTotal: easyScenarios.length,
+      easyDone,
+      mediumDone,
+      realmsWithRead,
+      unlockedChapterCount,
+      totalChapters: categories.length,
+      myStats: state.myStats,
+    };
+  }
+
+  function showBadgeToast(def) {
+    const stack = $('#badgeToastStack');
+    if (!stack) return;
+    const toast = document.createElement('div');
+    toast.className = 'badge-toast';
+    toast.innerHTML = `
+      <span class="badge-toast-icon">${def.icon}</span>
+      <span class="badge-toast-copy">
+        <span class="badge-toast-label">Nový odznak!</span>
+        <span class="badge-toast-title">${escapeHtml(def.title)}</span>
+      </span>`;
+    stack.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add('show'));
+    setTimeout(() => {
+      toast.classList.remove('show');
+      setTimeout(() => toast.remove(), 300);
+    }, 5000);
+  }
+
+  function checkAndNotifySecretBadges() {
+    if (!state.userId) return false;
+    const ctx = buildQuickSecretCtx();
+    const results = SECRET_BADGE_DEFS.map((def) => ({ def, unlocked: Boolean(def.check(ctx)) }));
+    const unlockedIds = results.filter((r) => r.unlocked).map((r) => r.def.id);
+
+    if (state.seenSecretBadges === null) {
+      state.seenSecretBadges = new Set(unlockedIds);
+      return true;
+    }
+
+    const newlyUnlocked = results.filter((r) => r.unlocked && !state.seenSecretBadges.has(r.def.id));
+    if (!newlyUnlocked.length) return false;
+    newlyUnlocked.forEach((r) => state.seenSecretBadges.add(r.def.id));
+    newlyUnlocked.forEach((r) => showBadgeToast(r.def));
+    return true;
+  }
+
   function downloadBadgeCard(stats) {
     const width = 900;
     const height = 500;
@@ -1651,6 +1727,7 @@
     };
     const secretResults = SECRET_BADGE_DEFS.map((def) => ({ def, unlocked: Boolean(def.check(secretCtx)) }));
     const unlockedSecretCount = secretResults.filter((r) => r.unlocked).length;
+    if (checkAndNotifySecretBadges()) persistUserData();
 
     $('#badgesSecret').innerHTML = `<div class="badge-grid secret-badge-grid">${secretResults.map(({ def, unlocked }) => `
       <div class="badge-card secret-badge${unlocked ? ' unlocked' : ' locked'}" title="${unlocked ? escapeHtml(def.desc) : 'Zatím skryto'}">
@@ -1750,11 +1827,11 @@
         const banner = $('#seasonBanner');
         if (result.season) {
           const started = new Date(result.season.startedAt).toLocaleDateString('cs-CZ');
-          banner.innerHTML = `<p class="season-banner">📅 Sezóna č. ${result.season.number} běží od ${started}${result.canReset ? ' <button type="button" class="btn ghost small" id="seasonResetBtn">🔄 Nová sezóna</button>' : ''}</p>`;
+          banner.innerHTML = `<p class="season-banner">📅 Sezóna č. ${result.season.number} běží od ${started} · <a href="#halloffame">📜 Síň slávy</a>${result.canReset ? ' <button type="button" class="btn ghost small" id="seasonResetBtn">🔄 Nová sezóna</button>' : ''}</p>`;
         } else if (result.canReset) {
           banner.innerHTML = '<p class="season-banner">📅 Zatím žádná sezóna nebyla spuštěna. <button type="button" class="btn ghost small" id="seasonResetBtn">🔄 Spustit první sezónu</button></p>';
         } else {
-          banner.innerHTML = '';
+          banner.innerHTML = '<p class="season-banner"><a href="#halloffame">📜 Síň slávy</a></p>';
         }
         const resetBtn = $('#seasonResetBtn');
         if (resetBtn) {
@@ -1782,6 +1859,50 @@
       }
     } catch (error) {
       // Best effort — sezóny nejsou kritická funkce.
+    }
+  }
+
+  async function renderHallOfFame() {
+    document.title = 'Síň slávy · EMS Field Guide';
+    $('#specialView').innerHTML = `
+      <header class="special-head">
+        <div class="eyebrow"><span></span>MINULÉ SEZÓNY</div><h1>Síň slávy</h1>
+        <p>Přehled vítězů každé skončené sezóny — žebříček odznaků i žebříček přesnosti testů.</p>
+      </header>
+      <div id="hallOfFameBody" class="empty-card">Načítám…</div>
+    `;
+    const body = $('#hallOfFameBody');
+    try {
+      const response = await fetch('/api/season/archives', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst síň slávy.');
+      if (!result.archives.length) {
+        body.innerHTML = '<div class="empty-card">Zatím neskončila žádná sezóna. Jakmile ano, vítězové se objeví tady.</div>';
+        return;
+      }
+      const medal = (index) => ['🥇', '🥈', '🥉'][index] || `${index + 1}.`;
+      body.innerHTML = result.archives.map((season) => `
+        <details class="question-realm-group hall-of-fame-season" open>
+          <summary><b>📅 Sezóna ${season.number}</b><small>${new Date(season.startedAt).toLocaleDateString('cs-CZ')} – ${new Date(season.endedAt).toLocaleDateString('cs-CZ')}</small></summary>
+          <div class="hall-of-fame-columns">
+            <div class="hall-of-fame-column">
+              <h3>🏅 Odznaky</h3>
+              ${(season.topBadges || []).slice(0, 3).length
+                ? (season.topBadges || []).slice(0, 3).map((entry, index) => `
+                  <div class="hall-of-fame-row"><span>${medal(index)}</span><span class="hall-of-fame-name">${escapeHtml(entry.displayName)}</span><span class="hall-of-fame-value">${entry.totalBadges}</span></div>`).join('')
+                : '<p class="hall-of-fame-empty">Nikdo se nekvalifikoval.</p>'}
+            </div>
+            <div class="hall-of-fame-column">
+              <h3>🎯 Přesnost testů</h3>
+              ${(season.topTests || []).slice(0, 3).length
+                ? (season.topTests || []).slice(0, 3).map((entry, index) => `
+                  <div class="hall-of-fame-row"><span>${medal(index)}</span><span class="hall-of-fame-name">${escapeHtml(entry.displayName)}</span><span class="hall-of-fame-value">${entry.accuracy} %</span></div>`).join('')
+                : '<p class="hall-of-fame-empty">Nikdo se nekvalifikoval.</p>'}
+            </div>
+          </div>
+        </details>`).join('');
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst síň slávy.')}</div>`;
     }
   }
 
@@ -3255,7 +3376,7 @@
     if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
     if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
     if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
-    if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
+    if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
     routeHome();
   }
 

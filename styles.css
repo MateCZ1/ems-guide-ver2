@@ -757,7 +757,32 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .secret-badge-grid .badge-card.unlocked { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); background: var(--amber-soft); }
 .secret-badge-grid .badge-card.unlocked .badge-icon { background: color-mix(in srgb, var(--amber) 30%, var(--panel)); }
 .season-banner { margin: 0 0 20px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.season-banner a { color: var(--accent); font-weight: 700; text-decoration: none; }
+.season-banner a:hover { text-decoration: underline; }
 .btn.small { padding: 4px 10px; height: auto; min-height: 0; font-size: 11px; }
+.hall-of-fame-season { max-width: 720px; }
+.hall-of-fame-columns { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; padding: 4px 4px 16px; }
+.hall-of-fame-column h3 { margin: 0 0 10px; font-size: 13px; }
+.hall-of-fame-row { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.hall-of-fame-row:last-child { border-bottom: 0; }
+.hall-of-fame-name { font-weight: 700; }
+.hall-of-fame-value { color: var(--accent); font-weight: 800; }
+.hall-of-fame-empty { margin: 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 640px) {
+  .hall-of-fame-columns { grid-template-columns: 1fr; }
+}
+
+.badge-toast-stack { position: fixed; z-index: 200; right: 20px; bottom: 20px; display: grid; gap: 10px; pointer-events: none; }
+.badge-toast { display: flex; align-items: center; gap: 14px; width: 320px; max-width: calc(100vw - 40px); padding: 14px 18px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line)); border-radius: 16px; background: var(--panel); box-shadow: 0 20px 45px rgba(0,0,0,.35); pointer-events: auto; opacity: 0; transform: translateY(12px); transition: opacity .25s ease, transform .25s ease; }
+.badge-toast.show { opacity: 1; transform: translateY(0); }
+.badge-toast-icon { flex: 0 0 auto; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--amber-soft); font-size: 22px; }
+.badge-toast-copy { display: grid; gap: 2px; }
+.badge-toast-label { color: var(--amber); font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.badge-toast-title { font-weight: 800; font-size: 14px; }
+@media (max-width: 640px) {
+  .badge-toast-stack { left: 16px; right: 16px; bottom: 16px; }
+  .badge-toast { width: 100%; }
+}
 .badge-card .badge-state { font-size: 10px; color: var(--muted); }
 .badge-scenario-grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 14px; }
 .badge-scenario-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg-deep); color: var(--text); font-size: 11.5px; cursor: pointer; max-width: 220px; }
