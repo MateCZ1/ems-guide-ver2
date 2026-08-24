@@ -138,6 +138,8 @@ async function route(request, env) {
   if (url.pathname === '/api/champion' && request.method === 'GET') return getChampionInfo(env);
   if (url.pathname === '/api/legend-champion' && request.method === 'GET') return getLegendChampionInfo(env);
   if (url.pathname === '/api/test-champion' && request.method === 'GET') return getTestChampionInfo(env);
+  if (url.pathname === '/api/specialists' && request.method === 'GET') return getSpecialistsInfo(env);
+  if (url.pathname === '/api/my-category-badges' && request.method === 'GET') return getMyCategoryBadges(env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -948,6 +950,123 @@ async function buildDisplayNameMap(env) {
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
   return map;
+}
+
+// "Specialista" system: 4 competitive realm-level titles (live, top-1 each)
+// plus 12 personal, non-exclusive category badges. Category ids already
+// encode their realm as the topicId prefix (e.g. "trauma/xyz" -> "trauma"),
+// which itself belongs to one of the 4 realms — mirrors data.js exactly.
+const CATEGORY_REALM = {
+  basics: 'field', equipment: 'field', medicbag: 'field', procedures: 'field',
+  trauma: 'field', traumaAdvanced: 'field', acute: 'field', special: 'field',
+  hospital: 'hospital', surgery: 'hospital',
+  psychiatry: 'psychiatry',
+  training: 'training',
+};
+const REALM_KEYS = ['field', 'hospital', 'psychiatry', 'training'];
+const SPECIALIST_REALM_MIN_MARKED = 15;
+const SPECIALIST_CATEGORY_MIN_MARKED = 10;
+const SPECIALIST_CATEGORY_THRESHOLD = 0.8;
+
+// Scans every test record and buckets marked/correct counts per user per
+// category, derived from each question's topicId. Feeds the realm titles.
+async function computeCategoryTestStatsAll(env) {
+  const stats = new Map();
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'test:', cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (!record || !Array.isArray(record.questions) || !record.discordId) continue;
+      let byCategory = stats.get(record.discordId);
+      if (!byCategory) {
+        byCategory = {};
+        stats.set(record.discordId, byCategory);
+      }
+      for (const q of record.questions) {
+        if (q.markedCorrect !== true && q.markedCorrect !== false) continue;
+        const categoryKey = String(q.topicId || '').split('/')[0];
+        if (!CATEGORY_REALM[categoryKey]) continue;
+        if (!byCategory[categoryKey]) byCategory[categoryKey] = { marked: 0, correct: 0 };
+        byCategory[categoryKey].marked += 1;
+        if (q.markedCorrect === true) byCategory[categoryKey].correct += 1;
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return stats;
+}
+
+// Realm "Specialista" titles — live, no persistence, one winner per realm.
+// Requires SPECIALIST_REALM_MIN_MARKED graded questions in the realm so a
+// single lucky answer can't win it.
+async function getRealmSpecialists(env) {
+  if (!env.USER_DATA) return {};
+  const byUser = await computeCategoryTestStatsAll(env);
+  const displayNames = await buildDisplayNameMap(env);
+  const best = {};
+  for (const [discordId, byCategory] of byUser) {
+    const perRealm = {};
+    for (const [categoryKey, s] of Object.entries(byCategory)) {
+      const realm = CATEGORY_REALM[categoryKey];
+      if (!perRealm[realm]) perRealm[realm] = { marked: 0, correct: 0 };
+      perRealm[realm].marked += s.marked;
+      perRealm[realm].correct += s.correct;
+    }
+    const displayName = displayNames.get(discordId)?.displayName || 'Neznámý uživatel';
+    for (const realm of REALM_KEYS) {
+      const s = perRealm[realm];
+      if (!s || s.marked < SPECIALIST_REALM_MIN_MARKED) continue;
+      const accuracy = s.correct / s.marked;
+      const current = best[realm];
+      if (!current || accuracy > current.accuracy || (accuracy === current.accuracy && displayName.localeCompare(current.displayName, 'cs') < 0)) {
+        best[realm] = { discordId, displayName, accuracy, marked: s.marked };
+      }
+    }
+  }
+  return best;
+}
+
+async function getSpecialistsInfo(env) {
+  const specialists = await getRealmSpecialists(env);
+  return json({ ok: true, specialists });
+}
+
+// Personal category badges ("Specialista: <kategorie>") — non-exclusive:
+// everyone who clears their own accuracy bar keeps it, it's not a
+// leaderboard. Scoped to just the requesting user's own test records.
+async function computeUserCategoryStats(env, discordId) {
+  const byCategory = {};
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: `test:${discordId}:`, cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (!record || !Array.isArray(record.questions)) continue;
+      for (const q of record.questions) {
+        if (q.markedCorrect !== true && q.markedCorrect !== false) continue;
+        const categoryKey = String(q.topicId || '').split('/')[0];
+        if (!CATEGORY_REALM[categoryKey]) continue;
+        if (!byCategory[categoryKey]) byCategory[categoryKey] = { marked: 0, correct: 0 };
+        byCategory[categoryKey].marked += 1;
+        if (q.markedCorrect === true) byCategory[categoryKey].correct += 1;
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return byCategory;
+}
+
+async function getMyCategoryBadges(env, session) {
+  if (!env.USER_DATA) return json({ ok: true, badges: [] });
+  const byCategory = await computeUserCategoryStats(env, session.sub);
+  const badges = [];
+  for (const [categoryKey, s] of Object.entries(byCategory)) {
+    if (s.marked >= SPECIALIST_CATEGORY_MIN_MARKED && s.correct / s.marked >= SPECIALIST_CATEGORY_THRESHOLD) {
+      badges.push(categoryKey);
+    }
+  }
+  return json({ ok: true, badges });
 }
 
 const SEASON_KEY = 'season:current';

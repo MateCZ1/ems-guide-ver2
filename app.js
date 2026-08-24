@@ -29,6 +29,7 @@
     isChampion: false,
     isTestChampion: false,
     isLegendChampion: false,
+    categoryBadges: new Set(),
     myStats: null,
     displayName: null,
     isAdmin: false,
@@ -61,6 +62,13 @@
     psychiatry: '🧠', training: '🎓',
   };
   const realmNames = Object.fromEntries(data.realms.map((realm) => [realm.key, realm.title]));
+  const specialistRealmOrder = ['field', 'hospital', 'psychiatry', 'training'];
+  const realmSpecialistDefs = {
+    field: { icon: '🚑', title: 'Specialista terénu', color: 'var(--accent)' },
+    hospital: { icon: '🏥', title: 'Specialista nemocnice', color: 'var(--blue)' },
+    psychiatry: { icon: '🧠', title: 'Specialista psychiatrie', color: 'var(--pink)' },
+    training: { icon: '🎓', title: 'Specialista školení', color: 'var(--cyan)' },
+  };
 
   function normalize(value) {
     return String(value || '')
@@ -296,6 +304,7 @@
     renderContinueBanner();
     renderDailyQuestion();
     renderTopStreaks();
+    renderSpecialists();
     $('#realmCards').innerHTML = data.realms.filter((realm) => realm.key !== 'all').map((realm) => {
       const count = categories.filter((category) => category.realm === realm.key).reduce((sum, category) => sum + categoryCount(category), 0);
       return `<button class="realm-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" style="--realm-color:${realmColors[realm.key]}">
@@ -480,6 +489,35 @@
             <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
             <span class="leaderboard-total">${entry.streak} 🔥</span>
           </div>`).join('')}</div>`;
+    } catch {
+      section.hidden = true;
+    }
+  }
+
+  async function renderSpecialists() {
+    const section = $('#specialistsSection');
+    const card = $('#specialistsCard');
+    if (!section || !card) return;
+    if (!state.userId) { section.hidden = true; return; }
+    try {
+      const response = await fetch('/api/specialists', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) { section.hidden = true; return; }
+      section.hidden = false;
+      card.innerHTML = `
+        <h2 class="badge-section-title specialists-title">🩺 Specialisté oborů</h2>
+        <div class="specialists-grid">${specialistRealmOrder.map((realm) => {
+          const def = realmSpecialistDefs[realm];
+          const holder = result.specialists?.[realm];
+          return `
+            <div class="specialist-row" style="--row-color:${def.color}">
+              <span class="specialist-icon">${def.icon}</span>
+              <span class="specialist-copy">
+                <b>${escapeHtml(def.title)}</b>
+                <span>${holder ? `${escapeHtml(holder.displayName)} · ${Math.round(holder.accuracy * 100)} %` : 'Zatím nikdo nesplnil podmínku'}</span>
+              </span>
+            </div>`;
+        }).join('')}</div>`;
     } catch {
       section.hidden = true;
     }
@@ -1695,6 +1733,9 @@
       <div id="badgesRealms"></div>
       <h2 class="badge-section-title">📚 Odznaky za kapitoly</h2>
       <div id="badgesChapters"></div>
+      <h2 class="badge-section-title">🩺 Odznaky za specializace</h2>
+      <p class="badge-section-hint">Za vlastní úspěšnost testů v dané kategorii — bez soutěže s ostatními. Potřeba alespoň 80 % správně z minimálně 10 ohodnocených otázek.</p>
+      <div id="badgesSpecialists" class="empty-card">Načítám…</div>
       <h2 class="badge-section-title">🎁 Tajné odznaky</h2>
       <p class="badge-section-hint">Skryté odznaky za neobvyklé věci — dokud je neodemkneš, uvidíš jen otazník.</p>
       <div id="badgesSecret"></div>
@@ -1736,6 +1777,22 @@
         <span class="badge-icon">${realm.icon}</span>
         <span class="badge-name">${escapeHtml(realm.title)}</span>
         <span class="badge-state">${unlocked ? '✅ Kompletní oblast' : '🔒 Zamčeno'}</span>
+      </div>`).join('')}</div>`;
+
+    try {
+      const response = await fetch('/api/my-category-badges', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (response.ok && result.ok) state.categoryBadges = new Set(result.badges);
+    } catch (error) {
+      // keep whatever was already loaded
+    }
+    const specialistBadgeList = categories.map((category) => ({ category, unlocked: state.categoryBadges.has(category.key) }));
+    const unlockedSpecialistCount = specialistBadgeList.filter((b) => b.unlocked).length;
+    $('#badgesSpecialists').innerHTML = `<div class="badge-grid">${specialistBadgeList.map(({ category, unlocked }) => `
+      <div class="badge-card${unlocked ? ' unlocked' : ' locked'}" style="--badge-color:${realmColors[category.realm] || 'var(--accent)'}">
+        <span class="badge-icon">${categoryIcons[category.key] || '•'}</span>
+        <span class="badge-name">Specialista: ${escapeHtml(category.title)}</span>
+        <span class="badge-state">${unlocked ? '✅ Získáno' : '🔒 Zamčeno'}</span>
       </div>`).join('')}</div>`;
 
     let scenarios = state.scenariosCache;
@@ -1824,8 +1881,9 @@
         <div class="badges-summary-stat"><b>${unlockedChapterCount}/${chapterBadges.length}</b><span>Kapitoly</span></div>
         <div class="badges-summary-stat"><b>${unlockedRealmCount}/${realmBadgeList.length}</b><span>Oblasti</span></div>
         <div class="badges-summary-stat"><b>${unlockedScenarioCount}/${scenarios.length}</b><span>Situace</span></div>
+        <div class="badges-summary-stat"><b>${unlockedSpecialistCount}/${specialistBadgeList.length}</b><span>Specializace</span></div>
         <div class="badges-summary-stat"><b>${unlockedSecretCount}/${SECRET_BADGE_DEFS.length}</b><span>Tajné odznaky</span></div>
-        <div class="badges-summary-stat"><b>${unlockedChapterCount + unlockedRealmCount + unlockedScenarioCount + unlockedSecretCount}</b><span>Celkem odznaků</span></div>
+        <div class="badges-summary-stat"><b>${unlockedChapterCount + unlockedRealmCount + unlockedScenarioCount + unlockedSpecialistCount + unlockedSecretCount}</b><span>Celkem odznaků</span></div>
       </div>`;
 
     $('#badgesShareBtn').onclick = () => downloadBadgeCard({
@@ -3348,6 +3406,8 @@
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
         ['📅', 'Sezóny', 'Žebříčky se čas od času resetují do nové sezóny, aby měli šanci i noví čtenáři — staré výsledky zůstávají archivované.'],
         ['🏆', 'Sezónní trofeje', 'Skončí-li sezóna, kdo se umístí v top 3 žebříčku odznaků nebo top 3 žebříčku přesnosti testů, dostane trvalý sezónní odznak s medailí — najdeš ho na stránce Odznaky.'],
+        ['🩺', 'Specialisté oborů', 'Na hlavní stránce vidíš, kdo má aktuálně nejvyšší přesnost testů ve 4 oborech (terén, nemocnice, psychiatrie, školení) — počítá se živě ze všech tvých ohodnocených otázek, potřeba je alespoň 15 z daného oboru.'],
+        ['🎖️', 'Odznaky za specializaci', 'Na stránce Odznaky navíc můžeš získat odznak za každou z 12 kategorií zvlášť, pokud v ní máš aspoň 80% úspěšnost z minimálně 10 ohodnocených otázek — na rozdíl od specialistů oborů je to o tvém vlastním výkonu, ne o soutěži s ostatními, takže ho může mít víc lidí zároveň.'],
       ]],
     ];
     $('#specialView').innerHTML = `
