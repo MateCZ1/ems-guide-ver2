@@ -23,6 +23,7 @@
     dailyBonusCount: 0,
     dailyBonusCorrectCount: 0,
     dailyBonusBestCorrectStreak: 0,
+    dailyBonusMonthlyBestStreak: 0,
     dailyBonusLastDate: null,
     seenSecretBadges: null,
     isChampion: false,
@@ -423,6 +424,7 @@
                 state.dailyBonusCount = answerResult.totalAnswered;
                 state.dailyBonusCorrectCount = answerResult.totalCorrect;
                 state.dailyBonusBestCorrectStreak = answerResult.bestCorrectStreak || 0;
+                state.dailyBonusMonthlyBestStreak = answerResult.monthlyBestStreak || 0;
                 $('#dailyQuestionOptionsWrap').innerHTML = dailyQuestionOptionsHtml(question.options, {
                   disabled: true,
                   selectedIndex,
@@ -431,8 +433,8 @@
                 const feedback = $('#dailyQuestionFeedback');
                 feedback.hidden = false;
                 feedback.textContent = answerResult.correct
-                  ? '✅ Správně! Zítra je tu další otázka.'
-                  : '❌ Tentokrát to nevyšlo — správnou možnost vidíš zeleně. Zítra zkus další.';
+                  ? '✅ Správně! Série roste. Zítra je tu další otázka.'
+                  : '❌ Tentokrát to nevyšlo — správnou možnost vidíš zeleně. Série se nezvýší, ale zůstává, protože jsi dnes odpověděl/a. Zítra zkus další.';
                 $('.daily-question-streak', card).textContent = `🔥 ${answerResult.streak} ${answerResult.streak === 1 ? 'den' : answerResult.streak >= 2 && answerResult.streak <= 4 ? 'dny' : 'dní'} v řadě${answerResult.bestStreak > answerResult.streak ? ` · rekord ${answerResult.bestStreak}` : ''}`;
                 renderTopStreaks();
                 if (checkAndNotifySecretBadges()) persistUserData();
@@ -461,7 +463,7 @@
       if (!response.ok || !result.ok || !result.leaderboard.length) { section.hidden = true; return; }
       section.hidden = false;
       card.innerHTML = `
-        <h2 class="badge-section-title top-streaks-title">🔥 Nejdelší série u otázky dne</h2>
+        <h2 class="badge-section-title top-streaks-title">🔥 Nejdelší série tento měsíc</h2>
         <div class="leaderboard-list top-streaks-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
@@ -829,6 +831,7 @@
       state.dailyBonusCount = result.dailyBonusCount || 0;
       state.dailyBonusCorrectCount = result.dailyBonusCorrectCount || 0;
       state.dailyBonusBestCorrectStreak = result.dailyBonusBestCorrectStreak || 0;
+      state.dailyBonusMonthlyBestStreak = result.dailyBonusMonthlyBestMonthKey === new Date().toISOString().slice(0, 7) ? (result.dailyBonusMonthlyBestStreak || 0) : 0;
       state.dailyBonusLastDate = result.dailyBonusLastDate || null;
       state.seenSecretBadges = Array.isArray(result.seenSecretBadges) ? new Set(result.seenSecretBadges) : null;
       state.isChampion = Boolean(result.isChampion);
@@ -3243,7 +3246,7 @@
         ['🧭', 'Odznaky za situace', 'Za dohrání každé modelové situace do konce (jakýkoli výsledek) dostaneš odznak dané situace.'],
         ['🎁', 'Tajné odznaky', 'Pár desítek skrytých odznaků za neobvyklé věci — dokud je neodemkneš, vidíš jen otazník. Zkoušej různé věci a objevuj je postupně.'],
         ['📮', 'Otázka dne', 'Na hlavní stránce každý den čeká jedna otázka s výběrem ze 4 možností, vlastní a oddělená od otázek do testů. Odpověď se vyhodnotí hned a buduješ si sérii dní v řadě.'],
-        ['🔥', 'Nejdelší série', 'Na hlavní stránce vidíš i žebříček top 5 čtenářů s nejdelší aktivní sérií u otázky dne — jakmile sérii přerušíš, z žebříčku vypadneš, dokud nezačneš novou.'],
+        ['🔥', 'Nejdelší série', 'Na hlavní stránce vidíš i žebříček top 5 čtenářů s nejdelší sérií u otázky dne za tento měsíc — i po přerušení série ti tvůj nejlepší výsledek zůstane v žebříčku viset až do konce měsíce.'],
         ['📤', 'Sdílitelná vizitka', 'Na stránce Odznaky si můžeš stáhnout obrázek se svými odznaky a pochlubit se jím třeba na Discordu.'],
         ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
@@ -3665,7 +3668,7 @@
       const response = await fetch('/api/champion', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok || !result.champion?.discordId) { el.hidden = true; return; }
-      el.innerHTML = `<span class="champion-banner-label">🏆 Aktuální šampion:</span> <span class="champion-name">${escapeHtml(result.champion.displayName || 'Neznámý')}</span>`;
+      el.innerHTML = `🏆 <span class="champion-banner-label">Aktuální šampion:</span> <span class="champion-name">${escapeHtml(result.champion.displayName || 'Neznámý')}</span>`;
       el.hidden = false;
     } catch {
       el.hidden = true;

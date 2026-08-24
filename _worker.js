@@ -527,6 +527,8 @@ async function getUserData(env, session) {
     dailyBonusCount: stored?.dailyBonusCount || 0,
     dailyBonusCorrectCount: stored?.dailyBonusCorrectCount || 0,
     dailyBonusBestCorrectStreak: stored?.dailyBonusBestCorrectStreak || 0,
+    dailyBonusMonthlyBestStreak: stored?.dailyBonusMonthlyBestStreak || 0,
+    dailyBonusMonthlyBestMonthKey: stored?.dailyBonusMonthlyBestMonthKey || null,
     dailyBonusLastDate: stored?.dailyBonusLastDate || null,
     seenSecretBadges: stored?.seenSecretBadges ?? null,
     isChampion: Boolean(stored?.isChampion),
@@ -588,6 +590,8 @@ async function saveUserData(request, env, session) {
     dailyBonusCorrectCount: existing?.dailyBonusCorrectCount || 0,
     dailyBonusCorrectStreak: existing?.dailyBonusCorrectStreak || 0,
     dailyBonusBestCorrectStreak: existing?.dailyBonusBestCorrectStreak || 0,
+    dailyBonusMonthlyBestStreak: existing?.dailyBonusMonthlyBestStreak || 0,
+    dailyBonusMonthlyBestMonthKey: existing?.dailyBonusMonthlyBestMonthKey || null,
     dailyBonusLastCorrect: existing?.dailyBonusLastCorrect ?? null,
     dailyBonusLastDate: existing?.dailyBonusLastDate || null,
     isChampion: Boolean(existing?.isChampion),
@@ -1009,8 +1013,7 @@ async function getTestLeaderboard(env, session) {
 async function getDailyStreakLeaderboard(env) {
   if (!env.USER_DATA) return json({ ok: true, leaderboard: [] });
 
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const monthKey = new Date().toISOString().slice(0, 7);
 
   const leaderboard = [];
   let cursor;
@@ -1020,8 +1023,7 @@ async function getDailyStreakLeaderboard(env) {
       if (key.name.includes(':')) continue;
       const stored = await env.USER_DATA.get(key.name, 'json');
       if (!stored) continue;
-      const active = stored.dailyBonusLastDate === todayKey || stored.dailyBonusLastDate === yesterdayKey;
-      const streak = active ? (stored.dailyBonusStreak || 0) : 0;
+      const streak = stored.dailyBonusMonthlyBestMonthKey === monthKey ? (stored.dailyBonusMonthlyBestStreak || 0) : 0;
       if (streak <= 0) continue;
       leaderboard.push({
         discordId: key.name,
@@ -1327,30 +1329,39 @@ async function answerDailyQuestion(request, env, session) {
       totalAnswered: stored.dailyBonusCount || 0,
       totalCorrect: stored.dailyBonusCorrectCount || 0,
       bestCorrectStreak: stored.dailyBonusBestCorrectStreak || 0,
+      monthlyBestStreak: stored.dailyBonusMonthlyBestMonthKey === todayKey.slice(0, 7) ? (stored.dailyBonusMonthlyBestStreak || 0) : 0,
     });
   }
 
   const correct = selectedIndex === picked.correctIndex;
   const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const continuedStreak = stored.dailyBonusLastDate === yesterdayKey;
-  const streak = continuedStreak ? (stored.dailyBonusStreak || 0) + 1 : 1;
+  // Day is only "saved" (kept alive) by answering at all; the streak itself only
+  // grows on a correct answer — a wrong answer keeps the streak but adds nothing,
+  // skipping a day entirely resets it.
+  const streak = continuedStreak ? (stored.dailyBonusStreak || 0) + (correct ? 1 : 0) : (correct ? 1 : 0);
   const totalAnswered = (stored.dailyBonusCount || 0) + 1;
   const totalCorrect = (stored.dailyBonusCorrectCount || 0) + (correct ? 1 : 0);
   const bestStreak = Math.max(stored.dailyBonusBestStreak || 0, streak);
   const correctStreak = correct ? (stored.dailyBonusCorrectStreak || 0) + 1 : 0;
   const bestCorrectStreak = Math.max(stored.dailyBonusBestCorrectStreak || 0, correctStreak);
+  const monthKey = todayKey.slice(0, 7);
+  const monthlyBaseline = stored.dailyBonusMonthlyBestMonthKey === monthKey ? (stored.dailyBonusMonthlyBestStreak || 0) : 0;
+  const monthlyBestStreak = Math.max(monthlyBaseline, streak);
 
   stored.dailyBonusLastDate = todayKey;
   stored.dailyBonusStreak = streak;
   stored.dailyBonusBestStreak = bestStreak;
   stored.dailyBonusCorrectStreak = correctStreak;
   stored.dailyBonusBestCorrectStreak = bestCorrectStreak;
+  stored.dailyBonusMonthlyBestStreak = monthlyBestStreak;
+  stored.dailyBonusMonthlyBestMonthKey = monthKey;
   stored.dailyBonusCount = totalAnswered;
   stored.dailyBonusCorrectCount = totalCorrect;
   stored.dailyBonusLastCorrect = correct;
 
   await env.USER_DATA.put(session.sub, JSON.stringify(stored), { metadata: userMetadata(session, stored) });
-  return json({ ok: true, alreadyAnswered: false, correct, correctIndex: picked.correctIndex, streak, bestStreak, totalAnswered, totalCorrect, bestCorrectStreak });
+  return json({ ok: true, alreadyAnswered: false, correct, correctIndex: picked.correctIndex, streak, bestStreak, totalAnswered, totalCorrect, bestCorrectStreak, monthlyBestStreak });
 }
 
 async function getMyStats(env, session) {
