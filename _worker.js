@@ -1457,6 +1457,13 @@ async function deleteStoredUser(request, env, session) {
   const discordId = String(body?.discordId || '').trim();
   if (!discordId) return json({ ok: false, error: 'Chybí ID uživatele.' }, 400);
 
+  const season = await getCurrentSeason(env);
+  if (season?.championDiscordId === discordId) {
+    season.championDiscordId = null;
+    season.championDisplayName = null;
+    await env.USER_DATA.put(SEASON_KEY, JSON.stringify(season));
+  }
+
   await env.USER_DATA.delete(discordId);
   return json({ ok: true });
 }
