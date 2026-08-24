@@ -205,6 +205,7 @@
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>⌂</span>Přehled</a>
       ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>' : ''}
       ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#als" data-special="als"><span>⚡</span>ALS tahák</a>' : ''}
+      <a class="nav-link" href="#badges" data-special="badges"><span>🏅</span>Odznaky</a>
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
@@ -852,6 +853,7 @@
     closeSidebar();
     if (type === 'xabcde') renderXabcde();
     else if (type === 'als') renderAls();
+    else if (type === 'badges') renderBadges();
     else if (type === 'bookmarks') renderBookmarks();
     else if (type === 'notes') renderNotes();
     else if (type === 'admin') renderAdmin();
@@ -1221,6 +1223,105 @@
       void stage.offsetWidth;
       stage.classList.remove('scenario-stage-entering');
     }, 220);
+  }
+
+  function difficultyFromTitle(title) {
+    if (title.startsWith('🔴')) return { label: 'Těžká', className: 'bad' };
+    if (title.startsWith('🟡')) return { label: 'Střední', className: 'neutral' };
+    if (title.startsWith('🟢')) return { label: 'Lehká', className: 'good' };
+    return { label: '', className: '' };
+  }
+
+  async function renderBadges() {
+    document.title = 'Moje odznaky · EMS Field Guide';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>SBÍREJ A SOUTĚŽ</div><h1>Moje odznaky</h1><p>Odznak za kapitolu dostaneš, když dočteš všechna její témata. Odznak za modelovou situaci dostaneš, když ji dohraješ do konce.</p></header>
+      <div id="badgesSummary" class="empty-card">Načítám…</div>
+      <div id="badgesChapters"></div>
+      <h2 class="badge-section-title">🧭 Modelové situace</h2>
+      <div id="badgesScenarios" class="empty-card">Načítám…</div>
+      <h2 class="badge-section-title">🏆 Žebříček</h2>
+      <div id="badgesLeaderboard" class="empty-card">Načítám…</div>
+    `;
+
+    const chapterBadges = categories.map((category) => {
+      const completion = categoryCompletion(category);
+      return { category, unlocked: completion.total > 0 && completion.percent === 100 };
+    });
+    const unlockedChapterCount = chapterBadges.filter((b) => b.unlocked).length;
+
+    $('#badgesChapters').innerHTML = `<div class="badge-grid">${chapterBadges.map(({ category, unlocked }) => `
+      <div class="badge-card${unlocked ? ' unlocked' : ' locked'}" style="--badge-color:${realmColors[category.realm] || 'var(--accent)'}">
+        <span class="badge-icon">${categoryIcons[category.key] || '•'}</span>
+        <span class="badge-name">${escapeHtml(category.title)}</span>
+        <span class="badge-state">${unlocked ? '✅ Získáno' : '🔒 Zamčeno'}</span>
+      </div>`).join('')}</div>`;
+
+    let scenarios = state.scenariosCache;
+    if (!scenarios || !scenarios.length) {
+      try {
+        const response = await fetch('/api/scenarios', { credentials: 'same-origin', cache: 'no-store' });
+        const result = await response.json();
+        if (response.ok && result.ok) {
+          scenarios = result.scenarios;
+          state.scenariosCache = result.scenarios;
+        }
+      } catch (error) {
+        scenarios = [];
+      }
+    }
+    scenarios = scenarios || [];
+    const unlockedScenarioCount = scenarios.filter((s) => state.completedScenarios.has(s.id)).length;
+
+    $('#badgesSummary').innerHTML = `
+      <div class="badges-summary-grid">
+        <div class="badges-summary-stat"><b>${unlockedChapterCount}/${chapterBadges.length}</b><span>Odznaky za kapitoly</span></div>
+        <div class="badges-summary-stat"><b>${unlockedScenarioCount}/${scenarios.length}</b><span>Odznaky za situace</span></div>
+        <div class="badges-summary-stat"><b>${unlockedChapterCount + unlockedScenarioCount}</b><span>Celkem odznaků</span></div>
+      </div>`;
+
+    if (!scenarios.length) {
+      $('#badgesScenarios').innerHTML = '<div class="empty-card">Zatím tu nejsou žádné modelové situace pro tvé oblasti.</div>';
+    } else {
+      const realmList = data.realms.filter((realm) => realm.key !== 'all' && scenarios.some((s) => s.realm === realm.key));
+      $('#badgesScenarios').innerHTML = realmList.map((realm) => {
+        const realmScenarios = scenarios.filter((s) => s.realm === realm.key);
+        const unlockedInRealm = realmScenarios.filter((s) => state.completedScenarios.has(s.id)).length;
+        return `
+          <details class="question-realm-group" open>
+            <summary><b>${realm.icon} ${escapeHtml(realm.title)}</b><small>${unlockedInRealm}/${realmScenarios.length}</small></summary>
+            <div class="badge-scenario-grid">${realmScenarios.map((scenario) => {
+              const unlocked = state.completedScenarios.has(scenario.id);
+              const diff = difficultyFromTitle(scenario.title);
+              const cleanTitle = scenario.title.replace(/^[🔴🟡🟢]\s*·?\s*/u, '').replace(/^(Těžká|Střední|Lehká)\s*·\s*/u, '');
+              return `<button type="button" class="badge-scenario-chip${unlocked ? ' unlocked ' + diff.className : ' locked'}" data-scenario-id="${escapeHtml(scenario.id)}" title="${escapeHtml(scenario.title)}">
+                <span class="badge-scenario-chip-icon">${unlocked ? '🏅' : '🔒'}</span>
+                <span class="badge-scenario-chip-name">${escapeHtml(cleanTitle)}</span>
+              </button>`;
+            }).join('')}</div>
+          </details>`;
+      }).join('');
+      $$('[data-scenario-id]', $('#badgesScenarios')).forEach((button) => button.onclick = () => { location.hash = `scenario/${button.dataset.scenarioId}`; });
+    }
+
+    try {
+      const response = await fetch('/api/leaderboard', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst žebříček.');
+      if (!result.leaderboard.length) {
+        $('#badgesLeaderboard').innerHTML = '<div class="empty-card">Zatím tu nikdo nemá žádný odznak. Buď první!</div>';
+      } else {
+        $('#badgesLeaderboard').innerHTML = `<div class="leaderboard-list">${result.leaderboard.map((entry, index) => `
+          <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
+            <span class="leaderboard-rank">${index + 1}.</span>
+            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
+            <span class="leaderboard-counts">🧭 ${entry.chapterBadges} · 🏅 ${entry.scenarioBadges}</span>
+            <span class="leaderboard-total">${entry.totalBadges}</span>
+          </div>`).join('')}</div>`;
+      }
+    } catch (error) {
+      $('#badgesLeaderboard').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst žebříček.')}</div>`;
+    }
   }
 
   function groupedTopicsHtml(topicList, rowHtml) {
@@ -2516,6 +2617,11 @@
         ['⚡', 'ALS tahák', 'Doplněk k XABCDE s odkazy na pokročilé zákroky — zajištění cest, žilní/kostní vstup, monitoraci, léky a kapnografii. XABCDE zůstává hlavním postupem.'],
         ['◐', 'Barevný motiv', 'Přepínač světlého a tmavého vzhledu najdeš v horní liště vpravo.'],
       ]],
+      ['Odznaky a žebříček', [
+        ['🏅', 'Odznaky za kapitoly', 'Za každou kapitolu, kterou celou dočteš, dostaneš vlastní odznak — najdeš je v sekci Odznaky v levém menu.'],
+        ['🧭', 'Odznaky za situace', 'Za dohrání každé modelové situace do konce (jakýkoli výsledek) dostaneš odznak dané situace.'],
+        ['🏆', 'Žebříček', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
+      ]],
     ];
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>NÁVOD</div><h1>Jak Field Guide funguje</h1><p>Rychlý přehled všech funkcí, které máš jako čtenář k dispozici — od vyhledávání až po testy a modelové situace.</p></header>
@@ -2680,7 +2786,7 @@
     if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
     if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
     if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
-    if (hash === 'xabcde' || hash === 'als' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
+    if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
     routeHome();
   }
 
