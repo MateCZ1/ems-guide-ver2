@@ -797,12 +797,15 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 
 .champion-name { color: var(--amber); font-weight: 800; }
 .test-champion-name { color: var(--red); font-weight: 800; }
+.legend-champion-name { color: var(--purple); font-weight: 800; }
 .hidden-easter-egg { margin-top: 70px; text-align: right; opacity: .08; transition: opacity .25s ease; }
 .hidden-easter-egg:hover, .hidden-easter-egg:focus-within { opacity: 1; }
 .hidden-easter-egg button { padding: 3px 6px; border: none; background: none; color: var(--muted); font-size: 9px; cursor: pointer; }
 .hidden-easter-egg button:disabled { cursor: default; }
 .test-champion-banner { border-color: rgba(255, 110, 114, .35); background: var(--red-soft); }
 .test-champion-banner:hover { border-color: var(--red); }
+.legend-champion-banner { border-color: color-mix(in srgb, var(--purple) 35%, var(--line)); background: color-mix(in srgb, var(--purple) 13%, transparent); }
+.legend-champion-banner:hover { border-color: var(--purple); }
 .badge-card .badge-state { font-size: 10px; color: var(--muted); }
 .badge-scenario-grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 14px; }
 .badge-scenario-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg-deep); color: var(--text); font-size: 11.5px; cursor: pointer; max-width: 220px; }

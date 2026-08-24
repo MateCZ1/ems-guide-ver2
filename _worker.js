@@ -136,6 +136,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/test-champion' && request.method === 'POST') return setTestChampionByAdmin(request, env, session);
   if (url.pathname === '/api/admin/reset-streaks' && request.method === 'POST') return resetAllStreaks(env, session);
   if (url.pathname === '/api/champion' && request.method === 'GET') return getChampionInfo(env);
+  if (url.pathname === '/api/legend-champion' && request.method === 'GET') return getLegendChampionInfo(env);
   if (url.pathname === '/api/test-champion' && request.method === 'GET') return getTestChampionInfo(env);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
@@ -992,6 +993,39 @@ async function getChampionInfo(env) {
   return json({ ok: true, champion });
 }
 
+// Purple title: "Legenda série" — the highest daily-question streak anyone
+// has EVER reached, since ever. Live and no-season like gold, but based on
+// dailyBonusBestStreak instead of the current active streak, so it survives
+// the holder's current streak dropping to 0 and isn't touched by season
+// resets or the "reset all streaks" admin tool (which deliberately leaves
+// dailyBonusBestStreak untouched).
+async function getAllTimeStreakChampion(env) {
+  if (!env.USER_DATA) return null;
+  let best = null;
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      const stored = await env.USER_DATA.get(key.name, 'json');
+      if (!stored) continue;
+      const streak = stored.dailyBonusBestStreak || 0;
+      if (streak <= 0) continue;
+      const displayName = key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel';
+      if (!best || streak > best.streak || (streak === best.streak && displayName.localeCompare(best.displayName, 'cs') < 0)) {
+        best = { discordId: key.name, displayName, streak };
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return best;
+}
+
+async function getLegendChampionInfo(env) {
+  const champion = await getAllTimeStreakChampion(env);
+  return json({ ok: true, champion });
+}
+
 // Wipes only the *current* daily-question streak (and its last-answered-date
 // marker) for every user, so the live gold title becomes vacant and everyone
 // starts the streak race fresh. Deliberately leaves dailyBonusBestStreak,
@@ -1091,6 +1125,7 @@ async function getLeaderboard(env, session, request) {
   const season = await getCurrentSeason(env);
   const baselines = season?.badgeBaselines || {};
   const liveChampion = await getLiveStreakChampion(env);
+  const legendChampion = await getAllTimeStreakChampion(env);
 
   const leaderboard = [];
   for (const [discordId, entry] of raw) {
@@ -1108,6 +1143,7 @@ async function getLeaderboard(env, session, request) {
       scenarioBadges,
       totalBadges,
       isChampion: Boolean(liveChampion && liveChampion.discordId === discordId),
+      isLegendChampion: Boolean(legendChampion && legendChampion.discordId === discordId),
     });
   }
 
@@ -1547,6 +1583,7 @@ async function listStoredUsers(env, session) {
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
 
   const liveChampion = await getLiveStreakChampion(env);
+  const legendChampion = await getAllTimeStreakChampion(env);
 
   const users = [];
   let cursor;
@@ -1564,6 +1601,7 @@ async function listStoredUsers(env, session) {
         read: key.metadata?.read ?? null,
         isTestChampion: Boolean(key.metadata?.isTestChampion),
         isChampion: Boolean(liveChampion && liveChampion.discordId === key.name),
+        isLegendChampion: Boolean(legendChampion && legendChampion.discordId === key.name),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;

@@ -28,6 +28,7 @@
     seenSecretBadges: null,
     isChampion: false,
     isTestChampion: false,
+    isLegendChampion: false,
     myStats: null,
     displayName: null,
     isAdmin: false,
@@ -87,28 +88,23 @@
       .replace(/'/g, '&#039;');
   }
 
-  function championNameHtml(name, isChampion) {
-    const safe = escapeHtml(name);
-    return isChampion ? `<span class="champion-name">🏆 ${safe}</span>` : safe;
-  }
-
   function testChampionNameHtml(name, isTestChampion) {
     const safe = escapeHtml(name);
     return isTestChampion ? `<span class="test-champion-name">🎯 ${safe}</span>` : safe;
   }
 
-  function crownedNameHtml(name, isChampion, isTestChampion) {
+  function crownedNameHtml(name, isChampion, isTestChampion, isLegendChampion) {
     const safe = escapeHtml(name);
-    const emojis = [isChampion ? '🏆' : '', isTestChampion ? '🎯' : ''].join('');
+    const emojis = [isChampion ? '🏆' : '', isTestChampion ? '🎯' : '', isLegendChampion ? '💎' : ''].join('');
     if (!emojis) return safe;
-    const cls = isChampion ? 'champion-name' : 'test-champion-name';
+    const cls = isChampion ? 'champion-name' : (isTestChampion ? 'test-champion-name' : 'legend-champion-name');
     return `<span class="${cls}">${emojis} ${safe}</span>`;
   }
 
   function renderUserPanelName() {
     const el = $('#userName');
     if (!el || !state.displayName) return;
-    el.innerHTML = crownedNameHtml(state.displayName, state.isChampion, state.isTestChampion);
+    el.innerHTML = crownedNameHtml(state.displayName, state.isChampion, state.isTestChampion, state.isLegendChampion);
   }
 
   function inlineMarkdown(value) {
@@ -1605,18 +1601,22 @@
     ctx.font = '700 20px sans-serif';
     ctx.fillText('EMS FIELD GUIDE', 48, 56);
 
+    const titleDefs = [
+      { flag: stats.isChampion, text: '🏆 Šampion série', color: '#ffbd5b' },
+      { flag: stats.isTestChampion, text: '🎯 Šampion testů', color: '#ff6e72' },
+      { flag: stats.isLegendChampion, text: '💎 Legenda série', color: '#bf8dff' },
+    ];
+    const heldTitles = titleDefs.filter((t) => t.flag);
+
     const nameText = stats.displayName || 'Záchranář';
     ctx.font = '800 42px sans-serif';
-    if (stats.isChampion && stats.isTestChampion) {
+    if (heldTitles.length >= 2) {
       const nameWidth = ctx.measureText(nameText).width;
       const nameGradient = ctx.createLinearGradient(48, 0, 48 + nameWidth, 0);
-      nameGradient.addColorStop(0, '#ffbd5b');
-      nameGradient.addColorStop(1, '#ff6e72');
+      heldTitles.forEach((t, i) => nameGradient.addColorStop(i / (heldTitles.length - 1), t.color));
       ctx.fillStyle = nameGradient;
-    } else if (stats.isChampion) {
-      ctx.fillStyle = '#ffbd5b';
-    } else if (stats.isTestChampion) {
-      ctx.fillStyle = '#ff6e72';
+    } else if (heldTitles.length === 1) {
+      ctx.fillStyle = heldTitles[0].color;
     } else {
       ctx.fillStyle = '#ffffff';
     }
@@ -1626,25 +1626,20 @@
     ctx.font = '400 17px sans-serif';
     ctx.fillText(`Vizitka odznaků · ${new Date().toLocaleDateString('cs-CZ')}`, 48, 146);
 
-    if (stats.isChampion || stats.isTestChampion) {
+    if (heldTitles.length) {
       ctx.font = '800 16px sans-serif';
       let titleX = 48;
       const titleY = 174;
-      if (stats.isChampion) {
-        const text = '🏆 Šampion série';
-        ctx.fillStyle = '#ffbd5b';
-        ctx.fillText(text, titleX, titleY);
-        titleX += ctx.measureText(text).width + 14;
-      }
-      if (stats.isChampion && stats.isTestChampion) {
-        ctx.fillStyle = '#5b6b80';
-        ctx.fillText('·', titleX, titleY);
-        titleX += ctx.measureText('·').width + 14;
-      }
-      if (stats.isTestChampion) {
-        ctx.fillStyle = '#ff6e72';
-        ctx.fillText('🎯 Šampion testů', titleX, titleY);
-      }
+      heldTitles.forEach((t, i) => {
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, titleX, titleY);
+        titleX += ctx.measureText(t.text).width + 14;
+        if (i < heldTitles.length - 1) {
+          ctx.fillStyle = '#5b6b80';
+          ctx.fillText('·', titleX, titleY);
+          titleX += ctx.measureText('·').width + 14;
+        }
+      });
     }
 
     const items = [
@@ -1846,6 +1841,7 @@
       dailyStreak: state.dailyBonusStreak,
       isChampion: state.isChampion,
       isTestChampion: state.isTestChampion,
+      isLegendChampion: state.isLegendChampion,
     });
 
     if (!scenarios.length) {
@@ -1882,7 +1878,7 @@
         $('#badgesLeaderboard').innerHTML = `<div class="leaderboard-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${championNameHtml(entry.displayName, entry.isChampion)}</span>
+            <span class="leaderboard-name">${crownedNameHtml(entry.displayName, entry.isChampion, false, entry.isLegendChampion)}</span>
             <span class="leaderboard-counts">📚 ${entry.chapterBadges} · 🏅 ${entry.realmBadges} · 🧭 ${entry.scenarioBadges}</span>
             <span class="leaderboard-total">${entry.totalBadges}</span>
           </div>`).join('')}</div>`;
@@ -2214,7 +2210,7 @@
         <div class="admin-list" id="userListBody">${result.users.map((user) => `
         <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}" data-is-test-champion="${user.isTestChampion ? '1' : '0'}">
           <div class="admin-row-info">
-            <b>${crownedNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion, user.isTestChampion)}</b>
+            <b>${crownedNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion, user.isTestChampion, user.isLegendChampion)}</b>
             <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
             <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek · ${user.read ?? 0} přečteno${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
           </div>
@@ -3346,6 +3342,7 @@
         ['🔥', 'Nejdelší série', 'Na hlavní stránce vidíš i žebříček top 5 čtenářů s nejdelší sérií u otázky dne za tento měsíc — i po přerušení série ti tvůj nejlepší výsledek zůstane v žebříčku viset až do konce měsíce.'],
         ['🏆', 'Šampion série', 'Nahoře v hlavičce svítí zlatá cedulka s tím, kdo má právě teď nejvyšší živou sérii u otázky dne — žádná sezóna, počítá se to pořád nanovo a titul může kdykoli přejít na někoho jiného.'],
         ['🎯', 'Šampion testů', 'Druhá, červená cedulka v hlavičce patří tomu, kdo vyhrál žebříček přesnosti testů v poslední skončené sezóně — ten titul drží až do dalšího resetu sezóny.'],
+        ['💎', 'Legenda série', 'Třetí, fialová cedulka patří tomu, kdo má vůbec nejvyšší streak u otázky dne ze všech, co kdy byl dosažen — na rozdíl od zlatého titulu se neztrácí, ani když aktuální série spadne na nulu, a nedotkne se ho ani reset sezóny.'],
         ['📤', 'Sdílitelná vizitka', 'Na stránce Odznaky si můžeš stáhnout obrázek se svými odznaky a pochlubit se jím třeba na Discordu.'],
         ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
@@ -3796,11 +3793,29 @@
     }
   }
 
+  async function loadLegendChampionBanner() {
+    const el = $('#legendChampionBanner');
+    if (!el) return;
+    try {
+      const response = await fetch('/api/legend-champion', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      const champion = response.ok && result.ok ? result.champion : null;
+      state.isLegendChampion = Boolean(champion?.discordId && champion.discordId === state.userId);
+      renderUserPanelName();
+      if (!champion?.discordId) { el.hidden = true; return; }
+      el.innerHTML = `💎 <span class="champion-banner-label">Legenda série:</span> <span class="legend-champion-name">${escapeHtml(champion.displayName || 'Neznámý')}</span>`;
+      el.hidden = false;
+    } catch {
+      el.hidden = true;
+    }
+  }
+
   renderNavigation();
   bindGlobalEvents();
   loadDiscordSession();
   loadUserData();
   loadChampionBanner();
   loadTestChampionBanner();
+  loadLegendChampionBanner();
   route();
 })();
