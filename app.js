@@ -1582,13 +1582,23 @@
     ctx.font = '700 20px sans-serif';
     ctx.fillText('EMS FIELD GUIDE', 48, 56);
 
-    ctx.fillStyle = '#ffffff';
+    const nameColor = stats.isChampion ? '#ffbd5b' : (stats.isTestChampion ? '#ff6e72' : '#ffffff');
+    ctx.fillStyle = nameColor;
     ctx.font = '800 42px sans-serif';
     ctx.fillText(stats.displayName || 'Záchranář', 48, 116);
 
     ctx.fillStyle = '#aebdd0';
     ctx.font = '400 17px sans-serif';
     ctx.fillText(`Vizitka odznaků · ${new Date().toLocaleDateString('cs-CZ')}`, 48, 146);
+
+    const titleParts = [];
+    if (stats.isChampion) titleParts.push('🏆 Šampion série');
+    if (stats.isTestChampion) titleParts.push('🎯 Šampion testů');
+    if (titleParts.length) {
+      ctx.fillStyle = stats.isChampion ? '#ffbd5b' : '#ff6e72';
+      ctx.font = '800 16px sans-serif';
+      ctx.fillText(titleParts.join('   ·   '), 48, 174);
+    }
 
     const items = [
       ['📚 Kapitoly', `${stats.chapterBadges}/${stats.chapterTotal}`],
@@ -1787,6 +1797,8 @@
       secretBadges: unlockedSecretCount,
       secretTotal: SECRET_BADGE_DEFS.length,
       dailyStreak: state.dailyBonusStreak,
+      isChampion: state.isChampion,
+      isTestChampion: state.isTestChampion,
     });
 
     if (!scenarios.length) {
