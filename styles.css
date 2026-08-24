@@ -300,6 +300,9 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .realm-ring-label { position: absolute; bottom: -20px; font-size: 14px; }
 
 .daily-question-section { max-width: 1080px; margin: 0 auto 8px; }
+.top-streaks-section { max-width: 1080px; margin: 0 auto 24px; }
+.top-streaks-title { margin: 0 0 12px; font-size: 17px; }
+.top-streaks-list { max-width: 420px; }
 .daily-question-box { display: grid; gap: 10px; padding: 20px 24px; border: 1px solid color-mix(in srgb, var(--amber) 30%, var(--line)); border-radius: 16px; background: var(--amber-soft); }
 .daily-question-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .daily-question-streak { font-size: 12px; font-weight: 700; color: var(--amber); }

@@ -271,6 +271,7 @@
     renderHomeProgress();
     renderContinueBanner();
     renderDailyQuestion();
+    renderTopStreaks();
     $('#realmCards').innerHTML = data.realms.filter((realm) => realm.key !== 'all').map((realm) => {
       const count = categories.filter((category) => category.realm === realm.key).reduce((sum, category) => sum + categoryCount(category), 0);
       return `<button class="realm-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" style="--realm-color:${realmColors[realm.key]}">
@@ -420,6 +421,7 @@
                   ? '✅ Správně! Zítra je tu další otázka.'
                   : '❌ Tentokrát to nevyšlo — správnou možnost vidíš zeleně. Zítra zkus další.';
                 $('.daily-question-streak', card).textContent = `🔥 ${answerResult.streak} ${answerResult.streak === 1 ? 'den' : answerResult.streak >= 2 && answerResult.streak <= 4 ? 'dny' : 'dní'} v řadě${answerResult.bestStreak > answerResult.streak ? ` · rekord ${answerResult.bestStreak}` : ''}`;
+                renderTopStreaks();
               } else {
                 $$('.daily-question-option', card).forEach((b) => { b.disabled = false; });
               }
@@ -429,6 +431,29 @@
           };
         });
       }
+    } catch {
+      section.hidden = true;
+    }
+  }
+
+  async function renderTopStreaks() {
+    const section = $('#topStreaksSection');
+    const card = $('#topStreaksCard');
+    if (!section || !card) return;
+    if (!state.userId) { section.hidden = true; return; }
+    try {
+      const response = await fetch('/api/daily-streak-leaderboard', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok || !result.leaderboard.length) { section.hidden = true; return; }
+      section.hidden = false;
+      card.innerHTML = `
+        <h2 class="badge-section-title top-streaks-title">🔥 Nejdelší série u otázky dne</h2>
+        <div class="leaderboard-list top-streaks-list">${result.leaderboard.map((entry, index) => `
+          <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
+            <span class="leaderboard-rank">${index + 1}.</span>
+            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
+            <span class="leaderboard-total">${entry.streak} 🔥</span>
+          </div>`).join('')}</div>`;
     } catch {
       section.hidden = true;
     }
@@ -1463,6 +1488,7 @@
       ['🏅 Oblasti', `${stats.realmBadges}/${stats.realmTotal}`],
       ['🧭 Situace', `${stats.scenarioBadges}/${stats.scenarioTotal}`],
       ['🎁 Tajné', `${stats.secretBadges}/${stats.secretTotal}`],
+      ['🔥 Série', `${stats.dailyStreak} ${stats.dailyStreak === 1 ? 'den' : stats.dailyStreak >= 2 && stats.dailyStreak <= 4 ? 'dny' : 'dní'}`],
     ];
     const colWidth = (width - 96) / items.length;
     items.forEach(([label, value], index) => {
@@ -1470,13 +1496,13 @@
       const y = 200;
       ctx.strokeStyle = '#ffffff22';
       ctx.lineWidth = 2;
-      ctx.strokeRect(x, y, colWidth - 20, 140);
+      ctx.strokeRect(x, y, colWidth - 16, 140);
       ctx.fillStyle = '#68a8ff';
-      ctx.font = '700 15px sans-serif';
-      ctx.fillText(label, x + 16, y + 34);
+      ctx.font = '700 14px sans-serif';
+      ctx.fillText(label, x + 14, y + 34);
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 38px sans-serif';
-      ctx.fillText(value, x + 16, y + 92);
+      ctx.font = '800 30px sans-serif';
+      ctx.fillText(value, x + 14, y + 92);
     });
 
     const total = stats.chapterBadges + stats.realmBadges + stats.scenarioBadges + stats.secretBadges;
@@ -1628,6 +1654,7 @@
       scenarioTotal: scenarios.length,
       secretBadges: unlockedSecretCount,
       secretTotal: SECRET_BADGE_DEFS.length,
+      dailyStreak: state.dailyBonusStreak,
     });
 
     if (!scenarios.length) {
@@ -3033,6 +3060,7 @@
         ['🧭', 'Odznaky za situace', 'Za dohrání každé modelové situace do konce (jakýkoli výsledek) dostaneš odznak dané situace.'],
         ['🎁', 'Tajné odznaky', 'Pár desítek skrytých odznaků za neobvyklé věci — dokud je neodemkneš, vidíš jen otazník. Zkoušej různé věci a objevuj je postupně.'],
         ['📮', 'Otázka dne', 'Na hlavní stránce každý den čeká jedna otázka s výběrem ze 4 možností, vlastní a oddělená od otázek do testů. Odpověď se vyhodnotí hned a buduješ si sérii dní v řadě.'],
+        ['🔥', 'Nejdelší série', 'Na hlavní stránce vidíš i žebříček top 5 čtenářů s nejdelší aktivní sérií u otázky dne — jakmile sérii přerušíš, z žebříčku vypadneš, dokud nezačneš novou.'],
         ['📤', 'Sdílitelná vizitka', 'Na stránce Odznaky si můžeš stáhnout obrázek se svými odznaky a pochlubit se jím třeba na Discordu.'],
         ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],

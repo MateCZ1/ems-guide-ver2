@@ -120,6 +120,7 @@ async function route(request, env) {
   if (url.pathname === '/api/daily-question' && request.method === 'GET') return getDailyQuestion(env, session, request);
   if (url.pathname === '/api/daily-question/answer' && request.method === 'POST') return answerDailyQuestion(request, env, session);
   if (url.pathname === '/api/season' && request.method === 'GET') return getSeasonInfo(env, session);
+  if (url.pathname === '/api/daily-streak-leaderboard' && request.method === 'GET') return getDailyStreakLeaderboard(env);
   if (url.pathname === '/api/season/archives' && request.method === 'GET') return listSeasonArchives(env);
   if (url.pathname === '/api/admin/season/reset' && request.method === 'POST') return resetSeason(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -938,6 +939,36 @@ async function getTestLeaderboard(env, session) {
 
   leaderboard.sort((a, b) => b.accuracy - a.accuracy || b.marked - a.marked || a.displayName.localeCompare(b.displayName, 'cs'));
   return json({ ok: true, minMarked: TEST_LEADERBOARD_MIN_MARKED, season: seasonSummary(season), leaderboard });
+}
+
+async function getDailyStreakLeaderboard(env) {
+  if (!env.USER_DATA) return json({ ok: true, leaderboard: [] });
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+
+  const leaderboard = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      const stored = await env.USER_DATA.get(key.name, 'json');
+      if (!stored) continue;
+      const active = stored.dailyBonusLastDate === todayKey || stored.dailyBonusLastDate === yesterdayKey;
+      const streak = active ? (stored.dailyBonusStreak || 0) : 0;
+      if (streak <= 0) continue;
+      leaderboard.push({
+        discordId: key.name,
+        displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
+        streak,
+      });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  leaderboard.sort((a, b) => b.streak - a.streak || a.displayName.localeCompare(b.displayName, 'cs'));
+  return json({ ok: true, leaderboard: leaderboard.slice(0, 5) });
 }
 
 async function getSeasonInfo(env, session) {
