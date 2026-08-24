@@ -124,8 +124,9 @@ async function route(request, env) {
   if (url.pathname === '/api/season/archives' && request.method === 'GET') return listSeasonArchives(env);
   if (url.pathname === '/api/my-season-badges' && request.method === 'GET') return getMySeasonAchievements(env, session);
   if (url.pathname === '/api/admin/season/reset' && request.method === 'POST') return resetSeason(request, env, session);
-  if (url.pathname === '/api/admin/champion' && request.method === 'POST') return setChampionByAdmin(request, env, session);
+  if (url.pathname === '/api/admin/test-champion' && request.method === 'POST') return setTestChampionByAdmin(request, env, session);
   if (url.pathname === '/api/champion' && request.method === 'GET') return getChampionInfo(env);
+  if (url.pathname === '/api/test-champion' && request.method === 'GET') return getTestChampionInfo(env);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -392,25 +393,25 @@ function userMetadata(session, data) {
     completedScenarios: (data.completedScenarios || []).length,
     timeBadges: (data.timeBadges || []).length,
     dailyBonusBestStreak: data.dailyBonusBestStreak || 0,
-    isChampion: Boolean(data.isChampion),
+    isTestChampion: Boolean(data.isTestChampion),
     realms: Array.isArray(session.realms) ? session.realms : [],
   };
 }
 
-async function setChampionFlag(env, discordId, isChampion) {
+async function setTestChampionFlag(env, discordId, isTestChampion) {
   if (!discordId || !env.USER_DATA) return;
   const result = await env.USER_DATA.getWithMetadata(discordId, 'json');
   if (!result || !result.value) return;
   const data = result.value;
-  data.isChampion = isChampion;
-  const metadata = { ...(result.metadata || {}), isChampion, updatedAt: new Date().toISOString() };
+  data.isTestChampion = isTestChampion;
+  const metadata = { ...(result.metadata || {}), isTestChampion, updatedAt: new Date().toISOString() };
   await env.USER_DATA.put(discordId, JSON.stringify(data), { metadata });
 }
 
-// Scans every user record for a lingering isChampion flag and clears it, except
-// for keepDiscordId (if given). Doesn't rely on the champion:current pointer
-// being accurate, so it self-heals even if that record is missing or stale.
-async function clearAllChampionFlagsExcept(env, keepDiscordId) {
+// Scans every user record for a lingering isTestChampion flag and clears it,
+// except for keepDiscordId (if given). Doesn't rely on the testchampion:current
+// pointer being accurate, so it self-heals even if that record is missing or stale.
+async function clearAllTestChampionFlagsExcept(env, keepDiscordId) {
   if (!env.USER_DATA) return;
   let cursor;
   do {
@@ -418,8 +419,8 @@ async function clearAllChampionFlagsExcept(env, keepDiscordId) {
     for (const key of page.keys) {
       if (key.name.includes(':')) continue;
       if (key.name === keepDiscordId) continue;
-      if (key.metadata?.isChampion) {
-        await setChampionFlag(env, key.name, false);
+      if (key.metadata?.isTestChampion) {
+        await setTestChampionFlag(env, key.name, false);
       }
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -550,7 +551,7 @@ async function getUserData(env, session) {
     dailyBonusMonthlyBestMonthKey: stored?.dailyBonusMonthlyBestMonthKey || null,
     dailyBonusLastDate: stored?.dailyBonusLastDate || null,
     seenSecretBadges: stored?.seenSecretBadges ?? null,
-    isChampion: Boolean(stored?.isChampion),
+    isTestChampion: Boolean(stored?.isTestChampion),
   });
 }
 
@@ -613,7 +614,7 @@ async function saveUserData(request, env, session) {
     dailyBonusMonthlyBestMonthKey: existing?.dailyBonusMonthlyBestMonthKey || null,
     dailyBonusLastCorrect: existing?.dailyBonusLastCorrect ?? null,
     dailyBonusLastDate: existing?.dailyBonusLastDate || null,
-    isChampion: Boolean(existing?.isChampion),
+    isTestChampion: Boolean(existing?.isTestChampion),
   };
   await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
   return json({ ok: true });
@@ -887,7 +888,6 @@ async function computeRawBadgeStats(env, request) {
         chapterBadges,
         realmBadges,
         scenarioBadges,
-        isChampion: Boolean(key.metadata?.isChampion),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -931,7 +931,7 @@ async function buildDisplayNameMap(env) {
       if (key.name.includes(':')) continue;
       map.set(key.name, {
         displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
-        isChampion: Boolean(key.metadata?.isChampion),
+        isTestChampion: Boolean(key.metadata?.isTestChampion),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -940,7 +940,7 @@ async function buildDisplayNameMap(env) {
 }
 
 const SEASON_KEY = 'season:current';
-const CHAMPION_KEY = 'champion:current';
+const TEST_CHAMPION_KEY = 'testchampion:current';
 const TEST_LEADERBOARD_MIN_MARKED = 5;
 
 async function getCurrentSeason(env) {
@@ -948,22 +948,59 @@ async function getCurrentSeason(env) {
   return await env.USER_DATA.get(SEASON_KEY, 'json');
 }
 
-async function getCurrentChampion(env) {
+// Gold title: "aktuální šampion" — a live, no-season title. Whoever has the
+// highest currently-active daily-question streak (still alive as of today or
+// yesterday) holds it. Nothing is persisted for this — it's recomputed fresh
+// on every request, so there's nothing to keep in sync or self-heal.
+async function getLiveStreakChampion(env) {
   if (!env.USER_DATA) return null;
-  return await env.USER_DATA.get(CHAMPION_KEY, 'json');
-}
-
-async function setCurrentChampionRecord(env, discordId, displayName) {
-  if (!env.USER_DATA) return;
-  if (discordId) {
-    await env.USER_DATA.put(CHAMPION_KEY, JSON.stringify({ discordId, displayName }));
-  } else {
-    await env.USER_DATA.delete(CHAMPION_KEY);
-  }
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  let best = null;
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      const stored = await env.USER_DATA.get(key.name, 'json');
+      if (!stored) continue;
+      const active = stored.dailyBonusLastDate === todayKey || stored.dailyBonusLastDate === yesterdayKey;
+      const streak = active ? (stored.dailyBonusStreak || 0) : 0;
+      if (streak <= 0) continue;
+      const displayName = key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel';
+      if (!best || streak > best.streak || (streak === best.streak && displayName.localeCompare(best.displayName, 'cs') < 0)) {
+        best = { discordId: key.name, displayName, streak };
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return best;
 }
 
 async function getChampionInfo(env) {
-  let champion = await getCurrentChampion(env);
+  const champion = await getLiveStreakChampion(env);
+  return json({ ok: true, champion });
+}
+
+// Red title: "testovací šampion" — season-based, exactly like the gold title
+// used to work before it was switched to the live streak above. Crowned at
+// season reset from the test-accuracy leaderboard's #1.
+async function getCurrentTestChampion(env) {
+  if (!env.USER_DATA) return null;
+  return await env.USER_DATA.get(TEST_CHAMPION_KEY, 'json');
+}
+
+async function setCurrentTestChampionRecord(env, discordId, displayName) {
+  if (!env.USER_DATA) return;
+  if (discordId) {
+    await env.USER_DATA.put(TEST_CHAMPION_KEY, JSON.stringify({ discordId, displayName }));
+  } else {
+    await env.USER_DATA.delete(TEST_CHAMPION_KEY);
+  }
+}
+
+async function getTestChampionInfo(env) {
+  let champion = await getCurrentTestChampion(env);
   if (!champion && env.USER_DATA) {
     // Self-heal: the cached pointer is missing or stale, derive it from
     // whoever's metadata still carries the flag and re-cache it.
@@ -972,14 +1009,14 @@ async function getChampionInfo(env) {
       const page = await env.USER_DATA.list({ cursor });
       for (const key of page.keys) {
         if (key.name.includes(':')) continue;
-        if (key.metadata?.isChampion) {
+        if (key.metadata?.isTestChampion) {
           champion = { discordId: key.name, displayName: key.metadata?.displayName || key.metadata?.username || null };
           break outer;
         }
       }
       cursor = page.list_complete ? undefined : page.cursor;
     } while (cursor);
-    if (champion) await setCurrentChampionRecord(env, champion.discordId, champion.displayName);
+    if (champion) await setCurrentTestChampionRecord(env, champion.discordId, champion.displayName);
   }
   return json({ ok: true, champion });
 }
@@ -989,8 +1026,8 @@ function seasonSummary(season) {
     ? {
       number: season.number,
       startedAt: season.startedAt,
-      championDiscordId: season.championDiscordId || null,
-      championDisplayName: season.championDisplayName || null,
+      testChampionDiscordId: season.testChampionDiscordId || null,
+      testChampionDisplayName: season.testChampionDisplayName || null,
     }
     : null;
 }
@@ -1010,7 +1047,7 @@ async function getLeaderboard(env, session, request) {
     const scenarioBadges = Math.max(0, entry.scenarioBadges - base.scenarioBadges);
     const totalBadges = chapterBadges + realmBadges + scenarioBadges;
     if (totalBadges === 0) continue;
-    leaderboard.push({ discordId, displayName: entry.displayName, chapterBadges, realmBadges, scenarioBadges, totalBadges, isChampion: entry.isChampion });
+    leaderboard.push({ discordId, displayName: entry.displayName, chapterBadges, realmBadges, scenarioBadges, totalBadges });
   }
 
   leaderboard.sort((a, b) => b.totalBadges - a.totalBadges || a.displayName.localeCompare(b.displayName, 'cs'));
@@ -1038,7 +1075,7 @@ async function getTestLeaderboard(env, session) {
       marked,
       correct,
       accuracy: Math.round((correct / marked) * 100),
-      isChampion: Boolean(who?.isChampion),
+      isTestChampion: Boolean(who?.isTestChampion),
     });
   }
 
@@ -1065,7 +1102,6 @@ async function getDailyStreakLeaderboard(env) {
         discordId: key.name,
         displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
         streak,
-        isChampion: Boolean(key.metadata?.isChampion),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -1155,7 +1191,7 @@ async function announceSeasonEnd(env, seasonNumber, topBadges, topTests) {
   }
 }
 
-async function setChampionByAdmin(request, env, session) {
+async function setTestChampionByAdmin(request, env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
 
@@ -1167,20 +1203,20 @@ async function setChampionByAdmin(request, env, session) {
   }
   const discordId = body?.discordId ? String(body.discordId).trim().slice(0, 64) : null;
 
-  await clearAllChampionFlagsExcept(env, discordId);
+  await clearAllTestChampionFlagsExcept(env, discordId);
 
   let championDisplayName = null;
   if (discordId) {
-    await setChampionFlag(env, discordId, true);
+    await setTestChampionFlag(env, discordId, true);
     const displayNames = await buildDisplayNameMap(env);
     championDisplayName = displayNames.get(discordId)?.displayName || null;
   }
-  await setCurrentChampionRecord(env, discordId, championDisplayName);
+  await setCurrentTestChampionRecord(env, discordId, championDisplayName);
 
   const season = await getCurrentSeason(env);
   if (season) {
-    season.championDiscordId = discordId;
-    season.championDisplayName = championDisplayName;
+    season.testChampionDiscordId = discordId;
+    season.testChampionDisplayName = championDisplayName;
     await env.USER_DATA.put(SEASON_KEY, JSON.stringify(season));
   }
 
@@ -1232,13 +1268,13 @@ async function resetSeason(request, env, session) {
 
     await announceSeasonEnd(env, previous.number, finalBadges.slice(0, 3), finalTests.slice(0, 3));
 
-    newChampionId = finalBadges[0]?.discordId || null;
-    newChampionDisplayName = finalBadges[0]?.displayName || null;
-    await clearAllChampionFlagsExcept(env, newChampionId);
+    newChampionId = finalTests[0]?.discordId || null;
+    newChampionDisplayName = finalTests[0]?.displayName || null;
+    await clearAllTestChampionFlagsExcept(env, newChampionId);
     if (newChampionId) {
-      await setChampionFlag(env, newChampionId, true);
+      await setTestChampionFlag(env, newChampionId, true);
     }
-    await setCurrentChampionRecord(env, newChampionId, newChampionDisplayName);
+    await setCurrentTestChampionRecord(env, newChampionId, newChampionDisplayName);
   }
 
   const badgeBaselines = {};
@@ -1255,8 +1291,8 @@ async function resetSeason(request, env, session) {
     startedAt: new Date().toISOString(),
     badgeBaselines,
     testBaselines,
-    championDiscordId: newChampionId,
-    championDisplayName: newChampionDisplayName,
+    testChampionDiscordId: newChampionId,
+    testChampionDisplayName: newChampionDisplayName,
   };
   await env.USER_DATA.put(SEASON_KEY, JSON.stringify(nextSeason));
   return json({ ok: true, season: seasonSummary(nextSeason) });
@@ -1463,7 +1499,7 @@ async function listStoredUsers(env, session) {
         favorites: key.metadata?.favorites ?? null,
         notes: key.metadata?.notes ?? null,
         read: key.metadata?.read ?? null,
-        isChampion: Boolean(key.metadata?.isChampion),
+        isTestChampion: Boolean(key.metadata?.isTestChampion),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -1525,14 +1561,14 @@ async function deleteStoredUser(request, env, session) {
   if (!discordId) return json({ ok: false, error: 'Chybí ID uživatele.' }, 400);
 
   const season = await getCurrentSeason(env);
-  if (season?.championDiscordId === discordId) {
-    season.championDiscordId = null;
-    season.championDisplayName = null;
+  if (season?.testChampionDiscordId === discordId) {
+    season.testChampionDiscordId = null;
+    season.testChampionDisplayName = null;
     await env.USER_DATA.put(SEASON_KEY, JSON.stringify(season));
   }
-  const currentChampion = await getCurrentChampion(env);
-  if (currentChampion?.discordId === discordId) {
-    await setCurrentChampionRecord(env, null, null);
+  const currentTestChampion = await getCurrentTestChampion(env);
+  if (currentTestChampion?.discordId === discordId) {
+    await setCurrentTestChampionRecord(env, null, null);
   }
 
   await env.USER_DATA.delete(discordId);

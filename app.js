@@ -27,6 +27,7 @@
     dailyBonusLastDate: null,
     seenSecretBadges: null,
     isChampion: false,
+    isTestChampion: false,
     myStats: null,
     displayName: null,
     isAdmin: false,
@@ -91,10 +92,19 @@
     return isChampion ? `<span class="champion-name">🏆 ${safe}</span>` : safe;
   }
 
+  function testChampionNameHtml(name, isTestChampion) {
+    const safe = escapeHtml(name);
+    return isTestChampion ? `<span class="test-champion-name">🎯 ${safe}</span>` : safe;
+  }
+
   function renderUserPanelName() {
     const el = $('#userName');
     if (!el || !state.displayName) return;
-    el.innerHTML = championNameHtml(state.displayName, state.isChampion);
+    const safe = escapeHtml(state.displayName);
+    const emojis = [state.isChampion ? '🏆' : '', state.isTestChampion ? '🎯' : ''].join('');
+    if (!emojis) { el.textContent = state.displayName; return; }
+    const cls = state.isChampion ? 'champion-name' : 'test-champion-name';
+    el.innerHTML = `<span class="${cls}">${emojis} ${safe}</span>`;
   }
 
   function inlineMarkdown(value) {
@@ -467,7 +477,7 @@
         <div class="leaderboard-list top-streaks-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${championNameHtml(entry.displayName, entry.isChampion)}</span>
+            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
             <span class="leaderboard-total">${entry.streak} 🔥</span>
           </div>`).join('')}</div>`;
     } catch {
@@ -834,7 +844,7 @@
       state.dailyBonusMonthlyBestStreak = result.dailyBonusMonthlyBestMonthKey === new Date().toISOString().slice(0, 7) ? (result.dailyBonusMonthlyBestStreak || 0) : 0;
       state.dailyBonusLastDate = result.dailyBonusLastDate || null;
       state.seenSecretBadges = Array.isArray(result.seenSecretBadges) ? new Set(result.seenSecretBadges) : null;
-      state.isChampion = Boolean(result.isChampion);
+      state.isTestChampion = Boolean(result.isTestChampion);
       renderUserPanelName();
       if (state.testLocked) return;
       renderSidebarNavigation();
@@ -1809,7 +1819,7 @@
         $('#badgesLeaderboard').innerHTML = `<div class="leaderboard-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${championNameHtml(entry.displayName, entry.isChampion)}</span>
+            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
             <span class="leaderboard-counts">📚 ${entry.chapterBadges} · 🏅 ${entry.realmBadges} · 🧭 ${entry.scenarioBadges}</span>
             <span class="leaderboard-total">${entry.totalBadges}</span>
           </div>`).join('')}</div>`;
@@ -1828,7 +1838,7 @@
         $('#testLeaderboard').innerHTML = `<div class="leaderboard-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${championNameHtml(entry.displayName, entry.isChampion)}</span>
+            <span class="leaderboard-name">${testChampionNameHtml(entry.displayName, entry.isTestChampion)}</span>
             <span class="leaderboard-counts">${entry.correct}/${entry.marked} otázek</span>
             <span class="leaderboard-total">${entry.accuracy} %</span>
           </div>`).join('')}</div>`;
@@ -2136,15 +2146,15 @@
       container.innerHTML = `
         <div class="admin-toolbar"><input type="search" class="admin-search" id="userSearchInput" placeholder="Hledat uživatele…"></div>
         <div class="admin-list" id="userListBody">${result.users.map((user) => `
-        <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}" data-is-champion="${user.isChampion ? '1' : '0'}">
+        <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}" data-is-test-champion="${user.isTestChampion ? '1' : '0'}">
           <div class="admin-row-info">
-            <b>${championNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion)}</b>
+            <b>${testChampionNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isTestChampion)}</b>
             <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
             <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek · ${user.read ?? 0} přečteno${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
           </div>
           <div class="admin-row-actions">
             <button class="btn ghost admin-view-read" type="button">Zobrazit přečtené</button>
-            ${state.isSuperAdmin ? `<button class="btn ghost admin-toggle-champion" type="button">${user.isChampion ? '🚫 Zrušit šampiona' : '👑 Nastavit jako šampiona'}</button>` : ''}
+            ${state.isSuperAdmin ? `<button class="btn ghost admin-toggle-champion" type="button">${user.isTestChampion ? '🚫 Zrušit testovacího šampiona' : '🎯 Nastavit jako testovacího šampiona'}</button>` : ''}
             <button class="btn ghost admin-delete" type="button">Smazat data</button>
           </div>
         </div>`).join('')}</div>`;
@@ -2160,11 +2170,11 @@
   async function toggleAdminChampion(button) {
     const row = button.closest('.admin-row');
     const discordId = row.dataset.discordId;
-    const isCurrentlyChampion = row.dataset.isChampion === '1';
-    if (!isCurrentlyChampion && !confirm('Nastavit tohoto uživatele jako šampiona sezóny? Odebere se tím titul komukoli, kdo ho měl teď.')) return;
+    const isCurrentlyChampion = row.dataset.isTestChampion === '1';
+    if (!isCurrentlyChampion && !confirm('Nastavit tohoto uživatele jako testovacího šampiona sezóny? Odebere se tím titul komukoli, kdo ho měl teď.')) return;
     button.disabled = true;
     try {
-      const response = await fetch('/api/admin/champion', {
+      const response = await fetch('/api/admin/test-champion', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
@@ -2173,7 +2183,7 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to nastavit.');
       loadAdminUsers();
-      loadChampionBanner();
+      loadTestChampionBanner();
     } catch (error) {
       alert(error.message || 'Nepodařilo se to nastavit.');
       button.disabled = false;
@@ -3248,6 +3258,8 @@
         ['🎁', 'Tajné odznaky', 'Pár desítek skrytých odznaků za neobvyklé věci — dokud je neodemkneš, vidíš jen otazník. Zkoušej různé věci a objevuj je postupně.'],
         ['📮', 'Otázka dne', 'Na hlavní stránce každý den čeká jedna otázka s výběrem ze 4 možností, vlastní a oddělená od otázek do testů. Odpověď se vyhodnotí hned a buduješ si sérii dní v řadě.'],
         ['🔥', 'Nejdelší série', 'Na hlavní stránce vidíš i žebříček top 5 čtenářů s nejdelší sérií u otázky dne za tento měsíc — i po přerušení série ti tvůj nejlepší výsledek zůstane v žebříčku viset až do konce měsíce.'],
+        ['🏆', 'Šampion série', 'Nahoře v hlavičce svítí zlatá cedulka s tím, kdo má právě teď nejvyšší živou sérii u otázky dne — žádná sezóna, počítá se to pořád nanovo a titul může kdykoli přejít na někoho jiného.'],
+        ['🎯', 'Šampion testů', 'Druhá, červená cedulka v hlavičce patří tomu, kdo vyhrál žebříček přesnosti testů v poslední skončené sezóně — ten titul drží až do dalšího resetu sezóny.'],
         ['📤', 'Sdílitelná vizitka', 'Na stránce Odznaky si můžeš stáhnout obrázek se svými odznaky a pochlubit se jím třeba na Discordu.'],
         ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
@@ -3668,8 +3680,25 @@
     try {
       const response = await fetch('/api/champion', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
+      const champion = response.ok && result.ok ? result.champion : null;
+      state.isChampion = Boolean(champion?.discordId && champion.discordId === state.userId);
+      renderUserPanelName();
+      if (!champion?.discordId) { el.hidden = true; return; }
+      el.innerHTML = `🏆 <span class="champion-banner-label">Šampion série:</span> <span class="champion-name">${escapeHtml(champion.displayName || 'Neznámý')}</span>`;
+      el.hidden = false;
+    } catch {
+      el.hidden = true;
+    }
+  }
+
+  async function loadTestChampionBanner() {
+    const el = $('#testChampionBanner');
+    if (!el) return;
+    try {
+      const response = await fetch('/api/test-champion', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
       if (!response.ok || !result.ok || !result.champion?.discordId) { el.hidden = true; return; }
-      el.innerHTML = `🏆 <span class="champion-banner-label">Aktuální šampion:</span> <span class="champion-name">${escapeHtml(result.champion.displayName || 'Neznámý')}</span>`;
+      el.innerHTML = `🎯 <span class="champion-banner-label">Šampion testů:</span> <span class="test-champion-name">${escapeHtml(result.champion.displayName || 'Neznámý')}</span>`;
       el.hidden = false;
     } catch {
       el.hidden = true;
@@ -3681,5 +3710,6 @@
   loadDiscordSession();
   loadUserData();
   loadChampionBanner();
+  loadTestChampionBanner();
   route();
 })();
