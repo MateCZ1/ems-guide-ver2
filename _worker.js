@@ -114,6 +114,7 @@ async function route(request, env) {
     const id = url.searchParams.get('id');
     return id ? getMyTest(env, session, id) : listMyTests(env, session);
   }
+  if (url.pathname === '/api/leaderboard' && request.method === 'GET') return getLeaderboard(env, session, request);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -364,6 +365,7 @@ function userMetadata(session, data) {
     favorites: (data.favorites || []).length,
     notes: Object.keys(data.notes || {}).length,
     read: (data.read || []).length,
+    completedScenarios: (data.completedScenarios || []).length,
     realms: Array.isArray(session.realms) ? session.realms : [],
   };
 }
@@ -743,6 +745,63 @@ async function getAdminOverview(env, session) {
   } while (cursor);
 
   return json({ ok: true, totalUsers, unresolvedReports, inProgressTests, pendingGradeTests, totalScenarios });
+}
+
+async function fetchRawEmsData(env, request) {
+  try {
+    const dataUrl = new URL('/data.js', request.url);
+    const assetResponse = await env.ASSETS.fetch(new Request(dataUrl));
+    const raw = await assetResponse.text();
+    const jsonText = raw.replace(/^window\.EMS_DATA\s*=\s*/, '').replace(/;\s*$/, '');
+    return JSON.parse(jsonText);
+  } catch (error) {
+    console.error('fetchRawEmsData failed:', error?.message || error);
+    return null;
+  }
+}
+
+async function getLeaderboard(env, session, request) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Systém odznaků zatím není na serveru nastavené.' }, 503);
+
+  const data = await fetchRawEmsData(env, request);
+  const categoryTopicIds = [];
+  if (data && Array.isArray(data.categories)) {
+    for (const category of data.categories) {
+      const ids = (category.topics || []).filter((topic) => !topic.reference).map((topic) => topic.id);
+      if (ids.length) categoryTopicIds.push(ids);
+    }
+  }
+  const totalChapterBadges = categoryTopicIds.length;
+
+  const leaderboard = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      const stored = await env.USER_DATA.get(key.name, 'json');
+      if (!stored) continue;
+      const readSet = new Set(stored.read || []);
+      let chapterBadges = 0;
+      for (const ids of categoryTopicIds) {
+        if (ids.every((id) => readSet.has(id))) chapterBadges += 1;
+      }
+      const scenarioBadges = (stored.completedScenarios || []).length;
+      const totalBadges = chapterBadges + scenarioBadges;
+      if (totalBadges === 0) continue;
+      leaderboard.push({
+        discordId: key.name,
+        displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
+        chapterBadges,
+        scenarioBadges,
+        totalBadges,
+      });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  leaderboard.sort((a, b) => b.totalBadges - a.totalBadges || a.displayName.localeCompare(b.displayName, 'cs'));
+  return json({ ok: true, totalChapterBadges, leaderboard });
 }
 
 async function listStoredUsers(env, session) {
