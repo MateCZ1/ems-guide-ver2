@@ -17,6 +17,13 @@
     recent: [],
     read: new Set(),
     completedScenarios: new Set(),
+    timeBadges: new Set(),
+    dailyBonusStreak: 0,
+    dailyBonusBestStreak: 0,
+    dailyBonusCount: 0,
+    dailyBonusLastDate: null,
+    myStats: null,
+    displayName: null,
     isAdmin: false,
     isSuperAdmin: false,
     userId: null,
@@ -261,6 +268,7 @@
     $('#disclaimerText').textContent = data.disclaimer;
     renderHomeProgress();
     renderContinueBanner();
+    renderDailyQuestion();
     $('#realmCards').innerHTML = data.realms.filter((realm) => realm.key !== 'all').map((realm) => {
       const count = categories.filter((category) => category.realm === realm.key).reduce((sum, category) => sum + categoryCount(category), 0);
       return `<button class="realm-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" style="--realm-color:${realmColors[realm.key]}">
@@ -293,12 +301,40 @@
 
   function renderHomeProgress() {
     const realTopics = topics.filter((topic) => !topic.reference);
-    if (!state.userId || !realTopics.length) { $('#homeProgress').hidden = true; return; }
+    if (!state.userId || !realTopics.length) { $('#homeProgress').hidden = true; $('#homeRealmRings').hidden = true; return; }
     const readCount = realTopics.filter((topic) => state.read.has(topic.id)).length;
     const percent = Math.round((readCount / realTopics.length) * 100);
     $('#homeProgressBar').style.width = `${percent}%`;
     $('#homeProgressLabel').textContent = `${readCount}/${realTopics.length} přečteno napříč tvými oblastmi (${percent} %)`;
     $('#homeProgress').hidden = false;
+    renderRealmRings();
+  }
+
+  function renderRealmRings() {
+    const container = $('#homeRealmRings');
+    if (!container) return;
+    const realmList = data.realms.filter((realm) => realm.key !== 'all');
+    const radius = 24;
+    const circumference = 2 * Math.PI * radius;
+    const ringsHtml = realmList.map((realm) => {
+      const realmTopics = topics.filter((topic) => !topic.reference && topic.categoryData.realm === realm.key);
+      if (!realmTopics.length) return '';
+      const readCount = realmTopics.filter((topic) => state.read.has(topic.id)).length;
+      const percent = Math.round((readCount / realmTopics.length) * 100);
+      const offset = circumference * (1 - percent / 100);
+      const color = realmColors[realm.key] || 'var(--accent)';
+      return `
+        <div class="realm-ring" title="${escapeHtml(realm.title)}: ${readCount}/${realmTopics.length}">
+          <svg viewBox="0 0 56 56" width="56" height="56">
+            <circle cx="28" cy="28" r="${radius}" fill="none" stroke="var(--line)" stroke-width="5"></circle>
+            <circle cx="28" cy="28" r="${radius}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${circumference}" stroke-dashoffset="${offset}" transform="rotate(-90 28 28)"></circle>
+          </svg>
+          <span class="realm-ring-percent">${percent}%</span>
+          <span class="realm-ring-label">${realm.icon}</span>
+        </div>`;
+    }).join('');
+    container.innerHTML = ringsHtml;
+    container.hidden = !ringsHtml;
   }
 
   function renderContinueBanner() {
@@ -309,6 +345,70 @@
     $('#continueMeta').textContent = topic.categoryData.title;
     $('#continueCard').onclick = () => { location.hash = `topic/${topic.id}`; };
     $('#continueBanner').hidden = false;
+  }
+
+  async function renderDailyQuestion() {
+    const section = $('#dailyQuestionSection');
+    const card = $('#dailyQuestionCard');
+    if (!section || !card) return;
+    if (!state.userId) { section.hidden = true; return; }
+    try {
+      const response = await fetch('/api/daily-question', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok || !result.question) { section.hidden = true; return; }
+      const { question, answeredToday, streak, bestStreak } = result;
+      section.hidden = false;
+      card.innerHTML = `
+        <div class="daily-question-box">
+          <div class="daily-question-head">
+            <span class="eyebrow"><span></span>OTÁZKA DNE</span>
+            <span class="daily-question-streak">🔥 ${streak} ${streak === 1 ? 'den' : streak >= 2 && streak <= 4 ? 'dny' : 'dní'} v řadě${bestStreak > streak ? ` · rekord ${bestStreak}` : ''}</span>
+          </div>
+          <p class="daily-question-topic">${escapeHtml(question.topicTitle)}</p>
+          <p class="daily-question-text">${escapeHtml(question.text)}</p>
+          ${answeredToday ? `
+            <p class="daily-question-done">✅ Dnešní otázku máš za sebou. Zítra je tu další!</p>
+          ` : `
+            <button type="button" class="btn ghost" id="dailyQuestionReveal">Zobrazit odpověď</button>
+            <div class="daily-question-answer" id="dailyQuestionAnswer" hidden>
+              <p>${escapeHtml(question.answer || 'Bez uložené odpovědi — porovnej s materiálem tématu.')}</p>
+              <div class="report-actions">
+                <button type="button" class="btn ghost" id="dailyQuestionWrong">Nevěděl/a jsem to</button>
+                <button type="button" class="btn primary" id="dailyQuestionRight">Věděl/a jsem to</button>
+              </div>
+            </div>
+          `}
+        </div>`;
+      if (!answeredToday) {
+        $('#dailyQuestionReveal').onclick = () => {
+          $('#dailyQuestionAnswer').hidden = false;
+          $('#dailyQuestionReveal').hidden = true;
+        };
+        const submitDaily = async () => {
+          try {
+            const res = await fetch('/api/daily-question/answer', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ dateKey: question.dateKey }),
+            });
+            const answerResult = await res.json();
+            if (res.ok && answerResult.ok) {
+              state.dailyBonusStreak = answerResult.streak;
+              state.dailyBonusBestStreak = answerResult.bestStreak;
+              state.dailyBonusCount = answerResult.totalAnswered;
+              renderDailyQuestion();
+            }
+          } catch {
+            // Best effort — offline nebo lokální vývoj bez Workeru.
+          }
+        };
+        $('#dailyQuestionWrong').onclick = submitDaily;
+        $('#dailyQuestionRight').onclick = submitDaily;
+      }
+    } catch {
+      section.hidden = true;
+    }
   }
 
   function categoryCompletion(category) {
@@ -661,6 +761,11 @@
       state.recent = Array.isArray(result.recent) ? result.recent : [];
       state.read = new Set(result.read || []);
       state.completedScenarios = new Set(result.completedScenarios || []);
+      state.timeBadges = new Set(result.timeBadges || []);
+      state.dailyBonusStreak = result.dailyBonusStreak || 0;
+      state.dailyBonusBestStreak = result.dailyBonusBestStreak || 0;
+      state.dailyBonusCount = result.dailyBonusCount || 0;
+      state.dailyBonusLastDate = result.dailyBonusLastDate || null;
       if (state.testLocked) return;
       renderSidebarNavigation();
       if (location.hash === '#home' || !location.hash) renderHome();
@@ -680,6 +785,7 @@
   function toggleRead(id, rerender = false) {
     if (state.read.has(id)) state.read.delete(id);
     else state.read.add(id);
+    checkTimeBadges();
     persistUserData();
     if (rerender) renderTopic(id);
   }
@@ -687,7 +793,29 @@
   function markScenarioCompleted(id) {
     if (state.completedScenarios.has(id)) return;
     state.completedScenarios.add(id);
+    checkTimeBadges();
     persistUserData();
+  }
+
+  const TIME_BADGE_DEFS = [
+    { id: 'night-owl', check: (d) => d.getHours() >= 0 && d.getHours() < 4 },
+    { id: 'early-bird', check: (d) => d.getHours() >= 5 && d.getHours() < 7 },
+    { id: 'halloween', check: (d) => d.getMonth() === 9 && d.getDate() === 31 },
+    { id: 'christmas', check: (d) => d.getMonth() === 11 && d.getDate() >= 24 && d.getDate() <= 26 },
+    { id: 'new-year', check: (d) => d.getMonth() === 0 && d.getDate() === 1 },
+    { id: 'weekend', check: (d) => d.getDay() === 0 || d.getDay() === 6 },
+  ];
+
+  function checkTimeBadges() {
+    const now = new Date();
+    let changed = false;
+    for (const def of TIME_BADGE_DEFS) {
+      if (!state.timeBadges.has(def.id) && def.check(now)) {
+        state.timeBadges.add(def.id);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   async function persistUserData() {
@@ -696,7 +824,14 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ favorites: [...state.bookmarks], notes: state.notes, recent: state.recent, read: [...state.read], completedScenarios: [...state.completedScenarios] }),
+        body: JSON.stringify({
+          favorites: [...state.bookmarks],
+          notes: state.notes,
+          recent: state.recent,
+          read: [...state.read],
+          completedScenarios: [...state.completedScenarios],
+          timeBadges: [...state.timeBadges],
+        }),
       });
     } catch {
       // Best effort — offline nebo lokální vývoj bez Workeru.
@@ -1232,12 +1367,114 @@
     return { label: '', className: '' };
   }
 
+  const SECRET_BADGE_DEFS = [
+    { id: 'night-owl', icon: '🦉', title: 'Noční sova', desc: 'Přečti si téma mezi půlnocí a 4:00.', check: () => state.timeBadges.has('night-owl') },
+    { id: 'early-bird', icon: '🐓', title: 'Ranní ptáče', desc: 'Přečti si téma mezi 5:00 a 7:00.', check: () => state.timeBadges.has('early-bird') },
+    { id: 'halloween', icon: '🎃', title: 'Halloweenský záchranář', desc: 'Přečti si téma 31. října.', check: () => state.timeBadges.has('halloween') },
+    { id: 'christmas', icon: '🎄', title: 'Vánoční služba', desc: 'Přečti si téma 24.–26. prosince.', check: () => state.timeBadges.has('christmas') },
+    { id: 'new-year', icon: '🎆', title: 'Novoroční výjezd', desc: 'Přečti si téma 1. ledna.', check: () => state.timeBadges.has('new-year') },
+    { id: 'weekend', icon: '🛌', title: 'Víkendový dobrovolník', desc: 'Přečti si téma o víkendu.', check: () => state.timeBadges.has('weekend') },
+    { id: 'reader-25', icon: '📖', title: 'Nadšenec', desc: 'Přečti 25 témat celkem.', check: (ctx) => ctx.readCount >= 25 },
+    { id: 'reader-75', icon: '📚', title: 'Studijní typ', desc: 'Přečti 75 témat celkem.', check: (ctx) => ctx.readCount >= 75 },
+    { id: 'reader-all', icon: '🏛️', title: 'Encyklopedista', desc: 'Přečti úplně všechna témata na stránce.', check: (ctx) => ctx.totalReal > 0 && ctx.readCount >= ctx.totalReal },
+    { id: 'bookmarks-10', icon: '⭐', title: 'Sběratel', desc: 'Ulož si 10 oblíbených témat.', check: () => state.bookmarks.size >= 10 },
+    { id: 'notes-5', icon: '📝', title: 'Písmák', desc: 'Napiš si poznámku aspoň k 5 tématům.', check: () => Object.keys(state.notes || {}).length >= 5 },
+    { id: 'scenarios-10', icon: '🧭', title: 'Průzkumník situací', desc: 'Dohraj 10 modelových situací.', check: () => state.completedScenarios.size >= 10 },
+    { id: 'scenarios-40', icon: '🎖️', title: 'Veterán situací', desc: 'Dohraj 40 modelových situací.', check: () => state.completedScenarios.size >= 40 },
+    { id: 'scenarios-all', icon: '👑', title: 'Mistr situací', desc: 'Dohraj úplně všechny modelové situace.', check: (ctx) => ctx.totalScenarios > 0 && state.completedScenarios.size >= ctx.totalScenarios },
+    { id: 'hard-5', icon: '🔴', title: 'Adrenalinový typ', desc: 'Dohraj 5 situací s obtížností Těžká.', check: (ctx) => ctx.hardDone >= 5 },
+    { id: 'easy-all', icon: '🟢', title: 'Opatrný začátek', desc: 'Dohraj všechny situace s obtížností Lehká.', check: (ctx) => ctx.easyTotal > 0 && ctx.easyDone >= ctx.easyTotal },
+    { id: 'perfect-test', icon: '💯', title: 'Perfekcionista', desc: 'Dostaň 100 % správně na kompletně ohodnoceném testu.', check: (ctx) => Boolean(ctx.myStats?.hadPerfectTest) },
+    { id: 'sharpshooter', icon: '🏹', title: 'Přesná muška', desc: 'Dosáhni 90%+ přesnosti přes 20+ ohodnocených otázek.', check: (ctx) => Boolean(ctx.myStats && ctx.myStats.testMarked >= 20 && ctx.myStats.testAccuracy >= 90) },
+    { id: 'first-test', icon: '🎯', title: 'Zkušební králík', desc: 'Dokonči svůj úplně první test.', check: (ctx) => Boolean(ctx.myStats && ctx.myStats.testsCompleted >= 1) },
+    { id: 'week-streak', icon: '🔥', title: 'Týdenní série', desc: 'Odpověz na denní otázku 7 dní po sobě.', check: () => state.dailyBonusBestStreak >= 7 },
+    { id: 'month-streak', icon: '💪', title: 'Měsíční série', desc: 'Odpověz na denní otázku 30 dní po sobě.', check: () => state.dailyBonusBestStreak >= 30 },
+    { id: 'first-daily', icon: '🌱', title: 'První krok', desc: 'Odpověz na svoji první otázku dne.', check: () => state.dailyBonusCount >= 1 },
+    { id: 'contributor', icon: '🛠️', title: 'Přispěvatel', desc: 'Měj alespoň 1 přijaté nahlášení opravy.', check: (ctx) => Boolean(ctx.myStats && ctx.myStats.acceptedReports >= 1) },
+    { id: 'quality', icon: '🔧', title: 'Kvalitář', desc: 'Měj alespoň 5 přijatých nahlášení oprav.', check: (ctx) => Boolean(ctx.myStats && ctx.myStats.acceptedReports >= 5) },
+    { id: 'all-realms', icon: '🌐', title: 'Všestranný', desc: 'Přečti aspoň 1 téma v každé ze 4 oblastí.', check: (ctx) => ctx.realmsWithRead >= 4 },
+  ];
+
+  function downloadBadgeCard(stats) {
+    const width = 900;
+    const height = 500;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+
+    const bg = ctx.createLinearGradient(0, 0, width, height);
+    bg.addColorStop(0, '#0b1830');
+    bg.addColorStop(1, '#132846');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.fillStyle = '#46d7bb';
+    ctx.font = '700 20px sans-serif';
+    ctx.fillText('EMS FIELD GUIDE', 48, 56);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 42px sans-serif';
+    ctx.fillText(stats.displayName || 'Záchranář', 48, 116);
+
+    ctx.fillStyle = '#aebdd0';
+    ctx.font = '400 17px sans-serif';
+    ctx.fillText(`Vizitka odznaků · ${new Date().toLocaleDateString('cs-CZ')}`, 48, 146);
+
+    const items = [
+      ['📚 Kapitoly', `${stats.chapterBadges}/${stats.chapterTotal}`],
+      ['🏅 Oblasti', `${stats.realmBadges}/${stats.realmTotal}`],
+      ['🧭 Situace', `${stats.scenarioBadges}/${stats.scenarioTotal}`],
+      ['🎁 Tajné', `${stats.secretBadges}/${stats.secretTotal}`],
+    ];
+    const colWidth = (width - 96) / items.length;
+    items.forEach(([label, value], index) => {
+      const x = 48 + index * colWidth;
+      const y = 200;
+      ctx.strokeStyle = '#ffffff22';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, colWidth - 20, 140);
+      ctx.fillStyle = '#68a8ff';
+      ctx.font = '700 15px sans-serif';
+      ctx.fillText(label, x + 16, y + 34);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 38px sans-serif';
+      ctx.fillText(value, x + 16, y + 92);
+    });
+
+    const total = stats.chapterBadges + stats.realmBadges + stats.scenarioBadges + stats.secretBadges;
+    ctx.fillStyle = '#46d7bb';
+    ctx.font = '800 28px sans-serif';
+    ctx.fillText(`Celkem ${total} odznaků`, 48, 400);
+
+    ctx.fillStyle = '#5b6b80';
+    ctx.font = '400 13px sans-serif';
+    ctx.fillText('FiveM roleplay EMS Field Guide', 48, 440);
+
+    const link = document.createElement('a');
+    const safeName = (stats.displayName || 'zachranar').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'zachranar';
+    link.download = `ems-field-guide-odznaky-${safeName}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }
+
   async function renderBadges() {
     document.title = 'Moje odznaky · EMS Field Guide';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SBÍREJ A SOUTĚŽ</div><h1>Moje odznaky</h1><p>Odznak za kapitolu dostaneš, když dočteš všechna její témata. Odznak za modelovou situaci dostaneš, když ji dohraješ do konce.</p></header>
+      <header class="special-head">
+        <div class="eyebrow"><span></span>SBÍREJ A SOUTĚŽ</div><h1>Moje odznaky</h1>
+        <p>Odznak za kapitolu dostaneš, když dočteš všechna její témata. Odznak za modelovou situaci dostaneš, když ji dohraješ do konce. Tajné odznaky se odemykají za neobvyklé věci.</p>
+        <button type="button" class="btn ghost" id="badgesShareBtn" style="margin-top:14px">📤 Sdílet vizitku</button>
+      </header>
+      <div id="seasonBanner"></div>
       <div id="badgesSummary" class="empty-card">Načítám…</div>
+      <h2 class="badge-section-title">🏅 Odznaky za oblasti</h2>
+      <div id="badgesRealms"></div>
+      <h2 class="badge-section-title">📚 Odznaky za kapitoly</h2>
       <div id="badgesChapters"></div>
+      <h2 class="badge-section-title">🎁 Tajné odznaky</h2>
+      <p class="badge-section-hint">Skryté odznaky za neobvyklé věci — dokud je neodemkneš, uvidíš jen otazník.</p>
+      <div id="badgesSecret"></div>
       <h2 class="badge-section-title">🧭 Modelové situace</h2>
       <div id="badgesScenarios" class="empty-card">Načítám…</div>
       <h2 class="badge-section-title">🏆 Žebříček podle odznaků</h2>
@@ -1260,6 +1497,24 @@
         <span class="badge-state">${unlocked ? '✅ Získáno' : '🔒 Zamčeno'}</span>
       </div>`).join('')}</div>`;
 
+    const realmList = data.realms.filter((realm) => realm.key !== 'all');
+    const realmBadgeList = realmList.map((realm) => {
+      const realmCategories = categories.filter((category) => category.realm === realm.key);
+      const unlocked = realmCategories.length > 0 && realmCategories.every((category) => {
+        const completion = categoryCompletion(category);
+        return completion.total > 0 && completion.percent === 100;
+      });
+      return { realm, unlocked };
+    });
+    const unlockedRealmCount = realmBadgeList.filter((b) => b.unlocked).length;
+
+    $('#badgesRealms').innerHTML = `<div class="badge-grid realm-badge-grid">${realmBadgeList.map(({ realm, unlocked }) => `
+      <div class="badge-card realm-badge${unlocked ? ' unlocked' : ' locked'}" style="--badge-color:${realmColors[realm.key] || 'var(--accent)'}">
+        <span class="badge-icon">${realm.icon}</span>
+        <span class="badge-name">${escapeHtml(realm.title)}</span>
+        <span class="badge-state">${unlocked ? '✅ Kompletní oblast' : '🔒 Zamčeno'}</span>
+      </div>`).join('')}</div>`;
+
     let scenarios = state.scenariosCache;
     if (!scenarios || !scenarios.length) {
       try {
@@ -1276,18 +1531,69 @@
     scenarios = scenarios || [];
     const unlockedScenarioCount = scenarios.filter((s) => state.completedScenarios.has(s.id)).length;
 
+    if (!state.myStats) {
+      try {
+        const response = await fetch('/api/my-stats', { credentials: 'same-origin', cache: 'no-store' });
+        const result = await response.json();
+        if (response.ok && result.ok) state.myStats = result;
+      } catch (error) {
+        state.myStats = null;
+      }
+    }
+
+    const totalReal = topics.filter((topic) => !topic.reference).length;
+    const readCount = topics.filter((topic) => !topic.reference && state.read.has(topic.id)).length;
+    const hardDone = scenarios.filter((s) => state.completedScenarios.has(s.id) && difficultyFromTitle(s.title).label === 'Těžká').length;
+    const easyScenarios = scenarios.filter((s) => difficultyFromTitle(s.title).label === 'Lehká');
+    const easyDone = easyScenarios.filter((s) => state.completedScenarios.has(s.id)).length;
+    const realmsWithRead = realmList.filter((realm) => topics.some((topic) => !topic.reference && topic.categoryData.realm === realm.key && state.read.has(topic.id))).length;
+
+    const secretCtx = {
+      readCount,
+      totalReal,
+      totalScenarios: scenarios.length,
+      hardDone,
+      easyTotal: easyScenarios.length,
+      easyDone,
+      realmsWithRead,
+      myStats: state.myStats,
+    };
+    const secretResults = SECRET_BADGE_DEFS.map((def) => ({ def, unlocked: Boolean(def.check(secretCtx)) }));
+    const unlockedSecretCount = secretResults.filter((r) => r.unlocked).length;
+
+    $('#badgesSecret').innerHTML = `<div class="badge-grid secret-badge-grid">${secretResults.map(({ def, unlocked }) => `
+      <div class="badge-card secret-badge${unlocked ? ' unlocked' : ' locked'}" title="${unlocked ? escapeHtml(def.desc) : 'Zatím skryto'}">
+        <span class="badge-icon">${unlocked ? def.icon : '❔'}</span>
+        <span class="badge-name">${unlocked ? escapeHtml(def.title) : '???'}</span>
+        <span class="badge-state">${unlocked ? escapeHtml(def.desc) : 'Nesplněno'}</span>
+      </div>`).join('')}</div>`;
+
     $('#badgesSummary').innerHTML = `
       <div class="badges-summary-grid">
-        <div class="badges-summary-stat"><b>${unlockedChapterCount}/${chapterBadges.length}</b><span>Odznaky za kapitoly</span></div>
-        <div class="badges-summary-stat"><b>${unlockedScenarioCount}/${scenarios.length}</b><span>Odznaky za situace</span></div>
-        <div class="badges-summary-stat"><b>${unlockedChapterCount + unlockedScenarioCount}</b><span>Celkem odznaků</span></div>
+        <div class="badges-summary-stat"><b>${unlockedChapterCount}/${chapterBadges.length}</b><span>Kapitoly</span></div>
+        <div class="badges-summary-stat"><b>${unlockedRealmCount}/${realmBadgeList.length}</b><span>Oblasti</span></div>
+        <div class="badges-summary-stat"><b>${unlockedScenarioCount}/${scenarios.length}</b><span>Situace</span></div>
+        <div class="badges-summary-stat"><b>${unlockedSecretCount}/${SECRET_BADGE_DEFS.length}</b><span>Tajné odznaky</span></div>
+        <div class="badges-summary-stat"><b>${unlockedChapterCount + unlockedRealmCount + unlockedScenarioCount + unlockedSecretCount}</b><span>Celkem odznaků</span></div>
       </div>`;
+
+    $('#badgesShareBtn').onclick = () => downloadBadgeCard({
+      displayName: state.displayName,
+      chapterBadges: unlockedChapterCount,
+      chapterTotal: chapterBadges.length,
+      realmBadges: unlockedRealmCount,
+      realmTotal: realmBadgeList.length,
+      scenarioBadges: unlockedScenarioCount,
+      scenarioTotal: scenarios.length,
+      secretBadges: unlockedSecretCount,
+      secretTotal: SECRET_BADGE_DEFS.length,
+    });
 
     if (!scenarios.length) {
       $('#badgesScenarios').innerHTML = '<div class="empty-card">Zatím tu nejsou žádné modelové situace pro tvé oblasti.</div>';
     } else {
-      const realmList = data.realms.filter((realm) => realm.key !== 'all' && scenarios.some((s) => s.realm === realm.key));
-      $('#badgesScenarios').innerHTML = realmList.map((realm) => {
+      const scenarioRealmList = data.realms.filter((realm) => realm.key !== 'all' && scenarios.some((s) => s.realm === realm.key));
+      $('#badgesScenarios').innerHTML = scenarioRealmList.map((realm) => {
         const realmScenarios = scenarios.filter((s) => s.realm === realm.key);
         const unlockedInRealm = realmScenarios.filter((s) => state.completedScenarios.has(s.id)).length;
         return `
@@ -1318,7 +1624,7 @@
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
             <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
-            <span class="leaderboard-counts">🧭 ${entry.chapterBadges} · 🏅 ${entry.scenarioBadges}</span>
+            <span class="leaderboard-counts">📚 ${entry.chapterBadges} · 🏅 ${entry.realmBadges} · 🧭 ${entry.scenarioBadges}</span>
             <span class="leaderboard-total">${entry.totalBadges}</span>
           </div>`).join('')}</div>`;
       }
@@ -1343,6 +1649,47 @@
       }
     } catch (error) {
       $('#testLeaderboard').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst žebříček.')}</div>`;
+    }
+
+    try {
+      const response = await fetch('/api/season', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (response.ok && result.ok) {
+        const banner = $('#seasonBanner');
+        if (result.season) {
+          const started = new Date(result.season.startedAt).toLocaleDateString('cs-CZ');
+          banner.innerHTML = `<p class="season-banner">📅 Sezóna č. ${result.season.number} běží od ${started}${result.canReset ? ' <button type="button" class="btn ghost small" id="seasonResetBtn">🔄 Nová sezóna</button>' : ''}</p>`;
+        } else if (result.canReset) {
+          banner.innerHTML = '<p class="season-banner">📅 Zatím žádná sezóna nebyla spuštěna. <button type="button" class="btn ghost small" id="seasonResetBtn">🔄 Spustit první sezónu</button></p>';
+        } else {
+          banner.innerHTML = '';
+        }
+        const resetBtn = $('#seasonResetBtn');
+        if (resetBtn) {
+          resetBtn.onclick = async () => {
+            if (!confirm('Opravdu spustit novou sezónu? Aktuální žebříčky se archivují a začnou počítat od nuly.')) return;
+            resetBtn.disabled = true;
+            resetBtn.textContent = 'Spouštím…';
+            try {
+              const res = await fetch('/api/admin/season/reset', { method: 'POST', credentials: 'same-origin' });
+              const resetResult = await res.json();
+              if (res.ok && resetResult.ok) {
+                renderBadges();
+              } else {
+                alert(resetResult.error || 'Nepodařilo se spustit novou sezónu.');
+                resetBtn.disabled = false;
+                resetBtn.textContent = '🔄 Nová sezóna';
+              }
+            } catch (error) {
+              alert('Nepodařilo se spustit novou sezónu.');
+              resetBtn.disabled = false;
+              resetBtn.textContent = '🔄 Nová sezóna';
+            }
+          };
+        }
+      }
+    } catch (error) {
+      // Best effort — sezóny nejsou kritická funkce.
     }
   }
 
@@ -2641,9 +2988,14 @@
       ]],
       ['Odznaky a žebříček', [
         ['🏅', 'Odznaky za kapitoly', 'Za každou kapitolu, kterou celou dočteš, dostaneš vlastní odznak — najdeš je v sekci Odznaky v levém menu.'],
+        ['🌐', 'Odznaky za oblasti', 'Dočti úplně všechny kapitoly jedné oblasti (terén, nemocnice, psychiatrie, školení) a dostaneš velký odznak za celou oblast.'],
         ['🧭', 'Odznaky za situace', 'Za dohrání každé modelové situace do konce (jakýkoli výsledek) dostaneš odznak dané situace.'],
+        ['🎁', 'Tajné odznaky', 'Pár desítek skrytých odznaků za neobvyklé věci — dokud je neodemkneš, vidíš jen otazník. Zkoušej různé věci a objevuj je postupně.'],
+        ['📮', 'Otázka dne', 'Na hlavní stránce každý den čeká jedna bonusová otázka. Odpovědi se sám/sama ohodnotíš a buduješ si sérii dní v řadě.'],
+        ['📤', 'Sdílitelná vizitka', 'Na stránce Odznaky si můžeš stáhnout obrázek se svými odznaky a pochlubit se jím třeba na Discordu.'],
         ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
+        ['📅', 'Sezóny', 'Žebříčky se čas od času resetují do nové sezóny, aby měli šanci i noví čtenáři — staré výsledky zůstávají archivované.'],
       ]],
     ];
     $('#specialView').innerHTML = `
@@ -2986,6 +3338,7 @@
       $('#userAvatar').textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
       $('#userPanel').hidden = false;
       state.userId = session.user.id;
+      state.displayName = name;
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
       if (state.isAdmin) renderSidebarNavigation();

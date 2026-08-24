@@ -293,6 +293,21 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .home-progress { display: flex; align-items: center; gap: 12px; max-width: 380px; margin-top: 18px; }
 .home-progress .progress-bar { flex: 1; height: 7px; }
 .home-progress small { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.realm-rings { display: flex; gap: 18px; margin: 20px 0 26px; }
+.realm-ring { position: relative; display: grid; place-items: center; width: 56px; height: 56px; }
+.realm-ring svg { position: absolute; inset: 0; }
+.realm-ring-percent { position: relative; font: 800 11px/1 var(--display); }
+.realm-ring-label { position: absolute; bottom: -20px; font-size: 14px; }
+
+.daily-question-section { max-width: 1080px; margin: 0 auto 8px; }
+.daily-question-box { display: grid; gap: 10px; padding: 20px 24px; border: 1px solid color-mix(in srgb, var(--amber) 30%, var(--line)); border-radius: 16px; background: var(--amber-soft); }
+.daily-question-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.daily-question-streak { font-size: 12px; font-weight: 700; color: var(--amber); }
+.daily-question-topic { margin: 0; color: var(--muted); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.daily-question-text { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; }
+.daily-question-answer { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.daily-question-answer p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+.daily-question-done { margin: 0; color: var(--accent); font-size: 13.5px; font-weight: 700; }
 
 .continue-banner { max-width: 1080px; margin: 0 auto 8px; }
 .continue-card { display: flex; align-items: center; gap: 16px; width: 100%; padding: 18px 24px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 16px; background: var(--accent-soft); text-align: left; cursor: pointer; transition: .15s ease; }
@@ -712,7 +727,7 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 
 .badge-section-title { margin: 34px 0 14px; font-size: 21px; }
 .badge-section-hint { max-width: 640px; margin: -6px 0 14px; color: var(--muted); font-size: 12px; }
-.badges-summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 760px; margin-bottom: 24px; }
+.badges-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; max-width: 900px; margin-bottom: 24px; }
 .badges-summary-stat { display: grid; gap: 4px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); text-align: center; }
 .badges-summary-stat b { font-size: 24px; font: 800 24px/1 var(--display); }
 .badges-summary-stat span { color: var(--muted); font-size: 11px; }
@@ -722,6 +737,14 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .badge-card.locked { opacity: .5; filter: grayscale(1); }
 .badge-card .badge-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; background: color-mix(in srgb, var(--badge-color, var(--accent)) 25%, var(--panel)); font-size: 22px; }
 .badge-card .badge-name { font-size: 12.5px; font-weight: 700; line-height: 1.35; }
+.realm-badge-grid .badge-card { padding: 24px 12px; }
+.realm-badge-grid .badge-icon { width: 56px; height: 56px; font-size: 28px; }
+.secret-badge-grid .badge-card.locked { opacity: .6; filter: none; background: color-mix(in srgb, var(--muted) 8%, var(--panel)); }
+.secret-badge-grid .badge-card.locked .badge-icon { background: color-mix(in srgb, var(--muted) 18%, var(--panel)); color: var(--muted); }
+.secret-badge-grid .badge-card.unlocked { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); background: var(--amber-soft); }
+.secret-badge-grid .badge-card.unlocked .badge-icon { background: color-mix(in srgb, var(--amber) 30%, var(--panel)); }
+.season-banner { margin: 0 0 20px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.btn.small { padding: 4px 10px; height: auto; min-height: 0; font-size: 11px; }
 .badge-card .badge-state { font-size: 10px; color: var(--muted); }
 .badge-scenario-grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 14px; }
 .badge-scenario-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg-deep); color: var(--text); font-size: 11.5px; cursor: pointer; max-width: 220px; }

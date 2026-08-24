@@ -116,6 +116,12 @@ async function route(request, env) {
   }
   if (url.pathname === '/api/leaderboard' && request.method === 'GET') return getLeaderboard(env, session, request);
   if (url.pathname === '/api/test-leaderboard' && request.method === 'GET') return getTestLeaderboard(env, session);
+  if (url.pathname === '/api/my-stats' && request.method === 'GET') return getMyStats(env, session);
+  if (url.pathname === '/api/daily-question' && request.method === 'GET') return getDailyQuestion(env, session, request);
+  if (url.pathname === '/api/daily-question/answer' && request.method === 'POST') return answerDailyQuestion(request, env, session);
+  if (url.pathname === '/api/season' && request.method === 'GET') return getSeasonInfo(env, session);
+  if (url.pathname === '/api/season/archives' && request.method === 'GET') return listSeasonArchives(env);
+  if (url.pathname === '/api/admin/season/reset' && request.method === 'POST') return resetSeason(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -231,6 +237,7 @@ function reportMetadata(ticket) {
     topicId: ticket.topicId,
     topicTitle: ticket.topicTitle,
     status: ticket.status,
+    reporterId: ticket.reporterId || null,
     reporterName: ticket.reporterName,
     assignedToName: ticket.assignedTo?.name || null,
     createdAt: ticket.createdAt,
@@ -358,6 +365,8 @@ async function deleteReport(request, env, session) {
   return json({ ok: true });
 }
 
+const TIME_BADGE_IDS = new Set(['night-owl', 'early-bird', 'halloween', 'christmas', 'new-year', 'weekend']);
+
 function userMetadata(session, data) {
   return {
     username: session.username,
@@ -367,6 +376,8 @@ function userMetadata(session, data) {
     notes: Object.keys(data.notes || {}).length,
     read: (data.read || []).length,
     completedScenarios: (data.completedScenarios || []).length,
+    timeBadges: (data.timeBadges || []).length,
+    dailyBonusBestStreak: data.dailyBonusBestStreak || 0,
     realms: Array.isArray(session.realms) ? session.realms : [],
   };
 }
@@ -485,6 +496,11 @@ async function getUserData(env, session) {
     recent: stored?.recent || [],
     read: stored?.read || [],
     completedScenarios: stored?.completedScenarios || [],
+    timeBadges: stored?.timeBadges || [],
+    dailyBonusStreak: stored?.dailyBonusStreak || 0,
+    dailyBonusBestStreak: stored?.dailyBonusBestStreak || 0,
+    dailyBonusCount: stored?.dailyBonusCount || 0,
+    dailyBonusLastDate: stored?.dailyBonusLastDate || null,
   });
 }
 
@@ -525,7 +541,18 @@ async function saveUserData(request, env, session) {
     ? [...new Set(body.completedScenarios.map((value) => String(value).slice(0, 200)))].slice(0, 200)
     : [];
 
-  const data = { favorites, notes, recent, read, completedScenarios };
+  const timeBadges = Array.isArray(body?.timeBadges)
+    ? [...new Set(body.timeBadges.map((value) => String(value).slice(0, 40)))].filter((id) => TIME_BADGE_IDS.has(id)).slice(0, 10)
+    : [];
+
+  const existing = await env.USER_DATA.get(session.sub, 'json');
+  const data = {
+    favorites, notes, recent, read, completedScenarios, timeBadges,
+    dailyBonusStreak: existing?.dailyBonusStreak || 0,
+    dailyBonusBestStreak: existing?.dailyBonusBestStreak || 0,
+    dailyBonusCount: existing?.dailyBonusCount || 0,
+    dailyBonusLastDate: existing?.dailyBonusLastDate || null,
+  };
   await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
   return json({ ok: true });
 }
@@ -761,20 +788,19 @@ async function fetchRawEmsData(env, request) {
   }
 }
 
-async function getLeaderboard(env, session, request) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Systém odznaků zatím není na serveru nastavené.' }, 503);
-
+async function computeRawBadgeStats(env, request) {
   const data = await fetchRawEmsData(env, request);
-  const categoryTopicIds = [];
+  const categoriesByRealm = new Map();
   if (data && Array.isArray(data.categories)) {
     for (const category of data.categories) {
       const ids = (category.topics || []).filter((topic) => !topic.reference).map((topic) => topic.id);
-      if (ids.length) categoryTopicIds.push(ids);
+      if (!ids.length) continue;
+      if (!categoriesByRealm.has(category.realm)) categoriesByRealm.set(category.realm, []);
+      categoriesByRealm.get(category.realm).push(ids);
     }
   }
-  const totalChapterBadges = categoryTopicIds.length;
 
-  const leaderboard = [];
+  const stats = new Map();
   let cursor;
   do {
     const page = await env.USER_DATA.list({ cursor });
@@ -784,46 +810,29 @@ async function getLeaderboard(env, session, request) {
       if (!stored) continue;
       const readSet = new Set(stored.read || []);
       let chapterBadges = 0;
-      for (const ids of categoryTopicIds) {
-        if (ids.every((id) => readSet.has(id))) chapterBadges += 1;
+      let realmBadges = 0;
+      for (const categoryList of categoriesByRealm.values()) {
+        let realmComplete = true;
+        for (const ids of categoryList) {
+          if (ids.every((id) => readSet.has(id))) chapterBadges += 1;
+          else realmComplete = false;
+        }
+        if (realmComplete) realmBadges += 1;
       }
       const scenarioBadges = (stored.completedScenarios || []).length;
-      const totalBadges = chapterBadges + scenarioBadges;
-      if (totalBadges === 0) continue;
-      leaderboard.push({
-        discordId: key.name,
+      stats.set(key.name, {
         displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
         chapterBadges,
+        realmBadges,
         scenarioBadges,
-        totalBadges,
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
-
-  leaderboard.sort((a, b) => b.totalBadges - a.totalBadges || a.displayName.localeCompare(b.displayName, 'cs'));
-  return json({ ok: true, totalChapterBadges, leaderboard });
+  return stats;
 }
 
-async function buildDisplayNameMap(env) {
-  const map = new Map();
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      map.set(key.name, key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel');
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
-  return map;
-}
-
-const TEST_LEADERBOARD_MIN_MARKED = 5;
-
-async function getTestLeaderboard(env, session) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
-
+async function computeRawTestStats(env) {
   const stats = new Map();
   let cursor;
   do {
@@ -847,22 +856,320 @@ async function getTestLeaderboard(env, session) {
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
+  return stats;
+}
 
-  const displayNames = await buildDisplayNameMap(env);
+async function buildDisplayNameMap(env) {
+  const map = new Map();
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ cursor });
+    for (const key of page.keys) {
+      if (key.name.includes(':')) continue;
+      map.set(key.name, key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel');
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return map;
+}
+
+const SEASON_KEY = 'season:current';
+const TEST_LEADERBOARD_MIN_MARKED = 5;
+
+async function getCurrentSeason(env) {
+  if (!env.USER_DATA) return null;
+  return await env.USER_DATA.get(SEASON_KEY, 'json');
+}
+
+function seasonSummary(season) {
+  return season ? { number: season.number, startedAt: season.startedAt } : null;
+}
+
+async function getLeaderboard(env, session, request) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Systém odznaků zatím není na serveru nastavené.' }, 503);
+
+  const raw = await computeRawBadgeStats(env, request);
+  const season = await getCurrentSeason(env);
+  const baselines = season?.badgeBaselines || {};
+
   const leaderboard = [];
-  for (const [discordId, entry] of stats) {
-    if (entry.marked < TEST_LEADERBOARD_MIN_MARKED) continue;
+  for (const [discordId, entry] of raw) {
+    const base = baselines[discordId] || { chapterBadges: 0, realmBadges: 0, scenarioBadges: 0 };
+    const chapterBadges = Math.max(0, entry.chapterBadges - base.chapterBadges);
+    const realmBadges = Math.max(0, entry.realmBadges - base.realmBadges);
+    const scenarioBadges = Math.max(0, entry.scenarioBadges - base.scenarioBadges);
+    const totalBadges = chapterBadges + realmBadges + scenarioBadges;
+    if (totalBadges === 0) continue;
+    leaderboard.push({ discordId, displayName: entry.displayName, chapterBadges, realmBadges, scenarioBadges, totalBadges });
+  }
+
+  leaderboard.sort((a, b) => b.totalBadges - a.totalBadges || a.displayName.localeCompare(b.displayName, 'cs'));
+  return json({ ok: true, season: seasonSummary(season), leaderboard });
+}
+
+async function getTestLeaderboard(env, session) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  const raw = await computeRawTestStats(env);
+  const season = await getCurrentSeason(env);
+  const baselines = season?.testBaselines || {};
+  const displayNames = await buildDisplayNameMap(env);
+
+  const leaderboard = [];
+  for (const [discordId, entry] of raw) {
+    const base = baselines[discordId] || { marked: 0, correct: 0 };
+    const marked = Math.max(0, entry.marked - base.marked);
+    const correct = Math.max(0, entry.correct - base.correct);
+    if (marked < TEST_LEADERBOARD_MIN_MARKED) continue;
     leaderboard.push({
       discordId,
       displayName: displayNames.get(discordId) || 'Neznámý uživatel',
-      marked: entry.marked,
-      correct: entry.correct,
-      accuracy: Math.round((entry.correct / entry.marked) * 100),
+      marked,
+      correct,
+      accuracy: Math.round((correct / marked) * 100),
     });
   }
 
   leaderboard.sort((a, b) => b.accuracy - a.accuracy || b.marked - a.marked || a.displayName.localeCompare(b.displayName, 'cs'));
-  return json({ ok: true, minMarked: TEST_LEADERBOARD_MIN_MARKED, leaderboard });
+  return json({ ok: true, minMarked: TEST_LEADERBOARD_MIN_MARKED, season: seasonSummary(season), leaderboard });
+}
+
+async function getSeasonInfo(env, session) {
+  const season = await getCurrentSeason(env);
+  return json({ ok: true, season: seasonSummary(season), canReset: isSuperAdmin(session) });
+}
+
+async function listSeasonArchives(env) {
+  if (!env.USER_DATA) return json({ ok: true, archives: [] });
+  const archives = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'season:archive:', cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (record) archives.push(record);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  archives.sort((a, b) => b.number - a.number);
+  return json({ ok: true, archives });
+}
+
+async function resetSeason(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
+  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště sezón zatím není na serveru nastavené.' }, 503);
+
+  const previous = await getCurrentSeason(env);
+  const rawBadges = await computeRawBadgeStats(env, request);
+  const rawTests = await computeRawTestStats(env);
+
+  if (previous) {
+    const prevBadgeBase = previous.badgeBaselines || {};
+    const prevTestBase = previous.testBaselines || {};
+    const finalBadges = [];
+    for (const [discordId, entry] of rawBadges) {
+      const base = prevBadgeBase[discordId] || { chapterBadges: 0, realmBadges: 0, scenarioBadges: 0 };
+      const totalBadges = Math.max(0, entry.chapterBadges - base.chapterBadges)
+        + Math.max(0, entry.realmBadges - base.realmBadges)
+        + Math.max(0, entry.scenarioBadges - base.scenarioBadges);
+      if (totalBadges > 0) finalBadges.push({ discordId, displayName: entry.displayName, totalBadges });
+    }
+    finalBadges.sort((a, b) => b.totalBadges - a.totalBadges);
+
+    const finalTests = [];
+    for (const [discordId, entry] of rawTests) {
+      const base = prevTestBase[discordId] || { marked: 0, correct: 0 };
+      const marked = Math.max(0, entry.marked - base.marked);
+      const correct = Math.max(0, entry.correct - base.correct);
+      if (marked >= TEST_LEADERBOARD_MIN_MARKED) finalTests.push({ discordId, marked, correct, accuracy: Math.round((correct / marked) * 100) });
+    }
+    finalTests.sort((a, b) => b.accuracy - a.accuracy);
+
+    const displayNames = await buildDisplayNameMap(env);
+    for (const entry of finalTests) entry.displayName = displayNames.get(entry.discordId) || 'Neznámý uživatel';
+
+    await env.USER_DATA.put(`season:archive:${previous.number}`, JSON.stringify({
+      number: previous.number,
+      startedAt: previous.startedAt,
+      endedAt: new Date().toISOString(),
+      topBadges: finalBadges.slice(0, 20),
+      topTests: finalTests.slice(0, 20),
+    }));
+  }
+
+  const badgeBaselines = {};
+  for (const [discordId, entry] of rawBadges) {
+    badgeBaselines[discordId] = { chapterBadges: entry.chapterBadges, realmBadges: entry.realmBadges, scenarioBadges: entry.scenarioBadges };
+  }
+  const testBaselines = {};
+  for (const [discordId, entry] of rawTests) {
+    testBaselines[discordId] = { marked: entry.marked, correct: entry.correct };
+  }
+
+  const nextSeason = {
+    number: (previous?.number || 0) + 1,
+    startedAt: new Date().toISOString(),
+    badgeBaselines,
+    testBaselines,
+  };
+  await env.USER_DATA.put(SEASON_KEY, JSON.stringify(nextSeason));
+  return json({ ok: true, season: seasonSummary(nextSeason) });
+}
+
+function simpleHash(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return h;
+}
+
+async function getDailyQuestion(env, session, request) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
+
+  const data = await fetchRawEmsData(env, request);
+  const topicRealm = new Map();
+  const topicTitle = new Map();
+  if (data && Array.isArray(data.categories)) {
+    for (const category of data.categories) {
+      for (const topic of category.topics || []) {
+        if (topic.reference) continue;
+        topicRealm.set(topic.id, category.realm);
+        topicTitle.set(topic.id, topic.title);
+      }
+    }
+  }
+
+  const realms = Array.isArray(session.realms) ? session.realms : [];
+  const hasAllAccess = realms.includes('all');
+  const candidateTopicIds = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'questions:', cursor });
+    for (const key of page.keys) {
+      const topicId = key.name.slice('questions:'.length);
+      const realm = topicRealm.get(topicId);
+      if (!realm) continue;
+      if (hasAllAccess || realms.includes(realm)) candidateTopicIds.push(topicId);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  if (!candidateTopicIds.length) return json({ ok: true, question: null });
+  candidateTopicIds.sort();
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const topicId = candidateTopicIds[simpleHash(todayKey) % candidateTopicIds.length];
+  const bank = await env.USER_DATA.get(`questions:${topicId}`, 'json');
+  const questions = bank?.questions || [];
+  if (!questions.length) return json({ ok: true, question: null });
+  const question = questions[simpleHash(todayKey + topicId) % questions.length];
+
+  const stored = await env.USER_DATA.get(session.sub, 'json');
+  const answeredToday = stored?.dailyBonusLastDate === todayKey;
+
+  return json({
+    ok: true,
+    question: {
+      id: question.id,
+      text: question.text,
+      answer: question.answer || '',
+      topicId,
+      topicTitle: topicTitle.get(topicId) || topicId,
+      dateKey: todayKey,
+    },
+    answeredToday,
+    streak: stored?.dailyBonusStreak || 0,
+    bestStreak: stored?.dailyBonusBestStreak || 0,
+    totalAnswered: stored?.dailyBonusCount || 0,
+  });
+}
+
+async function answerDailyQuestion(request, env, session) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const dateKey = String(body?.dateKey || '').slice(0, 10);
+  const todayKey = new Date().toISOString().slice(0, 10);
+  if (dateKey !== todayKey) return json({ ok: false, error: 'Otázka dne už vypršela, načti si novou.' }, 400);
+
+  const stored = (await env.USER_DATA.get(session.sub, 'json')) || { favorites: [], notes: {}, recent: [], read: [], completedScenarios: [], timeBadges: [] };
+  if (stored.dailyBonusLastDate === todayKey) {
+    return json({ ok: true, streak: stored.dailyBonusStreak || 0, bestStreak: stored.dailyBonusBestStreak || 0, totalAnswered: stored.dailyBonusCount || 0, alreadyAnswered: true });
+  }
+
+  const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const continuedStreak = stored.dailyBonusLastDate === yesterdayKey;
+  const streak = continuedStreak ? (stored.dailyBonusStreak || 0) + 1 : 1;
+  const totalAnswered = (stored.dailyBonusCount || 0) + 1;
+  const bestStreak = Math.max(stored.dailyBonusBestStreak || 0, streak);
+
+  stored.dailyBonusLastDate = todayKey;
+  stored.dailyBonusStreak = streak;
+  stored.dailyBonusBestStreak = bestStreak;
+  stored.dailyBonusCount = totalAnswered;
+
+  await env.USER_DATA.put(session.sub, JSON.stringify(stored), { metadata: userMetadata(session, stored) });
+  return json({ ok: true, streak, bestStreak, totalAnswered, alreadyAnswered: false });
+}
+
+async function getMyStats(env, session) {
+  if (!env.USER_DATA) return json({ ok: false, error: 'Systém statistik zatím není na serveru nastavený.' }, 503);
+
+  let testsCompleted = 0;
+  let hadPerfectTest = false;
+  let testMarked = 0;
+  let testCorrect = 0;
+  const testPrefix = testRecordKey(session.sub, '');
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: testPrefix, cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (!record || !Array.isArray(record.questions)) continue;
+      if (record.status === 'submitted') testsCompleted += 1;
+      let marked = 0;
+      let correct = 0;
+      for (const q of record.questions) {
+        if (q.markedCorrect === true) {
+          marked += 1;
+          correct += 1;
+        } else if (q.markedCorrect === false) {
+          marked += 1;
+        }
+      }
+      testMarked += marked;
+      testCorrect += correct;
+      if (record.questions.length && marked === record.questions.length && correct === marked) hadPerfectTest = true;
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  let acceptedReports = 0;
+  let rCursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'report:', cursor: rCursor });
+    for (const key of page.keys) {
+      const ticket = await env.USER_DATA.get(key.name, 'json');
+      if (ticket && ticket.reporterId === session.sub && ticket.status === 'done') acceptedReports += 1;
+    }
+    rCursor = page.list_complete ? undefined : page.cursor;
+  } while (rCursor);
+
+  return json({
+    ok: true,
+    testsCompleted,
+    hadPerfectTest,
+    testMarked,
+    testCorrect,
+    testAccuracy: testMarked > 0 ? Math.round((testCorrect / testMarked) * 100) : null,
+    acceptedReports,
+  });
 }
 
 async function listStoredUsers(env, session) {
