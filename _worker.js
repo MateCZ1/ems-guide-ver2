@@ -501,6 +501,7 @@ async function getUserData(env, session) {
     dailyBonusBestStreak: stored?.dailyBonusBestStreak || 0,
     dailyBonusCount: stored?.dailyBonusCount || 0,
     dailyBonusCorrectCount: stored?.dailyBonusCorrectCount || 0,
+    dailyBonusBestCorrectStreak: stored?.dailyBonusBestCorrectStreak || 0,
     dailyBonusLastDate: stored?.dailyBonusLastDate || null,
   });
 }
@@ -553,6 +554,8 @@ async function saveUserData(request, env, session) {
     dailyBonusBestStreak: existing?.dailyBonusBestStreak || 0,
     dailyBonusCount: existing?.dailyBonusCount || 0,
     dailyBonusCorrectCount: existing?.dailyBonusCorrectCount || 0,
+    dailyBonusCorrectStreak: existing?.dailyBonusCorrectStreak || 0,
+    dailyBonusBestCorrectStreak: existing?.dailyBonusBestCorrectStreak || 0,
     dailyBonusLastCorrect: existing?.dailyBonusLastCorrect ?? null,
     dailyBonusLastDate: existing?.dailyBonusLastDate || null,
   };
@@ -1112,6 +1115,7 @@ async function answerDailyQuestion(request, env, session) {
       bestStreak: stored.dailyBonusBestStreak || 0,
       totalAnswered: stored.dailyBonusCount || 0,
       totalCorrect: stored.dailyBonusCorrectCount || 0,
+      bestCorrectStreak: stored.dailyBonusBestCorrectStreak || 0,
     });
   }
 
@@ -1122,16 +1126,20 @@ async function answerDailyQuestion(request, env, session) {
   const totalAnswered = (stored.dailyBonusCount || 0) + 1;
   const totalCorrect = (stored.dailyBonusCorrectCount || 0) + (correct ? 1 : 0);
   const bestStreak = Math.max(stored.dailyBonusBestStreak || 0, streak);
+  const correctStreak = correct ? (stored.dailyBonusCorrectStreak || 0) + 1 : 0;
+  const bestCorrectStreak = Math.max(stored.dailyBonusBestCorrectStreak || 0, correctStreak);
 
   stored.dailyBonusLastDate = todayKey;
   stored.dailyBonusStreak = streak;
   stored.dailyBonusBestStreak = bestStreak;
+  stored.dailyBonusCorrectStreak = correctStreak;
+  stored.dailyBonusBestCorrectStreak = bestCorrectStreak;
   stored.dailyBonusCount = totalAnswered;
   stored.dailyBonusCorrectCount = totalCorrect;
   stored.dailyBonusLastCorrect = correct;
 
   await env.USER_DATA.put(session.sub, JSON.stringify(stored), { metadata: userMetadata(session, stored) });
-  return json({ ok: true, alreadyAnswered: false, correct, correctIndex: picked.correctIndex, streak, bestStreak, totalAnswered, totalCorrect });
+  return json({ ok: true, alreadyAnswered: false, correct, correctIndex: picked.correctIndex, streak, bestStreak, totalAnswered, totalCorrect, bestCorrectStreak });
 }
 
 async function getMyStats(env, session) {

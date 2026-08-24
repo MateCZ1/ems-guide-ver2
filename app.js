@@ -22,6 +22,7 @@
     dailyBonusBestStreak: 0,
     dailyBonusCount: 0,
     dailyBonusCorrectCount: 0,
+    dailyBonusBestCorrectStreak: 0,
     dailyBonusLastDate: null,
     myStats: null,
     displayName: null,
@@ -407,6 +408,7 @@
                 state.dailyBonusBestStreak = answerResult.bestStreak;
                 state.dailyBonusCount = answerResult.totalAnswered;
                 state.dailyBonusCorrectCount = answerResult.totalCorrect;
+                state.dailyBonusBestCorrectStreak = answerResult.bestCorrectStreak || 0;
                 $('#dailyQuestionOptionsWrap').innerHTML = dailyQuestionOptionsHtml(question.options, {
                   disabled: true,
                   selectedIndex,
@@ -787,6 +789,7 @@
       state.dailyBonusBestStreak = result.dailyBonusBestStreak || 0;
       state.dailyBonusCount = result.dailyBonusCount || 0;
       state.dailyBonusCorrectCount = result.dailyBonusCorrectCount || 0;
+      state.dailyBonusBestCorrectStreak = result.dailyBonusBestCorrectStreak || 0;
       state.dailyBonusLastDate = result.dailyBonusLastDate || null;
       if (state.testLocked) return;
       renderSidebarNavigation();
@@ -1415,6 +1418,18 @@
     { id: 'contributor', icon: '🛠️', title: 'Přispěvatel', desc: 'Měj alespoň 1 přijaté nahlášení opravy.', check: (ctx) => Boolean(ctx.myStats && ctx.myStats.acceptedReports >= 1) },
     { id: 'quality', icon: '🔧', title: 'Kvalitář', desc: 'Měj alespoň 5 přijatých nahlášení oprav.', check: (ctx) => Boolean(ctx.myStats && ctx.myStats.acceptedReports >= 5) },
     { id: 'all-realms', icon: '🌐', title: 'Všestranný', desc: 'Přečti aspoň 1 téma v každé ze 4 oblastí.', check: (ctx) => ctx.realmsWithRead >= 4 },
+    { id: 'reader-first', icon: '🎉', title: 'První čtení', desc: 'Přečti si svoje úplně první téma.', check: (ctx) => ctx.readCount >= 1 },
+    { id: 'scenario-first', icon: '🎬', title: 'První situace', desc: 'Dohraj svou první modelovou situaci.', check: () => state.completedScenarios.size >= 1 },
+    { id: 'medium-5', icon: '⚖️', title: 'Vyrovnaný přístup', desc: 'Dohraj 5 situací se střední obtížností.', check: (ctx) => ctx.mediumDone >= 5 },
+    { id: 'all-difficulties', icon: '🏅', title: 'Kompletní paleta', desc: 'Získej odznak za Lehkou i Těžkou obtížnost zároveň.', check: (ctx) => ctx.hardDone >= 5 && ctx.easyTotal > 0 && ctx.easyDone >= ctx.easyTotal },
+    { id: 'half-chapters', icon: '📗', title: 'Poloviční cesta', desc: 'Dokonči alespoň polovinu kapitol.', check: (ctx) => ctx.totalChapters > 0 && ctx.unlockedChapterCount >= Math.ceil(ctx.totalChapters / 2) },
+    { id: 'tests-5', icon: '🧪', title: 'Testovací matador', desc: 'Dokonči celkem 5 testů.', check: (ctx) => Boolean(ctx.myStats && ctx.myStats.testsCompleted >= 5) },
+    { id: 'notes-15', icon: '🗂️', title: 'Kronikář', desc: 'Napiš si poznámku aspoň k 15 tématům.', check: () => Object.keys(state.notes || {}).length >= 15 },
+    { id: 'bookmarks-25', icon: '🌟', title: 'Velký sběratel', desc: 'Ulož si 25 oblíbených témat.', check: () => state.bookmarks.size >= 25 },
+    { id: 'daily-total-30', icon: '🕰️', title: 'Stálice', desc: 'Odpověz na otázku dne celkem 30krát, i s pauzami.', check: () => state.dailyBonusCount >= 30 },
+    { id: 'quiz-streak-5', icon: '🎯', title: 'Perfektní série', desc: 'Odpověz správně na otázku dne 5krát v řadě.', check: () => state.dailyBonusBestCorrectStreak >= 5 },
+    { id: 'day-and-night', icon: '🌗', title: 'Denní i noční', desc: 'Získej odznak Noční sova i Ranní ptáče zároveň.', check: () => state.timeBadges.has('night-owl') && state.timeBadges.has('early-bird') },
+    { id: 'holiday-trio', icon: '🎊', title: 'Sváteční trio', desc: 'Získej odznaky Halloween, Vánoce i Nový rok zároveň.', check: () => state.timeBadges.has('halloween') && state.timeBadges.has('christmas') && state.timeBadges.has('new-year') },
   ];
 
   function downloadBadgeCard(stats) {
@@ -1568,6 +1583,7 @@
     const hardDone = scenarios.filter((s) => state.completedScenarios.has(s.id) && difficultyFromTitle(s.title).label === 'Těžká').length;
     const easyScenarios = scenarios.filter((s) => difficultyFromTitle(s.title).label === 'Lehká');
     const easyDone = easyScenarios.filter((s) => state.completedScenarios.has(s.id)).length;
+    const mediumDone = scenarios.filter((s) => state.completedScenarios.has(s.id) && difficultyFromTitle(s.title).label === 'Střední').length;
     const realmsWithRead = realmList.filter((realm) => topics.some((topic) => !topic.reference && topic.categoryData.realm === realm.key && state.read.has(topic.id))).length;
 
     const secretCtx = {
@@ -1577,7 +1593,10 @@
       hardDone,
       easyTotal: easyScenarios.length,
       easyDone,
+      mediumDone,
       realmsWithRead,
+      unlockedChapterCount,
+      totalChapters: chapterBadges.length,
       myStats: state.myStats,
     };
     const secretResults = SECRET_BADGE_DEFS.map((def) => ({ def, unlocked: Boolean(def.check(secretCtx)) }));
