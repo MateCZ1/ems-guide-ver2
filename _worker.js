@@ -371,7 +371,7 @@ async function deleteReport(request, env, session) {
   return json({ ok: true });
 }
 
-const TIME_BADGE_IDS = new Set(['night-owl', 'early-bird', 'halloween', 'christmas', 'new-year', 'weekend']);
+const TIME_BADGE_IDS = new Set(['night-owl', 'early-bird', 'halloween', 'christmas', 'new-year', 'weekend', 'benge-easter-egg']);
 const SECRET_BADGE_IDS = new Set([
   'night-owl', 'early-bird', 'halloween', 'christmas', 'new-year', 'weekend',
   'reader-25', 'reader-75', 'reader-all', 'bookmarks-10', 'notes-5',
@@ -380,7 +380,7 @@ const SECRET_BADGE_IDS = new Set([
   'first-daily', 'contributor', 'quality', 'all-realms', 'reader-first',
   'scenario-first', 'medium-5', 'all-difficulties', 'half-chapters', 'tests-5',
   'notes-15', 'bookmarks-25', 'daily-total-30', 'quiz-streak-5', 'day-and-night',
-  'holiday-trio',
+  'holiday-trio', 'streak-50', 'benge-easter-egg',
 ]);
 
 function userMetadata(session, data) {

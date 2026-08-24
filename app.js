@@ -614,6 +614,7 @@
 
     $('#articleContent').innerHTML = topic.messages.map((message, index) => renderMessage(message, topic, index)).join('');
     bindArticleImages();
+    if (topic.id === 'surgery/jak-cist-operacni-postupy') bindHiddenEasterEgg();
     resetPageFind();
     buildToc();
     renderPager(topic);
@@ -643,6 +644,26 @@
 
   function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function bindHiddenEasterEgg() {
+    const container = $('#articleContent');
+    if (!container || $('#hiddenEasterEggBtn')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'hidden-easter-egg';
+    const alreadyDone = state.timeBadges.has('benge-easter-egg');
+    wrap.innerHTML = `<button type="button" id="hiddenEasterEggBtn" ${alreadyDone ? 'disabled' : ''}>${alreadyDone ? '😈 Hotovo' : 'Najebat Javierovi'}</button>`;
+    container.appendChild(wrap);
+    const btn = $('#hiddenEasterEggBtn');
+    btn.onclick = () => {
+      if (!state.timeBadges.has('benge-easter-egg')) {
+        state.timeBadges.add('benge-easter-egg');
+        checkAndNotifySecretBadges();
+        persistUserData();
+      }
+      btn.textContent = '😈 Hotovo';
+      btn.disabled = true;
+    };
   }
 
   function bindArticleImages() {
@@ -1495,6 +1516,8 @@
     { id: 'quiz-streak-5', icon: '🎯', title: 'Perfektní série', desc: 'Odpověz správně na otázku dne 5krát v řadě.', check: () => state.dailyBonusBestCorrectStreak >= 5 },
     { id: 'day-and-night', icon: '🌗', title: 'Denní i noční', desc: 'Získej odznak Noční sova i Ranní ptáče zároveň.', check: () => state.timeBadges.has('night-owl') && state.timeBadges.has('early-bird') },
     { id: 'holiday-trio', icon: '🎊', title: 'Sváteční trio', desc: 'Získej odznaky Halloween, Vánoce i Nový rok zároveň.', check: () => state.timeBadges.has('halloween') && state.timeBadges.has('christmas') && state.timeBadges.has('new-year') },
+    { id: 'streak-50', icon: '👑', title: 'Pán majetku, stylu a hodnot', desc: 'Dosáhni streaku 50 dní u otázky dne.', check: () => state.dailyBonusBestStreak >= 50 },
+    { id: 'benge-easter-egg', icon: '😈', title: 'Udělej Bengemu radost', desc: 'Najdi skryté tlačítko schované někde v materiálech.', check: () => state.timeBadges.has('benge-easter-egg') },
   ];
 
   function buildQuickSecretCtx() {

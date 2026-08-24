@@ -796,6 +796,10 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 
 .champion-name { color: var(--amber); font-weight: 800; }
 .test-champion-name { color: var(--red); font-weight: 800; }
+.hidden-easter-egg { margin-top: 70px; text-align: right; opacity: .08; transition: opacity .25s ease; }
+.hidden-easter-egg:hover, .hidden-easter-egg:focus-within { opacity: 1; }
+.hidden-easter-egg button { padding: 3px 6px; border: none; background: none; color: var(--muted); font-size: 9px; cursor: pointer; }
+.hidden-easter-egg button:disabled { cursor: default; }
 .test-champion-banner { border-color: rgba(255, 110, 114, .35); background: var(--red-soft); }
 .test-champion-banner:hover { border-color: var(--red); }
 .badge-card .badge-state { font-size: 10px; color: var(--muted); }
