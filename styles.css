@@ -750,6 +750,8 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .badge-card .badge-name { font-size: 12.5px; font-weight: 700; line-height: 1.35; }
 .realm-badge-grid .badge-card { padding: 24px 12px; }
 .realm-badge-grid .badge-icon { width: 56px; height: 56px; font-size: 28px; }
+.season-trophy-grid { margin-bottom: 26px; }
+.season-trophy .badge-icon { font-size: 26px; }
 .secret-badge-grid .badge-card.locked { opacity: .6; filter: none; background: color-mix(in srgb, var(--muted) 8%, var(--panel)); }
 .secret-badge-grid .badge-card.locked .badge-icon { background: color-mix(in srgb, var(--muted) 18%, var(--panel)); color: var(--muted); }
 .secret-badge-grid .badge-card.unlocked { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); background: var(--amber-soft); }

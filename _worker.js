@@ -122,6 +122,7 @@ async function route(request, env) {
   if (url.pathname === '/api/season' && request.method === 'GET') return getSeasonInfo(env, session);
   if (url.pathname === '/api/daily-streak-leaderboard' && request.method === 'GET') return getDailyStreakLeaderboard(env);
   if (url.pathname === '/api/season/archives' && request.method === 'GET') return listSeasonArchives(env);
+  if (url.pathname === '/api/my-season-badges' && request.method === 'GET') return getMySeasonAchievements(env, session);
   if (url.pathname === '/api/admin/season/reset' && request.method === 'POST') return resetSeason(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
@@ -990,6 +991,32 @@ async function listSeasonArchives(env) {
   } while (cursor);
   archives.sort((a, b) => b.number - a.number);
   return json({ ok: true, archives });
+}
+
+async function getMySeasonAchievements(env, session) {
+  if (!env.USER_DATA) return json({ ok: true, achievements: [] });
+
+  const achievements = [];
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'season:archive:', cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (!record) continue;
+      const badgeRank = (record.topBadges || []).findIndex((entry) => entry.discordId === session.sub);
+      if (badgeRank >= 0 && badgeRank < 3) {
+        achievements.push({ season: record.number, category: 'badges', rank: badgeRank + 1 });
+      }
+      const testRank = (record.topTests || []).findIndex((entry) => entry.discordId === session.sub);
+      if (testRank >= 0 && testRank < 3) {
+        achievements.push({ season: record.number, category: 'tests', rank: testRank + 1 });
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  achievements.sort((a, b) => b.season - a.season || a.rank - b.rank);
+  return json({ ok: true, achievements });
 }
 
 async function resetSeason(request, env, session) {

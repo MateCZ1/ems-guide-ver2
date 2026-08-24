@@ -1530,6 +1530,7 @@
         <button type="button" class="btn ghost" id="badgesShareBtn" style="margin-top:14px">📤 Sdílet vizitku</button>
       </header>
       <div id="seasonBanner"></div>
+      <div id="seasonTrophies"></div>
       <div id="badgesSummary" class="empty-card">Načítám…</div>
       <h2 class="badge-section-title">🏅 Odznaky za oblasti</h2>
       <div id="badgesRealms"></div>
@@ -1602,6 +1603,29 @@
       } catch (error) {
         state.myStats = null;
       }
+    }
+
+    try {
+      const response = await fetch('/api/my-season-badges', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      const trophyBox = $('#seasonTrophies');
+      if (response.ok && result.ok && result.achievements.length) {
+        const medal = (rank) => (rank === 1 ? '🥇' : rank === 2 ? '🥈' : '🥉');
+        const categoryLabel = (category) => (category === 'tests' ? 'testy' : 'odznaky');
+        trophyBox.innerHTML = `
+          <h2 class="badge-section-title">🏆 Sezónní trofeje</h2>
+          <div class="badge-grid season-trophy-grid">${result.achievements.map((entry) => `
+            <div class="badge-card unlocked season-trophy" style="--badge-color:#ffbd5b">
+              <span class="badge-icon">${medal(entry.rank)}</span>
+              <span class="badge-name">Sezóna ${entry.season} — ${categoryLabel(entry.category)}</span>
+              <span class="badge-state">${entry.rank}. místo</span>
+            </div>`).join('')}</div>`;
+      } else {
+        trophyBox.innerHTML = '';
+      }
+    } catch (error) {
+      const trophyBox = $('#seasonTrophies');
+      if (trophyBox) trophyBox.innerHTML = '';
     }
 
     const totalReal = topics.filter((topic) => !topic.reference).length;
@@ -3065,6 +3089,7 @@
         ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
         ['📅', 'Sezóny', 'Žebříčky se čas od času resetují do nové sezóny, aby měli šanci i noví čtenáři — staré výsledky zůstávají archivované.'],
+        ['🏆', 'Sezónní trofeje', 'Skončí-li sezóna, kdo se umístí v top 3 žebříčku odznaků nebo top 3 žebříčku přesnosti testů, dostane trvalý sezónní odznak s medailí — najdeš ho na stránce Odznaky.'],
       ]],
     ];
     $('#specialView').innerHTML = `
