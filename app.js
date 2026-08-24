@@ -3689,7 +3689,12 @@
       const session = await response.json();
       if (!session.authenticated || !session.user) return;
       const name = session.user.displayName || session.user.username || 'Discord uživatel';
-      $('#userAvatar').textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
+      const avatarEl = $('#userAvatar');
+      if (session.user.avatarUrl) {
+        avatarEl.innerHTML = `<img src="${escapeHtml(session.user.avatarUrl)}" alt="" width="34" height="34">`;
+      } else {
+        avatarEl.textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
+      }
       $('#userPanel').hidden = false;
       state.userId = session.user.id;
       state.displayName = name;

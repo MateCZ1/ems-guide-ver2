@@ -58,9 +58,18 @@ async function route(request, env) {
   const activeTestId = await getActiveTestId(env, session.sub);
 
   if (url.pathname === '/api/session') {
+    let avatarUrl = null;
+    if (session.avatar) {
+      const [kind, hash] = String(session.avatar).split(':');
+      if (kind === 'guild' && env.DISCORD_GUILD_ID) {
+        avatarUrl = `https://cdn.discordapp.com/guild-avatars/${env.DISCORD_GUILD_ID.trim()}/${session.sub}/${hash}.png?size=64`;
+      } else if (kind === 'user') {
+        avatarUrl = `https://cdn.discordapp.com/avatars/${session.sub}/${hash}.png?size=64`;
+      }
+    }
     return json({
       authenticated: true,
-      user: { id: session.sub, username: session.username, displayName: session.displayName },
+      user: { id: session.sub, username: session.username, displayName: session.displayName, avatarUrl },
       realms: session.realms,
       isAdmin: isAdmin(session),
       isSuperAdmin: isSuperAdmin(session),
@@ -2109,6 +2118,7 @@ async function finishLogin(request, env) {
     sub: String(user.id),
     username: String(user.username || 'Discord uživatel'),
     displayName: String(member.nick || user.global_name || user.username || 'Discord uživatel'),
+    avatar: member.avatar ? `guild:${member.avatar}` : (user.avatar ? `user:${user.avatar}` : null),
     guild: env.DISCORD_GUILD_ID.trim(),
     requiredRole,
     realms: resolveRealms(roles),
@@ -2274,12 +2284,12 @@ function json(value, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: securityHeaders('application/json; charset=utf-8') });
 }
 function securityHeaders(type) {
-  return { 'Content-Type': type, 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'", 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow' };
+  return { 'Content-Type': type, 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'", 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow' };
 }
 function secure(response, protectedContent) {
   const result = new Response(response.body, response);
   result.headers.set('Cache-Control', protectedContent ? 'private, no-store' : 'public, max-age=3600');
-  result.headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+  result.headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
   result.headers.set('Referrer-Policy', 'no-referrer');
   result.headers.set('X-Content-Type-Options', 'nosniff');
   result.headers.set('X-Frame-Options', 'DENY');
