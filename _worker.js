@@ -13,6 +13,17 @@ const REALM_ROLES = {
 const ALL_ACCESS_ROLE = '1539150568981794827';
 const SUPER_ADMIN_ROLE = '1539518101597462669';
 
+async function rateLimited(env, binding, key) {
+  if (!env[binding]) return false;
+  try {
+    const { success } = await env[binding].limit({ key: String(key) });
+    return !success;
+  } catch (error) {
+    console.error(`rate limit check failed (${binding}):`, error?.message || error);
+    return false;
+  }
+}
+
 function resolveRealms(roles) {
   if (roles.includes(ALL_ACCESS_ROLE)) return ['all'];
   const realms = new Set();
@@ -41,6 +52,16 @@ async function route(request, env) {
     return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }
   if (url.pathname === '/assets/server-icon.png') return secure(await env.ASSETS.fetch(request), false);
+
+  if (url.pathname === '/auth/login' || url.pathname === '/auth/callback') {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (await rateLimited(env, 'LOGIN_LIMITER', ip)) {
+      return new Response('Příliš mnoho pokusů o přihlášení. Zkus to znovu za chvíli.', {
+        status: 429,
+        headers: securityHeaders('text/plain; charset=utf-8'),
+      });
+    }
+  }
   if (url.pathname === '/auth/login' && request.method === 'GET') return beginLogin(request, env);
   if (url.pathname === '/auth/callback' && request.method === 'GET') return finishLogin(request, env);
   if (url.pathname === '/auth/logout' && (request.method === 'POST' || request.method === 'GET')) return logout(request);
@@ -53,6 +74,10 @@ async function route(request, env) {
       status: 401,
       headers: securityHeaders('text/plain; charset=utf-8'),
     });
+  }
+
+  if (!['GET', 'HEAD'].includes(request.method) && await rateLimited(env, 'WRITE_LIMITER', session.sub)) {
+    return json({ ok: false, error: 'Příliš mnoho požadavků za sebou, zkus to za chvíli.' }, 429);
   }
 
   const activeTestId = await getActiveTestId(env, session.sub);
