@@ -4520,7 +4520,7 @@
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
       if (state.isAdmin) renderSidebarNavigation();
-      checkWelcomeSplash(name);
+      checkWelcomeSplash(name, session.user.avatarUrl);
       state.sessionExpiresAt = session.expiresAt ? new Date(session.expiresAt).getTime() : null;
       if (session.activeTest) {
         state.testLocked = true;
@@ -4631,27 +4631,34 @@
     }
   }
 
-  function checkWelcomeSplash(name) {
+  function checkWelcomeSplash(name, avatarUrl) {
     const params = new URLSearchParams(location.search);
     const welcome = params.get('welcome');
     if (welcome !== 'first' && welcome !== 'back') return;
     params.delete('welcome');
     const rest = params.toString();
     history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash);
-    showWelcomeSplash(welcome === 'first', name);
+    showWelcomeSplash(welcome === 'first', name, avatarUrl);
   }
 
   let welcomeDismissTimer = null;
   let welcomeAbortController = null;
 
-  function showWelcomeSplash(isFirst, name) {
+  function showWelcomeSplash(isFirst, name, avatarUrl) {
     const el = $('#welcomeSplash');
+    const iconEl = $('#welcomeSplashIcon');
     if (isFirst) {
+      iconEl.textContent = '🚑';
       $('#welcomeSplashTitle').textContent = 'Vítej v EMS Field Guide!';
       $('#welcomeSplashText').innerHTML = 'Materiály najdeš rozdělené podle oblastí — stačí si jednu vybrat v postranním menu. Témata si můžeš označovat jako přečtená, procvičovat u nich otázky, projít modelové situace, a když ti správce zadá test, uvidíš ho hned po přihlášení. Klidně se rozkoukej.<br><br>Appka ale nabízí mnohem víc než jen materiály — odznaky, žebříčky, denní otázky a spoustu dalšího. Všechno je vysvětlené v <a href="#help">Nápovědě</a>.';
     } else {
+      if (avatarUrl) {
+        iconEl.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="" width="56" height="56">`;
+      } else {
+        iconEl.textContent = '🚑';
+      }
       $('#welcomeSplashTitle').textContent = name ? `Vítej zpět, ${name}!` : 'Vítej zpět!';
-      $('#welcomeSplashText').textContent = 'Přejeme příjemné prohlížení.';
+      $('#welcomeSplashText').textContent = 'Nezapomeň na dnešní otázku dne, ať neztratíš sérii — a klidně se mrkni, jestli ti mezitím nepřibylo něco nového k přečtení.';
     }
     el.hidden = false;
     requestAnimationFrame(() => el.classList.add('visible'));
