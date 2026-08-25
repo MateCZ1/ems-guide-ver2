@@ -210,10 +210,17 @@
   }
 
   function setView(view) {
-    $('#homeView').hidden = view !== 'home';
-    $('#categoryView').hidden = view !== 'category';
-    $('#topicView').hidden = view !== 'topic';
-    $('#specialView').hidden = view !== 'special';
+    const views = { home: '#homeView', category: '#categoryView', topic: '#topicView', special: '#specialView' };
+    for (const [key, selector] of Object.entries(views)) {
+      const el = $(selector);
+      const show = view === key;
+      el.hidden = !show;
+      if (show) {
+        el.classList.remove('view-enter');
+        void el.offsetWidth;
+        el.classList.add('view-enter');
+      }
+    }
   }
 
   function setActiveNav(type, key = '') {
@@ -3867,6 +3874,50 @@
     }
   }
 
+  function initAnimatedDetails() {
+    document.addEventListener('click', (event) => {
+      const summary = event.target.closest('summary');
+      if (!summary) return;
+      const details = summary.parentElement;
+      if (!details || details.tagName !== 'DETAILS') return;
+      const content = summary.nextElementSibling;
+      if (!content) return;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (details.dataset.animating) return;
+      event.preventDefault();
+      details.dataset.animating = '1';
+
+      const cleanup = () => {
+        delete details.dataset.animating;
+        content.style.height = '';
+        content.style.overflow = '';
+        content.style.transition = '';
+      };
+
+      if (details.open) {
+        const startHeight = content.scrollHeight;
+        content.style.overflow = 'hidden';
+        content.style.height = `${startHeight}px`;
+        void content.offsetHeight;
+        content.style.transition = 'height var(--dur-base) var(--ease-standard)';
+        const finish = () => { details.open = false; cleanup(); };
+        content.addEventListener('transitionend', finish, { once: true });
+        setTimeout(finish, 400);
+        requestAnimationFrame(() => { content.style.height = '0px'; });
+      } else {
+        details.open = true;
+        const targetHeight = content.scrollHeight;
+        content.style.overflow = 'hidden';
+        content.style.height = '0px';
+        void content.offsetHeight;
+        content.style.transition = 'height var(--dur-base) var(--ease-standard)';
+        content.addEventListener('transitionend', cleanup, { once: true });
+        setTimeout(cleanup, 400);
+        requestAnimationFrame(() => { content.style.height = `${targetHeight}px`; });
+      }
+    });
+  }
+
   renderNavigation();
   bindGlobalEvents();
   loadDiscordSession();
@@ -3874,5 +3925,6 @@
   loadChampionBanner();
   loadTestChampionBanner();
   loadLegendChampionBanner();
+  initAnimatedDetails();
   route();
 })();
