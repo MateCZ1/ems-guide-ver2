@@ -313,6 +313,7 @@
       [4, 'oblasti'],
     ].map(([value, label]) => `<div class="hero-stat"><b>${value}</b><span>${label}</span></div>`).join('');
     $('#disclaimerText').textContent = data.disclaimer;
+    loadSiteAnnouncement();
     renderHomeProgress();
     renderContinueBanner();
     renderRecommendedPath();
@@ -401,6 +402,22 @@
     }).join('');
     container.innerHTML = ringsHtml;
     container.hidden = !ringsHtml;
+  }
+
+  async function loadSiteAnnouncement() {
+    const section = $('#siteAnnouncement');
+    if (!section) return;
+    try {
+      const response = await fetch('/api/announcement', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) return;
+      const result = await response.json();
+      if (!result.ok || !result.announcement) { section.hidden = true; return; }
+      $('#siteAnnouncementText').textContent = result.announcement.message;
+      $('#siteAnnouncementExpiry').textContent = `Platí do ${new Date(result.announcement.expiresAt).toLocaleString('cs')}`;
+      section.hidden = false;
+    } catch {
+      // Best effort — appka to zkusí znovu při dalším renderu/tiku.
+    }
   }
 
   function renderRecommendedPath() {
@@ -2224,7 +2241,7 @@
         <button class="admin-tab${state.adminTab === 'progress' ? ' active' : ''}" type="button" data-admin-tab="progress">Postup</button>
         <button class="admin-tab${state.adminTab === 'accuracy' ? ' active' : ''}" type="button" data-admin-tab="accuracy">Přesnost témat</button>
         <button class="admin-tab${state.adminTab === 'inactive' ? ' active' : ''}" type="button" data-admin-tab="inactive">Neaktivní</button>
-        <button class="admin-tab${state.adminTab === 'broadcast' ? ' active' : ''}" type="button" data-admin-tab="broadcast">Oznámení</button>
+        <button class="admin-tab${state.adminTab === 'announcements' ? ' active' : ''}" type="button" data-admin-tab="announcements">Oznámení</button>
         ${state.isSuperAdmin ? `<button class="admin-tab${state.adminTab === 'activity' ? ' active' : ''}" type="button" data-admin-tab="activity">Log aktivity</button>` : ''}
       </div>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -2238,12 +2255,13 @@
     else if (state.adminTab === 'users') await loadAdminUsers();
     else if (state.adminTab === 'activity') await loadActivityLog();
     else if (state.adminTab === 'inactive') await loadInactiveUsers();
-    else if (state.adminTab === 'broadcast') renderBroadcastForm();
+    else if (state.adminTab === 'announcements') await renderAnnouncementsAdmin();
     else await loadAdminOverview();
   }
 
   const ACTIVITY_ACTION_LABELS = {
-    'broadcast.send': 'Poslal/a oznámení komunitě',
+    'announcement.create': 'Zveřejnil/a oznámení',
+    'announcement.delete': 'Ukončil/a oznámení',
     'test.assign': 'Zadal test',
     'test.cancel': 'Zrušil test',
     'test.grade': 'Obodoval test',
@@ -2342,41 +2360,153 @@
     }
   }
 
-  function renderBroadcastForm() {
+  function toDatetimeLocalValue(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  async function renderAnnouncementsAdmin() {
     const container = $('#adminList');
     container.innerHTML = `
-      <p class="badge-section-hint">Pošle jednu zprávu do Discord kanálu, který má nastavené oznamovací webhooky. Nedá se vzít zpět.</p>
-      <textarea id="broadcastMessageInput" rows="5" maxlength="2000" placeholder="Text oznámení pro komunitu…"></textarea>
-      <div class="report-actions" style="margin-top:12px">
-        <button type="button" class="btn primary" id="broadcastSendBtn">📢 Odeslat oznámení</button>
+      <div id="announcementCurrentWrap"><div class="empty-card">${skeletonHtml(1)}</div></div>
+      <h3 class="badge-section-title" style="font-size:15px;margin-top:20px">Nové oznámení</h3>
+      <div class="announcement-composer">
+        <label for="announcementMessageInput">Text (zobrazí se jako banner na hlavní stránce)</label>
+        <textarea id="announcementMessageInput" rows="3" maxlength="300" placeholder="Např. V sobotu 20:00 proběhne údržba serveru, appka nebude pár minut dostupná…"></textarea>
+        <small class="announcement-char-count" id="announcementCharCount">0/300</small>
+        <label>Platí do</label>
+        <div class="announcement-expiry-chips">
+          <button type="button" class="btn ghost small" data-hours="6">6 hodin</button>
+          <button type="button" class="btn ghost small active" data-hours="24">1 den</button>
+          <button type="button" class="btn ghost small" data-hours="72">3 dny</button>
+          <button type="button" class="btn ghost small" data-hours="168">1 týden</button>
+        </div>
+        <input type="datetime-local" id="announcementExpiryInput">
+        <div class="announcement-preview-label">Náhled na hlavní stránce</div>
+        <section class="site-announcement" id="announcementPreview" style="margin-bottom:0">
+          <span class="site-announcement-icon" aria-hidden="true">📣</span>
+          <div class="site-announcement-body">
+            <p id="announcementPreviewText">Tady se objeví text oznámení…</p>
+            <small id="announcementPreviewExpiry"></small>
+          </div>
+        </section>
+        <div class="report-actions" style="margin-top:6px">
+          <button type="button" class="btn primary" id="announcementPublishBtn">📣 Zveřejnit oznámení</button>
+        </div>
+        <small id="announcementMsg" role="status"></small>
       </div>
-      <small id="broadcastMsg" role="status"></small>`;
-    $('#broadcastSendBtn').onclick = async () => {
-      const message = $('#broadcastMessageInput').value.trim();
+      <h3 class="badge-section-title" style="font-size:15px;margin-top:24px">Historie</h3>
+      <div id="announcementHistory" class="admin-list"><div class="empty-card">${skeletonHtml()}</div></div>`;
+
+    $('#announcementExpiryInput').value = toDatetimeLocalValue(new Date(Date.now() + 24 * 3600000));
+
+    const updatePreview = () => {
+      const text = $('#announcementMessageInput').value.trim();
+      $('#announcementCharCount').textContent = `${$('#announcementMessageInput').value.length}/300`;
+      $('#announcementPreviewText').textContent = text || 'Tady se objeví text oznámení…';
+      const expiryVal = $('#announcementExpiryInput').value;
+      $('#announcementPreviewExpiry').textContent = expiryVal ? `Platí do ${new Date(expiryVal).toLocaleString('cs')}` : '';
+    };
+    $('#announcementMessageInput').oninput = updatePreview;
+    $('#announcementExpiryInput').oninput = () => {
+      $$('.announcement-expiry-chips button', container).forEach((b) => b.classList.remove('active'));
+      updatePreview();
+    };
+    $$('.announcement-expiry-chips button', container).forEach((button) => {
+      button.onclick = () => {
+        $$('.announcement-expiry-chips button', container).forEach((b) => b.classList.remove('active'));
+        button.classList.add('active');
+        $('#announcementExpiryInput').value = toDatetimeLocalValue(new Date(Date.now() + Number(button.dataset.hours) * 3600000));
+        updatePreview();
+      };
+    });
+    updatePreview();
+
+    $('#announcementPublishBtn').onclick = async () => {
+      const message = $('#announcementMessageInput').value.trim();
       if (!message) return;
-      if (!confirm('Opravdu odeslat toto oznámení komunitě? Nedá se vzít zpět.')) return;
-      const btn = $('#broadcastSendBtn');
+      const expiryVal = $('#announcementExpiryInput').value;
+      if (!expiryVal) return;
+      const expiresAt = new Date(expiryVal);
+      if (!confirm(`Zveřejnit tohle oznámení na hlavní stránce do ${expiresAt.toLocaleString('cs')}?`)) return;
+      const btn = $('#announcementPublishBtn');
       btn.disabled = true;
-      btn.textContent = 'Odesílám…';
-      $('#broadcastMsg').textContent = '';
+      btn.textContent = 'Zveřejňuji…';
+      $('#announcementMsg').textContent = '';
       try {
-        const response = await fetch('/api/admin/broadcast', {
+        const response = await fetch('/api/admin/announcements', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ message }),
+          body: JSON.stringify({ message, expiresAt: expiresAt.toISOString() }),
         });
         const result = await response.json();
-        if (!response.ok || !result.ok) throw new Error(result.error || 'Odeslání selhalo.');
-        $('#broadcastMessageInput').value = '';
-        $('#broadcastMsg').textContent = 'Odesláno.';
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění selhalo.');
+        $('#announcementMessageInput').value = '';
+        $('#announcementMsg').textContent = 'Zveřejněno.';
+        updatePreview();
+        loadAnnouncementsAdminData();
       } catch (error) {
-        $('#broadcastMsg').textContent = error.message || 'Odeslání selhalo.';
+        $('#announcementMsg').textContent = error.message || 'Zveřejnění selhalo.';
       } finally {
         btn.disabled = false;
-        btn.textContent = '📢 Odeslat oznámení';
+        btn.textContent = '📣 Zveřejnit oznámení';
       }
     };
+
+    await loadAnnouncementsAdminData();
+  }
+
+  async function loadAnnouncementsAdminData() {
+    const currentWrap = $('#announcementCurrentWrap');
+    const history = $('#announcementHistory');
+    if (!currentWrap || !history) return;
+    try {
+      const response = await fetch('/api/admin/announcements', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst oznámení.');
+      const active = result.announcements.find((entry) => entry.active);
+      currentWrap.innerHTML = active ? `
+        <div class="empty-card announcement-current-card">
+          <div><b>📣 Aktuálně živé:</b> ${escapeHtml(active.message)}<br><small>Platí do ${new Date(active.expiresAt).toLocaleString('cs')}</small></div>
+          <button type="button" class="btn ghost admin-delete" id="announcementEndNowBtn">Ukončit teď</button>
+        </div>` : '<div class="empty-card">Teď zrovna nic aktivního neběží.</div>';
+      const endBtn = $('#announcementEndNowBtn');
+      if (endBtn) endBtn.onclick = () => endAnnouncementNow(active.id);
+
+      if (!result.announcements.length) {
+        history.innerHTML = '<div class="empty-card">Zatím žádná historie.</div>';
+        return;
+      }
+      history.innerHTML = result.announcements.map((entry) => `
+        <div class="admin-row announcement-history-row${entry.active ? '' : ' expired'}">
+          <div class="admin-row-info">
+            <b>${escapeHtml(entry.message)}</b>
+            <small>${entry.active ? '🟢 Aktivní' : '⚪ Skončilo'} · ${escapeHtml(entry.createdByName || '?')} · zveřejněno ${new Date(entry.createdAt).toLocaleString('cs')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small>
+          </div>
+        </div>`).join('');
+    } catch (error) {
+      currentWrap.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst oznámení.')}</div>`;
+      history.innerHTML = '';
+    }
+  }
+
+  async function endAnnouncementNow(id) {
+    if (!confirm('Ukončit tohle oznámení hned teď? Zmizí z hlavní stránky.')) return;
+    try {
+      const response = await fetch('/api/admin/announcements', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Ukončení selhalo.');
+      loadAnnouncementsAdminData();
+      if (location.hash === '#home' || !location.hash) loadSiteAnnouncement();
+    } catch (error) {
+      alert(error.message || 'Ukončení selhalo.');
+    }
   }
 
   async function loadAdminOverview() {
@@ -4431,6 +4561,7 @@
         if (expiresAt - Date.now() < 20 * 60 * 1000) await refreshSessionSilently();
       }
       loadNotifications();
+      if (location.hash === '#home' || !location.hash) loadSiteAnnouncement();
     } catch {
       // Best effort — appka to zkusí znovu při dalším tiku.
     }

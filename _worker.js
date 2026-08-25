@@ -136,7 +136,10 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/test/assign' && request.method === 'POST') return assignTest(request, env, session);
   if (url.pathname === '/api/admin/test/preview' && request.method === 'POST') return previewTestContent(request, env, session);
   if (url.pathname === '/api/admin/test/assign/bulk' && request.method === 'POST') return bulkAssignTest(request, env, session);
-  if (url.pathname === '/api/admin/broadcast' && request.method === 'POST') return broadcastAnnouncement(request, env, session);
+  if (url.pathname === '/api/announcement' && request.method === 'GET') return getCurrentAnnouncement(env);
+  if (url.pathname === '/api/admin/announcements' && request.method === 'GET') return listAnnouncements(env, session);
+  if (url.pathname === '/api/admin/announcements' && request.method === 'POST') return createAnnouncement(request, env, session);
+  if (url.pathname === '/api/admin/announcements' && request.method === 'DELETE') return deleteAnnouncement(request, env, session);
   if (url.pathname === '/api/admin/test/cancel' && request.method === 'POST') return cancelTest(request, env, session);
   if (url.pathname === '/api/admin/tests' && request.method === 'GET') {
     const discordId = url.searchParams.get('discordId');
@@ -501,10 +504,37 @@ async function markNotificationsRead(request, env, session) {
   return json({ ok: true });
 }
 
-async function broadcastAnnouncement(request, env, session) {
+async function getCurrentAnnouncement(env) {
+  if (!env.DB) return json({ ok: true, announcement: null });
+  const row = await env.DB.prepare(
+    'SELECT id, message, expires_at FROM announcements WHERE expires_at > ?1 ORDER BY created_at DESC LIMIT 1'
+  ).bind(new Date().toISOString()).first();
+  return json({ ok: true, announcement: row ? { id: row.id, message: row.message, expiresAt: row.expires_at } : null });
+}
+
+async function listAnnouncements(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  const webhook = String(env.DISCORD_ANNOUNCEMENT_WEBHOOK_URL || '').trim();
-  if (!webhook) return json({ ok: false, error: 'Kanál pro oznámení zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: true, announcements: [] });
+  const { results } = await env.DB.prepare(
+    'SELECT id, message, created_by_name, created_at, expires_at FROM announcements ORDER BY created_at DESC LIMIT 30'
+  ).all();
+  const nowIso = new Date().toISOString();
+  return json({
+    ok: true,
+    announcements: results.map((row) => ({
+      id: row.id,
+      message: row.message,
+      createdByName: row.created_by_name,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      active: row.expires_at > nowIso,
+    })),
+  });
+}
+
+async function createAnnouncement(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště oznámení zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -512,29 +542,42 @@ async function broadcastAnnouncement(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const message = String(body?.message || '').slice(0, 2000).trim();
+  const message = String(body?.message || '').slice(0, 300).trim();
   if (!message) return json({ ok: false, error: 'Napiš text oznámení.' }, 400);
 
-  try {
-    await fetch(webhook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        embeds: [{
-          title: '📢 Oznámení',
-          description: message,
-          color: 0x68a8ff,
-          footer: { text: `Odeslal/a ${session.displayName}` },
-          timestamp: new Date().toISOString(),
-        }],
-      }),
-    });
-  } catch (error) {
-    console.error('broadcast webhook failed:', error?.message || error);
-    return json({ ok: false, error: 'Odeslání se nepovedlo.' }, 502);
-  }
+  const expiresAt = body?.expiresAt ? new Date(body.expiresAt) : null;
+  if (!expiresAt || Number.isNaN(expiresAt.getTime())) return json({ ok: false, error: 'Neplatné datum konce platnosti.' }, 400);
+  if (expiresAt.getTime() <= Date.now()) return json({ ok: false, error: 'Konec platnosti musí být v budoucnu.' }, 400);
+  if (expiresAt.getTime() > Date.now() + 90 * 86400000) return json({ ok: false, error: 'Nejdéle 90 dní dopředu.' }, 400);
 
-  await logActivity(env, session, 'broadcast.send', message.slice(0, 80), null);
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)'
+  ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString()).run();
+
+  await logActivity(env, session, 'announcement.create', message.slice(0, 80), { expiresAt: expiresAt.toISOString() });
+  return json({
+    ok: true,
+    announcement: { id, message, createdByName: session.displayName, createdAt: nowIso, expiresAt: expiresAt.toISOString(), active: true },
+  });
+}
+
+async function deleteAnnouncement(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště oznámení zatím není na serveru nastavené.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí ID.' }, 400);
+
+  await env.DB.prepare('DELETE FROM announcements WHERE id = ?1').bind(id).run();
+  await logActivity(env, session, 'announcement.delete', id, null);
   return json({ ok: true });
 }
 
