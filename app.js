@@ -43,6 +43,7 @@
     activeTest: null,
     searchIndex: -1,
     searchResults: [],
+    notifications: [],
   };
 
   const realmColors = {
@@ -261,6 +262,7 @@
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
+      <a class="nav-link" href="#myactivity" data-special="myactivity"><span>🕘</span>Moje historie</a>
       <a class="nav-link" href="#scenarios" data-special="scenarios"><span>🧭</span>Modelové situace</a>
       <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
       <a class="nav-link" href="#help" data-special="help"><span>❓</span>Nápověda</a>
@@ -313,6 +315,7 @@
     $('#disclaimerText').textContent = data.disclaimer;
     renderHomeProgress();
     renderContinueBanner();
+    renderRecommendedPath();
     renderDailyQuestion();
     renderTopStreaks();
     renderSpecialists();
@@ -400,6 +403,22 @@
     container.hidden = !ringsHtml;
   }
 
+  function renderRecommendedPath() {
+    const section = $('#recommendedPathSection');
+    if (!section) return;
+    if (!state.userId) { section.hidden = true; return; }
+    const nextTopics = topics.filter((topic) => !topic.reference && !state.read.has(topic.id)).slice(0, 5);
+    if (!nextTopics.length) { section.hidden = true; return; }
+    $('#recommendedPathList').innerHTML = nextTopics.map((topic) => `
+      <button class="topic-row" data-topic-id="${topic.id}">
+        <span class="topic-row-icon">${topicIcon(topic)}</span>
+        <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
+        <span class="level-pill">Otevřít</span>
+      </button>`).join('');
+    $$('[data-topic-id]', $('#recommendedPathList')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
+    section.hidden = false;
+  }
+
   function renderContinueBanner() {
     const lastId = state.recent[0];
     const topic = lastId ? topicById.get(lastId) : null;
@@ -442,6 +461,7 @@
             <span class="eyebrow"><span></span>OTÁZKA DNE</span>
             <span class="daily-question-streak">🔥 ${streak} ${streak === 1 ? 'den' : streak >= 2 && streak <= 4 ? 'dny' : 'dní'} v řadě${bestStreak > streak ? ` · rekord ${bestStreak}` : ''}</span>
           </div>
+          ${!answeredToday && streak > 0 ? `<p class="daily-question-streak-warning">🔥 Dnes ještě neztrácej svou sérii (${streak} ${streak === 1 ? 'den' : streak >= 2 && streak <= 4 ? 'dny' : 'dní'}) — zodpověz otázku níž.</p>` : ''}
           <p class="daily-question-topic">${escapeHtml(question.topicTitle)}</p>
           <p class="daily-question-text">${escapeHtml(question.question)}</p>
           <div id="dailyQuestionOptionsWrap">${dailyQuestionOptionsHtml(question.options, {
@@ -1163,6 +1183,7 @@
     else if (type === 'notes') renderNotes();
     else if (type === 'admin') renderAdmin();
     else if (type === 'mytests') renderMyTests();
+    else if (type === 'myactivity') renderMyActivity();
     else if (type === 'scenarios') renderScenariosList();
     else if (type === 'help') renderHelp();
     else renderSources();
@@ -1743,6 +1764,60 @@
     link.click();
   }
 
+  async function renderMyActivity() {
+    document.title = 'Moje historie · EMS Field Guide';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>ČASOVÁ OSA</div><h1>Moje historie</h1><p>Přehled toho, co jsi četl/a a jaké testy jsi dostal/a, v čase.</p></header>
+      <div id="myActivityList"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    const list = $('#myActivityList');
+    try {
+      const response = await fetch('/api/my-activity', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst historii.');
+      if (!result.entries.length) {
+        list.innerHTML = '<div class="empty-card">Zatím tu nic není — jakmile si něco přečteš nebo dostaneš test, objeví se to tady.</div>';
+        return;
+      }
+      const ACTIVITY_LABELS = {
+        read: (entry) => { const topic = topicById.get(entry.topicId); return { icon: '✅', text: `Přečteno: ${topic ? escapeHtml(topic.title) : escapeHtml(entry.topicId)}` }; },
+        test_assigned: () => ({ icon: '🧾', text: 'Byl ti zadán test' }),
+        test_submitted: (entry) => ({ icon: entry.grade === 'passed' ? '✅' : entry.grade === 'failed' ? '❌' : '📤', text: entry.grade === 'passed' ? 'Test odevzdán — prošel/a jsi' : entry.grade === 'failed' ? 'Test odevzdán — neprošel/a jsi' : 'Test odevzdán' }),
+      };
+      list.innerHTML = `<div class="admin-list">${result.entries.map((entry) => {
+        const info = (ACTIVITY_LABELS[entry.kind] || (() => ({ icon: '•', text: entry.kind })))(entry);
+        return `
+        <div class="admin-row">
+          <div class="admin-row-info">
+            <b>${info.icon} ${info.text}</b>
+            <small>${new Date(entry.at).toLocaleString('cs')}</small>
+          </div>
+        </div>`;
+      }).join('')}</div>`;
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst historii.')}</div>`;
+    }
+  }
+
+  function showMissingTopicsForCategory(categoryKey) {
+    const category = categories.find((c) => c.key === categoryKey);
+    const container = $('#chapterMissingTopics');
+    if (!category || !container) return;
+    const missing = category.topics.filter((topic) => !topic.reference && !state.read.has(topic.id));
+    if (!missing.length) { container.innerHTML = ''; return; }
+    container.innerHTML = `
+      <div class="empty-card" style="text-align:left">
+        <b>Do odznaku „${escapeHtml(category.title)}“ zbývá ${missing.length} ${missing.length === 1 ? 'téma' : missing.length < 5 ? 'témata' : 'témat'}:</b>
+        <div class="admin-list" style="margin-top:10px">${missing.map((topic) => `
+          <button class="topic-row" data-topic-id="${topic.id}">
+            <span class="topic-row-icon">${topicIcon(topic)}</span>
+            <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b></span>
+            <span class="level-pill">Otevřít</span>
+          </button>`).join('')}</div>
+      </div>`;
+    $$('[data-topic-id]', container).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
+    container.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
   async function renderBadges() {
     document.title = 'Moje odznaky · EMS Field Guide';
     $('#specialView').innerHTML = `
@@ -1780,11 +1855,15 @@
     const unlockedChapterCount = chapterBadges.filter((b) => b.unlocked).length;
 
     $('#badgesChapters').innerHTML = `<div class="badge-grid">${chapterBadges.map(({ category, unlocked }) => `
-      <div class="badge-card${unlocked ? ' unlocked' : ' locked'}" style="--badge-color:${realmColors[category.realm] || 'var(--accent)'}">
+      <div class="badge-card${unlocked ? ' unlocked' : ' locked'}" ${unlocked ? '' : `data-category-key="${escapeHtml(category.key)}"`} style="--badge-color:${realmColors[category.realm] || 'var(--accent)'}${unlocked ? '' : ';cursor:pointer'}">
         <span class="badge-icon">${categoryIcons[category.key] || '•'}</span>
         <span class="badge-name">${escapeHtml(category.title)}</span>
         <span class="badge-state">${unlocked ? '✅ Získáno' : '🔒 Zamčeno'}</span>
-      </div>`).join('')}</div>`;
+      </div>`).join('')}</div>
+      <div id="chapterMissingTopics"></div>`;
+    $$('.badge-card[data-category-key]', $('#badgesChapters')).forEach((card) => {
+      card.onclick = () => showMissingTopicsForCategory(card.dataset.categoryKey);
+    });
 
     const realmList = data.realms.filter((realm) => realm.key !== 'all');
     const realmBadgeList = realmList.map((realm) => {
@@ -3691,7 +3770,8 @@
     return topics.map((topic) => {
       const title = normalize(topic.title);
       const simple = normalize(topic.simple);
-      const corpus = buildSearchCorpus(topic);
+      const noteText = state.notes[topic.id] ? normalize(state.notes[topic.id]) : '';
+      const corpus = noteText ? `${buildSearchCorpus(topic)} ${noteText}` : buildSearchCorpus(topic);
       const wordMatches = (word) => {
         if (corpus.includes(word)) return true;
         const expansion = normalizedMap.get(word);
@@ -3772,7 +3852,7 @@
       if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
       if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
       if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
-      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity') return renderSpecial(hash);
       routeHome();
     };
 
@@ -3830,6 +3910,32 @@
     };
     const savedTheme = localStorage.getItem('ems-theme');
     if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+
+    $('#notificationsBtn').onclick = (event) => {
+      event.stopPropagation();
+      const panel = $('#notificationsPanel');
+      const opening = panel.hidden;
+      panel.hidden = !opening;
+      if (opening) renderNotificationsList();
+    };
+    $('#notificationsPanel').onclick = (event) => event.stopPropagation();
+    document.addEventListener('click', () => { $('#notificationsPanel').hidden = true; });
+    $('#notificationsMarkAllBtn').onclick = async (event) => {
+      event.stopPropagation();
+      try {
+        await fetch('/api/notifications/read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ all: true }),
+        });
+        state.notifications.forEach((entry) => { entry.read = true; });
+        renderNotificationsList();
+        loadNotifications();
+      } catch {
+        // Best effort.
+      }
+    };
 
     $('#searchInput').oninput = (event) => renderSearchResults(event.target.value);
     $('#searchInput').onkeydown = (event) => {
@@ -3984,6 +4090,7 @@
         avatarEl.textContent = [...name.trim()][0]?.toLocaleUpperCase('cs') || 'E';
       }
       $('#userPanel').hidden = false;
+      $('#notificationsWrap').hidden = false;
       state.userId = session.user.id;
       state.displayName = name;
       renderUserPanelName();
@@ -3991,13 +4098,112 @@
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
       if (state.isAdmin) renderSidebarNavigation();
       checkWelcomeSplash(name);
+      state.sessionExpiresAt = session.expiresAt ? new Date(session.expiresAt).getTime() : null;
       if (session.activeTest) {
         state.testLocked = true;
         await loadActiveTest();
         renderTestView();
       }
+      loadNotifications();
+      startSessionHeartbeat();
     } catch {
       // Lokální verze bez Cloudflare Workeru panel jednoduše nezobrazí.
+    }
+  }
+
+  let heartbeatTimer = null;
+
+  function startSessionHeartbeat() {
+    if (heartbeatTimer) return;
+    heartbeatTimer = setInterval(checkSessionHeartbeat, 45000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkSessionHeartbeat();
+    });
+  }
+
+  async function checkSessionHeartbeat() {
+    if (document.visibilityState !== 'visible' || !state.userId) return;
+    try {
+      const response = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) return;
+      const session = await response.json();
+      if (!session.authenticated) return;
+      if (session.activeTest && !state.testLocked) {
+        state.testLocked = true;
+        await loadActiveTest();
+        renderTestView();
+      }
+      const expiresAt = session.expiresAt ? new Date(session.expiresAt).getTime() : null;
+      if (expiresAt) {
+        state.sessionExpiresAt = expiresAt;
+        if (expiresAt - Date.now() < 20 * 60 * 1000) await refreshSessionSilently();
+      }
+      loadNotifications();
+    } catch {
+      // Best effort — appka to zkusí znovu při dalším tiku.
+    }
+  }
+
+  async function loadNotifications() {
+    try {
+      const response = await fetch('/api/notifications', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) return;
+      const result = await response.json();
+      if (!result.ok) return;
+      state.notifications = result.entries || [];
+      const badge = $('#notificationsBadge');
+      if (result.unreadCount > 0) {
+        badge.hidden = false;
+        badge.textContent = result.unreadCount > 9 ? '9+' : String(result.unreadCount);
+      } else {
+        badge.hidden = true;
+      }
+      if (!$('#notificationsPanel').hidden) renderNotificationsList();
+    } catch {
+      // Best effort — appka to zkusí znovu při dalším tiku.
+    }
+  }
+
+  function renderNotificationsList() {
+    const list = $('#notificationsList');
+    if (!state.notifications || !state.notifications.length) {
+      list.innerHTML = '<div class="notifications-empty">Zatím žádná upozornění.</div>';
+      return;
+    }
+    list.innerHTML = state.notifications.map((entry) => `
+      <button type="button" class="notification-item${entry.read ? '' : ' unread'}" data-notification-id="${escapeHtml(entry.id)}" data-link="${escapeHtml(entry.link || '')}">
+        <span>${escapeHtml(entry.message)}</span>
+        <small>${new Date(entry.createdAt).toLocaleString('cs')}</small>
+      </button>`).join('');
+    $$('.notification-item', list).forEach((button) => button.onclick = () => openNotification(button.dataset.notificationId, button.dataset.link));
+  }
+
+  async function openNotification(id, link) {
+    try {
+      await fetch('/api/notifications/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ id }),
+      });
+    } catch {
+      // Best effort.
+    }
+    const entry = state.notifications.find((item) => item.id === id);
+    if (entry) entry.read = true;
+    renderNotificationsList();
+    loadNotifications();
+    if (link) { $('#notificationsPanel').hidden = true; location.hash = link; }
+  }
+
+  async function refreshSessionSilently() {
+    try {
+      const response = await fetch('/api/session/refresh', { method: 'POST', credentials: 'same-origin' });
+      if (!response.ok) return;
+      const result = await response.json();
+      if (result.ok && result.expiresAt) state.sessionExpiresAt = new Date(result.expiresAt).getTime();
+    } catch {
+      // Best effort — appka to zkusí znovu při dalším tiku.
     }
   }
 

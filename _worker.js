@@ -102,6 +102,7 @@ async function route(request, env) {
       expiresAt: new Date(session.exp * 1000).toISOString(),
     });
   }
+  if (url.pathname === '/api/session/refresh' && request.method === 'POST') return refreshSession(request, env, session);
   if (url.pathname === '/api/test' && request.method === 'GET') return getActiveTest(env, session, activeTestId);
   if (url.pathname === '/api/test/submit' && request.method === 'POST') return submitActiveTest(request, env, session, activeTestId);
   if (url.pathname === '/api/report' && request.method === 'POST') {
@@ -169,6 +170,9 @@ async function route(request, env) {
   if (url.pathname === '/api/my-season-trend' && request.method === 'GET') return getMySeasonTrend(env, session);
   if (url.pathname === '/api/admin/topic-accuracy' && request.method === 'GET') return getTopicAccuracyReport(env, session);
   if (url.pathname === '/api/admin/activity-log' && request.method === 'GET') return listActivityLog(env, session, request);
+  if (url.pathname === '/api/my-activity' && request.method === 'GET') return getMyActivity(env, session);
+  if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
+  if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -364,6 +368,9 @@ async function updateReport(request, env, session) {
   ).bind(ticket.status, ticket.adminNote, ticket.assignedTo?.id || null, ticket.assignedTo?.name || null, ticket.updatedAt, id).run();
 
   await logActivity(env, session, 'report.update', ticket.topicTitle || id, { status: ticket.status, claim: body.claim === true, release: body.release === true });
+  if (row.status !== 'done' && ticket.status === 'done' && ticket.reporterId && ticket.reporterId !== session.sub) {
+    await notify(env, ticket.reporterId, 'report_resolved', `Tvoje nahlášení „${ticket.topicTitle || 'téma'}“ bylo vyřešeno.`, ticket.topicId ? `topic/${ticket.topicId}` : null);
+  }
   return json({ ok: true, report: ticket });
 }
 
@@ -427,6 +434,68 @@ async function logActivity(env, session, action, targetLabel, details) {
   } catch (error) {
     console.error('logActivity failed:', error?.message || error);
   }
+}
+
+async function getMyActivity(env, session) {
+  if (!env.DB) return json({ ok: true, entries: [] });
+  const { results: readRows } = await env.DB.prepare(
+    'SELECT topic_id, read_at FROM read_events WHERE discord_id = ?1 ORDER BY read_at DESC LIMIT 50'
+  ).bind(session.sub).all();
+  const { results: testRows } = await env.DB.prepare(
+    'SELECT id, grade, assigned_at, submitted_at FROM tests WHERE discord_id = ?1 ORDER BY assigned_at DESC LIMIT 50'
+  ).bind(session.sub).all();
+
+  const entries = [];
+  for (const row of readRows) entries.push({ kind: 'read', topicId: row.topic_id, at: row.read_at });
+  for (const row of testRows) {
+    entries.push({ kind: 'test_assigned', testId: row.id, at: row.assigned_at });
+    if (row.submitted_at) entries.push({ kind: 'test_submitted', testId: row.id, grade: row.grade, at: row.submitted_at });
+  }
+  entries.sort((a, b) => new Date(b.at) - new Date(a.at));
+
+  return json({ ok: true, entries: entries.slice(0, 60) });
+}
+
+async function notify(env, discordId, kind, message, link) {
+  if (!env.DB || !discordId) return;
+  try {
+    await env.DB.prepare(
+      'INSERT INTO notifications (id, discord_id, kind, message, link, read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)'
+    ).bind(crypto.randomUUID(), discordId, kind, message, link || null, new Date().toISOString()).run();
+  } catch (error) {
+    console.error('notify failed:', error?.message || error);
+  }
+}
+
+async function listNotifications(env, session) {
+  if (!env.DB) return json({ ok: true, unreadCount: 0, entries: [] });
+  const { results } = await env.DB.prepare(
+    'SELECT id, kind, message, link, read, created_at FROM notifications WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 30'
+  ).bind(session.sub).all();
+  const unreadRow = await env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE discord_id = ?1 AND read = 0').bind(session.sub).first();
+  return json({
+    ok: true,
+    unreadCount: unreadRow?.n || 0,
+    entries: results.map((row) => ({ id: row.id, kind: row.kind, message: row.message, link: row.link, read: Boolean(row.read), createdAt: row.created_at })),
+  });
+}
+
+async function markNotificationsRead(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Notifikace zatím nejsou na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  if (body?.all === true) {
+    await env.DB.prepare('UPDATE notifications SET read = 1 WHERE discord_id = ?1 AND read = 0').bind(session.sub).run();
+    return json({ ok: true });
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí ID.' }, 400);
+  await env.DB.prepare('UPDATE notifications SET read = 1 WHERE id = ?1 AND discord_id = ?2').bind(id, session.sub).run();
+  return json({ ok: true });
 }
 
 async function listActivityLog(env, session, request) {
@@ -731,6 +800,15 @@ async function saveUserData(request, env, session) {
     existing?.dailyBonusMonthlyBestMonthKey || null, existing?.dailyBonusLastCorrect === null || existing?.dailyBonusLastCorrect === undefined ? null : (existing.dailyBonusLastCorrect ? 1 : 0),
     existing?.dailyBonusLastDate || null, existing?.isTestChampion ? 1 : 0, new Date().toISOString()
   ).run();
+
+  const previouslyRead = new Set(existing?.read || []);
+  const newlyRead = read.filter((topicId) => !previouslyRead.has(topicId));
+  if (newlyRead.length) {
+    const nowIso = new Date().toISOString();
+    await env.DB.batch(newlyRead.map((topicId) =>
+      env.DB.prepare('INSERT INTO read_events (discord_id, topic_id, read_at) VALUES (?1, ?2, ?3)').bind(session.sub, topicId, nowIso)
+    ));
+  }
 
   return json({ ok: true });
 }
@@ -1888,6 +1966,7 @@ async function assignTest(request, env, session) {
   ];
   await env.DB.batch(statements);
   await logActivity(env, session, 'test.assign', userName || discordId, { topicIds, scenarioId });
+  await notify(env, discordId, 'test_assigned', `${session.displayName || 'Správce'} ti zadal/a nový test.`, null);
 
   const record = {
     id: testId,
@@ -2396,6 +2475,15 @@ function logout(request) {
     status: 303,
     headers: { Location: '/', 'Set-Cookie': cookie(SESSION_COOKIE, '', 0, request), 'Cache-Control': 'no-store' },
   });
+}
+
+async function refreshSession(request, env, session) {
+  const hours = sessionHours(env.SESSION_TTL_HOURS);
+  const payload = { ...session, exp: now() + hours * 3600 };
+  const token = await sign(payload, env.SESSION_SECRET);
+  const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' });
+  headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, hours * 3600, request));
+  return new Response(JSON.stringify({ ok: true, expiresAt: new Date(payload.exp * 1000).toISOString() }), { status: 200, headers });
 }
 
 async function readSession(request, env) {

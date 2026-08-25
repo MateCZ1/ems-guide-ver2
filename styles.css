@@ -236,6 +236,17 @@ button { color: inherit; }
   transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
 }
 .icon-btn:hover { border-color: var(--line-strong); background: var(--panel-soft); }
+.notifications-wrap { position: relative; }
+.notifications-badge { position: absolute; top: 6px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--danger, #ff6e72); color: #fff; font-size: 10px; font-weight: 800; line-height: 16px; text-align: center; }
+.notifications-panel { position: absolute; top: calc(100% + 10px); right: 0; width: min(360px, 88vw); max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 20px 40px rgba(0,0,0,.25); z-index: 40; }
+.notifications-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+.notifications-list { display: grid; }
+.notification-item { display: block; width: 100%; text-align: left; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; font: inherit; }
+.notification-item:last-child { border-bottom: 0; }
+.notification-item:hover { background: var(--panel-soft); }
+.notification-item.unread { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.notification-item small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.notifications-empty { padding: 20px 14px; color: var(--muted); font-size: 13px; text-align: center; }
 .search-trigger {
   display: flex;
   align-items: center;
@@ -345,6 +356,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .daily-question-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .daily-question-streak { font-size: 12px; font-weight: 700; color: var(--amber); }
 .daily-question-topic { margin: 0; color: var(--muted); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.daily-question-streak-warning { margin: 0; color: var(--amber); font-size: 12.5px; font-weight: 700; }
 .daily-question-text { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; }
 .daily-question-done { margin: 0; color: var(--accent); font-size: 13.5px; font-weight: 700; }
 .daily-question-options { display: grid; gap: 8px; }
