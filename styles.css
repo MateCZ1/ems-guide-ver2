@@ -1060,11 +1060,6 @@ dialog[open]::backdrop { opacity: 1; }
   .scenario-choice-row { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 1800px) {
-  .champion-banner-label { display: none; }
-  .champion-banner { padding: 0 11px; gap: 5px; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
 }
