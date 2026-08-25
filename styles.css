@@ -324,6 +324,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .realm-rings { display: flex; gap: 18px; margin: 20px 0 26px; }
 .realm-ring { position: relative; display: grid; place-items: center; width: 56px; height: 56px; }
 .realm-ring svg { position: absolute; inset: 0; }
+.realm-ring circle[data-target] { transition: stroke-dashoffset 900ms var(--ease-out); }
 .realm-ring-percent { position: relative; font: 800 11px/1 var(--display); }
 .realm-ring-label { position: absolute; bottom: -20px; font-size: 14px; }
 
@@ -445,6 +446,13 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .category-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 10px; font-weight: 700; }
 .category-meta i { color: var(--accent); font-style: normal; }
 .empty-card { grid-column: 1 / -1; padding: 45px; border: 1px dashed var(--line-strong); border-radius: var(--radius); color: var(--muted); text-align: center; }
+.skeleton-block { display: grid; grid-column: 1 / -1; gap: 10px; padding: 6px 2px; }
+.skeleton-line { height: 14px; border-radius: 7px; background: linear-gradient(90deg, var(--panel-soft) 25%, var(--line) 50%, var(--panel-soft) 75%); background-size: 200% 100%; animation: skeleton-shimmer 1.4s ease-in-out infinite; }
+.skeleton-line:nth-child(1) { width: 92%; }
+.skeleton-line:nth-child(2) { width: 76%; }
+.skeleton-line:nth-child(3) { width: 85%; }
+.skeleton-line:nth-child(4) { width: 60%; }
+@keyframes skeleton-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 .disclaimer-card { display: flex; gap: 15px; margin-top: 42px; padding: 20px 22px; border: 1px solid var(--amber-soft); border-radius: 16px; background: var(--amber-soft); }
 .disclaimer-card > span { font-size: 25px; }
 .disclaimer-card b { font-size: 12px; }
@@ -626,7 +634,7 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .admin-row-actions { display: flex; flex: 0 0 auto; gap: 8px; }
 .progress-row { gap: 20px; }
 .progress-bar { flex: 0 0 100px; height: 6px; border-radius: 4px; background: var(--line); overflow: hidden; }
-.progress-bar span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.progress-bar span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width 900ms var(--ease-out); }
 
 .admin-row-wrap { display: flex; align-items: center; gap: 10px; }
 .admin-row-wrap .admin-row { flex: 1; min-width: 0; }

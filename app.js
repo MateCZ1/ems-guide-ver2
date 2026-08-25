@@ -87,6 +87,10 @@
       .trim();
   }
 
+  function skeletonHtml(rows = 3) {
+    return `<div class="skeleton-block">${'<div class="skeleton-line"></div>'.repeat(rows)}</div>`;
+  }
+
   function escapeHtml(value) {
     return String(value || '')
       .replace(/&/g, '&amp;')
@@ -341,15 +345,31 @@
     $$('[data-topic-id]', $('#recentList')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
 
+  // Progress bars/rings render at 0 and get their real width/offset applied
+  // a couple frames later, so the fill visibly animates in instead of
+  // snapping straight to its final value. Double rAF makes sure the 0-state
+  // actually paints once before we change it (a single rAF can still land
+  // before that first paint).
+  function animateFills(root = document) {
+    const bars = $$('.progress-bar > span[data-target]', root);
+    const rings = $$('circle[data-target]', root);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      bars.forEach((el) => { el.style.width = el.dataset.target; });
+      rings.forEach((el) => { el.style.strokeDashoffset = el.dataset.target; });
+    }));
+  }
+
   function renderHomeProgress() {
     const realTopics = topics.filter((topic) => !topic.reference);
     if (!state.userId || !realTopics.length) { $('#homeProgress').hidden = true; $('#homeRealmRings').hidden = true; return; }
     const readCount = realTopics.filter((topic) => state.read.has(topic.id)).length;
     const percent = Math.round((readCount / realTopics.length) * 100);
-    $('#homeProgressBar').style.width = `${percent}%`;
+    $('#homeProgressBar').style.width = '0%';
+    $('#homeProgressBar').dataset.target = `${percent}%`;
     $('#homeProgressLabel').textContent = `${readCount}/${realTopics.length} přečteno napříč tvými oblastmi (${percent} %)`;
     $('#homeProgress').hidden = false;
     renderRealmRings();
+    animateFills();
   }
 
   function renderRealmRings() {
@@ -369,7 +389,7 @@
         <div class="realm-ring" title="${escapeHtml(realm.title)}: ${readCount}/${realmTopics.length}">
           <svg viewBox="0 0 56 56" width="56" height="56">
             <circle cx="28" cy="28" r="${radius}" fill="none" stroke="var(--line)" stroke-width="5"></circle>
-            <circle cx="28" cy="28" r="${radius}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${circumference}" stroke-dashoffset="${offset}" transform="rotate(-90 28 28)"></circle>
+            <circle cx="28" cy="28" r="${radius}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${circumference}" stroke-dashoffset="${circumference}" data-target="${offset}" transform="rotate(-90 28 28)"></circle>
           </svg>
           <span class="realm-ring-percent">${percent}%</span>
           <span class="realm-ring-label">${realm.icon}</span>
@@ -587,10 +607,11 @@
         <h1>${categoryIcons[key]} ${escapeHtml(category.title)}${completion.total && completion.percent === 100 ? ' <span class="category-done-badge inline">✓ Hotovo</span>' : ''}</h1>
         <p>${escapeHtml(category.description)}</p>
         ${completion.total ? `<div class="category-progress">
-          <div class="progress-bar"><span style="width:${completion.percent}%"></span></div>
+          <div class="progress-bar"><span data-target="${completion.percent}%"></span></div>
           <small>${completion.readCount}/${completion.total} přečteno</small>
         </div>` : ''}
       </div>`;
+    animateFills($('#categoryHero'));
     $('#categoryFilter').value = '';
     renderTopicList(category, '');
     $('#categoryFilter').oninput = (event) => renderTopicList(category, event.target.value);
@@ -1165,7 +1186,7 @@
     closeSidebar();
     const test = state.activeTest;
     if (!test) {
-      $('#specialView').innerHTML = '<div class="empty-card">Načítám test…</div>';
+      $('#specialView').innerHTML = `<div class="empty-card">${skeletonHtml()}</div>`;
       return;
     }
     testScenarioState = {};
@@ -1320,7 +1341,7 @@
       <header class="special-head"><div class="eyebrow"><span></span>NACVIČ SI ROZHODOVÁNÍ</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p>
       <button type="button" class="btn primary" id="scenarioRandomBtn" style="display:none">🎲 Náhodná situace</button></header>
       <div id="scenarioRealmFilter"></div>
-      <div id="scenarioListBody"><div class="empty-card">Načítám…</div></div>`;
+      <div id="scenarioListBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     const container = $('#scenarioListBody');
     try {
       const response = await fetch('/api/scenarios', { credentials: 'same-origin', cache: 'no-store' });
@@ -1401,7 +1422,7 @@
     setActiveNav('special', 'scenarios');
     closeSidebar();
     document.title = 'Modelová situace · EMS Field Guide';
-    $('#specialView').innerHTML = '<div class="empty-card">Načítám…</div>';
+    $('#specialView').innerHTML = `<div class="empty-card">${skeletonHtml()}</div>`;
     try {
       const response = await fetch(`/api/scenarios?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
@@ -1731,24 +1752,24 @@
       </header>
       <div id="seasonBanner"></div>
       <div id="seasonTrophies"></div>
-      <div id="badgesSummary" class="empty-card">Načítám…</div>
+      <div id="badgesSummary" class="empty-card">${skeletonHtml(1)}</div>
       <h2 class="badge-section-title">🏅 Odznaky za oblasti</h2>
       <div id="badgesRealms"></div>
       <h2 class="badge-section-title">📚 Odznaky za kapitoly</h2>
       <div id="badgesChapters"></div>
       <h2 class="badge-section-title">🩺 Odznaky za specializace</h2>
       <p class="badge-section-hint">Za vlastní úspěšnost testů v dané kategorii — bez soutěže s ostatními. Potřeba alespoň 80 % správně z minimálně 10 ohodnocených otázek.</p>
-      <div id="badgesSpecialists" class="empty-card">Načítám…</div>
+      <div id="badgesSpecialists" class="empty-card">${skeletonHtml()}</div>
       <h2 class="badge-section-title">🎁 Tajné odznaky</h2>
       <p class="badge-section-hint">Skryté odznaky za neobvyklé věci — dokud je neodemkneš, uvidíš jen otazník.</p>
       <div id="badgesSecret"></div>
       <h2 class="badge-section-title">🧭 Modelové situace</h2>
-      <div id="badgesScenarios" class="empty-card">Načítám…</div>
+      <div id="badgesScenarios" class="empty-card">${skeletonHtml()}</div>
       <h2 class="badge-section-title">🏆 Žebříček podle odznaků</h2>
-      <div id="badgesLeaderboard" class="empty-card">Načítám…</div>
+      <div id="badgesLeaderboard" class="empty-card">${skeletonHtml()}</div>
       <h2 class="badge-section-title">🎯 Žebříček podle úspěšnosti testů</h2>
       <p class="badge-section-hint">Počítá se z otázek, které ti admin v testu označil jako správně nebo špatně zodpovězené. Zobrazují se jen čtenáři s alespoň 5 ohodnocenými otázkami.</p>
-      <div id="testLeaderboard" class="empty-card">Načítám…</div>
+      <div id="testLeaderboard" class="empty-card">${skeletonHtml()}</div>
     `;
 
     const chapterBadges = categories.map((category) => {
@@ -2016,7 +2037,7 @@
         <div class="eyebrow"><span></span>MINULÉ SEZÓNY</div><h1>Síň slávy</h1>
         <p>Přehled vítězů každé skončené sezóny — žebříček odznaků i žebříček přesnosti testů.</p>
       </header>
-      <div id="hallOfFameBody" class="empty-card">Načítám…</div>
+      <div id="hallOfFameBody" class="empty-card">${skeletonHtml()}</div>
     `;
     const body = $('#hallOfFameBody');
     try {
@@ -2122,7 +2143,7 @@
         <button class="admin-tab${state.adminTab === 'scenarios' ? ' active' : ''}" type="button" data-admin-tab="scenarios">Modelové situace</button>
         <button class="admin-tab${state.adminTab === 'progress' ? ' active' : ''}" type="button" data-admin-tab="progress">Postup</button>
       </div>
-      <div id="adminList"><div class="empty-card">Načítám…</div></div>`;
+      <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     $$('[data-admin-tab]').forEach((button) => button.onclick = () => renderAdmin(button.dataset.adminTab));
     if (state.adminTab === 'reports') await loadAdminReports();
     else if (state.adminTab === 'questions') await loadAdminQuestions();
@@ -2197,7 +2218,7 @@
                           <b>${escapeHtml(topic.title)}</b>
                           <small>${readCount}/${eligible.length} přečteno · ${percent}%</small>
                         </div>
-                        <div class="progress-bar"><span style="width:${percent}%"></span></div>
+                        <div class="progress-bar"><span data-target="${percent}%"></span></div>
                       </div>`;
                     }).join('') : '<span class="nav-empty">Zatím nikdo s přístupem do této oblasti nemá uložená data.</span>'}
                   </div>
@@ -2207,6 +2228,7 @@
           </details>`;
         }).join('')}</div>`;
       $('#progressSearchInput').oninput = (event) => filterAdminNestedList('#progressRealmList', event.target.value);
+      animateFills(container);
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst postup.')}</div>`;
     }
@@ -2359,7 +2381,7 @@
     const dialog = $('#readListDialog');
     $('#readListTitle').textContent = 'Přečtená témata';
     $('#readListAssignMsg').textContent = '';
-    body.innerHTML = '<div class="empty-card">Načítám…</div>';
+    body.innerHTML = `<div class="empty-card">${skeletonHtml()}</div>`;
     dialog.dataset.discordId = discordId;
     setTestType('questions');
     dialog.showModal();
@@ -3100,7 +3122,7 @@
 
   async function openTestDetail(discordId, testId) {
     const body = $('#testDetailBody');
-    body.innerHTML = '<div class="empty-card">Načítám…</div>';
+    body.innerHTML = `<div class="empty-card">${skeletonHtml()}</div>`;
     $('#testDetailCancelBtn').hidden = true;
     $('#testDetailGrade').hidden = true;
     $('#testDetailDeleteBtn').hidden = !state.isSuperAdmin;
@@ -3251,7 +3273,7 @@
     document.title = 'Moje testy · EMS Field Guide';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Moje testy</h1><p>Testy, které ti zadal správce, a jejich výsledky.</p></header>
-      <div id="myTestsList"><div class="empty-card">Načítám…</div></div>`;
+      <div id="myTestsList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadMyTests();
   }
 
@@ -3283,7 +3305,7 @@
 
   async function openMyTestDetail(testId) {
     const body = $('#myTestBody');
-    body.innerHTML = '<div class="empty-card">Načítám…</div>';
+    body.innerHTML = `<div class="empty-card">${skeletonHtml()}</div>`;
     $('#myTestMeta').textContent = '';
     $('#myTestDialog').showModal();
     try {
