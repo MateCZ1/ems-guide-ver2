@@ -3600,8 +3600,15 @@
     const fadeOut = document.startViewTransition(() => { main.classList.add('view-blank'); });
     fadeOut.ready.catch(() => {});
     fadeOut.finished.catch(() => {}).then(() => {
-      main.classList.remove('view-blank');
-      const fadeIn = document.startViewTransition(dispatch);
+      // Both the un-blanking and the real navigation must happen inside
+      // THIS transition's own callback, not before it starts — otherwise
+      // removing .view-blank first briefly reveals the still-old content
+      // (dispatch() hasn't swapped it yet), and that becomes phase 2's
+      // captured "before" state, flashing the old page right back in.
+      const fadeIn = document.startViewTransition(() => {
+        main.classList.remove('view-blank');
+        dispatch();
+      });
       fadeIn.ready.catch(() => {});
       fadeIn.finished.catch(() => {});
     });
