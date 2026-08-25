@@ -18,6 +18,9 @@
   "kv_namespaces": [
     { "binding": "USER_DATA", "id": "6c6fe48e3f3e4c58a561bd382636fe51" }
   ],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ems-guide-db", "database_id": "c55642b1-9c59-4c12-97f5-420892d0ad7d" }
+  ],
   "observability": {
     "enabled": true
   }
