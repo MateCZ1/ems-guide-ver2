@@ -252,7 +252,7 @@ button { color: inherit; }
   display: flex;
   align-items: flex-start;
   gap: 14px;
-  margin-bottom: 20px;
+  margin: 28px 0 20px;
   padding: 16px 20px;
   border-radius: 16px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));

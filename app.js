@@ -2383,7 +2383,7 @@
         </div>
         <input type="datetime-local" id="announcementExpiryInput">
         <div class="announcement-preview-label">Náhled na hlavní stránce</div>
-        <section class="site-announcement" id="announcementPreview" style="margin-bottom:0">
+        <section class="site-announcement" id="announcementPreview" style="margin:0">
           <span class="site-announcement-icon" aria-hidden="true">📣</span>
           <div class="site-announcement-body">
             <p id="announcementPreviewText">Tady se objeví text oznámení…</p>
