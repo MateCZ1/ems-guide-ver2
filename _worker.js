@@ -488,8 +488,8 @@ async function getActiveTest(env, session, activeTestId) {
   const questions = [];
   for (const q of questionRows) {
     if (q.type === 'scenario') {
-      const scenario = await env.USER_DATA.get(`scenario:${q.scenario_id}`, 'json');
-      questions.push({ id: q.id, type: 'scenario', scenario: scenario || null, scenarioTitle: q.scenario_title });
+      const scenarioRow = await env.DB.prepare('SELECT * FROM scenarios WHERE id = ?1').bind(q.scenario_id).first();
+      questions.push({ id: q.id, type: 'scenario', scenario: scenarioRow ? scenarioFromRow(scenarioRow) : null, scenarioTitle: q.scenario_title });
     } else {
       questions.push({ id: q.id, type: 'question', text: q.text });
     }
@@ -670,7 +670,7 @@ async function saveUserData(request, env, session) {
 
 async function getTopicQuestions(request, env, session, activeTestId) {
   if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
 
   const url = new URL(request.url);
   const topicId = String(url.searchParams.get('topicId') || '').trim();
@@ -696,72 +696,66 @@ async function getTopicQuestions(request, env, session, activeTestId) {
   }
   if (!topic) return json({ ok: false, error: 'Téma nenalezeno nebo k němu nemáš přístup.' }, 404);
 
-  const bank = await env.USER_DATA.get(`questions:${topicId}`, 'json');
-  const questions = (bank?.questions || []).map((q) => ({ id: q.id, text: q.text, answer: q.answer || '' }));
+  const { results } = await env.DB.prepare('SELECT id, text, answer FROM question_bank_items WHERE topic_id = ?1 ORDER BY position ASC').bind(topicId).all();
+  const questions = results.map((q) => ({ id: q.id, text: q.text, answer: q.answer || '' }));
   return json({ ok: true, topicTitle: topic.title, questions });
 }
 
 const SCENARIO_REALMS = ['field', 'hospital', 'psychiatry', 'training'];
 
+function scenarioFromRow(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    realm: row.realm,
+    intro: row.intro || '',
+    startNode: row.start_node,
+    nodes: JSON.parse(row.nodes || '{}'),
+    updatedAt: row.updated_at,
+  };
+}
+
 async function listScenariosPublic(env, session, activeTestId) {
   if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
 
   const realms = Array.isArray(session.realms) ? session.realms : [];
   const hasAllAccess = realms.includes('all');
-  const scenarios = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'scenario:', cursor });
-    for (const key of page.keys) {
-      const record = await env.USER_DATA.get(key.name, 'json');
-      if (!record) continue;
-      if (!hasAllAccess && !realms.includes(record.realm)) continue;
-      scenarios.push({ id: record.id, title: record.title, realm: record.realm, intro: record.intro });
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  const { results } = await env.DB.prepare('SELECT id, title, realm, intro FROM scenarios ORDER BY title COLLATE NOCASE ASC').all();
+  const scenarios = results
+    .filter((row) => hasAllAccess || realms.includes(row.realm))
+    .map((row) => ({ id: row.id, title: row.title, realm: row.realm, intro: row.intro }));
 
-  scenarios.sort((a, b) => a.title.localeCompare(b.title, 'cs'));
   return json({ ok: true, scenarios });
 }
 
 async function getScenarioPublic(env, session, id, activeTestId) {
   if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
 
-  const record = await env.USER_DATA.get(`scenario:${id}`, 'json');
-  if (!record) return json({ ok: false, error: 'Situace nenalezena.' }, 404);
+  const row = await env.DB.prepare('SELECT * FROM scenarios WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Situace nenalezena.' }, 404);
 
   const realms = Array.isArray(session.realms) ? session.realms : [];
   const hasAllAccess = realms.includes('all');
-  if (!hasAllAccess && !realms.includes(record.realm)) return json({ ok: false, error: 'K této situaci nemáš přístup.' }, 403);
+  if (!hasAllAccess && !realms.includes(row.realm)) return json({ ok: false, error: 'K této situaci nemáš přístup.' }, 403);
 
-  return json({ ok: true, scenario: record });
+  return json({ ok: true, scenario: scenarioFromRow(row) });
 }
 
 async function listScenariosAdmin(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
 
-  const scenarios = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'scenario:', cursor });
-    for (const key of page.keys) {
-      const record = await env.USER_DATA.get(key.name, 'json');
-      if (record) scenarios.push(record);
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  const { results } = await env.DB.prepare('SELECT * FROM scenarios ORDER BY title COLLATE NOCASE ASC').all();
+  const scenarios = results.map(scenarioFromRow);
 
-  scenarios.sort((a, b) => a.title.localeCompare(b.title, 'cs'));
   return json({ ok: true, scenarios });
 }
 
 async function saveScenario(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -823,13 +817,17 @@ async function saveScenario(request, env, session) {
   const id = body?.id ? String(body.id).trim().slice(0, 100) : `s-${crypto.randomUUID().slice(0, 8)}`;
 
   const record = { id, title, realm, intro, startNode, nodes, updatedAt: new Date().toISOString() };
-  await env.USER_DATA.put(`scenario:${id}`, JSON.stringify(record));
+  await env.DB.prepare(
+    `INSERT INTO scenarios (id, title, realm, intro, start_node, nodes, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+     ON CONFLICT(id) DO UPDATE SET title = excluded.title, realm = excluded.realm, intro = excluded.intro,
+       start_node = excluded.start_node, nodes = excluded.nodes, updated_at = excluded.updated_at`
+  ).bind(record.id, record.title, record.realm, record.intro, record.startNode, JSON.stringify(record.nodes), record.updatedAt).run();
   return json({ ok: true, scenario: record });
 }
 
 async function deleteScenario(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště situací zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -840,7 +838,7 @@ async function deleteScenario(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID situace.' }, 400);
 
-  await env.USER_DATA.delete(`scenario:${id}`);
+  await env.DB.prepare('DELETE FROM scenarios WHERE id = ?1').bind(id).run();
   return json({ ok: true });
 }
 
@@ -854,35 +852,22 @@ function isSuperAdmin(session) {
 
 async function getAdminOverview(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
 
-  let totalScenarios = 0;
-
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'scenario:', cursor });
-    totalScenarios += page.keys.length;
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
-
-  let totalUsers = 0;
-  let unresolvedReports = 0;
-  let inProgressTests = 0;
-  let pendingGradeTests = 0;
-  if (env.DB) {
-    const userCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
-    totalUsers = userCount?.n || 0;
-    const reportCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'new' OR status = 'in_progress'").first();
-    unresolvedReports = reportCount?.n || 0;
-    const counts = await env.DB.prepare(
-      `SELECT
-         SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS inProgress,
-         SUM(CASE WHEN status = 'submitted' AND grade IS NULL THEN 1 ELSE 0 END) AS pendingGrade
-       FROM tests`
-    ).first();
-    inProgressTests = counts?.inProgress || 0;
-    pendingGradeTests = counts?.pendingGrade || 0;
-  }
+  const userCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
+  const totalUsers = userCount?.n || 0;
+  const reportCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'new' OR status = 'in_progress'").first();
+  const unresolvedReports = reportCount?.n || 0;
+  const counts = await env.DB.prepare(
+    `SELECT
+       SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS inProgress,
+       SUM(CASE WHEN status = 'submitted' AND grade IS NULL THEN 1 ELSE 0 END) AS pendingGrade
+     FROM tests`
+  ).first();
+  const inProgressTests = counts?.inProgress || 0;
+  const pendingGradeTests = counts?.pendingGrade || 0;
+  const scenarioCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM scenarios').first();
+  const totalScenarios = scenarioCount?.n || 0;
 
   return json({ ok: true, totalUsers, unresolvedReports, inProgressTests, pendingGradeTests, totalScenarios });
 }
@@ -1715,26 +1700,21 @@ async function deleteStoredUser(request, env, session) {
 
 async function listQuestionBanks(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
 
+  const { results } = await env.DB.prepare('SELECT id, topic_id, text, answer FROM question_bank_items ORDER BY topic_id ASC, position ASC').all();
   const banks = {};
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'questions:', cursor });
-    for (const key of page.keys) {
-      const categoryKey = key.name.slice('questions:'.length);
-      const record = await env.USER_DATA.get(key.name, 'json');
-      banks[categoryKey] = record?.questions || [];
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  for (const row of results) {
+    if (!banks[row.topic_id]) banks[row.topic_id] = [];
+    banks[row.topic_id].push({ id: row.id, text: row.text, answer: row.answer });
+  }
 
   return json({ ok: true, banks });
 }
 
 async function saveQuestionBank(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -1757,13 +1737,18 @@ async function saveQuestionBank(request, env, session) {
 
   if (questions.length < 2) return json({ ok: false, error: 'Potřeba jsou minimálně 2 otázky.' }, 400);
 
-  await env.USER_DATA.put(`questions:${topicId}`, JSON.stringify({ questions, updatedAt: new Date().toISOString() }));
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM question_bank_items WHERE topic_id = ?1').bind(topicId),
+    ...questions.map((q, idx) => env.DB.prepare(
+      'INSERT INTO question_bank_items (id, topic_id, position, text, answer) VALUES (?1, ?2, ?3, ?4, ?5)'
+    ).bind(q.id, topicId, idx, q.text, q.answer)),
+  ]);
   return json({ ok: true, questions });
 }
 
 async function assignTest(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.DB || !env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
   try {
@@ -1784,7 +1769,7 @@ async function assignTest(request, env, session) {
 
   let scenarioItem = null;
   if (scenarioId) {
-    const scenario = await env.USER_DATA.get(`scenario:${scenarioId}`, 'json');
+    const scenario = await env.DB.prepare('SELECT title FROM scenarios WHERE id = ?1').bind(scenarioId).first();
     if (!scenario) return json({ ok: false, error: 'Vybraná modelová situace nebyla nalezena.' }, 400);
     scenarioItem = { id: crypto.randomUUID(), type: 'scenario', scenarioId, scenarioTitle: scenario.title };
   }
@@ -1792,13 +1777,12 @@ async function assignTest(request, env, session) {
   const pool = [];
   const missing = [];
   for (const topicId of topicIds) {
-    const bank = await env.USER_DATA.get(`questions:${topicId}`, 'json');
-    const questions = bank?.questions || [];
-    if (questions.length < 2) {
+    const { results } = await env.DB.prepare('SELECT id, text, answer FROM question_bank_items WHERE topic_id = ?1').bind(topicId).all();
+    if (results.length < 2) {
       missing.push(topicId);
       continue;
     }
-    for (const q of questions) pool.push({ id: q.id, type: 'question', text: q.text, answer: q.answer || '', topicId });
+    for (const q of results) pool.push({ id: q.id, type: 'question', text: q.text, answer: q.answer || '', topicId });
   }
   if (missing.length) {
     return json({ ok: false, error: `Tato témata ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}` }, 400);
