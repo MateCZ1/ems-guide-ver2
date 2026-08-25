@@ -215,9 +215,12 @@ async function reportInaccuracy(request, env, session) {
     updatedAt: nowIso,
   };
 
-  if (env.USER_DATA) {
+  if (env.DB) {
     try {
-      await env.USER_DATA.put(`report:${ticket.id}`, JSON.stringify(ticket), { metadata: reportMetadata(ticket) });
+      await env.DB.prepare(
+        `INSERT INTO reports (id, topic_id, topic_title, note, reporter_id, reporter_name, status, admin_note, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`
+      ).bind(ticket.id, ticket.topicId, ticket.topicTitle, ticket.note, ticket.reporterId, ticket.reporterName, ticket.status, ticket.adminNote, ticket.createdAt, ticket.updatedAt).run();
     } catch (error) {
       console.error('report ticket save failed:', error?.message || error);
     }
@@ -250,57 +253,55 @@ async function reportInaccuracy(request, env, session) {
   return json({ ok: true });
 }
 
-function reportMetadata(ticket) {
+function reportFromRow(row) {
   return {
-    topicId: ticket.topicId,
-    topicTitle: ticket.topicTitle,
-    status: ticket.status,
-    reporterId: ticket.reporterId || null,
-    reporterName: ticket.reporterName,
-    assignedToName: ticket.assignedTo?.name || null,
-    createdAt: ticket.createdAt,
-    updatedAt: ticket.updatedAt,
+    id: row.id,
+    topicId: row.topic_id,
+    topicTitle: row.topic_title,
+    note: row.note,
+    reporterId: row.reporter_id,
+    reporterName: row.reporter_name,
+    status: row.status,
+    assignedTo: row.assigned_to_id ? { id: row.assigned_to_id, name: row.assigned_to_name } : null,
+    adminNote: row.admin_note || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
 async function listReports(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
 
-  const reports = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'report:', cursor });
-    for (const key of page.keys) {
-      reports.push({
-        id: key.name.slice('report:'.length),
-        topicId: key.metadata?.topicId || '',
-        topicTitle: key.metadata?.topicTitle || '',
-        status: key.metadata?.status || 'new',
-        reporterName: key.metadata?.reporterName || '',
-        assignedToName: key.metadata?.assignedToName || null,
-        createdAt: key.metadata?.createdAt || null,
-        updatedAt: key.metadata?.updatedAt || null,
-      });
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  const { results } = await env.DB.prepare(
+    'SELECT id, topic_id, topic_title, status, reporter_name, assigned_to_name, created_at, updated_at FROM reports ORDER BY created_at DESC'
+  ).all();
 
-  reports.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const reports = results.map((row) => ({
+    id: row.id,
+    topicId: row.topic_id || '',
+    topicTitle: row.topic_title || '',
+    status: row.status || 'new',
+    reporterName: row.reporter_name || '',
+    assignedToName: row.assigned_to_name || null,
+    createdAt: row.created_at || null,
+    updatedAt: row.updated_at || null,
+  }));
+
   return json({ ok: true, reports });
 }
 
 async function getReport(env, session, id) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
-  const ticket = await env.USER_DATA.get(`report:${id}`, 'json');
-  if (!ticket) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
-  return json({ ok: true, report: ticket });
+  if (!env.DB) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+  const row = await env.DB.prepare('SELECT * FROM reports WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
+  return json({ ok: true, report: reportFromRow(row) });
 }
 
 async function updateReport(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -311,9 +312,9 @@ async function updateReport(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID hlášení.' }, 400);
 
-  const key = `report:${id}`;
-  const ticket = await env.USER_DATA.get(key, 'json');
-  if (!ticket) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
+  const row = await env.DB.prepare('SELECT * FROM reports WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
+  const ticket = reportFromRow(row);
 
   const validStatuses = ['new', 'in_progress', 'done'];
   if (typeof body.status === 'string' && validStatuses.includes(body.status)) {
@@ -329,13 +330,16 @@ async function updateReport(request, env, session) {
   }
   ticket.updatedAt = new Date().toISOString();
 
-  await env.USER_DATA.put(key, JSON.stringify(ticket), { metadata: reportMetadata(ticket) });
+  await env.DB.prepare(
+    'UPDATE reports SET status = ?1, admin_note = ?2, assigned_to_id = ?3, assigned_to_name = ?4, updated_at = ?5 WHERE id = ?6'
+  ).bind(ticket.status, ticket.adminNote, ticket.assignedTo?.id || null, ticket.assignedTo?.name || null, ticket.updatedAt, id).run();
+
   return json({ ok: true, report: ticket });
 }
 
 async function bulkUpdateReports(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -349,22 +353,19 @@ async function bulkUpdateReports(request, env, session) {
   if (!ids.length) return json({ ok: false, error: 'Nevybral jsi žádná hlášení.' }, 400);
   if (!status) return json({ ok: false, error: 'Chybí platný stav.' }, 400);
 
-  let updated = 0;
-  for (const id of ids) {
-    const key = `report:${id}`;
-    const ticket = await env.USER_DATA.get(key, 'json');
-    if (!ticket) continue;
-    ticket.status = status;
-    ticket.updatedAt = new Date().toISOString();
-    await env.USER_DATA.put(key, JSON.stringify(ticket), { metadata: reportMetadata(ticket) });
-    updated += 1;
-  }
+  const nowIso = new Date().toISOString();
+  const statements = ids.map((id) =>
+    env.DB.prepare('UPDATE reports SET status = ?1, updated_at = ?2 WHERE id = ?3').bind(status, nowIso, id)
+  );
+  const results = await env.DB.batch(statements);
+  const updated = results.reduce((sum, r) => sum + (r.meta?.changes || 0), 0);
+
   return json({ ok: true, updated });
 }
 
 async function deleteReport(request, env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště hlášení zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -375,11 +376,10 @@ async function deleteReport(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID hlášení.' }, 400);
 
-  const key = `report:${id}`;
-  const ticket = await env.USER_DATA.get(key, 'json');
-  if (!ticket) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
+  const row = await env.DB.prepare('SELECT id FROM reports WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
 
-  await env.USER_DATA.delete(key);
+  await env.DB.prepare('DELETE FROM reports WHERE id = ?1').bind(id).run();
   return json({ ok: true });
 }
 
@@ -853,30 +853,24 @@ async function getAdminOverview(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
 
-  let unresolvedReports = 0;
   let totalScenarios = 0;
 
   let cursor;
   do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      const name = key.name;
-      if (name.startsWith('report:')) {
-        const status = key.metadata?.status || 'new';
-        if (status === 'new' || status === 'in_progress') unresolvedReports += 1;
-      } else if (name.startsWith('scenario:')) {
-        totalScenarios += 1;
-      }
-    }
+    const page = await env.USER_DATA.list({ prefix: 'scenario:', cursor });
+    totalScenarios += page.keys.length;
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
 
   let totalUsers = 0;
+  let unresolvedReports = 0;
   let inProgressTests = 0;
   let pendingGradeTests = 0;
   if (env.DB) {
     const userCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
     totalUsers = userCount?.n || 0;
+    const reportCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'new' OR status = 'in_progress'").first();
+    unresolvedReports = reportCount?.n || 0;
     const counts = await env.DB.prepare(
       `SELECT
          SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS inProgress,
@@ -1598,7 +1592,7 @@ async function answerDailyQuestion(request, env, session) {
 }
 
 async function getMyStats(env, session) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Systém statistik zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Systém statistik zatím není na serveru nastavený.' }, 503);
 
   let testsCompleted = 0;
   let hadPerfectTest = false;
@@ -1621,16 +1615,8 @@ async function getMyStats(env, session) {
     }
   }
 
-  let acceptedReports = 0;
-  let rCursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'report:', cursor: rCursor });
-    for (const key of page.keys) {
-      const ticket = await env.USER_DATA.get(key.name, 'json');
-      if (ticket && ticket.reporterId === session.sub && ticket.status === 'done') acceptedReports += 1;
-    }
-    rCursor = page.list_complete ? undefined : page.cursor;
-  } while (rCursor);
+  const reportCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE reporter_id = ?1 AND status = 'done'").bind(session.sub).first();
+  const acceptedReports = reportCount?.n || 0;
 
   return json({
     ok: true,
