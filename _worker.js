@@ -140,6 +140,9 @@ async function route(request, env) {
   if (url.pathname === '/api/test-champion' && request.method === 'GET') return getTestChampionInfo(env);
   if (url.pathname === '/api/specialists' && request.method === 'GET') return getSpecialistsInfo(env);
   if (url.pathname === '/api/my-category-badges' && request.method === 'GET') return getMyCategoryBadges(env, session);
+  if (url.pathname === '/api/my-weak-topics' && request.method === 'GET') return getMyWeakTopics(env, session);
+  if (url.pathname === '/api/my-season-trend' && request.method === 'GET') return getMySeasonTrend(env, session);
+  if (url.pathname === '/api/admin/topic-accuracy' && request.method === 'GET') return getTopicAccuracyReport(env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -2021,8 +2024,10 @@ async function markTestQuestion(request, env, session) {
 async function listMyTests(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
   const { results } = await env.DB.prepare(
-    `SELECT t.id, t.assigned_by_name, t.status, t.grade, t.assigned_at, t.submitted_at,
-            COUNT(q.id) AS question_count
+    `SELECT t.id, t.assigned_by_name, t.status, t.grade, t.assigned_at, t.submitted_at, t.source_topics,
+            COUNT(q.id) AS question_count,
+            SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+            SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
      FROM tests t LEFT JOIN test_questions q ON q.test_id = t.id
      WHERE t.discord_id = ?1
      GROUP BY t.id
@@ -2037,9 +2042,115 @@ async function listMyTests(env, session) {
     questionCount: row.question_count,
     assignedAt: row.assigned_at,
     submittedAt: row.submitted_at,
+    sourceTopics: JSON.parse(row.source_topics || '[]'),
+    marked: row.marked || 0,
+    correct: row.correct || 0,
+    accuracy: row.marked > 0 ? Math.round((row.correct / row.marked) * 100) : null,
   }));
 
   return json({ ok: true, tests });
+}
+
+// Wave 4: personal per-topic weak spots, based only on this user's own
+// graded test-question history — a genuine "what should I review" signal,
+// not a ranking against anyone else.
+async function getMyWeakTopics(env, session) {
+  if (!env.DB) return json({ ok: true, topics: [] });
+  const { results } = await env.DB.prepare(
+    `SELECT q.topic_id AS topicId,
+            SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+            SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+     FROM test_questions q JOIN tests t ON t.id = q.test_id
+     WHERE t.discord_id = ?1 AND q.marked_correct IS NOT NULL AND q.topic_id IS NOT NULL
+     GROUP BY q.topic_id
+     HAVING marked >= 2
+     ORDER BY (CAST(correct AS REAL) / marked) ASC
+     LIMIT 5`
+  ).bind(session.sub).all();
+
+  const topics = results.map((row) => ({
+    topicId: row.topicId,
+    marked: row.marked,
+    correct: row.correct,
+    accuracy: Math.round((row.correct / row.marked) * 100),
+  }));
+
+  return json({ ok: true, topics });
+}
+
+// Wave 4: this user's own test accuracy per season, reconstructed from test
+// timestamps against each season's [startedAt, endedAt) window — works even
+// for seasons where they didn't place in the top-20 snapshot.
+async function getMySeasonTrend(env, session) {
+  if (!env.DB || !env.USER_DATA) return json({ ok: true, seasons: [] });
+
+  const windows = [];
+  const current = await getCurrentSeason(env);
+  if (current) windows.push({ number: current.number, startedAt: current.startedAt, endedAt: null });
+
+  let cursor;
+  do {
+    const page = await env.USER_DATA.list({ prefix: 'season:archive:', cursor });
+    for (const key of page.keys) {
+      const record = await env.USER_DATA.get(key.name, 'json');
+      if (record) windows.push({ number: record.number, startedAt: record.startedAt, endedAt: record.endedAt });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  windows.sort((a, b) => b.number - a.number);
+
+  const seasons = [];
+  for (const w of windows) {
+    const row = w.endedAt
+      ? await env.DB.prepare(
+          `SELECT SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+                  SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+           FROM test_questions q JOIN tests t ON t.id = q.test_id
+           WHERE t.discord_id = ?1 AND t.assigned_at >= ?2 AND t.assigned_at < ?3`
+        ).bind(session.sub, w.startedAt, w.endedAt).first()
+      : await env.DB.prepare(
+          `SELECT SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+                  SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+           FROM test_questions q JOIN tests t ON t.id = q.test_id
+           WHERE t.discord_id = ?1 AND t.assigned_at >= ?2`
+        ).bind(session.sub, w.startedAt).first();
+    const marked = row?.marked || 0;
+    const correct = row?.correct || 0;
+    if (marked === 0) continue;
+    seasons.push({ number: w.number, current: !w.endedAt, marked, correct, accuracy: Math.round((correct / marked) * 100) });
+  }
+
+  return json({ ok: true, seasons });
+}
+
+// Wave 4: "where people get things wrong most" — a content-quality signal
+// for whoever maintains the material, not a leaderboard. Sorted worst
+// accuracy first; a minimum sample size keeps a single unlucky answer from
+// making a topic look broken.
+const TOPIC_ACCURACY_MIN_MARKED = 3;
+async function getTopicAccuracyReport(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: true, topics: [] });
+  const { results } = await env.DB.prepare(
+    `SELECT topic_id AS topicId,
+            SUM(CASE WHEN marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+            SUM(CASE WHEN marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+     FROM test_questions
+     WHERE marked_correct IS NOT NULL AND topic_id IS NOT NULL
+     GROUP BY topic_id
+     HAVING marked >= ?1
+     ORDER BY (CAST(correct AS REAL) / marked) ASC`
+  ).bind(TOPIC_ACCURACY_MIN_MARKED).all();
+
+  const topics = results.map((row) => ({
+    topicId: row.topicId,
+    marked: row.marked,
+    correct: row.correct,
+    accuracy: Math.round((row.correct / row.marked) * 100),
+  }));
+
+  return json({ ok: true, minMarked: TOPIC_ACCURACY_MIN_MARKED, topics });
 }
 
 async function getMyTest(env, session, testId) {

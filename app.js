@@ -38,6 +38,7 @@
     adminTab: 'overview',
     scenarioRealm: 'all',
     scenariosCache: [],
+    myTestsCache: [],
     testLocked: false,
     activeTest: null,
     searchIndex: -1,
@@ -2142,6 +2143,7 @@
         <button class="admin-tab${state.adminTab === 'tests' ? ' active' : ''}" type="button" data-admin-tab="tests">Testy</button>
         <button class="admin-tab${state.adminTab === 'scenarios' ? ' active' : ''}" type="button" data-admin-tab="scenarios">Modelové situace</button>
         <button class="admin-tab${state.adminTab === 'progress' ? ' active' : ''}" type="button" data-admin-tab="progress">Postup</button>
+        <button class="admin-tab${state.adminTab === 'accuracy' ? ' active' : ''}" type="button" data-admin-tab="accuracy">Přesnost témat</button>
       </div>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     $$('[data-admin-tab]').forEach((button) => button.onclick = () => renderAdmin(button.dataset.adminTab));
@@ -2150,6 +2152,7 @@
     else if (state.adminTab === 'tests') await loadAdminTests();
     else if (state.adminTab === 'scenarios') await loadAdminScenarios();
     else if (state.adminTab === 'progress') await loadAdminProgress();
+    else if (state.adminTab === 'accuracy') await loadTopicAccuracy();
     else if (state.adminTab === 'users') await loadAdminUsers();
     else await loadAdminOverview();
   }
@@ -2175,6 +2178,41 @@
       $$('[data-jump]', container).forEach((button) => button.onclick = () => renderAdmin(button.dataset.jump));
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst přehled.')}</div>`;
+    }
+  }
+
+  async function loadTopicAccuracy() {
+    const container = $('#adminList');
+    container.innerHTML = `
+      <div class="admin-toolbar"><input type="search" class="admin-search" id="topicAccuracySearchInput" placeholder="Hledat téma…"></div>
+      <p class="badge-section-hint">Kde čtenáři nejvíc chybují v testech — seřazeno od nejnižší úspěšnosti. Zobrazují se jen témata s alespoň pár ohodnocenými otázkami, ať to nezkreslí jedna náhoda.</p>
+      <div id="topicAccuracyList" class="admin-list"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    try {
+      const response = await fetch('/api/admin/topic-accuracy', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst přesnost témat.');
+      const list = $('#topicAccuracyList');
+      if (!result.topics.length) {
+        list.innerHTML = `<div class="empty-card">Zatím není dost ohodnocených otázek (potřeba alespoň ${result.minMarked || 3} na téma).</div>`;
+        return;
+      }
+      list.innerHTML = result.topics.map((t) => {
+        const topic = topicById.get(t.topicId);
+        const title = topic ? topic.title : t.topicId;
+        const categoryTitle = topic ? topic.categoryData.title : '';
+        return `
+        <div class="admin-row progress-row" data-search="${escapeHtml(title.toLocaleLowerCase('cs'))}">
+          <div class="admin-row-info">
+            <b>${escapeHtml(title)}</b>
+            <small>${escapeHtml(categoryTitle)} · ${t.correct}/${t.marked} správně</small>
+          </div>
+          <div class="progress-bar"><span data-target="${t.accuracy}%"></span></div>
+        </div>`;
+      }).join('');
+      animateFills(list);
+      bindSimpleAdminSearch('topicAccuracySearchInput', '#topicAccuracyList', '.progress-row');
+    } catch (error) {
+      $('#topicAccuracyList').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst přesnost témat.')}</div>`;
     }
   }
 
@@ -3273,8 +3311,23 @@
     document.title = 'Moje testy · EMS Field Guide';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Moje testy</h1><p>Testy, které ti zadal správce, a jejich výsledky.</p></header>
+      <div id="myWeakTopics"></div>
+      <div id="mySeasonTrend"></div>
+      <div class="admin-toolbar" id="myTestsToolbar" hidden>
+        <select id="myTestsCategoryFilter"><option value="">Všechny kapitoly</option></select>
+        <select id="myTestsSort">
+          <option value="date-desc">Nejnovější první</option>
+          <option value="date-asc">Nejstarší první</option>
+          <option value="score-desc">Nejlepší skóre</option>
+          <option value="score-asc">Nejhorší skóre</option>
+        </select>
+      </div>
       <div id="myTestsList"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    $('#myTestsCategoryFilter').onchange = renderMyTestsList;
+    $('#myTestsSort').onchange = renderMyTestsList;
     await loadMyTests();
+    loadMyWeakTopics();
+    loadMySeasonTrend();
   }
 
   async function loadMyTests() {
@@ -3283,23 +3336,96 @@
       const response = await fetch('/api/mytests', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst testy.');
+      state.myTestsCache = result.tests;
       if (!result.tests.length) {
         container.innerHTML = '<div class="empty-card">Zatím ti nikdo nezadal žádný test.</div>';
         return;
       }
-      container.innerHTML = `<div class="admin-list">${result.tests.map((test) => `
-        <button class="admin-row admin-report-row" type="button" data-test-id="${escapeHtml(test.id)}">
-          <span class="status-dot status-${myTestDotClass(test)}" aria-hidden="true"></span>
-          <div class="admin-row-info">
-            <b>Test od ${escapeHtml(test.assignedByName || '?')}</b>
-            <small>${test.assignedAt ? 'Zadáno ' + new Date(test.assignedAt).toLocaleString('cs') : ''}</small>
-            <small>${test.questionCount ?? '?'} otázek${test.submittedAt ? ' · odevzdáno ' + new Date(test.submittedAt).toLocaleString('cs') : ''}</small>
-          </div>
-          <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
-        </button>`).join('')}</div>`;
-      $$('[data-test-id]', container).forEach((button) => button.onclick = () => openMyTestDetail(button.dataset.testId));
+      const categoryKeys = [...new Set(result.tests.flatMap((t) => t.sourceTopics.map((id) => id.split('/')[0])))]
+        .filter((key) => categoryByKey.has(key))
+        .sort((a, b) => categoryByKey.get(a).title.localeCompare(categoryByKey.get(b).title, 'cs'));
+      $('#myTestsCategoryFilter').innerHTML = `<option value="">Všechny kapitoly</option>${categoryKeys.map((key) => `<option value="${key}">${escapeHtml(categoryByKey.get(key).title)}</option>`).join('')}`;
+      $('#myTestsToolbar').hidden = false;
+      renderMyTestsList();
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst testy.')}</div>`;
+    }
+  }
+
+  function renderMyTestsList() {
+    const container = $('#myTestsList');
+    if (!container) return;
+    const categoryFilter = $('#myTestsCategoryFilter')?.value || '';
+    const sort = $('#myTestsSort')?.value || 'date-desc';
+    let tests = state.myTestsCache || [];
+    if (categoryFilter) {
+      tests = tests.filter((test) => test.sourceTopics.some((id) => id.split('/')[0] === categoryFilter));
+    }
+    tests = [...tests].sort((a, b) => {
+      if (sort === 'date-asc') return (a.assignedAt || '').localeCompare(b.assignedAt || '');
+      if (sort === 'score-desc') return (b.accuracy ?? -1) - (a.accuracy ?? -1);
+      if (sort === 'score-asc') return (a.accuracy ?? 101) - (b.accuracy ?? 101);
+      return (b.assignedAt || '').localeCompare(a.assignedAt || '');
+    });
+    if (!tests.length) {
+      container.innerHTML = '<div class="empty-card">Žádné testy neodpovídají filtru.</div>';
+      return;
+    }
+    container.innerHTML = `<div class="admin-list">${tests.map((test) => `
+      <button class="admin-row admin-report-row" type="button" data-test-id="${escapeHtml(test.id)}">
+        <span class="status-dot status-${myTestDotClass(test)}" aria-hidden="true"></span>
+        <div class="admin-row-info">
+          <b>Test od ${escapeHtml(test.assignedByName || '?')}</b>
+          <small>${test.assignedAt ? 'Zadáno ' + new Date(test.assignedAt).toLocaleString('cs') : ''}</small>
+          <small>${test.questionCount ?? '?'} otázek${test.submittedAt ? ' · odevzdáno ' + new Date(test.submittedAt).toLocaleString('cs') : ''}${test.accuracy !== null ? ' · ' + test.accuracy + ' %' : ''}</small>
+        </div>
+        <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
+      </button>`).join('')}</div>`;
+    $$('[data-test-id]', container).forEach((button) => button.onclick = () => openMyTestDetail(button.dataset.testId));
+  }
+
+  async function loadMyWeakTopics() {
+    const el = $('#myWeakTopics');
+    if (!el) return;
+    try {
+      const response = await fetch('/api/my-weak-topics', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok || !result.topics.length) { el.innerHTML = ''; return; }
+      el.innerHTML = `
+        <h2 class="badge-section-title">📌 Doporučujeme zopakovat</h2>
+        <div class="specialists-grid">${result.topics.map((t) => {
+          const topic = topicById.get(t.topicId);
+          const title = topic ? topic.title : t.topicId;
+          return `
+          <div class="specialist-row" tabindex="0" role="link" style="cursor:pointer" data-topic-id="${escapeHtml(t.topicId)}">
+            <span class="specialist-icon">📌</span>
+            <span class="specialist-copy"><b>${escapeHtml(title)}</b><span>${t.accuracy} % úspěšnost (${t.correct}/${t.marked})</span></span>
+          </div>`;
+        }).join('')}</div>`;
+      $$('[data-topic-id]', el).forEach((row) => row.onclick = () => { location.hash = `topic/${row.dataset.topicId}`; });
+    } catch {
+      el.innerHTML = '';
+    }
+  }
+
+  async function loadMySeasonTrend() {
+    const el = $('#mySeasonTrend');
+    if (!el) return;
+    try {
+      const response = await fetch('/api/my-season-trend', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok || !result.seasons.length) { el.innerHTML = ''; return; }
+      el.innerHTML = `
+        <h2 class="badge-section-title">📈 Přesnost testů podle sezóny</h2>
+        <div class="season-trend-list">${result.seasons.map((s) => `
+          <div class="season-trend-row">
+            <span class="season-trend-label">Sezóna ${s.number}${s.current ? ' (aktuální)' : ''}</span>
+            <div class="progress-bar"><span data-target="${s.accuracy}%"></span></div>
+            <span class="season-trend-value">${s.accuracy} %</span>
+          </div>`).join('')}</div>`;
+      animateFills(el);
+    } catch {
+      el.innerHTML = '';
     }
   }
 
@@ -3408,7 +3534,9 @@
       ]],
       ['Procvičování a testy', [
         ['🎓', 'Kartičky (flashcards)', 'U témat s nahranými otázkami si je můžeš procvičit jako otáčecí kartičky — bez psaní odpovědi, jen pro vlastní ověření, jestli to víš.'],
-        ['🧾', 'Moje testy', 'Když ti admin zadá test, vidíš zadání, odešleš odpovědi vlastními slovy a po vyhodnocení i výsledek — u jednotlivých otázek uvidíš, jestli byla označená jako správně nebo špatně zodpovězená.'],
+        ['🧾', 'Moje testy', 'Když ti admin zadá test, vidíš zadání, odešleš odpovědi vlastními slovy a po vyhodnocení i výsledek — u jednotlivých otázek uvidíš, jestli byla označená jako správně nebo špatně zodpovězená. Testy jde filtrovat podle kapitoly a řadit podle data nebo skóre.'],
+        ['📌', 'Doporučujeme zopakovat', 'Na stránce Moje testy se ti podle tvých vlastních výsledků ukážou témata, ve kterých nejvíc chybuješ — klidně na ně rovnou proklikni a zopakuj si je.'],
+        ['📈', 'Přesnost podle sezóny', 'Tamtéž vidíš, jak se tvoje úspěšnost v testech vyvíjí sezóna od sezóny.'],
         ['🧭', 'Modelové situace', 'Větvené scénáře, kde tvoje volby vedou k různým koncům — dobrému, neutrálnímu nebo špatnému — a na konci dostaneš krátký rozbor, proč to tak dopadlo.'],
       ]],
       ['Rychlé nástroje', [
