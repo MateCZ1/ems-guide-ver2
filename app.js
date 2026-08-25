@@ -4700,7 +4700,7 @@
       state.isChampion = Boolean(champion?.discordId && champion.discordId === state.userId);
       renderUserPanelName();
       if (!champion?.discordId) { el.hidden = true; return; }
-      el.innerHTML = `🏆 <span class="champion-banner-label">Šampion série:</span> <span class="champion-name">${escapeHtml(champion.displayName || 'Neznámý')}</span>`;
+      el.innerHTML = `<span class="champion-banner-label">Šampion série:</span> 🏆 <span class="champion-name">${escapeHtml(champion.displayName || 'Neznámý')}</span>`;
       el.hidden = false;
     } catch {
       el.hidden = true;
@@ -4714,7 +4714,7 @@
       const response = await fetch('/api/test-champion', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok || !result.champion?.discordId) { el.hidden = true; return; }
-      el.innerHTML = `🎯 <span class="champion-banner-label">Šampion testů:</span> <span class="test-champion-name">${escapeHtml(result.champion.displayName || 'Neznámý')}</span>`;
+      el.innerHTML = `<span class="champion-banner-label">Šampion testů:</span> 🎯 <span class="test-champion-name">${escapeHtml(result.champion.displayName || 'Neznámý')}</span>`;
       el.hidden = false;
     } catch {
       el.hidden = true;
@@ -4731,7 +4731,7 @@
       state.isLegendChampion = Boolean(champion?.discordId && champion.discordId === state.userId);
       renderUserPanelName();
       if (!champion?.discordId) { el.hidden = true; return; }
-      el.innerHTML = `💎 <span class="champion-banner-label">Legenda série:</span> <span class="legend-champion-name">${escapeHtml(champion.displayName || 'Neznámý')}</span>`;
+      el.innerHTML = `<span class="champion-banner-label">Legenda série:</span> 💎 <span class="legend-champion-name">${escapeHtml(champion.displayName || 'Neznámý')}</span>`;
       el.hidden = false;
     } catch {
       el.hidden = true;
