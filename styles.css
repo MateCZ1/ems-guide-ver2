@@ -497,6 +497,8 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
    around it transitions. */
 #sidebar { view-transition-name: sidebar-nav; }
 ::view-transition-group(sidebar-nav), ::view-transition-old(sidebar-nav), ::view-transition-new(sidebar-nav) { animation: none; }
+.topbar { view-transition-name: top-bar; }
+::view-transition-group(top-bar), ::view-transition-old(top-bar), ::view-transition-new(top-bar) { animation: none; }
 .breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 0 0 19px; color: var(--subtle); font-size: 10px; font-weight: 700; }
 .breadcrumbs button { padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; transition: color var(--dur-fast) var(--ease-standard); }
 .breadcrumbs button:hover { color: var(--accent); }
