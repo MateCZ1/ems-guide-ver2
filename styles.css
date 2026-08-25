@@ -497,11 +497,14 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
    that along with the fade). */
 #appMain { view-transition-name: main-content; }
 ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-::view-transition-old(main-content), ::view-transition-new(main-content) { animation-duration: 560ms; animation-timing-function: var(--ease-standard); }
+::view-transition-old(main-content), ::view-transition-new(main-content) { animation-duration: 300ms; animation-timing-function: var(--ease-standard); }
 ::view-transition-old(main-content) { animation-name: view-transition-fade-out; }
 ::view-transition-new(main-content) { animation-name: view-transition-fade-in; }
 @keyframes view-transition-fade-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-16px) scale(.985); } }
 @keyframes view-transition-fade-in { from { opacity: 0; transform: translateY(16px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+/* Route dispatch runs both phases (fade out to this, then fade in the new
+   content) through document.startViewTransition — see route() in app.js. */
+#appMain.view-blank { visibility: hidden; }
 .breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 0 0 19px; color: var(--subtle); font-size: 10px; font-weight: 700; }
 .breadcrumbs button { padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; transition: color var(--dur-fast) var(--ease-standard); }
 .breadcrumbs button:hover { color: var(--accent); }

@@ -211,29 +211,10 @@
 
   function setView(view) {
     const views = { home: '#homeView', category: '#categoryView', topic: '#topicView', special: '#specialView' };
-    const apply = () => {
-      for (const [key, selector] of Object.entries(views)) {
-        $(selector).hidden = view !== key;
-      }
-    };
-    // The content for `view` gets filled in by the caller right after this
-    // returns (still within the same synchronous task), so by the time the
-    // browser actually paints — whether that's a view-transition "after"
-    // snapshot or our own fallback animation frame — that content is
-    // already there. Neither path animates on stale/empty content.
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!reduced && document.startViewTransition) {
-      const transition = document.startViewTransition(apply);
-      // A transition gets skipped (rejecting `ready`) if another one starts
-      // before it settles, or the tab isn't visible at the moment — the DOM
-      // update from `apply` still lands either way, so this is harmless;
-      // just don't let it surface as an unhandled rejection.
-      transition.ready.catch(() => {});
-      transition.finished.catch(() => {});
-      return;
+    for (const [key, selector] of Object.entries(views)) {
+      $(selector).hidden = view !== key;
     }
-    apply();
-    if (!reduced) {
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && !document.startViewTransition) {
       const el = $(views[view]);
       el.classList.remove('view-enter');
       void el.offsetWidth;
@@ -3584,19 +3565,46 @@
   function route() {
     if (state.testLocked) return renderTestView();
     const hash = location.hash.replace(/^#\/?/, '') || 'home';
-    if (hash === 'home') {
-      setView('home');
-      setActiveNav('home');
-      document.title = 'EMS Field Guide · Kalifornská RP encyklopedie';
-      renderHome();
-      closeSidebar();
+
+    const dispatch = () => {
+      if (hash === 'home') {
+        setView('home');
+        setActiveNav('home');
+        document.title = 'EMS Field Guide · Kalifornská RP encyklopedie';
+        renderHome();
+        closeSidebar();
+        return;
+      }
+      if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
+      if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
+      if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
+      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
+      routeHome();
+    };
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || !document.startViewTransition) {
+      dispatch();
       return;
     }
-    if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
-    if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
-    if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
-    if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios') return renderSpecial(hash);
-    routeHome();
+
+    // Two-phase transition: fade the current content out to a blank state
+    // first, and only once that has actually settled, run the real
+    // navigation and fade the new content in. A single old->new crossfade
+    // risked showing the new content for a frame before the old one had
+    // visually cleared, since content isn't necessarily done rendering by
+    // the moment the browser snapshots "new". Going through a genuinely
+    // empty middle step removes that ambiguity — there's nothing wrong to
+    // flash.
+    const main = $('#appMain');
+    const fadeOut = document.startViewTransition(() => { main.classList.add('view-blank'); });
+    fadeOut.ready.catch(() => {});
+    fadeOut.finished.catch(() => {}).then(() => {
+      main.classList.remove('view-blank');
+      const fadeIn = document.startViewTransition(dispatch);
+      fadeIn.ready.catch(() => {});
+      fadeIn.finished.catch(() => {});
+    });
   }
 
   function bindGlobalEvents() {
