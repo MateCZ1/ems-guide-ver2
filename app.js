@@ -486,7 +486,7 @@
         <div class="leaderboard-list top-streaks-list">${result.leaderboard.map((entry, index) => `
           <div class="leaderboard-row${entry.discordId === state.userId ? ' me' : ''}">
             <span class="leaderboard-rank">${index + 1}.</span>
-            <span class="leaderboard-name">${escapeHtml(entry.displayName)}</span>
+            <span class="leaderboard-name">${crownedNameHtml(entry.displayName, entry.isChampion, false, entry.isLegendChampion)}</span>
             <span class="leaderboard-total">${entry.streak} 🔥</span>
           </div>`).join('')}</div>`;
     } catch {

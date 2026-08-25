@@ -1303,6 +1303,8 @@ async function getDailyStreakLeaderboard(env) {
   if (!env.USER_DATA) return json({ ok: true, leaderboard: [] });
 
   const monthKey = new Date().toISOString().slice(0, 7);
+  const liveChampion = await getLiveStreakChampion(env);
+  const legendChampion = await getAllTimeStreakChampion(env);
 
   const leaderboard = [];
   let cursor;
@@ -1318,6 +1320,8 @@ async function getDailyStreakLeaderboard(env) {
         discordId: key.name,
         displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
         streak,
+        isChampion: Boolean(liveChampion && liveChampion.discordId === key.name),
+        isLegendChampion: Boolean(legendChampion && legendChampion.discordId === key.name),
       });
     }
     cursor = page.list_complete ? undefined : page.cursor;
