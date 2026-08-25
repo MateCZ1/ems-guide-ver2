@@ -392,7 +392,7 @@
         else if (index === selectedIndex) cls += ' incorrect';
       }
       return `<button type="button" class="${cls}" data-option-index="${index}" ${disabled ? 'disabled' : ''}>
-        <span class="daily-question-option-letter">${['A', 'B', 'C', 'D'][index] || index + 1}</span>
+        <span class="daily-question-option-marker"></span>
         <span class="daily-question-option-text">${escapeHtml(text)}</span>
       </button>`;
     }).join('')}</div>`;
