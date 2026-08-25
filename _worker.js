@@ -451,41 +451,66 @@ async function touchUserRecord(env, session) {
   }
 }
 
-function activeTestKey(discordId) { return `activetest:${discordId}`; }
-function testRecordKey(discordId, testId) { return `test:${discordId}:${testId}`; }
-
 async function getActiveTestId(env, discordId) {
-  if (!env.USER_DATA) return null;
+  if (!env.DB) return null;
   try {
-    return await env.USER_DATA.get(activeTestKey(discordId));
+    const row = await env.DB.prepare('SELECT id FROM tests WHERE discord_id = ?1 AND status = ?2 LIMIT 1').bind(discordId, 'in_progress').first();
+    return row?.id || null;
   } catch {
     return null;
   }
 }
 
-function testMetadata(record) {
+// Rebuilds the legacy nested test-record JSON shape (what the frontend and
+// every other test-related function already expect) from the relational
+// tests/test_questions rows, so nothing downstream needs to change.
+function testRecordFromRows(testRow, questionRows) {
+  const answers = {};
+  const questions = questionRows.map((q) => {
+    const markedCorrect = q.marked_correct === null ? null : Boolean(q.marked_correct);
+    if (q.type === 'scenario') {
+      if (q.submitted_outcome) {
+        answers[q.id] = { outcome: q.submitted_outcome, path: q.submitted_path ? JSON.parse(q.submitted_path) : [] };
+      }
+      return { id: q.id, type: 'scenario', scenarioId: q.scenario_id, scenarioTitle: q.scenario_title, markedCorrect };
+    }
+    if (q.submitted_answer !== null && q.submitted_answer !== undefined) answers[q.id] = q.submitted_answer;
+    return { id: q.id, type: 'question', text: q.text, answer: q.answer, topicId: q.topic_id, markedCorrect };
+  });
   return {
-    userName: record.userName,
-    assignedByName: record.assignedBy?.name || null,
-    status: record.status,
-    grade: record.grade || null,
-    questionCount: record.questions.length,
-    assignedAt: record.assignedAt,
-    submittedAt: record.submittedAt || null,
+    id: testRow.id,
+    discordId: testRow.discord_id,
+    userName: testRow.user_name,
+    assignedBy: testRow.assigned_by_id ? { id: testRow.assigned_by_id, name: testRow.assigned_by_name } : null,
+    sourceTopics: JSON.parse(testRow.source_topics || '[]'),
+    questions,
+    answers,
+    status: testRow.status,
+    assignedAt: testRow.assigned_at,
+    submittedAt: testRow.submitted_at || null,
+    grade: testRow.grade || null,
+    gradedAt: testRow.graded_at || null,
+    gradedBy: testRow.graded_by_id ? { id: testRow.graded_by_id, name: testRow.graded_by_name } : null,
   };
 }
 
+async function getTestQuestionRows(env, testId) {
+  const { results } = await env.DB.prepare('SELECT * FROM test_questions WHERE test_id = ?1 ORDER BY position ASC').bind(testId).all();
+  return results;
+}
+
 async function getActiveTest(env, session, activeTestId) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
   if (!activeTestId) return json({ ok: false, error: 'Nemáš žádný aktivní test.' }, 404);
-  const record = await env.USER_DATA.get(testRecordKey(session.sub, activeTestId), 'json');
-  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  const testRow = await env.DB.prepare('SELECT * FROM tests WHERE id = ?1 AND discord_id = ?2').bind(activeTestId, session.sub).first();
+  if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  const questionRows = await getTestQuestionRows(env, activeTestId);
 
   const questions = [];
-  for (const q of record.questions) {
+  for (const q of questionRows) {
     if (q.type === 'scenario') {
-      const scenario = await env.USER_DATA.get(`scenario:${q.scenarioId}`, 'json');
-      questions.push({ id: q.id, type: 'scenario', scenario: scenario || null, scenarioTitle: q.scenarioTitle });
+      const scenario = await env.USER_DATA.get(`scenario:${q.scenario_id}`, 'json');
+      questions.push({ id: q.id, type: 'scenario', scenario: scenario || null, scenarioTitle: q.scenario_title });
     } else {
       questions.push({ id: q.id, type: 'question', text: q.text });
     }
@@ -494,15 +519,15 @@ async function getActiveTest(env, session, activeTestId) {
   return json({
     ok: true,
     test: {
-      id: record.id,
+      id: testRow.id,
       questions,
-      assignedAt: record.assignedAt,
+      assignedAt: testRow.assigned_at,
     },
   });
 }
 
 async function submitActiveTest(request, env, session, activeTestId) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
   if (!activeTestId) return json({ ok: false, error: 'Nemáš žádný aktivní test.' }, 404);
 
   let body;
@@ -512,14 +537,14 @@ async function submitActiveTest(request, env, session, activeTestId) {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
 
-  const key = testRecordKey(session.sub, activeTestId);
-  const record = await env.USER_DATA.get(key, 'json');
-  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  const testRow = await env.DB.prepare('SELECT id FROM tests WHERE id = ?1 AND discord_id = ?2').bind(activeTestId, session.sub).first();
+  if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  const questionRows = await getTestQuestionRows(env, activeTestId);
+  const itemsById = new Map(questionRows.map((q) => [q.id, q]));
 
   const OUTCOME_VALUES = new Set(['good', 'neutral', 'bad']);
   const answersInput = body && typeof body.answers === 'object' && body.answers !== null && !Array.isArray(body.answers) ? body.answers : {};
-  const itemsById = new Map(record.questions.map((q) => [q.id, q]));
-  const answers = {};
+  const statements = [];
   for (const [questionId, value] of Object.entries(answersInput)) {
     const item = itemsById.get(questionId);
     if (!item) continue;
@@ -529,18 +554,16 @@ async function submitActiveTest(request, env, session, activeTestId) {
       const path = Array.isArray(value?.path)
         ? value.path.map((step) => String(step || '').slice(0, 200)).slice(0, 20)
         : [];
-      answers[questionId] = { outcome, path };
+      statements.push(env.DB.prepare('UPDATE test_questions SET submitted_outcome = ?1, submitted_path = ?2 WHERE id = ?3').bind(outcome, JSON.stringify(path), questionId));
     } else {
-      answers[questionId] = String(value || '').slice(0, 4000).trim();
+      const text = String(value || '').slice(0, 4000).trim();
+      statements.push(env.DB.prepare('UPDATE test_questions SET submitted_answer = ?1 WHERE id = ?2').bind(text, questionId));
     }
   }
 
-  record.answers = answers;
-  record.status = 'submitted';
-  record.submittedAt = new Date().toISOString();
-
-  await env.USER_DATA.put(key, JSON.stringify(record), { metadata: testMetadata(record) });
-  await env.USER_DATA.delete(activeTestKey(session.sub));
+  const nowIso = new Date().toISOString();
+  statements.push(env.DB.prepare('UPDATE tests SET status = ?1, submitted_at = ?2 WHERE id = ?3').bind('submitted', nowIso, activeTestId));
+  await env.DB.batch(statements);
 
   return json({ ok: true });
 }
@@ -823,8 +846,6 @@ async function getAdminOverview(env, session) {
 
   let totalUsers = 0;
   let unresolvedReports = 0;
-  let inProgressTests = 0;
-  let pendingGradeTests = 0;
   let totalScenarios = 0;
 
   let cursor;
@@ -837,16 +858,25 @@ async function getAdminOverview(env, session) {
       } else if (name.startsWith('report:')) {
         const status = key.metadata?.status || 'new';
         if (status === 'new' || status === 'in_progress') unresolvedReports += 1;
-      } else if (name.startsWith('test:')) {
-        const status = key.metadata?.status || 'in_progress';
-        if (status === 'in_progress') inProgressTests += 1;
-        if (status === 'submitted' && !key.metadata?.grade) pendingGradeTests += 1;
       } else if (name.startsWith('scenario:')) {
         totalScenarios += 1;
       }
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
+
+  let inProgressTests = 0;
+  let pendingGradeTests = 0;
+  if (env.DB) {
+    const counts = await env.DB.prepare(
+      `SELECT
+         SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS inProgress,
+         SUM(CASE WHEN status = 'submitted' AND grade IS NULL THEN 1 ELSE 0 END) AS pendingGrade
+       FROM tests`
+    ).first();
+    inProgressTests = counts?.inProgress || 0;
+    pendingGradeTests = counts?.pendingGrade || 0;
+  }
 
   return json({ ok: true, totalUsers, unresolvedReports, inProgressTests, pendingGradeTests, totalScenarios });
 }
@@ -910,28 +940,17 @@ async function computeRawBadgeStats(env, request) {
 
 async function computeRawTestStats(env) {
   const stats = new Map();
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'test:', cursor });
-    for (const key of page.keys) {
-      const record = await env.USER_DATA.get(key.name, 'json');
-      if (!record || !Array.isArray(record.questions) || !record.discordId) continue;
-      let entry = stats.get(record.discordId);
-      if (!entry) {
-        entry = { marked: 0, correct: 0 };
-        stats.set(record.discordId, entry);
-      }
-      for (const q of record.questions) {
-        if (q.markedCorrect === true) {
-          entry.marked += 1;
-          entry.correct += 1;
-        } else if (q.markedCorrect === false) {
-          entry.marked += 1;
-        }
-      }
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  if (!env.DB) return stats;
+  const { results } = await env.DB.prepare(
+    `SELECT t.discord_id AS discordId,
+            SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+            SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+     FROM test_questions q JOIN tests t ON t.id = q.test_id
+     GROUP BY t.discord_id`
+  ).all();
+  for (const row of results) {
+    stats.set(row.discordId, { marked: row.marked, correct: row.correct });
+  }
   return stats;
 }
 
@@ -972,28 +991,27 @@ const SPECIALIST_CATEGORY_THRESHOLD = 0.8;
 // category, derived from each question's topicId. Feeds the realm titles.
 async function computeCategoryTestStatsAll(env) {
   const stats = new Map();
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'test:', cursor });
-    for (const key of page.keys) {
-      const record = await env.USER_DATA.get(key.name, 'json');
-      if (!record || !Array.isArray(record.questions) || !record.discordId) continue;
-      let byCategory = stats.get(record.discordId);
-      if (!byCategory) {
-        byCategory = {};
-        stats.set(record.discordId, byCategory);
-      }
-      for (const q of record.questions) {
-        if (q.markedCorrect !== true && q.markedCorrect !== false) continue;
-        const categoryKey = String(q.topicId || '').split('/')[0];
-        if (!CATEGORY_REALM[categoryKey]) continue;
-        if (!byCategory[categoryKey]) byCategory[categoryKey] = { marked: 0, correct: 0 };
-        byCategory[categoryKey].marked += 1;
-        if (q.markedCorrect === true) byCategory[categoryKey].correct += 1;
-      }
+  if (!env.DB) return stats;
+  const { results } = await env.DB.prepare(
+    `SELECT t.discord_id AS discordId, q.topic_id AS topicId,
+            SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+            SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+     FROM test_questions q JOIN tests t ON t.id = q.test_id
+     WHERE q.marked_correct IS NOT NULL AND q.topic_id IS NOT NULL
+     GROUP BY t.discord_id, q.topic_id`
+  ).all();
+  for (const row of results) {
+    const categoryKey = String(row.topicId || '').split('/')[0];
+    if (!CATEGORY_REALM[categoryKey]) continue;
+    let byCategory = stats.get(row.discordId);
+    if (!byCategory) {
+      byCategory = {};
+      stats.set(row.discordId, byCategory);
     }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+    if (!byCategory[categoryKey]) byCategory[categoryKey] = { marked: 0, correct: 0 };
+    byCategory[categoryKey].marked += row.marked;
+    byCategory[categoryKey].correct += row.correct;
+  }
   return stats;
 }
 
@@ -1037,23 +1055,22 @@ async function getSpecialistsInfo(env) {
 // leaderboard. Scoped to just the requesting user's own test records.
 async function computeUserCategoryStats(env, discordId) {
   const byCategory = {};
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: `test:${discordId}:`, cursor });
-    for (const key of page.keys) {
-      const record = await env.USER_DATA.get(key.name, 'json');
-      if (!record || !Array.isArray(record.questions)) continue;
-      for (const q of record.questions) {
-        if (q.markedCorrect !== true && q.markedCorrect !== false) continue;
-        const categoryKey = String(q.topicId || '').split('/')[0];
-        if (!CATEGORY_REALM[categoryKey]) continue;
-        if (!byCategory[categoryKey]) byCategory[categoryKey] = { marked: 0, correct: 0 };
-        byCategory[categoryKey].marked += 1;
-        if (q.markedCorrect === true) byCategory[categoryKey].correct += 1;
-      }
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  if (!env.DB) return byCategory;
+  const { results } = await env.DB.prepare(
+    `SELECT q.topic_id AS topicId,
+            SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+            SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+     FROM test_questions q JOIN tests t ON t.id = q.test_id
+     WHERE t.discord_id = ?1 AND q.marked_correct IS NOT NULL AND q.topic_id IS NOT NULL
+     GROUP BY q.topic_id`
+  ).bind(discordId).all();
+  for (const row of results) {
+    const categoryKey = String(row.topicId || '').split('/')[0];
+    if (!CATEGORY_REALM[categoryKey]) continue;
+    if (!byCategory[categoryKey]) byCategory[categoryKey] = { marked: 0, correct: 0 };
+    byCategory[categoryKey].marked += row.marked;
+    byCategory[categoryKey].correct += row.correct;
+  }
   return byCategory;
 }
 
@@ -1654,30 +1671,22 @@ async function getMyStats(env, session) {
   let hadPerfectTest = false;
   let testMarked = 0;
   let testCorrect = 0;
-  const testPrefix = testRecordKey(session.sub, '');
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: testPrefix, cursor });
-    for (const key of page.keys) {
-      const record = await env.USER_DATA.get(key.name, 'json');
-      if (!record || !Array.isArray(record.questions)) continue;
-      if (record.status === 'submitted') testsCompleted += 1;
-      let marked = 0;
-      let correct = 0;
-      for (const q of record.questions) {
-        if (q.markedCorrect === true) {
-          marked += 1;
-          correct += 1;
-        } else if (q.markedCorrect === false) {
-          marked += 1;
-        }
-      }
-      testMarked += marked;
-      testCorrect += correct;
-      if (record.questions.length && marked === record.questions.length && correct === marked) hadPerfectTest = true;
+  if (env.DB) {
+    const { results } = await env.DB.prepare(
+      `SELECT t.id AS testId, t.status AS status, COUNT(q.id) AS totalQuestions,
+              SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+              SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+       FROM tests t LEFT JOIN test_questions q ON q.test_id = t.id
+       WHERE t.discord_id = ?1
+       GROUP BY t.id`
+    ).bind(session.sub).all();
+    for (const row of results) {
+      if (row.status === 'submitted') testsCompleted += 1;
+      testMarked += row.marked;
+      testCorrect += row.correct;
+      if (row.totalQuestions && row.marked === row.totalQuestions && row.correct === row.marked) hadPerfectTest = true;
     }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  }
 
   let acceptedReports = 0;
   let rCursor;
@@ -1850,7 +1859,7 @@ async function saveQuestionBank(request, env, session) {
 
 async function assignTest(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB || !env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
   try {
@@ -1866,7 +1875,7 @@ async function assignTest(request, env, session) {
   if (!discordId) return json({ ok: false, error: 'Chybí uživatel.' }, 400);
   if (topicIds.length < 5) return json({ ok: false, error: 'Vyber minimálně 5 přečtených témat.' }, 400);
 
-  const existingActive = await env.USER_DATA.get(activeTestKey(discordId));
+  const existingActive = await env.DB.prepare('SELECT id FROM tests WHERE discord_id = ?1 AND status = ?2').bind(discordId, 'in_progress').first();
   if (existingActive) return json({ ok: false, error: 'Uživatel už má aktivní test — nejdřív ho zruš nebo počkej na odevzdání.' }, 409);
 
   let scenarioItem = null;
@@ -1903,6 +1912,19 @@ async function assignTest(request, env, session) {
 
   const testId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
+
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO tests (id, discord_id, user_name, assigned_by_id, assigned_by_name, source_topics, status, assigned_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+    ).bind(testId, discordId, userName, session.sub, session.displayName, JSON.stringify(topicIds), 'in_progress', nowIso),
+    ...selected.map((q, idx) => env.DB.prepare(
+      `INSERT INTO test_questions (id, test_id, position, type, text, answer, topic_id, scenario_id, scenario_title)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
+    ).bind(q.id, testId, idx, q.type, q.text || null, q.answer || null, q.topicId || null, q.scenarioId || null, q.scenarioTitle || null)),
+  ];
+  await env.DB.batch(statements);
+
   const record = {
     id: testId,
     discordId,
@@ -1919,15 +1941,12 @@ async function assignTest(request, env, session) {
     gradedBy: null,
   };
 
-  await env.USER_DATA.put(testRecordKey(discordId, testId), JSON.stringify(record), { metadata: testMetadata(record) });
-  await env.USER_DATA.put(activeTestKey(discordId), testId);
-
   return json({ ok: true, test: record });
 }
 
 async function cancelTest(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
   try {
@@ -1938,61 +1957,54 @@ async function cancelTest(request, env, session) {
   const discordId = String(body?.discordId || '').trim();
   if (!discordId) return json({ ok: false, error: 'Chybí uživatel.' }, 400);
 
-  const testId = await env.USER_DATA.get(activeTestKey(discordId));
-  if (!testId) return json({ ok: false, error: 'Uživatel nemá aktivní test.' }, 404);
+  const testRow = await env.DB.prepare('SELECT id FROM tests WHERE discord_id = ?1 AND status = ?2').bind(discordId, 'in_progress').first();
+  if (!testRow) return json({ ok: false, error: 'Uživatel nemá aktivní test.' }, 404);
 
-  const key = testRecordKey(discordId, testId);
-  const record = await env.USER_DATA.get(key, 'json');
-  if (record) {
-    record.status = 'cancelled';
-    record.submittedAt = new Date().toISOString();
-    await env.USER_DATA.put(key, JSON.stringify(record), { metadata: testMetadata(record) });
-  }
-  await env.USER_DATA.delete(activeTestKey(discordId));
+  await env.DB.prepare('UPDATE tests SET status = ?1, submitted_at = ?2 WHERE id = ?3')
+    .bind('cancelled', new Date().toISOString(), testRow.id).run();
 
   return json({ ok: true });
 }
 
 async function listTests(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
-  const tests = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix: 'test:', cursor });
-    for (const key of page.keys) {
-      const parts = key.name.split(':');
-      tests.push({
-        discordId: parts[1],
-        id: parts[2],
-        userName: key.metadata?.userName || null,
-        assignedByName: key.metadata?.assignedByName || null,
-        status: key.metadata?.status || 'in_progress',
-        grade: key.metadata?.grade || null,
-        questionCount: key.metadata?.questionCount ?? null,
-        assignedAt: key.metadata?.assignedAt || null,
-        submittedAt: key.metadata?.submittedAt || null,
-      });
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  const { results } = await env.DB.prepare(
+    `SELECT t.id, t.discord_id, t.user_name, t.assigned_by_name, t.status, t.grade, t.assigned_at, t.submitted_at,
+            COUNT(q.id) AS question_count
+     FROM tests t LEFT JOIN test_questions q ON q.test_id = t.id
+     GROUP BY t.id
+     ORDER BY t.assigned_at DESC`
+  ).all();
 
-  tests.sort((a, b) => (b.assignedAt || '').localeCompare(a.assignedAt || ''));
+  const tests = results.map((row) => ({
+    discordId: row.discord_id,
+    id: row.id,
+    userName: row.user_name,
+    assignedByName: row.assigned_by_name,
+    status: row.status,
+    grade: row.grade,
+    questionCount: row.question_count,
+    assignedAt: row.assigned_at,
+    submittedAt: row.submitted_at,
+  }));
+
   return json({ ok: true, tests });
 }
 
 async function getTestDetail(env, session, discordId, testId) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
-  const record = await env.USER_DATA.get(testRecordKey(discordId, testId), 'json');
-  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
-  return json({ ok: true, test: record });
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  const testRow = await env.DB.prepare('SELECT * FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, discordId).first();
+  if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  const questionRows = await getTestQuestionRows(env, testId);
+  return json({ ok: true, test: testRecordFromRows(testRow, questionRows) });
 }
 
 async function deleteTestRecord(request, env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
   try {
@@ -2004,21 +2016,20 @@ async function deleteTestRecord(request, env, session) {
   const testId = String(body?.testId || '').trim();
   if (!discordId || !testId) return json({ ok: false, error: 'Chybí identifikace testu.' }, 400);
 
-  const key = testRecordKey(discordId, testId);
-  const record = await env.USER_DATA.get(key, 'json');
-  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  const testRow = await env.DB.prepare('SELECT id FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, discordId).first();
+  if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
 
-  await env.USER_DATA.delete(key);
-
-  const activeId = await env.USER_DATA.get(activeTestKey(discordId));
-  if (activeId === testId) await env.USER_DATA.delete(activeTestKey(discordId));
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM test_questions WHERE test_id = ?1').bind(testId),
+    env.DB.prepare('DELETE FROM tests WHERE id = ?1').bind(testId),
+  ]);
 
   return json({ ok: true });
 }
 
 async function bulkDeleteTests(request, env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
   try {
@@ -2036,12 +2047,12 @@ async function bulkDeleteTests(request, env, session) {
 
   let deleted = 0;
   for (const { discordId, testId } of items) {
-    const key = testRecordKey(discordId, testId);
-    const record = await env.USER_DATA.get(key, 'json');
-    if (!record) continue;
-    await env.USER_DATA.delete(key);
-    const activeId = await env.USER_DATA.get(activeTestKey(discordId));
-    if (activeId === testId) await env.USER_DATA.delete(activeTestKey(discordId));
+    const testRow = await env.DB.prepare('SELECT id FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, discordId).first();
+    if (!testRow) continue;
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM test_questions WHERE test_id = ?1').bind(testId),
+      env.DB.prepare('DELETE FROM tests WHERE id = ?1').bind(testId),
+    ]);
     deleted += 1;
   }
   return json({ ok: true, deleted });
@@ -2049,7 +2060,7 @@ async function bulkDeleteTests(request, env, session) {
 
 async function gradeTest(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
   try {
@@ -2062,22 +2073,24 @@ async function gradeTest(request, env, session) {
   const grade = body?.grade === 'passed' || body?.grade === 'failed' ? body.grade : null;
   if (!discordId || !testId) return json({ ok: false, error: 'Chybí identifikace testu.' }, 400);
 
-  const key = testRecordKey(discordId, testId);
-  const record = await env.USER_DATA.get(key, 'json');
-  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
-  if (record.status !== 'submitted') return json({ ok: false, error: 'Test ještě nebyl odevzdán.' }, 400);
+  const testRow = await env.DB.prepare('SELECT * FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, discordId).first();
+  if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  if (testRow.status !== 'submitted') return json({ ok: false, error: 'Test ještě nebyl odevzdán.' }, 400);
 
-  record.grade = grade;
-  record.gradedAt = grade ? new Date().toISOString() : null;
-  record.gradedBy = grade ? { id: session.sub, name: session.displayName } : null;
+  const gradedAt = grade ? new Date().toISOString() : null;
+  const gradedById = grade ? session.sub : null;
+  const gradedByName = grade ? session.displayName : null;
+  await env.DB.prepare('UPDATE tests SET grade = ?1, graded_at = ?2, graded_by_id = ?3, graded_by_name = ?4 WHERE id = ?5')
+    .bind(grade, gradedAt, gradedById, gradedByName, testId).run();
 
-  await env.USER_DATA.put(key, JSON.stringify(record), { metadata: testMetadata(record) });
-  return json({ ok: true, test: record });
+  const updatedRow = { ...testRow, grade, graded_at: gradedAt, graded_by_id: gradedById, graded_by_name: gradedByName };
+  const questionRows = await getTestQuestionRows(env, testId);
+  return json({ ok: true, test: testRecordFromRows(updatedRow, questionRows) });
 }
 
 async function markTestQuestion(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
   try {
@@ -2091,46 +2104,49 @@ async function markTestQuestion(request, env, session) {
   const correct = body?.correct === true ? true : body?.correct === false ? false : null;
   if (!discordId || !testId || !questionId) return json({ ok: false, error: 'Chybí identifikace otázky.' }, 400);
 
-  const key = testRecordKey(discordId, testId);
-  const record = await env.USER_DATA.get(key, 'json');
-  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  const testRow = await env.DB.prepare('SELECT * FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, discordId).first();
+  if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
 
-  const question = record.questions.find((item) => item.id === questionId);
+  const question = await env.DB.prepare('SELECT id FROM test_questions WHERE id = ?1 AND test_id = ?2').bind(questionId, testId).first();
   if (!question) return json({ ok: false, error: 'Otázka nenalezena.' }, 404);
-  question.markedCorrect = correct;
 
-  await env.USER_DATA.put(key, JSON.stringify(record), { metadata: testMetadata(record) });
-  return json({ ok: true, test: record });
+  const markedCorrect = correct === true ? 1 : correct === false ? 0 : null;
+  await env.DB.prepare('UPDATE test_questions SET marked_correct = ?1 WHERE id = ?2').bind(markedCorrect, questionId).run();
+
+  const questionRows = await getTestQuestionRows(env, testId);
+  return json({ ok: true, test: testRecordFromRows(testRow, questionRows) });
 }
 
 async function listMyTests(env, session) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
-  const prefix = testRecordKey(session.sub, '');
-  const tests = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ prefix, cursor });
-    for (const key of page.keys) {
-      tests.push({
-        id: key.name.slice(prefix.length),
-        assignedByName: key.metadata?.assignedByName || null,
-        status: key.metadata?.status || 'in_progress',
-        grade: key.metadata?.grade || null,
-        questionCount: key.metadata?.questionCount ?? null,
-        assignedAt: key.metadata?.assignedAt || null,
-        submittedAt: key.metadata?.submittedAt || null,
-      });
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
-  tests.sort((a, b) => (b.assignedAt || '').localeCompare(a.assignedAt || ''));
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  const { results } = await env.DB.prepare(
+    `SELECT t.id, t.assigned_by_name, t.status, t.grade, t.assigned_at, t.submitted_at,
+            COUNT(q.id) AS question_count
+     FROM tests t LEFT JOIN test_questions q ON q.test_id = t.id
+     WHERE t.discord_id = ?1
+     GROUP BY t.id
+     ORDER BY t.assigned_at DESC`
+  ).bind(session.sub).all();
+
+  const tests = results.map((row) => ({
+    id: row.id,
+    assignedByName: row.assigned_by_name,
+    status: row.status,
+    grade: row.grade,
+    questionCount: row.question_count,
+    assignedAt: row.assigned_at,
+    submittedAt: row.submitted_at,
+  }));
+
   return json({ ok: true, tests });
 }
 
 async function getMyTest(env, session, testId) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
-  const record = await env.USER_DATA.get(testRecordKey(session.sub, testId), 'json');
-  if (!record) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  const testRow = await env.DB.prepare('SELECT * FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, session.sub).first();
+  if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
+  const questionRows = await getTestQuestionRows(env, testId);
+  const record = testRecordFromRows(testRow, questionRows);
   return json({
     ok: true,
     test: {
