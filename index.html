@@ -340,9 +340,43 @@
       <div class="admin-list" id="readListBody"></div>
       <div class="report-actions">
         <button type="button" class="btn ghost" id="readListClose">Zavřít</button>
+        <button type="button" class="btn ghost" id="readListPreviewBtn" disabled>👁 Náhled obsahu</button>
         <button type="button" class="btn primary" id="readListAssignBtn" disabled>Zadat test z vybraných (0/5+)</button>
       </div>
       <small id="readListAssignMsg" role="status"></small>
+    </div>
+  </dialog>
+
+  <dialog class="report-dialog ticket-dialog" id="bulkAssignDialog">
+    <div class="report-box">
+      <b id="bulkAssignTitle">Hromadné zadání testu</b>
+      <p class="dialog-hint" id="bulkAssignHint"></p>
+      <div class="admin-tabs" id="bulkTestTypeToggle">
+        <button type="button" class="admin-tab active" data-test-type="questions">Jen otázky</button>
+        <button type="button" class="admin-tab" data-test-type="scenario">Otázky + modelová situace</button>
+      </div>
+      <div class="test-scenario-picker" id="bulkTestScenarioPicker" hidden>
+        <label for="bulkTestScenarioSelect">Modelová situace, která bude součástí testu</label>
+        <select id="bulkTestScenarioSelect"><option value="">Načítám situace…</option></select>
+      </div>
+      <div class="admin-toolbar"><input type="search" class="admin-search" id="bulkAssignSearchInput" placeholder="Hledat téma…"></div>
+      <div class="admin-list" id="bulkAssignBody"></div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="bulkAssignClose">Zavřít</button>
+        <button type="button" class="btn primary" id="bulkAssignBtn" disabled>Zadat vybraným (0/5+)</button>
+      </div>
+      <small id="bulkAssignMsg" role="status"></small>
+    </div>
+  </dialog>
+
+  <dialog class="report-dialog ticket-dialog" id="testPreviewDialog">
+    <div class="report-box">
+      <b>Náhled obsahu testu</b>
+      <p class="dialog-hint">Plná banka otázek za vybraná témata (test pak náhodně vybere 10 z celého poolu) a náhled situace, pokud je vybraná — takhle bude vypadat, ne co přesně dostane student.</p>
+      <div id="testPreviewBody" class="admin-list"></div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="testPreviewClose">Zavřít</button>
+      </div>
     </div>
   </dialog>
 

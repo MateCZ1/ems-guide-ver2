@@ -134,6 +134,9 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/questions' && request.method === 'GET') return listQuestionBanks(env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'POST') return saveQuestionBank(request, env, session);
   if (url.pathname === '/api/admin/test/assign' && request.method === 'POST') return assignTest(request, env, session);
+  if (url.pathname === '/api/admin/test/preview' && request.method === 'POST') return previewTestContent(request, env, session);
+  if (url.pathname === '/api/admin/test/assign/bulk' && request.method === 'POST') return bulkAssignTest(request, env, session);
+  if (url.pathname === '/api/admin/broadcast' && request.method === 'POST') return broadcastAnnouncement(request, env, session);
   if (url.pathname === '/api/admin/test/cancel' && request.method === 'POST') return cancelTest(request, env, session);
   if (url.pathname === '/api/admin/tests' && request.method === 'GET') {
     const discordId = url.searchParams.get('discordId');
@@ -495,6 +498,43 @@ async function markNotificationsRead(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID.' }, 400);
   await env.DB.prepare('UPDATE notifications SET read = 1 WHERE id = ?1 AND discord_id = ?2').bind(id, session.sub).run();
+  return json({ ok: true });
+}
+
+async function broadcastAnnouncement(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const webhook = String(env.DISCORD_ANNOUNCEMENT_WEBHOOK_URL || '').trim();
+  if (!webhook) return json({ ok: false, error: 'Kanál pro oznámení zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const message = String(body?.message || '').slice(0, 2000).trim();
+  if (!message) return json({ ok: false, error: 'Napiš text oznámení.' }, 400);
+
+  try {
+    await fetch(webhook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        embeds: [{
+          title: '📢 Oznámení',
+          description: message,
+          color: 0x68a8ff,
+          footer: { text: `Odeslal/a ${session.displayName}` },
+          timestamp: new Date().toISOString(),
+        }],
+      }),
+    });
+  } catch (error) {
+    console.error('broadcast webhook failed:', error?.message || error);
+    return json({ ok: false, error: 'Odeslání se nepovedlo.' }, 502);
+  }
+
+  await logActivity(env, session, 'broadcast.send', message.slice(0, 80), null);
   return json({ ok: true });
 }
 
@@ -1899,7 +1939,7 @@ async function saveQuestionBank(request, env, session) {
   return json({ ok: true, questions });
 }
 
-async function assignTest(request, env, session) {
+async function previewTestContent(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
@@ -1909,21 +1949,35 @@ async function assignTest(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const discordId = String(body?.discordId || '').trim();
-  const userName = body?.userName ? String(body.userName).slice(0, 200) : null;
-  const topicIds = Array.isArray(body?.topicIds) ? [...new Set(body.topicIds.map((v) => String(v).slice(0, 200)))] : [];
+  const topicIds = Array.isArray(body?.topicIds) ? [...new Set(body.topicIds.map((v) => String(v).slice(0, 200)))].slice(0, 50) : [];
   const scenarioId = body?.scenarioId ? String(body.scenarioId).trim().slice(0, 100) : null;
 
-  if (!discordId) return json({ ok: false, error: 'Chybí uživatel.' }, 400);
-  if (topicIds.length < 5) return json({ ok: false, error: 'Vyber minimálně 5 přečtených témat.' }, 400);
+  const topicResults = [];
+  for (const topicId of topicIds) {
+    const { results } = await env.DB.prepare('SELECT text, answer FROM question_bank_items WHERE topic_id = ?1 ORDER BY position ASC').bind(topicId).all();
+    topicResults.push({ topicId, questions: results.map((q) => ({ text: q.text, answer: q.answer || '' })) });
+  }
+
+  let scenario = null;
+  if (scenarioId) {
+    const row = await env.DB.prepare('SELECT * FROM scenarios WHERE id = ?1').bind(scenarioId).first();
+    if (row) scenario = scenarioFromRow(row);
+  }
+
+  return json({ ok: true, topics: topicResults, scenario });
+}
+
+async function assignTestCore(env, session, discordId, userName, topicIds, scenarioId) {
+  if (!discordId) return { ok: false, error: 'Chybí uživatel.', status: 400 };
+  if (topicIds.length < 5) return { ok: false, error: 'Vyber minimálně 5 témat.', status: 400 };
 
   const existingActive = await env.DB.prepare('SELECT id FROM tests WHERE discord_id = ?1 AND status = ?2').bind(discordId, 'in_progress').first();
-  if (existingActive) return json({ ok: false, error: 'Uživatel už má aktivní test — nejdřív ho zruš nebo počkej na odevzdání.' }, 409);
+  if (existingActive) return { ok: false, error: 'Uživatel už má aktivní test — nejdřív ho zruš nebo počkej na odevzdání.', status: 409 };
 
   let scenarioItem = null;
   if (scenarioId) {
     const scenario = await env.DB.prepare('SELECT title FROM scenarios WHERE id = ?1').bind(scenarioId).first();
-    if (!scenario) return json({ ok: false, error: 'Vybraná modelová situace nebyla nalezena.' }, 400);
+    if (!scenario) return { ok: false, error: 'Vybraná modelová situace nebyla nalezena.', status: 400 };
     scenarioItem = { id: crypto.randomUUID(), type: 'scenario', scenarioId, scenarioTitle: scenario.title };
   }
 
@@ -1938,10 +1992,10 @@ async function assignTest(request, env, session) {
     for (const q of results) pool.push({ id: q.id, type: 'question', text: q.text, answer: q.answer || '', topicId });
   }
   if (missing.length) {
-    return json({ ok: false, error: `Tato témata ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}` }, 400);
+    return { ok: false, error: `Tato témata ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}`, status: 400 };
   }
   if (pool.length < 10) {
-    return json({ ok: false, error: 'Vybraná témata dohromady nemají dost otázek (potřeba alespoň 10).' }, 400);
+    return { ok: false, error: 'Vybraná témata dohromady nemají dost otázek (potřeba alespoň 10).', status: 400 };
   }
 
   for (let i = pool.length - 1; i > 0; i -= 1) {
@@ -1983,8 +2037,61 @@ async function assignTest(request, env, session) {
     gradedAt: null,
     gradedBy: null,
   };
+  return { ok: true, record };
+}
+
+async function assignTest(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const userName = body?.userName ? String(body.userName).slice(0, 200) : null;
+  const topicIds = Array.isArray(body?.topicIds) ? [...new Set(body.topicIds.map((v) => String(v).slice(0, 200)))] : [];
+  const scenarioId = body?.scenarioId ? String(body.scenarioId).trim().slice(0, 100) : null;
+
+  const outcome = await assignTestCore(env, session, discordId, userName, topicIds, scenarioId);
+  if (!outcome.ok) return json({ ok: false, error: outcome.error }, outcome.status);
+  const record = outcome.record;
 
   return json({ ok: true, test: record });
+}
+
+async function bulkAssignTest(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const users = Array.isArray(body?.users)
+    ? body.users
+        .map((u) => ({ discordId: String(u?.discordId || '').trim(), userName: u?.userName ? String(u.userName).slice(0, 200) : null }))
+        .filter((u) => u.discordId)
+        .slice(0, 100)
+    : [];
+  const topicIds = Array.isArray(body?.topicIds) ? [...new Set(body.topicIds.map((v) => String(v).slice(0, 200)))] : [];
+  const scenarioId = body?.scenarioId ? String(body.scenarioId).trim().slice(0, 100) : null;
+
+  if (!users.length) return json({ ok: false, error: 'Nevybral jsi žádné uživatele.' }, 400);
+
+  const assigned = [];
+  const skipped = [];
+  for (const user of users) {
+    const outcome = await assignTestCore(env, session, user.discordId, user.userName, topicIds, scenarioId);
+    if (outcome.ok) assigned.push(user.discordId);
+    else skipped.push({ discordId: user.discordId, userName: user.userName, reason: outcome.error });
+  }
+
+  return json({ ok: true, assigned: assigned.length, skipped });
 }
 
 async function cancelTest(request, env, session) {

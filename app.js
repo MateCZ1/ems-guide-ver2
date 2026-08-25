@@ -2223,6 +2223,8 @@
         <button class="admin-tab${state.adminTab === 'scenarios' ? ' active' : ''}" type="button" data-admin-tab="scenarios">Modelové situace</button>
         <button class="admin-tab${state.adminTab === 'progress' ? ' active' : ''}" type="button" data-admin-tab="progress">Postup</button>
         <button class="admin-tab${state.adminTab === 'accuracy' ? ' active' : ''}" type="button" data-admin-tab="accuracy">Přesnost témat</button>
+        <button class="admin-tab${state.adminTab === 'inactive' ? ' active' : ''}" type="button" data-admin-tab="inactive">Neaktivní</button>
+        <button class="admin-tab${state.adminTab === 'broadcast' ? ' active' : ''}" type="button" data-admin-tab="broadcast">Oznámení</button>
         ${state.isSuperAdmin ? `<button class="admin-tab${state.adminTab === 'activity' ? ' active' : ''}" type="button" data-admin-tab="activity">Log aktivity</button>` : ''}
       </div>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -2235,10 +2237,13 @@
     else if (state.adminTab === 'accuracy') await loadTopicAccuracy();
     else if (state.adminTab === 'users') await loadAdminUsers();
     else if (state.adminTab === 'activity') await loadActivityLog();
+    else if (state.adminTab === 'inactive') await loadInactiveUsers();
+    else if (state.adminTab === 'broadcast') renderBroadcastForm();
     else await loadAdminOverview();
   }
 
   const ACTIVITY_ACTION_LABELS = {
+    'broadcast.send': 'Poslal/a oznámení komunitě',
     'test.assign': 'Zadal test',
     'test.cancel': 'Zrušil test',
     'test.grade': 'Obodoval test',
@@ -2258,7 +2263,12 @@
 
   async function loadActivityLog() {
     const container = $('#adminList');
-    container.innerHTML = `<div class="admin-list" id="activityLogList"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    container.innerHTML = `
+      <div class="admin-toolbar">
+        <input type="search" class="admin-search" id="activityLogSearchInput" placeholder="Hledat podle osoby, akce nebo cíle…">
+        <select id="activityLogActionFilter"><option value="">Všechny akce</option></select>
+      </div>
+      <div class="admin-list" id="activityLogList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     try {
       const response = await fetch('/api/admin/activity-log', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
@@ -2268,16 +2278,105 @@
         list.innerHTML = '<div class="empty-card">Zatím tu nic není.</div>';
         return;
       }
-      list.innerHTML = result.entries.map((entry) => `
-        <div class="admin-row">
+      const actionsUsed = [...new Set(result.entries.map((entry) => entry.action))];
+      $('#activityLogActionFilter').innerHTML = '<option value="">Všechny akce</option>' + actionsUsed.map((action) =>
+        `<option value="${escapeHtml(action)}">${escapeHtml(ACTIVITY_ACTION_LABELS[action] || action)}</option>`).join('');
+      list.innerHTML = result.entries.map((entry) => {
+        const actorText = entry.actorName || entry.actorId;
+        const actionLabel = ACTIVITY_ACTION_LABELS[entry.action] || entry.action;
+        return `
+        <div class="admin-row" data-action="${escapeHtml(entry.action)}" data-search="${escapeHtml(`${actorText} ${actionLabel} ${entry.targetLabel || ''}`.toLocaleLowerCase('cs'))}">
           <div class="admin-row-info">
-            <b>${escapeHtml(ACTIVITY_ACTION_LABELS[entry.action] || entry.action)}${entry.targetLabel ? ' · ' + escapeHtml(entry.targetLabel) : ''}</b>
-            <small>${escapeHtml(entry.actorName || entry.actorId)} · ${new Date(entry.createdAt).toLocaleString('cs')}</small>
+            <b>${escapeHtml(actionLabel)}${entry.targetLabel ? ' · ' + escapeHtml(entry.targetLabel) : ''}</b>
+            <small>${escapeHtml(actorText)} · ${new Date(entry.createdAt).toLocaleString('cs')}</small>
           </div>
-        </div>`).join('');
+        </div>`;
+      }).join('');
+      const applyFilters = () => {
+        const needle = $('#activityLogSearchInput').value.trim().toLocaleLowerCase('cs');
+        const actionFilter = $('#activityLogActionFilter').value;
+        $$('.admin-row', list).forEach((row) => {
+          const matchesText = !needle || row.dataset.search.includes(needle);
+          const matchesAction = !actionFilter || row.dataset.action === actionFilter;
+          row.hidden = !matchesText || !matchesAction;
+        });
+      };
+      $('#activityLogSearchInput').oninput = applyFilters;
+      $('#activityLogActionFilter').onchange = applyFilters;
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst log aktivity.')}</div>`;
     }
+  }
+
+  async function loadInactiveUsers() {
+    const container = $('#adminList');
+    container.innerHTML = `
+      <div class="admin-toolbar"><input type="search" class="admin-search" id="inactiveSearchInput" placeholder="Hledat uživatele…"></div>
+      <p class="badge-section-hint">Seřazeno od nejdéle neaktivních — kdy naposledy přišla od uživatele nějaká akce (přihlášení, uložení postupu, denní otázka…).</p>
+      <div class="admin-list" id="inactiveList"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    try {
+      const response = await fetch('/api/admin/users', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst uživatele.');
+      const list = $('#inactiveList');
+      const users = [...result.users].sort((a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || ''));
+      if (!users.length) {
+        list.innerHTML = '<div class="empty-card">Zatím tu nikdo nemá uložená žádná data.</div>';
+        return;
+      }
+      const now = Date.now();
+      list.innerHTML = users.map((user) => {
+        const name = user.displayName || user.username || 'Neznámý uživatel';
+        const days = user.updatedAt ? Math.floor((now - new Date(user.updatedAt).getTime()) / 86400000) : null;
+        return `
+        <div class="admin-row" data-search="${escapeHtml(name.toLocaleLowerCase('cs'))}">
+          <div class="admin-row-info">
+            <b>${escapeHtml(name)}</b>
+            <small>@${escapeHtml(user.username || '?')} · ${days === null ? 'neznámo kdy' : days === 0 ? 'dnes aktivní' : `naposledy před ${days} ${days === 1 ? 'dnem' : days >= 2 && days <= 4 ? 'dny' : 'dny'}`}</small>
+          </div>
+        </div>`;
+      }).join('');
+      bindSimpleAdminSearch('inactiveSearchInput', '#inactiveList', '.admin-row');
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst uživatele.')}</div>`;
+    }
+  }
+
+  function renderBroadcastForm() {
+    const container = $('#adminList');
+    container.innerHTML = `
+      <p class="badge-section-hint">Pošle jednu zprávu do Discord kanálu, který má nastavené oznamovací webhooky. Nedá se vzít zpět.</p>
+      <textarea id="broadcastMessageInput" rows="5" maxlength="2000" placeholder="Text oznámení pro komunitu…"></textarea>
+      <div class="report-actions" style="margin-top:12px">
+        <button type="button" class="btn primary" id="broadcastSendBtn">📢 Odeslat oznámení</button>
+      </div>
+      <small id="broadcastMsg" role="status"></small>`;
+    $('#broadcastSendBtn').onclick = async () => {
+      const message = $('#broadcastMessageInput').value.trim();
+      if (!message) return;
+      if (!confirm('Opravdu odeslat toto oznámení komunitě? Nedá se vzít zpět.')) return;
+      const btn = $('#broadcastSendBtn');
+      btn.disabled = true;
+      btn.textContent = 'Odesílám…';
+      $('#broadcastMsg').textContent = '';
+      try {
+        const response = await fetch('/api/admin/broadcast', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ message }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Odeslání selhalo.');
+        $('#broadcastMessageInput').value = '';
+        $('#broadcastMsg').textContent = 'Odesláno.';
+      } catch (error) {
+        $('#broadcastMsg').textContent = error.message || 'Odeslání selhalo.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '📢 Odeslat oznámení';
+      }
+    };
   }
 
   async function loadAdminOverview() {
@@ -2407,6 +2506,130 @@
     };
   }
 
+  let bulkAssignUsers = [];
+
+  function openBulkAssignDialog(compositeValues) {
+    bulkAssignUsers = compositeValues.map((value) => {
+      const [discordId, encodedName] = value.split('::');
+      return { discordId, userName: decodeURIComponent(encodedName || '') || null };
+    });
+    const dialog = $('#bulkAssignDialog');
+    $('#bulkAssignTitle').textContent = `Hromadné zadání testu (${bulkAssignUsers.length} uživatelů)`;
+    $('#bulkAssignHint').textContent = `Vybraní: ${bulkAssignUsers.map((u) => u.userName || u.discordId).join(', ')}. Témata se vybírají ze všech kapitol, ne jen z toho, co který uživatel přečetl.`;
+    $('#bulkAssignMsg').textContent = '';
+    setBulkTestType('questions');
+    const realmList = data.realms.filter((realm) => realm.key !== 'all');
+    $('#bulkAssignBody').innerHTML = realmList.map((realm) => {
+      const realmCategories = categories.filter((category) => category.realm === realm.key);
+      if (!realmCategories.length) return '';
+      return `
+      <details class="question-realm-group" open>
+        <summary><b>${realm.icon} ${escapeHtml(realm.title)}</b></summary>
+        <div class="question-category-list">
+          ${realmCategories.map((category) => {
+            const realTopics = category.topics.filter((topic) => !topic.reference);
+            if (!realTopics.length) return '';
+            return `
+            <details class="question-category-group">
+              <summary><b>${escapeHtml(category.title)}</b></summary>
+              <div class="question-topic-list">
+                ${realTopics.map((topic) => `
+                  <label class="topic-row test-select-row" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
+                    <span class="topic-row-icon">${topicIcon(topic)}</span>
+                    <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
+                    <input type="checkbox" class="test-select-checkbox bulk-test-select-checkbox" value="${topic.id}">
+                  </label>`).join('')}
+              </div>
+            </details>`;
+          }).join('')}
+        </div>
+      </details>`;
+    }).join('');
+    $$('.bulk-test-select-checkbox', $('#bulkAssignBody')).forEach((checkbox) => checkbox.onchange = updateBulkAssignButtonState);
+    $('#bulkAssignSearchInput').value = '';
+    updateBulkAssignButtonState();
+    dialog.showModal();
+  }
+
+  function setBulkTestType(mode) {
+    const toggle = $('#bulkTestTypeToggle');
+    toggle.dataset.mode = mode;
+    $$('.admin-tab', toggle).forEach((button) => button.classList.toggle('active', button.dataset.testType === mode));
+    $('#bulkTestScenarioPicker').hidden = mode !== 'scenario';
+    if (mode === 'scenario') loadBulkTestScenarioOptions();
+    updateBulkAssignButtonState();
+  }
+
+  let bulkTestScenarioOptionsLoaded = false;
+
+  async function loadBulkTestScenarioOptions() {
+    if (bulkTestScenarioOptionsLoaded) return;
+    const select = $('#bulkTestScenarioSelect');
+    try {
+      const response = await fetch('/api/admin/scenarios', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst situace.');
+      const scenarios = result.scenarios || [];
+      if (!scenarios.length) {
+        select.innerHTML = '<option value="">Zatím nejsou žádné modelové situace</option>';
+        return;
+      }
+      const byRealm = new Map();
+      scenarios.forEach((scenario) => {
+        if (!byRealm.has(scenario.realm)) byRealm.set(scenario.realm, []);
+        byRealm.get(scenario.realm).push(scenario);
+      });
+      select.innerHTML = `<option value="">— vyber situaci —</option>${[...byRealm.entries()].map(([realmKey, list]) => `
+        <optgroup label="${escapeHtml(realmNames[realmKey] || realmKey)}">
+          ${list.map((scenario) => `<option value="${escapeHtml(scenario.id)}">${escapeHtml(scenario.title)}</option>`).join('')}
+        </optgroup>`).join('')}`;
+      bulkTestScenarioOptionsLoaded = true;
+    } catch (error) {
+      select.innerHTML = `<option value="">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</option>`;
+    }
+  }
+
+  function updateBulkAssignButtonState() {
+    const checked = $$('.bulk-test-select-checkbox:checked', $('#bulkAssignBody'));
+    const btn = $('#bulkAssignBtn');
+    const scenarioMode = $('#bulkTestTypeToggle').dataset.mode === 'scenario';
+    const scenarioOk = !scenarioMode || Boolean($('#bulkTestScenarioSelect').value);
+    btn.disabled = checked.length < 5 || !scenarioOk;
+    btn.textContent = `Zadat vybraným (${checked.length}/5+)`;
+  }
+
+  async function submitBulkAssign() {
+    const checked = $$('.bulk-test-select-checkbox:checked', $('#bulkAssignBody'));
+    const topicIds = checked.map((checkbox) => checkbox.value);
+    if (topicIds.length < 5) return;
+    const scenarioMode = $('#bulkTestTypeToggle').dataset.mode === 'scenario';
+    const scenarioId = scenarioMode ? $('#bulkTestScenarioSelect').value : null;
+    if (scenarioMode && !scenarioId) return;
+    if (!confirm(`Zadat test ${bulkAssignUsers.length} uživatelům? Každý se přepne do testovacího režimu.`)) return;
+
+    const btn = $('#bulkAssignBtn');
+    btn.disabled = true;
+    btn.textContent = 'Zadávám…';
+    $('#bulkAssignMsg').textContent = '';
+    try {
+      const response = await fetch('/api/admin/test/assign/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ users: bulkAssignUsers, topicIds, scenarioId: scenarioId || undefined }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Hromadné zadání selhalo.');
+      const skippedText = result.skipped.length ? ` Přeskočeno: ${result.skipped.map((s) => `${s.userName || s.discordId} (${s.reason})`).join('; ')}` : '';
+      $('#bulkAssignMsg').textContent = `Zadáno ${result.assigned} uživatelům.${skippedText}`;
+      updateBulkAssignButtonState();
+      if (state.adminTab === 'users') loadAdminUsers();
+    } catch (error) {
+      $('#bulkAssignMsg').textContent = error.message || 'Hromadné zadání selhalo.';
+      updateBulkAssignButtonState();
+    }
+  }
+
   function bindBulkSelect({ listSelector, selectAllId, countId, actionButtons }) {
     const list = $(listSelector);
     const selectAll = $(`#${selectAllId}`);
@@ -2451,17 +2674,25 @@
           <input type="search" class="admin-search" id="userSearchInput" placeholder="Hledat uživatele…">
           ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="resetStreaksBtn">🔄 Vynulovat streaky všem</button>' : ''}
         </div>
+        <div class="bulk-bar" id="userBulkBar">
+          <label class="bulk-select-all"><input type="checkbox" id="userSelectAll"> Vybrat vše</label>
+          <span class="bulk-count" id="userBulkCount"></span>
+          <button class="btn ghost" type="button" id="userBulkAssignTest" disabled>📝 Zadat test vybraným</button>
+        </div>
         <div class="admin-list" id="userListBody">${result.users.map((user) => `
-        <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}" data-is-test-champion="${user.isTestChampion ? '1' : '0'}">
-          <div class="admin-row-info">
-            <b>${crownedNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion, user.isTestChampion, user.isLegendChampion)}</b>
-            <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
-            <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek · ${user.read ?? 0} přečteno${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
-          </div>
-          <div class="admin-row-actions">
-            <button class="btn ghost admin-view-read" type="button">Zobrazit přečtené</button>
-            ${state.isSuperAdmin ? `<button class="btn ghost admin-toggle-champion" type="button">${user.isTestChampion ? '🚫 Zrušit testovacího šampiona' : '🎯 Nastavit jako testovacího šampiona'}</button>` : ''}
-            <button class="btn ghost admin-delete" type="button">Smazat data</button>
+        <div class="admin-row-wrap">
+          <input type="checkbox" class="bulk-select-checkbox" value="${escapeHtml(user.discordId)}::${encodeURIComponent(user.displayName || user.username || '')}">
+          <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}" data-is-test-champion="${user.isTestChampion ? '1' : '0'}">
+            <div class="admin-row-info">
+              <b>${crownedNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion, user.isTestChampion, user.isLegendChampion)}</b>
+              <small>@${escapeHtml(user.username || '?')} · ID ${escapeHtml(user.discordId)}</small>
+              <small>${user.favorites ?? 0} oblíbených · ${user.notes ?? 0} poznámek · ${user.read ?? 0} přečteno${user.updatedAt ? ' · naposledy ' + new Date(user.updatedAt).toLocaleDateString('cs') : ''}</small>
+            </div>
+            <div class="admin-row-actions">
+              <button class="btn ghost admin-view-read" type="button">Zobrazit přečtené</button>
+              ${state.isSuperAdmin ? `<button class="btn ghost admin-toggle-champion" type="button">${user.isTestChampion ? '🚫 Zrušit testovacího šampiona' : '🎯 Nastavit jako testovacího šampiona'}</button>` : ''}
+              <button class="btn ghost admin-delete" type="button">Smazat data</button>
+            </div>
           </div>
         </div>`).join('')}</div>`;
       $$('.admin-delete', container).forEach((button) => button.onclick = () => deleteAdminUser(button.closest('.admin-row').dataset.discordId, button));
@@ -2469,7 +2700,13 @@
       $$('.admin-toggle-champion', container).forEach((button) => button.onclick = () => toggleAdminChampion(button));
       const resetStreaksBtn = $('#resetStreaksBtn');
       if (resetStreaksBtn) resetStreaksBtn.onclick = () => resetAllStreaks(resetStreaksBtn);
-      bindSimpleAdminSearch('userSearchInput', '#userListBody', '.admin-row');
+      bindSimpleAdminSearch('userSearchInput', '#userListBody', '.admin-row-wrap');
+      bindBulkSelect({
+        listSelector: '#userListBody',
+        selectAllId: 'userSelectAll',
+        countId: 'userBulkCount',
+        actionButtons: [{ id: 'userBulkAssignTest', handler: openBulkAssignDialog }],
+      });
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
     }
@@ -2605,6 +2842,48 @@
     const scenarioOk = !scenarioMode || Boolean($('#testScenarioSelect').value);
     btn.disabled = checked.length < 5 || !scenarioOk;
     btn.textContent = `Zadat test z vybraných (${checked.length}/5+)`;
+    $('#readListPreviewBtn').disabled = checked.length < 1;
+  }
+
+  async function previewSelectedTestContent() {
+    const checked = $$('.test-select-checkbox:checked', $('#readListBody'));
+    const topicIds = checked.map((checkbox) => checkbox.value);
+    if (!topicIds.length) return;
+    const scenarioMode = $('#testTypeToggle').dataset.mode === 'scenario';
+    const scenarioId = scenarioMode ? $('#testScenarioSelect').value : null;
+    const dialog = $('#testPreviewDialog');
+    const body = $('#testPreviewBody');
+    body.innerHTML = `<div class="empty-card">${skeletonHtml()}</div>`;
+    dialog.showModal();
+    try {
+      const response = await fetch('/api/admin/test/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ topicIds, scenarioId: scenarioId || undefined }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst náhled.');
+      const topicBlocks = result.topics.map((entry) => {
+        const topic = topicById.get(entry.topicId);
+        const title = topic ? topic.title : entry.topicId;
+        return `
+        <div class="admin-row-wrap">
+          <b>${escapeHtml(title)}</b>
+          <div class="ticket-note-block"><small>${entry.questions.length} otázek</small>
+            <ol>${entry.questions.map((q) => `<li><b>${escapeHtml(q.text)}</b><br><span class="mark-badge">${escapeHtml(q.answer || '(bez odpovědi)')}</span></li>`).join('')}</ol>
+          </div>
+        </div>`;
+      }).join('');
+      const scenarioBlock = result.scenario ? `
+        <div class="admin-row-wrap">
+          <b>🧭 Modelová situace: ${escapeHtml(result.scenario.title)}</b>
+          <div class="ticket-note-block"><small>Úvod</small><p>${escapeHtml(result.scenario.intro || '(bez úvodu)')}</p></div>
+        </div>` : '';
+      body.innerHTML = topicBlocks + scenarioBlock || '<div class="empty-card">Vybraná témata zatím nemají žádné otázky.</div>';
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst náhled.')}</div>`;
+    }
   }
 
   function setTestType(mode) {
@@ -4020,7 +4299,20 @@
     });
     $('#readListClose').onclick = () => $('#readListDialog').close();
     $('#readListAssignBtn').onclick = assignSelectedTest;
+    $('#readListPreviewBtn').onclick = previewSelectedTestContent;
+    $('#testPreviewClose').onclick = () => $('#testPreviewDialog').close();
+    $('#testPreviewDialog').addEventListener('click', (event) => {
+      if (event.target === $('#testPreviewDialog')) $('#testPreviewDialog').close();
+    });
     $('#readListSearchInput').oninput = (event) => filterAdminNestedList('#readListBody', event.target.value, '.test-select-row[data-search]');
+    $('#bulkAssignClose').onclick = () => $('#bulkAssignDialog').close();
+    $('#bulkAssignBtn').onclick = submitBulkAssign;
+    $('#bulkAssignSearchInput').oninput = (event) => filterAdminNestedList('#bulkAssignBody', event.target.value, '.test-select-row[data-search]');
+    $$('.admin-tab', $('#bulkTestTypeToggle')).forEach((button) => button.onclick = () => setBulkTestType(button.dataset.testType));
+    $('#bulkTestScenarioSelect').onchange = updateBulkAssignButtonState;
+    $('#bulkAssignDialog').addEventListener('click', (event) => {
+      if (event.target === $('#bulkAssignDialog')) $('#bulkAssignDialog').close();
+    });
     $$('.admin-tab', $('#testTypeToggle')).forEach((button) => button.onclick = () => setTestType(button.dataset.testType));
     $('#testScenarioSelect').onchange = updateAssignButtonState;
     $('#readListDialog').addEventListener('click', (event) => {
