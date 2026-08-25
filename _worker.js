@@ -395,57 +395,33 @@ const SECRET_BADGE_IDS = new Set([
   'holiday-trio', 'streak-50', 'benge-easter-egg',
 ]);
 
-function userMetadata(session, data) {
-  return {
-    username: session.username,
-    displayName: session.displayName,
-    updatedAt: new Date().toISOString(),
-    favorites: (data.favorites || []).length,
-    notes: Object.keys(data.notes || {}).length,
-    read: (data.read || []).length,
-    completedScenarios: (data.completedScenarios || []).length,
-    timeBadges: (data.timeBadges || []).length,
-    dailyBonusBestStreak: data.dailyBonusBestStreak || 0,
-    isTestChampion: Boolean(data.isTestChampion),
-    realms: Array.isArray(session.realms) ? session.realms : [],
-  };
-}
-
 async function setTestChampionFlag(env, discordId, isTestChampion) {
-  if (!discordId || !env.USER_DATA) return;
-  const result = await env.USER_DATA.getWithMetadata(discordId, 'json');
-  if (!result || !result.value) return;
-  const data = result.value;
-  data.isTestChampion = isTestChampion;
-  const metadata = { ...(result.metadata || {}), isTestChampion, updatedAt: new Date().toISOString() };
-  await env.USER_DATA.put(discordId, JSON.stringify(data), { metadata });
+  if (!discordId || !env.DB) return;
+  await env.DB.prepare('UPDATE users SET is_test_champion = ?1, updated_at = ?2 WHERE discord_id = ?3')
+    .bind(isTestChampion ? 1 : 0, new Date().toISOString(), discordId).run();
 }
 
-// Scans every user record for a lingering isTestChampion flag and clears it,
-// except for keepDiscordId (if given). Doesn't rely on the testchampion:current
-// pointer being accurate, so it self-heals even if that record is missing or stale.
+// Clears the isTestChampion flag on every user except keepDiscordId (if given).
+// D1 is strongly consistent, so — unlike the old KV version — there's no
+// "self-heal" step needed here; a plain UPDATE can't drift out of sync.
 async function clearAllTestChampionFlagsExcept(env, keepDiscordId) {
-  if (!env.USER_DATA) return;
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      if (key.name === keepDiscordId) continue;
-      if (key.metadata?.isTestChampion) {
-        await setTestChampionFlag(env, key.name, false);
-      }
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  if (!env.DB) return;
+  if (keepDiscordId) {
+    await env.DB.prepare('UPDATE users SET is_test_champion = 0 WHERE is_test_champion = 1 AND discord_id != ?1').bind(keepDiscordId).run();
+  } else {
+    await env.DB.prepare('UPDATE users SET is_test_champion = 0 WHERE is_test_champion = 1').run();
+  }
 }
 
 async function touchUserRecord(env, session) {
-  if (!env.USER_DATA) return;
+  if (!env.DB) return;
   try {
-    const stored = await env.USER_DATA.get(session.sub, 'json');
-    const data = stored || { favorites: [], notes: {}, recent: [], read: [] };
-    await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
+    const nowIso = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO users (discord_id, username, display_name, realms, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(discord_id) DO UPDATE SET username = excluded.username, display_name = excluded.display_name, realms = excluded.realms, updated_at = excluded.updated_at`
+    ).bind(session.sub, session.username, session.displayName, JSON.stringify(session.realms || []), nowIso).run();
   } catch (error) {
     console.error('touchUserRecord failed:', error?.message || error);
   }
@@ -568,9 +544,36 @@ async function submitActiveTest(request, env, session, activeTestId) {
   return json({ ok: true });
 }
 
+function parseUserRow(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    realms: JSON.parse(row.realms || '[]'),
+    favorites: JSON.parse(row.favorites || '[]'),
+    notes: JSON.parse(row.notes || '{}'),
+    recent: JSON.parse(row.recent || '[]'),
+    read: JSON.parse(row.read || '[]'),
+    completedScenarios: JSON.parse(row.completed_scenarios || '[]'),
+    timeBadges: JSON.parse(row.time_badges || '[]'),
+    seenSecretBadges: row.seen_secret_badges === null ? null : JSON.parse(row.seen_secret_badges),
+    dailyBonusStreak: row.daily_bonus_streak || 0,
+    dailyBonusBestStreak: row.daily_bonus_best_streak || 0,
+    dailyBonusCount: row.daily_bonus_count || 0,
+    dailyBonusCorrectCount: row.daily_bonus_correct_count || 0,
+    dailyBonusCorrectStreak: row.daily_bonus_correct_streak || 0,
+    dailyBonusBestCorrectStreak: row.daily_bonus_best_correct_streak || 0,
+    dailyBonusMonthlyBestStreak: row.daily_bonus_monthly_best_streak || 0,
+    dailyBonusMonthlyBestMonthKey: row.daily_bonus_monthly_best_month_key || null,
+    dailyBonusLastCorrect: row.daily_bonus_last_correct === null ? null : Boolean(row.daily_bonus_last_correct),
+    dailyBonusLastDate: row.daily_bonus_last_date || null,
+    isTestChampion: Boolean(row.is_test_champion),
+  };
+}
+
 async function getUserData(env, session) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
-  const stored = await env.USER_DATA.get(session.sub, 'json');
+  if (!env.DB) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+  const row = await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(session.sub).first();
+  const stored = parseUserRow(row);
   return json({
     favorites: stored?.favorites || [],
     notes: stored?.notes || {},
@@ -592,7 +595,7 @@ async function getUserData(env, session) {
 }
 
 async function saveUserData(request, env, session) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -632,27 +635,33 @@ async function saveUserData(request, env, session) {
     ? [...new Set(body.timeBadges.map((value) => String(value).slice(0, 40)))].filter((id) => TIME_BADGE_IDS.has(id)).slice(0, 10)
     : [];
 
-  const existing = await env.USER_DATA.get(session.sub, 'json');
+  const existingRow = await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(session.sub).first();
+  const existing = parseUserRow(existingRow);
 
   const seenSecretBadges = Array.isArray(body?.seenSecretBadges)
     ? [...new Set(body.seenSecretBadges.map((value) => String(value).slice(0, 40)))].filter((id) => SECRET_BADGE_IDS.has(id)).slice(0, 40)
     : (existing?.seenSecretBadges ?? null);
 
-  const data = {
-    favorites, notes, recent, read, completedScenarios, timeBadges, seenSecretBadges,
-    dailyBonusStreak: existing?.dailyBonusStreak || 0,
-    dailyBonusBestStreak: existing?.dailyBonusBestStreak || 0,
-    dailyBonusCount: existing?.dailyBonusCount || 0,
-    dailyBonusCorrectCount: existing?.dailyBonusCorrectCount || 0,
-    dailyBonusCorrectStreak: existing?.dailyBonusCorrectStreak || 0,
-    dailyBonusBestCorrectStreak: existing?.dailyBonusBestCorrectStreak || 0,
-    dailyBonusMonthlyBestStreak: existing?.dailyBonusMonthlyBestStreak || 0,
-    dailyBonusMonthlyBestMonthKey: existing?.dailyBonusMonthlyBestMonthKey || null,
-    dailyBonusLastCorrect: existing?.dailyBonusLastCorrect ?? null,
-    dailyBonusLastDate: existing?.dailyBonusLastDate || null,
-    isTestChampion: Boolean(existing?.isTestChampion),
-  };
-  await env.USER_DATA.put(session.sub, JSON.stringify(data), { metadata: userMetadata(session, data) });
+  await env.DB.prepare(
+    `INSERT INTO users (discord_id, username, display_name, realms, favorites, notes, recent, read, completed_scenarios, time_badges, seen_secret_badges,
+       daily_bonus_streak, daily_bonus_best_streak, daily_bonus_count, daily_bonus_correct_count, daily_bonus_correct_streak, daily_bonus_best_correct_streak,
+       daily_bonus_monthly_best_streak, daily_bonus_monthly_best_month_key, daily_bonus_last_correct, daily_bonus_last_date, is_test_champion, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+     ON CONFLICT(discord_id) DO UPDATE SET
+       username = excluded.username, display_name = excluded.display_name, realms = excluded.realms,
+       favorites = excluded.favorites, notes = excluded.notes, recent = excluded.recent, read = excluded.read,
+       completed_scenarios = excluded.completed_scenarios, time_badges = excluded.time_badges, seen_secret_badges = excluded.seen_secret_badges,
+       updated_at = excluded.updated_at`
+  ).bind(
+    session.sub, session.username, session.displayName, JSON.stringify(session.realms || []),
+    JSON.stringify(favorites), JSON.stringify(notes), JSON.stringify(recent), JSON.stringify(read),
+    JSON.stringify(completedScenarios), JSON.stringify(timeBadges), seenSecretBadges === null ? null : JSON.stringify(seenSecretBadges),
+    existing?.dailyBonusStreak || 0, existing?.dailyBonusBestStreak || 0, existing?.dailyBonusCount || 0, existing?.dailyBonusCorrectCount || 0,
+    existing?.dailyBonusCorrectStreak || 0, existing?.dailyBonusBestCorrectStreak || 0, existing?.dailyBonusMonthlyBestStreak || 0,
+    existing?.dailyBonusMonthlyBestMonthKey || null, existing?.dailyBonusLastCorrect === null || existing?.dailyBonusLastCorrect === undefined ? null : (existing.dailyBonusLastCorrect ? 1 : 0),
+    existing?.dailyBonusLastDate || null, existing?.isTestChampion ? 1 : 0, new Date().toISOString()
+  ).run();
+
   return json({ ok: true });
 }
 
@@ -844,7 +853,6 @@ async function getAdminOverview(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
 
-  let totalUsers = 0;
   let unresolvedReports = 0;
   let totalScenarios = 0;
 
@@ -853,9 +861,7 @@ async function getAdminOverview(env, session) {
     const page = await env.USER_DATA.list({ cursor });
     for (const key of page.keys) {
       const name = key.name;
-      if (!name.includes(':')) {
-        totalUsers += 1;
-      } else if (name.startsWith('report:')) {
+      if (name.startsWith('report:')) {
         const status = key.metadata?.status || 'new';
         if (status === 'new' || status === 'in_progress') unresolvedReports += 1;
       } else if (name.startsWith('scenario:')) {
@@ -865,9 +871,12 @@ async function getAdminOverview(env, session) {
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
 
+  let totalUsers = 0;
   let inProgressTests = 0;
   let pendingGradeTests = 0;
   if (env.DB) {
+    const userCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
+    totalUsers = userCount?.n || 0;
     const counts = await env.DB.prepare(
       `SELECT
          SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS inProgress,
@@ -907,34 +916,28 @@ async function computeRawBadgeStats(env, request) {
   }
 
   const stats = new Map();
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      const stored = await env.USER_DATA.get(key.name, 'json');
-      if (!stored) continue;
-      const readSet = new Set(stored.read || []);
-      let chapterBadges = 0;
-      let realmBadges = 0;
-      for (const categoryList of categoriesByRealm.values()) {
-        let realmComplete = true;
-        for (const ids of categoryList) {
-          if (ids.every((id) => readSet.has(id))) chapterBadges += 1;
-          else realmComplete = false;
-        }
-        if (realmComplete) realmBadges += 1;
+  if (!env.DB) return stats;
+  const { results } = await env.DB.prepare('SELECT discord_id, username, display_name, read, completed_scenarios FROM users').all();
+  for (const row of results) {
+    const readSet = new Set(JSON.parse(row.read || '[]'));
+    let chapterBadges = 0;
+    let realmBadges = 0;
+    for (const categoryList of categoriesByRealm.values()) {
+      let realmComplete = true;
+      for (const ids of categoryList) {
+        if (ids.every((id) => readSet.has(id))) chapterBadges += 1;
+        else realmComplete = false;
       }
-      const scenarioBadges = (stored.completedScenarios || []).length;
-      stats.set(key.name, {
-        displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
-        chapterBadges,
-        realmBadges,
-        scenarioBadges,
-      });
+      if (realmComplete) realmBadges += 1;
     }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+    const scenarioBadges = JSON.parse(row.completed_scenarios || '[]').length;
+    stats.set(row.discord_id, {
+      displayName: row.display_name || row.username || 'Neznámý uživatel',
+      chapterBadges,
+      realmBadges,
+      scenarioBadges,
+    });
+  }
   return stats;
 }
 
@@ -956,18 +959,14 @@ async function computeRawTestStats(env) {
 
 async function buildDisplayNameMap(env) {
   const map = new Map();
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      map.set(key.name, {
-        displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
-        isTestChampion: Boolean(key.metadata?.isTestChampion),
-      });
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  if (!env.DB) return map;
+  const { results } = await env.DB.prepare('SELECT discord_id, username, display_name, is_test_champion FROM users').all();
+  for (const row of results) {
+    map.set(row.discord_id, {
+      displayName: row.display_name || row.username || 'Neznámý uživatel',
+      isTestChampion: Boolean(row.is_test_champion),
+    });
+  }
   return map;
 }
 
@@ -1075,7 +1074,7 @@ async function computeUserCategoryStats(env, discordId) {
 }
 
 async function getMyCategoryBadges(env, session) {
-  if (!env.USER_DATA) return json({ ok: true, badges: [] });
+  if (!env.DB) return json({ ok: true, badges: [] });
   const byCategory = await computeUserCategoryStats(env, session.sub);
   const badges = [];
   for (const [categoryKey, s] of Object.entries(byCategory)) {
@@ -1087,7 +1086,6 @@ async function getMyCategoryBadges(env, session) {
 }
 
 const SEASON_KEY = 'season:current';
-const TEST_CHAMPION_KEY = 'testchampion:current';
 const TEST_LEADERBOARD_MIN_MARKED = 5;
 
 async function getCurrentSeason(env) {
@@ -1100,27 +1098,21 @@ async function getCurrentSeason(env) {
 // yesterday) holds it. Nothing is persisted for this — it's recomputed fresh
 // on every request, so there's nothing to keep in sync or self-heal.
 async function getLiveStreakChampion(env) {
-  if (!env.USER_DATA) return null;
+  if (!env.DB) return null;
   const todayKey = new Date().toISOString().slice(0, 10);
   const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const { results } = await env.DB.prepare(
+    'SELECT discord_id, username, display_name, daily_bonus_streak FROM users WHERE daily_bonus_last_date = ?1 OR daily_bonus_last_date = ?2'
+  ).bind(todayKey, yesterdayKey).all();
   let best = null;
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      const stored = await env.USER_DATA.get(key.name, 'json');
-      if (!stored) continue;
-      const active = stored.dailyBonusLastDate === todayKey || stored.dailyBonusLastDate === yesterdayKey;
-      const streak = active ? (stored.dailyBonusStreak || 0) : 0;
-      if (streak <= 0) continue;
-      const displayName = key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel';
-      if (!best || streak > best.streak || (streak === best.streak && displayName.localeCompare(best.displayName, 'cs') < 0)) {
-        best = { discordId: key.name, displayName, streak };
-      }
+  for (const row of results) {
+    const streak = row.daily_bonus_streak || 0;
+    if (streak <= 0) continue;
+    const displayName = row.display_name || row.username || 'Neznámý uživatel';
+    if (!best || streak > best.streak || (streak === best.streak && displayName.localeCompare(best.displayName, 'cs') < 0)) {
+      best = { discordId: row.discord_id, displayName, streak };
     }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  }
   return best;
 }
 
@@ -1136,24 +1128,17 @@ async function getChampionInfo(env) {
 // resets or the "reset all streaks" admin tool (which deliberately leaves
 // dailyBonusBestStreak untouched).
 async function getAllTimeStreakChampion(env) {
-  if (!env.USER_DATA) return null;
+  if (!env.DB) return null;
+  const { results } = await env.DB.prepare('SELECT discord_id, username, display_name, daily_bonus_best_streak FROM users WHERE daily_bonus_best_streak > 0').all();
   let best = null;
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      const stored = await env.USER_DATA.get(key.name, 'json');
-      if (!stored) continue;
-      const streak = stored.dailyBonusBestStreak || 0;
-      if (streak <= 0) continue;
-      const displayName = key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel';
-      if (!best || streak > best.streak || (streak === best.streak && displayName.localeCompare(best.displayName, 'cs') < 0)) {
-        best = { discordId: key.name, displayName, streak };
-      }
+  for (const row of results) {
+    const streak = row.daily_bonus_best_streak || 0;
+    if (streak <= 0) continue;
+    const displayName = row.display_name || row.username || 'Neznámý uživatel';
+    if (!best || streak > best.streak || (streak === best.streak && displayName.localeCompare(best.displayName, 'cs') < 0)) {
+      best = { discordId: row.discord_id, displayName, streak };
     }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  }
   return best;
 }
 
@@ -1170,76 +1155,26 @@ async function getLegendChampionInfo(env) {
 // secret badges and history that shouldn't be erased by this.
 async function resetAllStreaks(env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
 
-  let count = 0;
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      const result = await env.USER_DATA.getWithMetadata(key.name, 'json');
-      if (!result || !result.value) continue;
-      const data = result.value;
-      if (!data.dailyBonusStreak && !data.dailyBonusLastDate) continue;
-      data.dailyBonusStreak = 0;
-      data.dailyBonusLastDate = null;
-      const metadata = { ...(result.metadata || {}), updatedAt: new Date().toISOString() };
-      await env.USER_DATA.put(key.name, JSON.stringify(data), { metadata });
-      count += 1;
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  const result = await env.DB.prepare(
+    `UPDATE users SET daily_bonus_streak = 0, daily_bonus_last_date = NULL, updated_at = ?1
+     WHERE daily_bonus_streak != 0 OR daily_bonus_last_date IS NOT NULL`
+  ).bind(new Date().toISOString()).run();
 
-  return json({ ok: true, count });
+  return json({ ok: true, count: result.meta?.changes || 0 });
 }
 
 // Red title: "testovací šampion" — season-based, exactly like the gold title
 // used to work before it was switched to the live streak above. Crowned at
-// season reset from the test-accuracy leaderboard's #1.
-async function getCurrentTestChampion(env) {
-  if (!env.USER_DATA) return null;
-  return await env.USER_DATA.get(TEST_CHAMPION_KEY, 'json');
-}
-
-async function setCurrentTestChampionRecord(env, discordId, displayName) {
-  if (!env.USER_DATA) return;
-  if (discordId) {
-    await env.USER_DATA.put(TEST_CHAMPION_KEY, JSON.stringify({ discordId, displayName }));
-  } else {
-    await env.USER_DATA.delete(TEST_CHAMPION_KEY);
-  }
-}
-
+// season reset from the test-accuracy leaderboard's #1. D1 is strongly
+// consistent, so the flag on the users row is queried directly — no cached
+// pointer, no self-heal needed (that whole dance was only ever needed
+// because KV list() could lag behind a recent write).
 async function getTestChampionInfo(env) {
-  let champion = await getCurrentTestChampion(env);
-  if (champion?.discordId && env.USER_DATA) {
-    // Validate the cached pointer against the actual per-user record with a
-    // strongly-consistent single-key read — the pointer can drift stale (e.g.
-    // after a removal that didn't fully propagate), so don't just trust it.
-    const check = await env.USER_DATA.getWithMetadata(champion.discordId, 'json');
-    if (!check?.metadata?.isTestChampion) {
-      champion = null;
-      await setCurrentTestChampionRecord(env, null, null);
-    }
-  }
-  if (!champion && env.USER_DATA) {
-    // Self-heal: the cached pointer is missing or stale, derive it from
-    // whoever's metadata still carries the flag and re-cache it.
-    let cursor;
-    outer: do {
-      const page = await env.USER_DATA.list({ cursor });
-      for (const key of page.keys) {
-        if (key.name.includes(':')) continue;
-        if (key.metadata?.isTestChampion) {
-          champion = { discordId: key.name, displayName: key.metadata?.displayName || key.metadata?.username || null };
-          break outer;
-        }
-      }
-      cursor = page.list_complete ? undefined : page.cursor;
-    } while (cursor);
-    if (champion) await setCurrentTestChampionRecord(env, champion.discordId, champion.displayName);
-  }
+  if (!env.DB) return json({ ok: true, champion: null });
+  const row = await env.DB.prepare('SELECT discord_id, username, display_name FROM users WHERE is_test_champion = 1 LIMIT 1').first();
+  const champion = row ? { discordId: row.discord_id, displayName: row.display_name || row.username || null } : null;
   return json({ ok: true, champion });
 }
 
@@ -1255,7 +1190,7 @@ function seasonSummary(season) {
 }
 
 async function getLeaderboard(env, session, request) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Systém odznaků zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Systém odznaků zatím není na serveru nastavené.' }, 503);
 
   const raw = await computeRawBadgeStats(env, request);
   const season = await getCurrentSeason(env);
@@ -1288,7 +1223,7 @@ async function getLeaderboard(env, session, request) {
 }
 
 async function getTestLeaderboard(env, session) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   const raw = await computeRawTestStats(env);
   const season = await getCurrentSeason(env);
@@ -1317,32 +1252,23 @@ async function getTestLeaderboard(env, session) {
 }
 
 async function getDailyStreakLeaderboard(env) {
-  if (!env.USER_DATA) return json({ ok: true, leaderboard: [] });
+  if (!env.DB) return json({ ok: true, leaderboard: [] });
 
   const monthKey = new Date().toISOString().slice(0, 7);
   const liveChampion = await getLiveStreakChampion(env);
   const legendChampion = await getAllTimeStreakChampion(env);
 
-  const leaderboard = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      const stored = await env.USER_DATA.get(key.name, 'json');
-      if (!stored) continue;
-      const streak = stored.dailyBonusMonthlyBestMonthKey === monthKey ? (stored.dailyBonusMonthlyBestStreak || 0) : 0;
-      if (streak <= 0) continue;
-      leaderboard.push({
-        discordId: key.name,
-        displayName: key.metadata?.displayName || key.metadata?.username || 'Neznámý uživatel',
-        streak,
-        isChampion: Boolean(liveChampion && liveChampion.discordId === key.name),
-        isLegendChampion: Boolean(legendChampion && legendChampion.discordId === key.name),
-      });
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  const { results } = await env.DB.prepare(
+    'SELECT discord_id, username, display_name, daily_bonus_monthly_best_streak, daily_bonus_monthly_best_month_key FROM users WHERE daily_bonus_monthly_best_month_key = ?1 AND daily_bonus_monthly_best_streak > 0'
+  ).bind(monthKey).all();
+
+  const leaderboard = results.map((row) => ({
+    discordId: row.discord_id,
+    displayName: row.display_name || row.username || 'Neznámý uživatel',
+    streak: row.daily_bonus_monthly_best_streak || 0,
+    isChampion: Boolean(liveChampion && liveChampion.discordId === row.discord_id),
+    isLegendChampion: Boolean(legendChampion && legendChampion.discordId === row.discord_id),
+  }));
 
   leaderboard.sort((a, b) => b.streak - a.streak || a.displayName.localeCompare(b.displayName, 'cs'));
   return json({ ok: true, leaderboard: leaderboard.slice(0, 5) });
@@ -1430,7 +1356,7 @@ async function announceSeasonEnd(env, seasonNumber, topBadges, topTests) {
 
 async function setTestChampionByAdmin(request, env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.USER_DATA || !env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -1448,7 +1374,6 @@ async function setTestChampionByAdmin(request, env, session) {
     const displayNames = await buildDisplayNameMap(env);
     championDisplayName = displayNames.get(discordId)?.displayName || null;
   }
-  await setCurrentTestChampionRecord(env, discordId, championDisplayName);
 
   const season = await getCurrentSeason(env);
   if (season) {
@@ -1462,7 +1387,7 @@ async function setTestChampionByAdmin(request, env, session) {
 
 async function resetSeason(request, env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště sezón zatím není na serveru nastavené.' }, 503);
+  if (!env.USER_DATA || !env.DB) return json({ ok: false, error: 'Úložiště sezón zatím není na serveru nastavené.' }, 503);
 
   const previous = await getCurrentSeason(env);
   const rawBadges = await computeRawBadgeStats(env, request);
@@ -1511,7 +1436,6 @@ async function resetSeason(request, env, session) {
     if (newChampionId) {
       await setTestChampionFlag(env, newChampionId, true);
     }
-    await setCurrentTestChampionRecord(env, newChampionId, newChampionDisplayName);
   }
 
   const badgeBaselines = {};
@@ -1544,7 +1468,7 @@ function simpleHash(str) {
 }
 
 async function getDailyQuestion(env, session, request) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
+  if (!env.USER_DATA || !env.DB) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
 
   const bank = await env.USER_DATA.get('dailyquiz:bank', 'json');
   if (!Array.isArray(bank) || !bank.length) return json({ ok: true, question: null });
@@ -1573,7 +1497,8 @@ async function getDailyQuestion(env, session, request) {
   const todayKey = new Date().toISOString().slice(0, 10);
   const picked = candidates[simpleHash(todayKey) % candidates.length];
 
-  const stored = await env.USER_DATA.get(session.sub, 'json');
+  const row = await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(session.sub).first();
+  const stored = parseUserRow(row);
   const answeredToday = stored?.dailyBonusLastDate === todayKey;
 
   return json({
@@ -1597,7 +1522,7 @@ async function getDailyQuestion(env, session, request) {
 }
 
 async function answerDailyQuestion(request, env, session) {
-  if (!env.USER_DATA) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
+  if (!env.USER_DATA || !env.DB) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
 
   let body;
   try {
@@ -1617,7 +1542,8 @@ async function answerDailyQuestion(request, env, session) {
   const picked = Array.isArray(bank) ? bank.find((q) => q.id === questionId) : null;
   if (!picked) return json({ ok: false, error: 'Otázka nenalezena.' }, 404);
 
-  const stored = (await env.USER_DATA.get(session.sub, 'json')) || { favorites: [], notes: {}, recent: [], read: [], completedScenarios: [], timeBadges: [] };
+  const existingRow = await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(session.sub).first();
+  const stored = parseUserRow(existingRow) || {};
   if (stored.dailyBonusLastDate === todayKey) {
     return json({
       ok: true,
@@ -1649,18 +1575,25 @@ async function answerDailyQuestion(request, env, session) {
   const monthlyBaseline = stored.dailyBonusMonthlyBestMonthKey === monthKey ? (stored.dailyBonusMonthlyBestStreak || 0) : 0;
   const monthlyBestStreak = Math.max(monthlyBaseline, streak);
 
-  stored.dailyBonusLastDate = todayKey;
-  stored.dailyBonusStreak = streak;
-  stored.dailyBonusBestStreak = bestStreak;
-  stored.dailyBonusCorrectStreak = correctStreak;
-  stored.dailyBonusBestCorrectStreak = bestCorrectStreak;
-  stored.dailyBonusMonthlyBestStreak = monthlyBestStreak;
-  stored.dailyBonusMonthlyBestMonthKey = monthKey;
-  stored.dailyBonusCount = totalAnswered;
-  stored.dailyBonusCorrectCount = totalCorrect;
-  stored.dailyBonusLastCorrect = correct;
+  await env.DB.prepare(
+    `INSERT INTO users (discord_id, username, display_name, daily_bonus_last_date, daily_bonus_streak, daily_bonus_best_streak,
+       daily_bonus_correct_streak, daily_bonus_best_correct_streak, daily_bonus_monthly_best_streak, daily_bonus_monthly_best_month_key,
+       daily_bonus_count, daily_bonus_correct_count, daily_bonus_last_correct, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+     ON CONFLICT(discord_id) DO UPDATE SET
+       username = excluded.username, display_name = excluded.display_name,
+       daily_bonus_last_date = excluded.daily_bonus_last_date, daily_bonus_streak = excluded.daily_bonus_streak,
+       daily_bonus_best_streak = excluded.daily_bonus_best_streak, daily_bonus_correct_streak = excluded.daily_bonus_correct_streak,
+       daily_bonus_best_correct_streak = excluded.daily_bonus_best_correct_streak, daily_bonus_monthly_best_streak = excluded.daily_bonus_monthly_best_streak,
+       daily_bonus_monthly_best_month_key = excluded.daily_bonus_monthly_best_month_key, daily_bonus_count = excluded.daily_bonus_count,
+       daily_bonus_correct_count = excluded.daily_bonus_correct_count, daily_bonus_last_correct = excluded.daily_bonus_last_correct,
+       updated_at = excluded.updated_at`
+  ).bind(
+    session.sub, session.username, session.displayName, todayKey, streak, bestStreak,
+    correctStreak, bestCorrectStreak, monthlyBestStreak, monthKey,
+    totalAnswered, totalCorrect, correct ? 1 : 0, new Date().toISOString()
+  ).run();
 
-  await env.USER_DATA.put(session.sub, JSON.stringify(stored), { metadata: userMetadata(session, stored) });
   return json({ ok: true, alreadyAnswered: false, correct, correctIndex: picked.correctIndex, streak, bestStreak, totalAnswered, totalCorrect, bestCorrectStreak, monthlyBestStreak });
 }
 
@@ -1712,32 +1645,27 @@ async function getMyStats(env, session) {
 
 async function listStoredUsers(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
 
   const liveChampion = await getLiveStreakChampion(env);
   const legendChampion = await getAllTimeStreakChampion(env);
 
-  const users = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      users.push({
-        discordId: key.name,
-        username: key.metadata?.username || null,
-        displayName: key.metadata?.displayName || null,
-        updatedAt: key.metadata?.updatedAt || null,
-        favorites: key.metadata?.favorites ?? null,
-        notes: key.metadata?.notes ?? null,
-        read: key.metadata?.read ?? null,
-        isTestChampion: Boolean(key.metadata?.isTestChampion),
-        isChampion: Boolean(liveChampion && liveChampion.discordId === key.name),
-        isLegendChampion: Boolean(legendChampion && legendChampion.discordId === key.name),
-      });
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+  const { results } = await env.DB.prepare(
+    'SELECT discord_id, username, display_name, updated_at, favorites, notes, read, is_test_champion FROM users'
+  ).all();
+
+  const users = results.map((row) => ({
+    discordId: row.discord_id,
+    username: row.username || null,
+    displayName: row.display_name || null,
+    updatedAt: row.updated_at || null,
+    favorites: JSON.parse(row.favorites || '[]').length,
+    notes: Object.keys(JSON.parse(row.notes || '{}')).length,
+    read: JSON.parse(row.read || '[]').length,
+    isTestChampion: Boolean(row.is_test_champion),
+    isChampion: Boolean(liveChampion && liveChampion.discordId === row.discord_id),
+    isLegendChampion: Boolean(legendChampion && legendChampion.discordId === row.discord_id),
+  }));
 
   users.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   return json({ ok: true, users });
@@ -1745,32 +1673,23 @@ async function listStoredUsers(env, session) {
 
 async function listProgress(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
 
-  const knownUsers = [];
-  let cursor;
-  do {
-    const page = await env.USER_DATA.list({ cursor });
-    for (const key of page.keys) {
-      if (key.name.includes(':')) continue;
-      knownUsers.push({ discordId: key.name, realms: key.metadata?.realms || [] });
-    }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
-
-  const users = [];
-  for (const user of knownUsers) {
-    const stored = await env.USER_DATA.get(user.discordId, 'json');
-    users.push({ discordId: user.discordId, realms: user.realms, read: stored?.read || [] });
-  }
+  const { results } = await env.DB.prepare('SELECT discord_id, realms, read FROM users').all();
+  const users = results.map((row) => ({
+    discordId: row.discord_id,
+    realms: JSON.parse(row.realms || '[]'),
+    read: JSON.parse(row.read || '[]'),
+  }));
 
   return json({ ok: true, users });
 }
 
 async function getStoredUserDetail(env, session, discordId) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
-  const stored = await env.USER_DATA.get(discordId, 'json');
+  if (!env.DB) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+  const row = await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(discordId).first();
+  const stored = parseUserRow(row);
   if (!stored) return json({ ok: false, error: 'Uživatel nemá žádná uložená data.' }, 404);
   return json({
     ok: true,
@@ -1783,7 +1702,7 @@ async function getStoredUserDetail(env, session, discordId) {
 
 async function deleteStoredUser(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.USER_DATA) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
+  if (!env.USER_DATA || !env.DB) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
 
   let body;
   try {
@@ -1800,12 +1719,8 @@ async function deleteStoredUser(request, env, session) {
     season.testChampionDisplayName = null;
     await env.USER_DATA.put(SEASON_KEY, JSON.stringify(season));
   }
-  const currentTestChampion = await getCurrentTestChampion(env);
-  if (currentTestChampion?.discordId === discordId) {
-    await setCurrentTestChampionRecord(env, null, null);
-  }
 
-  await env.USER_DATA.delete(discordId);
+  await env.DB.prepare('DELETE FROM users WHERE discord_id = ?1').bind(discordId).run();
   return json({ ok: true });
 }
 
@@ -2302,7 +2217,7 @@ async function finishLogin(request, env) {
     superAdmin: roles.includes(SUPER_ADMIN_ROLE),
     exp: now() + hours * 3600,
   };
-  const existedBefore = env.USER_DATA ? Boolean(await env.USER_DATA.get(sessionPayload.sub)) : true;
+  const existedBefore = env.DB ? Boolean(await env.DB.prepare('SELECT 1 FROM users WHERE discord_id = ?1').bind(sessionPayload.sub).first()) : true;
   const session = await sign(sessionPayload, env.SESSION_SECRET);
   await touchUserRecord(env, sessionPayload);
 
