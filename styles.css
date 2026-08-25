@@ -161,7 +161,7 @@ button { color: inherit; }
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 0 7px 25px;
+  margin: 0 7px 16px;
   text-decoration: none;
 }
 .brand img { width: 42px; height: 42px; border-radius: 12px; box-shadow: 0 10px 24px rgba(30, 195, 165, .18); }
@@ -286,23 +286,32 @@ button { color: inherit; }
 .announcement-history-row small { color: var(--muted); }
 .announcement-history-row.expired { opacity: .55; }
 .search-trigger {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: min(620px, 100%);
-  height: 45px;
-  padding: 0 10px 0 15px;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: var(--panel);
-  color: var(--muted);
-  text-align: left;
-  transition: border-color var(--dur-fast) var(--ease-standard);
+  display: none;
 }
-.search-trigger:hover { border-color: var(--line-strong); }
 .search-trigger-inner { display: flex; align-items: center; gap: 11px; width: 100%; overflow: hidden; }
 .search-trigger-icon { flex: 0 0 auto; color: var(--accent); font-size: 22px; }
 .search-placeholder { overflow: hidden; flex: 1; white-space: nowrap; text-overflow: ellipsis; }
+
+.sidebar-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 41px;
+  margin: 0 0 18px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel);
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+}
+.sidebar-search:hover { border-color: var(--line-strong); background: var(--panel-soft); }
+.sidebar-search-icon { flex: 0 0 auto; color: var(--accent); font-size: 17px; }
+.sidebar-search-placeholder { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; }
+.sidebar-search kbd { flex: 0 0 auto; }
 kbd { padding: 3px 7px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg-deep); color: var(--subtle); font: 600 10px/1.3 var(--font); }
 .quick-btn {
   height: 43px;
@@ -997,6 +1006,19 @@ dialog[open]::backdrop { opacity: 1; }
   .toc-card nav { grid-template-columns: repeat(2, 1fr); }
   .quick-btn { display: none; }
   .user-copy { display: none; }
+  .search-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 43px;
+    height: 43px;
+    flex: 0 0 43px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+  }
+  .search-trigger .search-placeholder, .search-trigger kbd { display: none; }
 }
 
 @media (max-width: 650px) {
@@ -1039,50 +1061,6 @@ dialog[open]::backdrop { opacity: 1; }
 }
 
 @media (max-width: 1800px) {
-  .search-trigger {
-    width: 43px;
-    height: 43px;
-    flex: 0 0 43px;
-    padding: 0;
-    border-color: transparent;
-    background: transparent;
-    position: relative;
-    overflow: visible;
-  }
-  .search-trigger-inner {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 43px;
-    height: 43px;
-    padding: 0;
-    justify-content: flex-start;
-    border: 1px solid var(--line);
-    border-radius: 13px;
-    background: var(--panel);
-    overflow: hidden;
-    z-index: 25;
-    transition: width var(--dur-base) var(--ease-standard), padding var(--dur-base) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
-  }
-  .search-trigger-icon { margin: 0 auto; }
-  .search-trigger .search-placeholder,
-  .search-trigger kbd {
-    flex: 0 0 auto;
-    max-width: 0;
-    opacity: 0;
-    transition: max-width var(--dur-base) var(--ease-standard), opacity var(--dur-fast) ease;
-  }
-  .search-trigger:hover .search-trigger-inner,
-  .search-trigger:focus-within .search-trigger-inner {
-    width: min(420px, calc(100vw - 300px));
-    padding: 0 10px 0 15px;
-    justify-content: flex-start;
-    border-color: var(--line-strong);
-    box-shadow: var(--shadow);
-  }
-  .search-trigger:hover .search-placeholder, .search-trigger:focus-within .search-placeholder { max-width: 320px; opacity: 1; }
-  .search-trigger:hover kbd, .search-trigger:focus-within kbd { max-width: 60px; opacity: 1; }
-
   .champion-banner-label { display: none; }
   .champion-banner { padding: 0 11px; gap: 5px; }
 }

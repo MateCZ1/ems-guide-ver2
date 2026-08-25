@@ -4306,6 +4306,7 @@
     };
     $('#mobileOverlay').onclick = closeSidebar;
     $('#searchTrigger').onclick = openSearch;
+    $('#sidebarSearchTrigger').onclick = openSearch;
     $('#heroSearchBtn').onclick = openSearch;
     $('#browseBtn').onclick = () => $('#library').scrollIntoView({ behavior: 'smooth' });
     $('#quickBtn').onclick = () => { location.hash = 'xabcde'; };
