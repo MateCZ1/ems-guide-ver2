@@ -211,15 +211,33 @@
 
   function setView(view) {
     const views = { home: '#homeView', category: '#categoryView', topic: '#topicView', special: '#specialView' };
-    for (const [key, selector] of Object.entries(views)) {
-      const el = $(selector);
-      const show = view === key;
-      el.hidden = !show;
-      if (show) {
-        el.classList.remove('view-enter');
-        void el.offsetWidth;
-        el.classList.add('view-enter');
+    const apply = () => {
+      for (const [key, selector] of Object.entries(views)) {
+        $(selector).hidden = view !== key;
       }
+    };
+    // The content for `view` gets filled in by the caller right after this
+    // returns (still within the same synchronous task), so by the time the
+    // browser actually paints — whether that's a view-transition "after"
+    // snapshot or our own fallback animation frame — that content is
+    // already there. Neither path animates on stale/empty content.
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduced && document.startViewTransition) {
+      const transition = document.startViewTransition(apply);
+      // A transition gets skipped (rejecting `ready`) if another one starts
+      // before it settles, or the tab isn't visible at the moment — the DOM
+      // update from `apply` still lands either way, so this is harmless;
+      // just don't let it surface as an unhandled rejection.
+      transition.ready.catch(() => {});
+      transition.finished.catch(() => {});
+      return;
+    }
+    apply();
+    if (!reduced) {
+      const el = $(views[view]);
+      el.classList.remove('view-enter');
+      void el.offsetWidth;
+      el.classList.add('view-enter');
     }
   }
 
