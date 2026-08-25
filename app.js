@@ -1004,8 +1004,9 @@
   async function openFlashcards(topic) {
     $('#flashcardTopicTitle').textContent = topic.title;
     $('#flashcardCount').textContent = '';
-    $('#flashcardQuestion').textContent = 'Načítám…';
-    $('#flashcardQuestion').classList.remove('flipped');
+    $('#flashcardFront').textContent = 'Načítám…';
+    $('#flashcardBack').textContent = '';
+    $('#flashcardFlipper').classList.remove('flipped');
     $('#flashcardPrevBtn').hidden = true;
     $('#flashcardNextBtn').hidden = true;
     $('#flashcardFlipBtn').hidden = true;
@@ -1016,7 +1017,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
       if (!result.questions.length) {
         flashcardState = null;
-        $('#flashcardQuestion').textContent = 'Pro toto téma zatím nejsou k dispozici žádné procvičovací otázky.';
+        $('#flashcardFront').textContent = 'Pro toto téma zatím nejsou k dispozici žádné procvičovací otázky.';
         $('#flashcardCount').textContent = '';
         return;
       }
@@ -1026,7 +1027,7 @@
       renderFlashcard();
     } catch (error) {
       flashcardState = null;
-      $('#flashcardQuestion').textContent = error.message || 'Nepodařilo se načíst otázky.';
+      $('#flashcardFront').textContent = error.message || 'Nepodařilo se načíst otázky.';
     }
   }
 
@@ -1036,14 +1037,10 @@
     const question = questions[index];
     $('#flashcardCount').textContent = `Otázka ${index + 1}/${questions.length}`;
     $('#flashcardFlipBtn').hidden = false;
-    $('#flashcardQuestion').classList.toggle('flipped', flipped);
-    if (flipped) {
-      $('#flashcardQuestion').textContent = question.answer || 'Pro tuto otázku není uložená odpověď.';
-      $('#flashcardFlipBtn').textContent = '↺ Zpět na otázku';
-    } else {
-      $('#flashcardQuestion').textContent = question.text;
-      $('#flashcardFlipBtn').textContent = '🔄 Zobrazit odpověď';
-    }
+    $('#flashcardFront').textContent = question.text;
+    $('#flashcardBack').textContent = question.answer || 'Pro tuto otázku není uložená odpověď.';
+    $('#flashcardFlipper').classList.toggle('flipped', flipped);
+    $('#flashcardFlipBtn').textContent = flipped ? '↺ Zpět na otázku' : '🔄 Zobrazit odpověď';
   }
 
   function stepFlashcard(delta) {
