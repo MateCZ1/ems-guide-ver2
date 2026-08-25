@@ -2712,8 +2712,8 @@
   function updateQuestionEditorButtons() {
     const rows = $$('.question-editor-row', $('#questionEditorList'));
     $$('.question-editor-remove', $('#questionEditorList')).forEach((button) => { button.disabled = rows.length <= 2; });
-    $('#questionEditorAdd').disabled = rows.length >= 5;
-    $('#questionEditorCount').textContent = `${rows.length}/5 otázek`;
+    $('#questionEditorAdd').disabled = rows.length >= 10;
+    $('#questionEditorCount').textContent = `${rows.length}/10 otázek`;
   }
 
   function openQuestionEditor(topicId, questions) {

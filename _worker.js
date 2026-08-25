@@ -1839,7 +1839,7 @@ async function saveQuestionBank(request, env, session) {
       answer: String(item?.answer || '').slice(0, 1000).trim(),
     }))
     .filter((item) => item.text)
-    .slice(0, 5)
+    .slice(0, 10)
     .map((item) => ({ id: crypto.randomUUID(), text: item.text, answer: item.answer }));
 
   if (questions.length < 2) return json({ ok: false, error: 'Potřeba jsou minimálně 2 otázky.' }, 400);
