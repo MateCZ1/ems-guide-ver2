@@ -143,6 +143,7 @@ async function route(request, env) {
   if (url.pathname === '/api/my-weak-topics' && request.method === 'GET') return getMyWeakTopics(env, session);
   if (url.pathname === '/api/my-season-trend' && request.method === 'GET') return getMySeasonTrend(env, session);
   if (url.pathname === '/api/admin/topic-accuracy' && request.method === 'GET') return getTopicAccuracyReport(env, session);
+  if (url.pathname === '/api/admin/activity-log' && request.method === 'GET') return listActivityLog(env, session, request);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
@@ -337,6 +338,7 @@ async function updateReport(request, env, session) {
     'UPDATE reports SET status = ?1, admin_note = ?2, assigned_to_id = ?3, assigned_to_name = ?4, updated_at = ?5 WHERE id = ?6'
   ).bind(ticket.status, ticket.adminNote, ticket.assignedTo?.id || null, ticket.assignedTo?.name || null, ticket.updatedAt, id).run();
 
+  await logActivity(env, session, 'report.update', ticket.topicTitle || id, { status: ticket.status, claim: body.claim === true, release: body.release === true });
   return json({ ok: true, report: ticket });
 }
 
@@ -363,6 +365,7 @@ async function bulkUpdateReports(request, env, session) {
   const results = await env.DB.batch(statements);
   const updated = results.reduce((sum, r) => sum + (r.meta?.changes || 0), 0);
 
+  await logActivity(env, session, 'report.bulk_update', `${updated} hlášení → ${status}`, { ids, status });
   return json({ ok: true, updated });
 }
 
@@ -379,11 +382,50 @@ async function deleteReport(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID hlášení.' }, 400);
 
-  const row = await env.DB.prepare('SELECT id FROM reports WHERE id = ?1').bind(id).first();
+  const row = await env.DB.prepare('SELECT id, topic_title FROM reports WHERE id = ?1').bind(id).first();
   if (!row) return json({ ok: false, error: 'Hlášení nenalezeno.' }, 404);
 
   await env.DB.prepare('DELETE FROM reports WHERE id = ?1').bind(id).run();
+  await logActivity(env, session, 'report.delete', row.topic_title || id, null);
   return json({ ok: true });
+}
+
+async function logActivity(env, session, action, targetLabel, details) {
+  if (!env.DB) return;
+  try {
+    await env.DB.prepare(
+      'INSERT INTO activity_log (id, actor_id, actor_name, action, target_label, details, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
+    ).bind(
+      crypto.randomUUID(), session.sub, session.displayName || null, action,
+      targetLabel || null, details ? JSON.stringify(details) : null, new Date().toISOString()
+    ).run();
+  } catch (error) {
+    console.error('logActivity failed:', error?.message || error);
+  }
+}
+
+async function listActivityLog(env, session, request) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Log aktivity zatím není na serveru nastavený.' }, 503);
+
+  const url = new URL(request.url);
+  const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit'), 10) || 200, 1), 500);
+
+  const { results } = await env.DB.prepare(
+    'SELECT id, actor_id, actor_name, action, target_label, details, created_at FROM activity_log ORDER BY created_at DESC LIMIT ?1'
+  ).bind(limit).all();
+
+  const entries = results.map((row) => ({
+    id: row.id,
+    actorId: row.actor_id,
+    actorName: row.actor_name,
+    action: row.action,
+    targetLabel: row.target_label,
+    details: row.details ? JSON.parse(row.details) : null,
+    createdAt: row.created_at,
+  }));
+
+  return json({ ok: true, entries });
 }
 
 const TIME_BADGE_IDS = new Set(['night-owl', 'early-bird', 'halloween', 'christmas', 'new-year', 'weekend', 'benge-easter-egg']);
@@ -822,6 +864,7 @@ async function saveScenario(request, env, session) {
      ON CONFLICT(id) DO UPDATE SET title = excluded.title, realm = excluded.realm, intro = excluded.intro,
        start_node = excluded.start_node, nodes = excluded.nodes, updated_at = excluded.updated_at`
   ).bind(record.id, record.title, record.realm, record.intro, record.startNode, JSON.stringify(record.nodes), record.updatedAt).run();
+  await logActivity(env, session, 'scenario.save', record.title, { id: record.id, realm: record.realm });
   return json({ ok: true, scenario: record });
 }
 
@@ -838,7 +881,9 @@ async function deleteScenario(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID situace.' }, 400);
 
+  const row = await env.DB.prepare('SELECT title FROM scenarios WHERE id = ?1').bind(id).first();
   await env.DB.prepare('DELETE FROM scenarios WHERE id = ?1').bind(id).run();
+  await logActivity(env, session, 'scenario.delete', row?.title || id, null);
   return json({ ok: true });
 }
 
@@ -1144,6 +1189,7 @@ async function resetAllStreaks(env, session) {
      WHERE daily_bonus_streak != 0 OR daily_bonus_last_date IS NOT NULL`
   ).bind(new Date().toISOString()).run();
 
+  await logActivity(env, session, 'streaks.reset', null, { count: result.meta?.changes || 0 });
   return json({ ok: true, count: result.meta?.changes || 0 });
 }
 
@@ -1364,6 +1410,7 @@ async function setTestChampionByAdmin(request, env, session) {
     await env.USER_DATA.put(SEASON_KEY, JSON.stringify(season));
   }
 
+  await logActivity(env, session, 'champion.set', discordId ? (championDisplayName || discordId) : 'zrušeno', null);
   return json({ ok: true });
 }
 
@@ -1438,6 +1485,7 @@ async function resetSeason(request, env, session) {
     testChampionDisplayName: newChampionDisplayName,
   };
   await env.USER_DATA.put(SEASON_KEY, JSON.stringify(nextSeason));
+  await logActivity(env, session, 'season.reset', `Sezóna #${nextSeason.number}`, { previousNumber: previous?.number || null, newChampionId });
   return json({ ok: true, season: seasonSummary(nextSeason) });
 }
 
@@ -1695,6 +1743,7 @@ async function deleteStoredUser(request, env, session) {
   }
 
   await env.DB.prepare('DELETE FROM users WHERE discord_id = ?1').bind(discordId).run();
+  await logActivity(env, session, 'user.delete', discordId, null);
   return json({ ok: true });
 }
 
@@ -1743,6 +1792,7 @@ async function saveQuestionBank(request, env, session) {
       'INSERT INTO question_bank_items (id, topic_id, position, text, answer) VALUES (?1, ?2, ?3, ?4, ?5)'
     ).bind(q.id, topicId, idx, q.text, q.answer)),
   ]);
+  await logActivity(env, session, 'questions.save', topicId, { count: questions.length });
   return json({ ok: true, questions });
 }
 
@@ -1812,6 +1862,7 @@ async function assignTest(request, env, session) {
     ).bind(q.id, testId, idx, q.type, q.text || null, q.answer || null, q.topicId || null, q.scenarioId || null, q.scenarioTitle || null)),
   ];
   await env.DB.batch(statements);
+  await logActivity(env, session, 'test.assign', userName || discordId, { topicIds, scenarioId });
 
   const record = {
     id: testId,
@@ -1851,6 +1902,7 @@ async function cancelTest(request, env, session) {
   await env.DB.prepare('UPDATE tests SET status = ?1, submitted_at = ?2 WHERE id = ?3')
     .bind('cancelled', new Date().toISOString(), testRow.id).run();
 
+  await logActivity(env, session, 'test.cancel', discordId, null);
   return json({ ok: true });
 }
 
@@ -1912,6 +1964,7 @@ async function deleteTestRecord(request, env, session) {
     env.DB.prepare('DELETE FROM tests WHERE id = ?1').bind(testId),
   ]);
 
+  await logActivity(env, session, 'test.delete', discordId, { testId });
   return json({ ok: true });
 }
 
@@ -1943,6 +1996,7 @@ async function bulkDeleteTests(request, env, session) {
     ]);
     deleted += 1;
   }
+  await logActivity(env, session, 'test.bulk_delete', `${deleted} testů`, { count: deleted });
   return json({ ok: true, deleted });
 }
 
@@ -1973,6 +2027,7 @@ async function gradeTest(request, env, session) {
 
   const updatedRow = { ...testRow, grade, graded_at: gradedAt, graded_by_id: gradedById, graded_by_name: gradedByName };
   const questionRows = await getTestQuestionRows(env, testId);
+  await logActivity(env, session, 'test.grade', `${discordId} → ${grade || 'zrušeno'}`, { testId });
   return json({ ok: true, test: testRecordFromRows(updatedRow, questionRows) });
 }
 

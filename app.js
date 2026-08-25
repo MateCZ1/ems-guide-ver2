@@ -2144,6 +2144,7 @@
         <button class="admin-tab${state.adminTab === 'scenarios' ? ' active' : ''}" type="button" data-admin-tab="scenarios">Modelové situace</button>
         <button class="admin-tab${state.adminTab === 'progress' ? ' active' : ''}" type="button" data-admin-tab="progress">Postup</button>
         <button class="admin-tab${state.adminTab === 'accuracy' ? ' active' : ''}" type="button" data-admin-tab="accuracy">Přesnost témat</button>
+        ${state.isSuperAdmin ? `<button class="admin-tab${state.adminTab === 'activity' ? ' active' : ''}" type="button" data-admin-tab="activity">Log aktivity</button>` : ''}
       </div>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     $$('[data-admin-tab]').forEach((button) => button.onclick = () => renderAdmin(button.dataset.adminTab));
@@ -2154,7 +2155,50 @@
     else if (state.adminTab === 'progress') await loadAdminProgress();
     else if (state.adminTab === 'accuracy') await loadTopicAccuracy();
     else if (state.adminTab === 'users') await loadAdminUsers();
+    else if (state.adminTab === 'activity') await loadActivityLog();
     else await loadAdminOverview();
+  }
+
+  const ACTIVITY_ACTION_LABELS = {
+    'test.assign': 'Zadal test',
+    'test.cancel': 'Zrušil test',
+    'test.grade': 'Obodoval test',
+    'test.delete': 'Smazal test',
+    'test.bulk_delete': 'Hromadně smazal testy',
+    'report.update': 'Upravil hlášení',
+    'report.bulk_update': 'Hromadně upravil hlášení',
+    'report.delete': 'Smazal hlášení',
+    'scenario.save': 'Uložil modelovou situaci',
+    'scenario.delete': 'Smazal modelovou situaci',
+    'questions.save': 'Uložil otázky ke kapitole',
+    'champion.set': 'Nastavil testovacího šampiona',
+    'user.delete': 'Smazal uživatelská data',
+    'streaks.reset': 'Vynuloval streaky všem',
+    'season.reset': 'Resetoval sezónu',
+  };
+
+  async function loadActivityLog() {
+    const container = $('#adminList');
+    container.innerHTML = `<div class="admin-list" id="activityLogList"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    try {
+      const response = await fetch('/api/admin/activity-log', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst log aktivity.');
+      const list = $('#activityLogList');
+      if (!result.entries.length) {
+        list.innerHTML = '<div class="empty-card">Zatím tu nic není.</div>';
+        return;
+      }
+      list.innerHTML = result.entries.map((entry) => `
+        <div class="admin-row">
+          <div class="admin-row-info">
+            <b>${escapeHtml(ACTIVITY_ACTION_LABELS[entry.action] || entry.action)}${entry.targetLabel ? ' · ' + escapeHtml(entry.targetLabel) : ''}</b>
+            <small>${escapeHtml(entry.actorName || entry.actorId)} · ${new Date(entry.createdAt).toLocaleString('cs')}</small>
+          </div>
+        </div>`).join('');
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst log aktivity.')}</div>`;
+    }
   }
 
   async function loadAdminOverview() {
