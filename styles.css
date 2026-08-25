@@ -486,19 +486,22 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 
 /* Primary path for section/view switching (browsers with View Transitions
    support): a real crossfade between the old and new screen content,
-   driven natively by the browser rather than our own class toggling. */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: 560ms; animation-timing-function: var(--ease-standard); }
-::view-transition-old(root) { animation-name: view-transition-fade-out; }
-::view-transition-new(root) { animation-name: view-transition-fade-in; }
+   driven natively by the browser rather than our own class toggling.
+   Only #appMain (the content area) gets its own named group and animates;
+   the root group — sidebar + topbar, i.e. everything outside #appMain —
+   is frozen with animation:none. Root's box always exactly matches the
+   viewport, so freezing it has no sizing/interpolation to go wrong,
+   unlike naming the sidebar/topbar individually (which caused a flash:
+   their view-transition groups need the browser's own size/position
+   interpolation to stay correctly placed, and animation:none stripped
+   that along with the fade). */
+#appMain { view-transition-name: main-content; }
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-old(main-content), ::view-transition-new(main-content) { animation-duration: 560ms; animation-timing-function: var(--ease-standard); }
+::view-transition-old(main-content) { animation-name: view-transition-fade-out; }
+::view-transition-new(main-content) { animation-name: view-transition-fade-in; }
 @keyframes view-transition-fade-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-16px) scale(.985); } }
 @keyframes view-transition-fade-in { from { opacity: 0; transform: translateY(16px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
-/* Pull the sidebar out of the root crossfade entirely — it's persistent
-   chrome, not page content, so it should stay put while the content
-   around it transitions. */
-#sidebar { view-transition-name: sidebar-nav; }
-::view-transition-group(sidebar-nav), ::view-transition-old(sidebar-nav), ::view-transition-new(sidebar-nav) { animation: none; }
-.topbar { view-transition-name: top-bar; }
-::view-transition-group(top-bar), ::view-transition-old(top-bar), ::view-transition-new(top-bar) { animation: none; }
 .breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 0 0 19px; color: var(--subtle); font-size: 10px; font-weight: 700; }
 .breadcrumbs button { padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; transition: color var(--dur-fast) var(--ease-standard); }
 .breadcrumbs button:hover { color: var(--accent); }
