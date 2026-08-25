@@ -92,19 +92,25 @@
             <div class="realm-rings" id="homeRealmRings" hidden></div>
           </div>
 
-          <div class="pulse-card" aria-label="Ilustrační monitor životních funkcí">
-            <div class="monitor-top"><span>PACIENT · LIVE</span><i></i></div>
-            <div class="ecg" aria-hidden="true">
-              <svg viewBox="0 0 600 160" preserveAspectRatio="none">
-                <polyline points="0,90 80,90 98,82 112,96 130,90 162,90 176,82 190,92 218,90 236,90 248,72 260,120 277,20 292,126 310,88 345,90 365,82 380,96 402,90 438,90 450,72 462,120 479,20 494,126 515,88 600,90"/>
-              </svg>
+          <div class="hero-visual">
+            <div class="pulse-card" aria-label="Ilustrační monitor životních funkcí">
+              <div class="monitor-top"><span>PACIENT · LIVE</span><i></i></div>
+              <div class="ecg" aria-hidden="true">
+                <svg viewBox="0 0 600 160" preserveAspectRatio="none">
+                  <polyline points="0,90 80,90 98,82 112,96 130,90 162,90 176,82 190,92 218,90 236,90 248,72 260,120 277,20 292,126 310,88 345,90 365,82 380,96 402,90 438,90 450,72 462,120 479,20 494,126 515,88 600,90"/>
+                </svg>
+              </div>
+              <div class="vitals">
+                <div><small>HR</small><b>78</b><span>bpm</span></div>
+                <div><small>SpO₂</small><b>98</b><span>%</span></div>
+                <div><small>ETCO₂</small><b>39</b><span>mmHg</span></div>
+              </div>
+              <div class="monitor-status"><span>● SINUSOVÝ RYTMUS</span><span>12.5 mm/s</span></div>
             </div>
-            <div class="vitals">
-              <div><small>HR</small><b>78</b><span>bpm</span></div>
-              <div><small>SpO₂</small><b>98</b><span>%</span></div>
-              <div><small>ETCO₂</small><b>39</b><span>mmHg</span></div>
-            </div>
-            <div class="monitor-status"><span>● SINUSOVÝ RYTMUS</span><span>12.5 mm/s</span></div>
+
+            <section class="specialists-section" id="specialistsSection" hidden>
+              <div id="specialistsCard"></div>
+            </section>
           </div>
         </section>
 
@@ -123,10 +129,6 @@
 
         <section class="top-streaks-section" id="topStreaksSection" hidden>
           <div id="topStreaksCard"></div>
-        </section>
-
-        <section class="specialists-section" id="specialistsSection" hidden>
-          <div id="specialistsCard"></div>
         </section>
 
         <section class="content-section recent-section" id="recentSection" hidden>

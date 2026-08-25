@@ -322,9 +322,10 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .top-streaks-section { max-width: 1080px; margin: 0 auto 24px; }
 .top-streaks-title { margin: 0 0 12px; font-size: 17px; }
 .top-streaks-list { max-width: 420px; }
-.specialists-section { max-width: 1080px; margin: 0 auto 24px; }
-.specialists-title { margin: 0 0 12px; font-size: 17px; }
-.specialists-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; max-width: 900px; }
+.hero-visual { display: flex; flex-direction: column; gap: 18px; }
+.specialists-section { min-width: 0; }
+.specialists-title { margin: 0 0 12px; font-size: 15px; }
+.specialists-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
 .specialist-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--row-color, var(--accent)) 30%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--row-color, var(--accent)) 10%, var(--panel)); }
 .specialist-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; background: color-mix(in srgb, var(--row-color, var(--accent)) 25%, var(--panel)); font-size: 17px; }
 .specialist-copy { display: grid; gap: 2px; min-width: 0; }
