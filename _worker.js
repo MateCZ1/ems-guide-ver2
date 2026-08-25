@@ -14,10 +14,9 @@ const ALL_ACCESS_ROLE = '1539150568981794827';
 const SUPER_ADMIN_ROLE = '1539518101597462669';
 
 async function rateLimited(env, binding, key) {
-  if (!env[binding]) { console.log(`[ratelimit debug] binding ${binding} missing`); return false; }
+  if (!env[binding]) return false;
   try {
     const { success } = await env[binding].limit({ key: String(key) });
-    console.log(`[ratelimit debug] ${binding} key=${key} success=${success}`);
     return !success;
   } catch (error) {
     console.error(`rate limit check failed (${binding}):`, error?.message || error);
