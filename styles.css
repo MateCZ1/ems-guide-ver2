@@ -144,6 +144,8 @@ button { color: inherit; }
 .welcome-splash-icon { font-size: 40px; margin-bottom: 14px; }
 .welcome-splash-card h1 { font-size: clamp(22px, 3vw, 28px); margin-bottom: 12px; text-wrap: balance; }
 .welcome-splash-card p { color: var(--muted); font-size: 14px; line-height: 1.6; }
+.welcome-splash-card p a { color: var(--accent); font-weight: 700; text-decoration: none; }
+.welcome-splash-card p a:hover { text-decoration: underline; }
 
 .sidebar {
   position: fixed;

@@ -4648,7 +4648,7 @@
     const el = $('#welcomeSplash');
     if (isFirst) {
       $('#welcomeSplashTitle').textContent = 'Vítej v EMS Field Guide!';
-      $('#welcomeSplashText').textContent = 'Materiály najdeš rozdělené podle oblastí — stačí si jednu vybrat v postranním menu. Témata si můžeš označovat jako přečtená, procvičovat u nich otázky, projít modelové situace, a když ti správce zadá test, uvidíš ho hned po přihlášení. Klidně se rozkoukej.';
+      $('#welcomeSplashText').innerHTML = 'Materiály najdeš rozdělené podle oblastí — stačí si jednu vybrat v postranním menu. Témata si můžeš označovat jako přečtená, procvičovat u nich otázky, projít modelové situace, a když ti správce zadá test, uvidíš ho hned po přihlášení. Klidně se rozkoukej.<br><br>Appka ale nabízí mnohem víc než jen materiály — odznaky, žebříčky, denní otázky a spoustu dalšího. Všechno je vysvětlené v <a href="#help">Nápovědě</a>.';
     } else {
       $('#welcomeSplashTitle').textContent = name ? `Vítej zpět, ${name}!` : 'Vítej zpět!';
       $('#welcomeSplashText').textContent = 'Přejeme příjemné prohlížení.';
