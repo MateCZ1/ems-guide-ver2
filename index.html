@@ -57,14 +57,16 @@
     <header class="topbar">
       <button class="icon-btn menu-btn" id="menuBtn" aria-label="Otevřít menu" aria-expanded="false">☰</button>
       <button class="search-trigger" id="searchTrigger" type="button" aria-label="Otevřít vyhledávání">
-        <span>⌕</span>
-        <span class="search-placeholder">Hledat diagnózu, postup, vybavení nebo zkratku…</span>
-        <kbd>Ctrl K</kbd>
+        <span class="search-trigger-inner">
+          <span class="search-trigger-icon">⌕</span>
+          <span class="search-placeholder">Hledat diagnózu, postup, vybavení nebo zkratku…</span>
+          <kbd>Ctrl K</kbd>
+        </span>
       </button>
       <button class="quick-btn" id="quickBtn" type="button"><span>＋</span> XABCDE</button>
-      <a class="champion-banner" id="championBanner" href="#badges" hidden></a>
-      <a class="champion-banner test-champion-banner" id="testChampionBanner" href="#badges" hidden></a>
-      <a class="champion-banner legend-champion-banner" id="legendChampionBanner" href="#badges" hidden></a>
+      <a class="champion-banner" id="championBanner" href="#badges" title="Šampion série" hidden></a>
+      <a class="champion-banner test-champion-banner" id="testChampionBanner" href="#badges" title="Šampion testů" hidden></a>
+      <a class="champion-banner legend-champion-banner" id="legendChampionBanner" href="#badges" title="Legenda série" hidden></a>
       <div class="notifications-wrap" id="notificationsWrap" hidden>
         <button class="icon-btn notifications-btn" id="notificationsBtn" type="button" aria-label="Upozornění">
           🔔<span class="notifications-badge" id="notificationsBadge" hidden></span>
