@@ -492,6 +492,11 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 ::view-transition-new(root) { animation-name: view-transition-fade-in; }
 @keyframes view-transition-fade-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-16px) scale(.985); } }
 @keyframes view-transition-fade-in { from { opacity: 0; transform: translateY(16px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+/* Pull the sidebar out of the root crossfade entirely — it's persistent
+   chrome, not page content, so it should stay put while the content
+   around it transitions. */
+#sidebar { view-transition-name: sidebar-nav; }
+::view-transition-group(sidebar-nav), ::view-transition-old(sidebar-nav), ::view-transition-new(sidebar-nav) { animation: none; }
 .breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 0 0 19px; color: var(--subtle); font-size: 10px; font-weight: 700; }
 .breadcrumbs button { padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; transition: color var(--dur-fast) var(--ease-standard); }
 .breadcrumbs button:hover { color: var(--accent); }
