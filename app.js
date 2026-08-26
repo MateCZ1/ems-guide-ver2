@@ -66,10 +66,10 @@
   const realmNames = Object.fromEntries(data.realms.map((realm) => [realm.key, realm.title]));
   const specialistRealmOrder = ['field', 'hospital', 'psychiatry', 'training'];
   const realmSpecialistDefs = {
-    field: { icon: '🚑', title: 'Specialista terénu', color: 'var(--accent)' },
-    hospital: { icon: '🏥', title: 'Specialista nemocnice', color: 'var(--blue)' },
-    psychiatry: { icon: '🧠', title: 'Specialista psychiatrie', color: 'var(--pink)' },
-    training: { icon: '🎓', title: 'Specialista školení', color: 'var(--cyan)' },
+    field: { icon: '🚑', title: 'Specialista terénu' },
+    hospital: { icon: '🏥', title: 'Specialista nemocnice' },
+    psychiatry: { icon: '🧠', title: 'Specialista psychiatrie' },
+    training: { icon: '🎓', title: 'Specialista školení' },
   };
 
   function normalize(value) {
@@ -574,7 +574,7 @@
           const def = realmSpecialistDefs[realm];
           const holder = result.specialists?.[realm];
           return `
-            <div class="specialist-row" style="--row-color:${def.color}">
+            <div class="specialist-row">
               <span class="specialist-icon">${def.icon}</span>
               <span class="specialist-copy">
                 <b>${escapeHtml(def.title)}</b>

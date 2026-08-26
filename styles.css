@@ -320,19 +320,19 @@ kbd { padding: 3px 7px; border: 1px solid var(--line-strong); border-radius: 6px
   height: 43px;
   margin-left: auto;
   padding: 0 15px;
-  border: 1px solid rgba(255, 110, 114, .25);
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--red-soft);
+  background: var(--panel);
   color: var(--red);
   font-size: 12px;
   font-weight: 800;
   letter-spacing: .03em;
   transition: border-color var(--dur-fast) var(--ease-standard);
 }
-.quick-btn:hover { border-color: var(--red); }
-.champion-banner { display: flex; align-items: center; gap: 7px; height: 43px; padding: 0 15px; border: 1px solid rgba(255, 189, 91, .35); border-radius: 12px; background: var(--amber-soft); font-size: 12px; font-weight: 800; text-decoration: none; white-space: nowrap; transition: border-color var(--dur-fast) var(--ease-standard); }
+.quick-btn:hover { border-color: var(--line-strong); }
+.champion-banner { display: flex; align-items: center; gap: 7px; height: 43px; padding: 0 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 12px; font-weight: 800; text-decoration: none; white-space: nowrap; transition: border-color var(--dur-fast) var(--ease-standard); }
 .champion-banner[hidden] { display: none; }
-.champion-banner:hover { border-color: var(--amber); }
+.champion-banner:hover { border-color: var(--line-strong); }
 .champion-banner-label { display: none; color: var(--muted); font-weight: 700; }
 @media (min-width: 560px) {
   .champion-banner-label { display: inline; }
@@ -398,8 +398,8 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .specialists-section { min-width: 0; }
 .specialists-title { margin: 0 0 12px; font-size: 15px; }
 .specialists-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
-.specialist-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--row-color, var(--accent)) 30%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--row-color, var(--accent)) 10%, var(--panel)); }
-.specialist-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; background: color-mix(in srgb, var(--row-color, var(--accent)) 25%, var(--panel)); font-size: 17px; }
+.specialist-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.specialist-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; background: var(--accent-soft); font-size: 17px; }
 .specialist-copy { display: grid; gap: 2px; min-width: 0; }
 .specialist-copy b { font-size: 12.5px; }
 .specialist-copy span { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -968,10 +968,6 @@ dialog[open]::backdrop { opacity: 1; }
 .hidden-easter-egg:hover, .hidden-easter-egg:focus-within { opacity: 1; }
 .hidden-easter-egg button { padding: 3px 6px; border: none; background: none; color: var(--muted); font-size: 9px; cursor: pointer; }
 .hidden-easter-egg button:disabled { cursor: default; }
-.test-champion-banner { border-color: rgba(255, 110, 114, .35); background: var(--red-soft); }
-.test-champion-banner:hover { border-color: var(--red); }
-.legend-champion-banner { border-color: color-mix(in srgb, var(--purple) 35%, var(--line)); background: color-mix(in srgb, var(--purple) 13%, transparent); }
-.legend-champion-banner:hover { border-color: var(--purple); }
 .badge-card .badge-state { font-size: 10px; color: var(--muted); }
 .badge-scenario-grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 14px; }
 .badge-scenario-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg-deep); color: var(--text); font-size: 11.5px; cursor: pointer; max-width: 220px; }
