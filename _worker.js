@@ -111,6 +111,7 @@ async function route(request, env) {
   if (url.pathname === '/api/userdata' && request.method === 'GET') return getUserData(env, session);
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
   if (url.pathname === '/api/questions' && request.method === 'GET') return getTopicQuestions(request, env, session, activeTestId);
+  if (url.pathname === '/api/practice' && request.method === 'GET') return getPracticeQuestions(request, env, session, activeTestId);
   if (url.pathname === '/api/scenarios' && request.method === 'GET') {
     const scenarioId = url.searchParams.get('id');
     return scenarioId ? getScenarioPublic(env, session, scenarioId, activeTestId) : listScenariosPublic(env, session, activeTestId);
@@ -927,6 +928,80 @@ async function getTopicQuestions(request, env, session, activeTestId) {
   const { results } = await env.DB.prepare('SELECT id, text, answer FROM question_bank_items WHERE topic_id = ?1 ORDER BY position ASC').bind(topicId).all();
   const questions = results.map((q) => ({ id: q.id, text: q.text, answer: q.answer || '' }));
   return json({ ok: true, topicTitle: topic.title, questions });
+}
+
+const PRACTICE_CATEGORY_KEYS = [
+  'basics', 'equipment', 'medicbag', 'procedures', 'trauma', 'traumaAdvanced',
+  'acute', 'special', 'hospital', 'surgery', 'psychiatry', 'training',
+];
+
+function shufflePracticePool(rows, count) {
+  const pool = rows.map((r) => ({ id: r.id, topicId: r.topic_id, text: r.text, answer: r.answer || '' }));
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
+
+// Self-serve practice drills — ungraded, ephemeral, self-marked flashcard mode
+// over the existing question bank. Unlike /api/test this never writes to the
+// tests/test_questions tables: nothing here is a formal assessment.
+async function getPracticeQuestions(request, env, session, activeTestId) {
+  if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+
+  const url = new URL(request.url);
+  const categoryKey = String(url.searchParams.get('category') || '').trim();
+  const count = Math.min(Math.max(Number(url.searchParams.get('count')) || 10, 5), 20);
+  const realms = Array.isArray(session.realms) ? session.realms : [];
+  const hasAllAccess = realms.includes('all');
+
+  if (categoryKey === 'weak') {
+    const { results: weak } = await env.DB.prepare(
+      `SELECT q.topic_id AS topicId,
+              SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
+              SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+       FROM test_questions q JOIN tests t ON t.id = q.test_id
+       WHERE t.discord_id = ?1 AND q.marked_correct IS NOT NULL AND q.topic_id IS NOT NULL
+       GROUP BY q.topic_id
+       HAVING marked >= 2
+       ORDER BY (CAST(correct AS REAL) / marked) ASC
+       LIMIT 5`
+    ).bind(session.sub).all();
+    const topicIds = weak.map((row) => row.topicId);
+    if (!topicIds.length) {
+      return json({ ok: false, error: 'Zatím nemáš dost vyhodnocených testových otázek na to, aby šlo určit slabá témata.' }, 400);
+    }
+    const placeholders = topicIds.map((_, i) => `?${i + 1}`).join(',');
+    const { results: rows } = await env.DB.prepare(
+      `SELECT id, topic_id, text, answer FROM question_bank_items WHERE topic_id IN (${placeholders})`
+    ).bind(...topicIds).all();
+    if (!rows.length) return json({ ok: false, error: 'Pro tahle témata zatím nejsou v bance žádné otázky.' }, 404);
+    return json({ ok: true, categoryTitle: 'Nejslabší témata', questions: shufflePracticePool(rows, count) });
+  }
+
+  if (!PRACTICE_CATEGORY_KEYS.includes(categoryKey)) return json({ ok: false, error: 'Neplatná kategorie.' }, 400);
+
+  let data;
+  try {
+    const dataUrl = new URL('/data.js', request.url);
+    const assetResponse = await env.ASSETS.fetch(new Request(dataUrl));
+    const raw = await assetResponse.text();
+    data = JSON.parse(raw.replace(/^window\.EMS_DATA\s*=\s*/, '').replace(/;\s*$/, ''));
+  } catch {
+    return json({ ok: false, error: 'Nepodařilo se načíst materiály.' }, 500);
+  }
+  const category = data.categories.find((c) => c.key === categoryKey);
+  if (!category) return json({ ok: false, error: 'Kategorie nenalezena.' }, 404);
+  if (!hasAllAccess && !realms.includes(category.realm)) return json({ ok: false, error: 'K téhle kategorii nemáš přístup.' }, 403);
+
+  const { results: rows } = await env.DB.prepare(
+    'SELECT id, topic_id, text, answer FROM question_bank_items WHERE topic_id LIKE ?1'
+  ).bind(`${categoryKey}/%`).all();
+  if (!rows.length) return json({ ok: false, error: 'Pro tuhle kategorii zatím nejsou žádné otázky.' }, 404);
+
+  return json({ ok: true, categoryTitle: category.title, questions: shufflePracticePool(rows, count) });
 }
 
 const SCENARIO_REALMS = ['field', 'hospital', 'psychiatry', 'training'];

@@ -262,6 +262,7 @@
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
+      <a class="nav-link" href="#practice" data-special="practice"><span>🎯</span>Procvičování</a>
       <a class="nav-link" href="#myactivity" data-special="myactivity"><span>🕘</span>Moje historie</a>
       <a class="nav-link" href="#scenarios" data-special="scenarios"><span>🧭</span>Modelové situace</a>
       <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
@@ -1200,6 +1201,7 @@
     else if (type === 'notes') renderNotes();
     else if (type === 'admin') renderAdmin();
     else if (type === 'mytests') renderMyTests();
+    else if (type === 'practice') renderPracticeMenu();
     else if (type === 'myactivity') renderMyActivity();
     else if (type === 'scenarios') renderScenariosList();
     else if (type === 'help') renderHelp();
@@ -3884,6 +3886,111 @@
     }
   }
 
+  let practiceState = null;
+
+  function renderPracticeMenu() {
+    document.title = 'Procvičování · EMS Field Guide';
+    practiceState = null;
+    const cards = categories.map((category) => `
+      <button class="practice-pick" type="button" data-practice-category="${category.key}">
+        <span class="practice-pick-icon">${categoryIcons[category.key] || '📚'}</span>
+        <span class="practice-pick-title">${escapeHtml(category.title)}</span>
+      </button>`).join('');
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>SAMOSTATNÉ PROCVIČOVÁNÍ</div><h1>Procvičování</h1><p>Vyber si kapitolu a projdi si náhodné otázky z její otázkové banky. U každé sám/sama vyhodnotíš, jestli jsi ji zvládl/a — nejde o test, výsledek se nikam neukládá ani nehlásí správcům.</p></header>
+      <button class="practice-pick practice-pick-weak" type="button" data-practice-category="weak">
+        <span class="practice-pick-icon">🎯</span>
+        <span class="practice-pick-title">Nejslabší témata</span>
+        <span class="practice-pick-sub">Podle tvých dosavadních testů</span>
+      </button>
+      <div class="practice-menu-grid">${cards}</div>`;
+    $$('[data-practice-category]', $('#specialView')).forEach((button) => {
+      button.onclick = () => startPractice(button.dataset.practiceCategory);
+    });
+  }
+
+  async function startPractice(categoryKey) {
+    $('#specialView').innerHTML = `<div class="empty-card">${skeletonHtml()}</div>`;
+    try {
+      const response = await fetch(`/api/practice?category=${encodeURIComponent(categoryKey)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
+      practiceState = {
+        categoryKey,
+        categoryTitle: result.categoryTitle,
+        questions: result.questions,
+        index: 0,
+        revealed: false,
+        correct: 0,
+        wrong: 0,
+      };
+      renderPracticeCard();
+    } catch (error) {
+      $('#specialView').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst otázky.')}
+        <div style="margin-top:14px"><button class="btn ghost" type="button" id="practiceBackBtn">← Zpět na výběr</button></div></div>`;
+      $('#practiceBackBtn').onclick = renderPracticeMenu;
+    }
+  }
+
+  function renderPracticeCard() {
+    if (!practiceState) return renderPracticeMenu();
+    const st = practiceState;
+    if (st.index >= st.questions.length) return renderPracticeSummary();
+    const q = st.questions[st.index];
+    const total = st.questions.length;
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>${escapeHtml(st.categoryTitle.toUpperCase())}</div><h1>Procvičování</h1></header>
+      <div class="progress-bar"><span data-target="${Math.round((st.index / total) * 100)}%"></span></div>
+      <small class="practice-progress-label">Otázka ${st.index + 1} / ${total}</small>
+      <div class="practice-card">
+        <b class="practice-question">${escapeHtml(q.text)}</b>
+        ${st.revealed ? `
+          <div class="practice-answer"><b>Odpověď:</b> ${escapeHtml(q.answer || 'Bez uložené odpovědi.')}</div>
+          <div class="practice-actions">
+            <button class="btn primary" type="button" id="practiceCorrectBtn">✅ Zvládl/a jsem</button>
+            <button class="btn ghost" type="button" id="practiceWrongBtn">❌ Nezvládl/a jsem</button>
+          </div>
+        ` : `
+          <div class="practice-actions">
+            <button class="btn primary" type="button" id="practiceRevealBtn">Zobrazit odpověď</button>
+          </div>
+        `}
+      </div>
+      <button class="btn ghost practice-exit" type="button" id="practiceExitBtn">← Ukončit a vrátit se na výběr</button>`;
+    animateFills($('#specialView'));
+    if (st.revealed) {
+      $('#practiceCorrectBtn').onclick = () => markPractice(true);
+      $('#practiceWrongBtn').onclick = () => markPractice(false);
+    } else {
+      $('#practiceRevealBtn').onclick = () => { practiceState.revealed = true; renderPracticeCard(); };
+    }
+    $('#practiceExitBtn').onclick = renderPracticeMenu;
+  }
+
+  function markPractice(wasCorrect) {
+    if (!practiceState) return;
+    if (wasCorrect) practiceState.correct += 1;
+    else practiceState.wrong += 1;
+    practiceState.index += 1;
+    practiceState.revealed = false;
+    renderPracticeCard();
+  }
+
+  function renderPracticeSummary() {
+    const st = practiceState;
+    if (!st) return renderPracticeMenu();
+    const total = st.correct + st.wrong;
+    const pct = total ? Math.round((st.correct / total) * 100) : 0;
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>${escapeHtml(st.categoryTitle.toUpperCase())}</div><h1>Hotovo!</h1><p>Zvládl/a jsi ${st.correct} z ${total} otázek (${pct} %).</p></header>
+      <div class="practice-actions">
+        <button class="btn primary" type="button" id="practiceRetryBtn">Zkusit znovu</button>
+        <button class="btn ghost" type="button" id="practiceBackBtn2">← Zpět na výběr</button>
+      </div>`;
+    $('#practiceRetryBtn').onclick = () => startPractice(st.categoryKey);
+    $('#practiceBackBtn2').onclick = renderPracticeMenu;
+  }
+
   function renderMyTestsList() {
     const container = $('#myTestsList');
     if (!container) return;
@@ -4066,6 +4173,7 @@
       ]],
       ['Procvičování a testy', [
         ['🎓', 'Kartičky (flashcards)', 'U témat s nahranými otázkami si je můžeš procvičit jako otáčecí kartičky — bez psaní odpovědi, jen pro vlastní ověření, jestli to víš.'],
+        ['🎯', 'Procvičování', 'V sekci Procvičování si vyber celou kapitolu (nebo nejslabší témata podle svých testů) a projdi si sadu náhodných otázek napříč tématy — u každé si sám/sama vyhodnotíš, jestli jsi ji zvládl/a, a na konci vidíš přehled skóre. Na rozdíl od kartiček to není omezené na jedno téma a nejde o test — výsledek se nikam neukládá.'],
         ['🧾', 'Moje testy', 'Když ti admin zadá test, vidíš zadání, odešleš odpovědi vlastními slovy a po vyhodnocení i výsledek — u jednotlivých otázek uvidíš, jestli byla označená jako správně nebo špatně zodpovězená. Testy jde filtrovat podle kapitoly a řadit podle data nebo skóre.'],
         ['📌', 'Doporučujeme zopakovat', 'Na stránce Moje testy se ti podle tvých vlastních výsledků ukážou témata, ve kterých nejvíc chybuješ — klidně na ně rovnou proklikni a zopakuj si je.'],
         ['📈', 'Přesnost podle sezóny', 'Tamtéž vidíš, jak se tvoje úspěšnost v testech vyvíjí sezóna od sezóny.'],
@@ -4261,7 +4369,7 @@
       if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
       if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
       if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
-      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
       routeHome();
     };
 
