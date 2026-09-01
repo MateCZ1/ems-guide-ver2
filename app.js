@@ -3888,6 +3888,8 @@
 
   let practiceState = null;
 
+  const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
+
   function renderPracticeMenu() {
     document.title = 'Procvičování · EMS Field Guide';
     practiceState = null;
@@ -3897,7 +3899,7 @@
         <span class="practice-pick-title">${escapeHtml(category.title)}</span>
       </button>`).join('');
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SAMOSTATNÉ PROCVIČOVÁNÍ</div><h1>Procvičování</h1><p>Vyber si kapitolu a projdi si náhodné otázky z její otázkové banky. U každé sám/sama vyhodnotíš, jestli jsi ji zvládl/a — nejde o test, výsledek se nikam neukládá ani nehlásí správcům.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SAMOSTATNÉ PROCVIČOVÁNÍ</div><h1>Procvičování</h1><p>Vyber si kapitolu a projdi si náhodné otázky z její otázkové banky formou výběru ze čtyř odpovědí — systém tě rovnou vyhodnotí. Nejde o test, výsledek se nikam neukládá ani nehlásí správcům.</p></header>
       <button class="practice-pick practice-pick-weak" type="button" data-practice-category="weak">
         <span class="practice-pick-icon">🎯</span>
         <span class="practice-pick-title">Nejslabší témata</span>
@@ -3920,9 +3922,11 @@
         categoryTitle: result.categoryTitle,
         questions: result.questions,
         index: 0,
-        revealed: false,
-        correct: 0,
-        wrong: 0,
+        answered: false,
+        selected: null,
+        correct: null,
+        correctAnswer: null,
+        score: 0,
       };
       renderPracticeCard();
     } catch (error) {
@@ -3943,46 +3947,80 @@
       <div class="progress-bar"><span data-target="${Math.round((st.index / total) * 100)}%"></span></div>
       <small class="practice-progress-label">Otázka ${st.index + 1} / ${total}</small>
       <div class="practice-card">
-        <b class="practice-question">${escapeHtml(q.text)}</b>
-        ${st.revealed ? `
-          <div class="practice-answer"><b>Odpověď:</b> ${escapeHtml(q.answer || 'Bez uložené odpovědi.')}</div>
+        <b class="practice-question">${escapeHtml(q.question)}</b>
+        <div class="practice-options">
+          ${q.options.map((opt, i) => {
+            let cls = 'practice-option';
+            if (st.answered) {
+              if (opt === st.correctAnswer) cls += ' correct';
+              else if (opt === st.selected) cls += ' wrong';
+              else cls += ' disabled';
+            }
+            return `<button class="${cls}" type="button" data-option-index="${i}" ${st.answered ? 'disabled' : ''}>
+              <span class="practice-option-letter">${OPTION_LETTERS[i] || i + 1}</span>
+              <span class="practice-option-text">${escapeHtml(opt)}</span>
+            </button>`;
+          }).join('')}
+        </div>
+        ${st.answered ? `
+          <div class="practice-feedback ${st.correct ? 'is-correct' : 'is-wrong'}">${st.correct ? '✅ Správně!' : '❌ Bohužel ne — správná odpověď je zvýrazněná výše.'}</div>
           <div class="practice-actions">
-            <button class="btn primary" type="button" id="practiceCorrectBtn">✅ Zvládl/a jsem</button>
-            <button class="btn ghost" type="button" id="practiceWrongBtn">❌ Nezvládl/a jsem</button>
+            <button class="btn primary" type="button" id="practiceNextBtn">${st.index + 1 >= total ? 'Zobrazit výsledek' : 'Další otázka →'}</button>
           </div>
-        ` : `
-          <div class="practice-actions">
-            <button class="btn primary" type="button" id="practiceRevealBtn">Zobrazit odpověď</button>
-          </div>
-        `}
+        ` : ''}
       </div>
       <button class="btn ghost practice-exit" type="button" id="practiceExitBtn">← Ukončit a vrátit se na výběr</button>`;
     animateFills($('#specialView'));
-    if (st.revealed) {
-      $('#practiceCorrectBtn').onclick = () => markPractice(true);
-      $('#practiceWrongBtn').onclick = () => markPractice(false);
+    if (!st.answered) {
+      $$('[data-option-index]', $('#specialView')).forEach((button) => {
+        button.onclick = () => submitPracticeAnswer(q.options[Number(button.dataset.optionIndex)]);
+      });
     } else {
-      $('#practiceRevealBtn').onclick = () => { practiceState.revealed = true; renderPracticeCard(); };
+      $('#practiceNextBtn').onclick = () => {
+        practiceState.index += 1;
+        practiceState.answered = false;
+        practiceState.selected = null;
+        practiceState.correctAnswer = null;
+        renderPracticeCard();
+      };
     }
     $('#practiceExitBtn').onclick = renderPracticeMenu;
   }
 
-  function markPractice(wasCorrect) {
-    if (!practiceState) return;
-    if (wasCorrect) practiceState.correct += 1;
-    else practiceState.wrong += 1;
-    practiceState.index += 1;
-    practiceState.revealed = false;
+  async function submitPracticeAnswer(selectedText) {
+    const st = practiceState;
+    if (!st || st.answered) return;
+    const q = st.questions[st.index];
+    st.answered = true;
+    st.selected = selectedText;
+    try {
+      const response = await fetch('/api/practice/answer', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: q.id, selected: selectedText }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se vyhodnotit odpověď.');
+      st.correct = result.correct;
+      st.correctAnswer = result.correctAnswer;
+      if (result.correct) st.score += 1;
+    } catch (error) {
+      st.answered = false;
+      st.selected = null;
+      alert(error.message || 'Nepodařilo se vyhodnotit odpověď.');
+      return;
+    }
     renderPracticeCard();
   }
 
   function renderPracticeSummary() {
     const st = practiceState;
     if (!st) return renderPracticeMenu();
-    const total = st.correct + st.wrong;
-    const pct = total ? Math.round((st.correct / total) * 100) : 0;
+    const total = st.questions.length;
+    const pct = total ? Math.round((st.score / total) * 100) : 0;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>${escapeHtml(st.categoryTitle.toUpperCase())}</div><h1>Hotovo!</h1><p>Zvládl/a jsi ${st.correct} z ${total} otázek (${pct} %).</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>${escapeHtml(st.categoryTitle.toUpperCase())}</div><h1>Hotovo!</h1><p>Zvládl/a jsi ${st.score} z ${total} otázek (${pct} %).</p></header>
       <div class="practice-actions">
         <button class="btn primary" type="button" id="practiceRetryBtn">Zkusit znovu</button>
         <button class="btn ghost" type="button" id="practiceBackBtn2">← Zpět na výběr</button>
@@ -4173,7 +4211,7 @@
       ]],
       ['Procvičování a testy', [
         ['🎓', 'Kartičky (flashcards)', 'U témat s nahranými otázkami si je můžeš procvičit jako otáčecí kartičky — bez psaní odpovědi, jen pro vlastní ověření, jestli to víš.'],
-        ['🎯', 'Procvičování', 'V sekci Procvičování si vyber celou kapitolu (nebo nejslabší témata podle svých testů) a projdi si sadu náhodných otázek napříč tématy — u každé si sám/sama vyhodnotíš, jestli jsi ji zvládl/a, a na konci vidíš přehled skóre. Na rozdíl od kartiček to není omezené na jedno téma a nejde o test — výsledek se nikam neukládá.'],
+        ['🎯', 'Procvičování', 'V sekci Procvičování si vyber celou kapitolu (nebo nejslabší témata podle svých testů) a projdi si sadu náhodných otázek napříč tématy formou výběru ze čtyř odpovědí — systém tě rovnou vyhodnotí a na konci vidíš přehled skóre. Na rozdíl od kartiček to není omezené na jedno téma a nejde o test — výsledek se nikam neukládá.'],
         ['🧾', 'Moje testy', 'Když ti admin zadá test, vidíš zadání, odešleš odpovědi vlastními slovy a po vyhodnocení i výsledek — u jednotlivých otázek uvidíš, jestli byla označená jako správně nebo špatně zodpovězená. Testy jde filtrovat podle kapitoly a řadit podle data nebo skóre.'],
         ['📌', 'Doporučujeme zopakovat', 'Na stránce Moje testy se ti podle tvých vlastních výsledků ukážou témata, ve kterých nejvíc chybuješ — klidně na ně rovnou proklikni a zopakuj si je.'],
         ['📈', 'Přesnost podle sezóny', 'Tamtéž vidíš, jak se tvoje úspěšnost v testech vyvíjí sezóna od sezóny.'],

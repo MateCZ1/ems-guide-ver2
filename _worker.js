@@ -112,6 +112,7 @@ async function route(request, env) {
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
   if (url.pathname === '/api/questions' && request.method === 'GET') return getTopicQuestions(request, env, session, activeTestId);
   if (url.pathname === '/api/practice' && request.method === 'GET') return getPracticeQuestions(request, env, session, activeTestId);
+  if (url.pathname === '/api/practice/answer' && request.method === 'POST') return answerPracticeQuestion(request, env, session);
   if (url.pathname === '/api/scenarios' && request.method === 'GET') {
     const scenarioId = url.searchParams.get('id');
     return scenarioId ? getScenarioPublic(env, session, scenarioId, activeTestId) : listScenariosPublic(env, session, activeTestId);
@@ -935,25 +936,25 @@ const PRACTICE_CATEGORY_KEYS = [
   'acute', 'special', 'hospital', 'surgery', 'psychiatry', 'training',
 ];
 
-function shufflePracticePool(rows, count) {
-  const pool = rows.map((r) => ({ id: r.id, topicId: r.topic_id, text: r.text, answer: r.answer || '' }));
-  for (let i = pool.length - 1; i > 0; i -= 1) {
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
+    [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-  return pool.slice(0, count);
+  return copy;
 }
 
-// Self-serve practice drills — ungraded, ephemeral, self-marked flashcard mode
-// over the existing question bank. Unlike /api/test this never writes to the
-// tests/test_questions tables: nothing here is a formal assessment.
-async function getPracticeQuestions(request, env, session, activeTestId) {
-  if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
-  if (!env.DB) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+// Turns a practice_choices row into a client-facing question: 4 options in a
+// freshly randomized order, WITHOUT revealing which one is correct — grading
+// happens server-side in answerPracticeQuestion, same posture as the daily
+// quiz (getDailyQuestion never sends correctIndex before an answer either).
+function practiceQuestionForClient(row) {
+  const options = shuffleArray([row.correct_answer, row.similar_wrong, row.other_topic_wrong, row.joke_wrong]);
+  return { id: row.id, topicId: row.topic_id, question: row.question, options };
+}
 
-  const url = new URL(request.url);
-  const categoryKey = String(url.searchParams.get('category') || '').trim();
-  const count = Math.min(Math.max(Number(url.searchParams.get('count')) || 10, 5), 20);
+async function practicePoolForCategory(env, categoryKey, session, request) {
   const realms = Array.isArray(session.realms) ? session.realms : [];
   const hasAllAccess = realms.includes('all');
 
@@ -971,17 +972,17 @@ async function getPracticeQuestions(request, env, session, activeTestId) {
     ).bind(session.sub).all();
     const topicIds = weak.map((row) => row.topicId);
     if (!topicIds.length) {
-      return json({ ok: false, error: 'Zatím nemáš dost vyhodnocených testových otázek na to, aby šlo určit slabá témata.' }, 400);
+      return { error: 'Zatím nemáš dost vyhodnocených testových otázek na to, aby šlo určit slabá témata.', status: 400 };
     }
     const placeholders = topicIds.map((_, i) => `?${i + 1}`).join(',');
     const { results: rows } = await env.DB.prepare(
-      `SELECT id, topic_id, text, answer FROM question_bank_items WHERE topic_id IN (${placeholders})`
+      `SELECT * FROM practice_choices WHERE topic_id IN (${placeholders})`
     ).bind(...topicIds).all();
-    if (!rows.length) return json({ ok: false, error: 'Pro tahle témata zatím nejsou v bance žádné otázky.' }, 404);
-    return json({ ok: true, categoryTitle: 'Nejslabší témata', questions: shufflePracticePool(rows, count) });
+    if (!rows.length) return { error: 'Pro tahle témata zatím nejsou v bance žádné otázky.', status: 404 };
+    return { rows, categoryTitle: 'Nejslabší témata' };
   }
 
-  if (!PRACTICE_CATEGORY_KEYS.includes(categoryKey)) return json({ ok: false, error: 'Neplatná kategorie.' }, 400);
+  if (!PRACTICE_CATEGORY_KEYS.includes(categoryKey)) return { error: 'Neplatná kategorie.', status: 400 };
 
   let data;
   try {
@@ -990,18 +991,59 @@ async function getPracticeQuestions(request, env, session, activeTestId) {
     const raw = await assetResponse.text();
     data = JSON.parse(raw.replace(/^window\.EMS_DATA\s*=\s*/, '').replace(/;\s*$/, ''));
   } catch {
-    return json({ ok: false, error: 'Nepodařilo se načíst materiály.' }, 500);
+    return { error: 'Nepodařilo se načíst materiály.', status: 500 };
   }
   const category = data.categories.find((c) => c.key === categoryKey);
-  if (!category) return json({ ok: false, error: 'Kategorie nenalezena.' }, 404);
-  if (!hasAllAccess && !realms.includes(category.realm)) return json({ ok: false, error: 'K téhle kategorii nemáš přístup.' }, 403);
+  if (!category) return { error: 'Kategorie nenalezena.', status: 404 };
+  if (!hasAllAccess && !realms.includes(category.realm)) return { error: 'K téhle kategorii nemáš přístup.', status: 403 };
 
   const { results: rows } = await env.DB.prepare(
-    'SELECT id, topic_id, text, answer FROM question_bank_items WHERE topic_id LIKE ?1'
+    'SELECT * FROM practice_choices WHERE topic_id LIKE ?1'
   ).bind(`${categoryKey}/%`).all();
-  if (!rows.length) return json({ ok: false, error: 'Pro tuhle kategorii zatím nejsou žádné otázky.' }, 404);
+  if (!rows.length) return { error: 'Pro tuhle kategorii zatím nejsou žádné otázky.', status: 404 };
 
-  return json({ ok: true, categoryTitle: category.title, questions: shufflePracticePool(rows, count) });
+  return { rows, categoryTitle: category.title };
+}
+
+// Self-serve practice drills — auto-graded, ephemeral A-D multiple choice
+// over the existing question bank. Unlike /api/test this never writes to the
+// tests/test_questions tables: nothing here is a formal assessment. Options
+// are re-shuffled server-side on every request so the correct answer never
+// sits in a predictable position.
+async function getPracticeQuestions(request, env, session, activeTestId) {
+  if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+
+  const url = new URL(request.url);
+  const categoryKey = String(url.searchParams.get('category') || '').trim();
+  const count = Math.min(Math.max(Number(url.searchParams.get('count')) || 10, 5), 20);
+
+  const pool = await practicePoolForCategory(env, categoryKey, session, request);
+  if (pool.error) return json({ ok: false, error: pool.error }, pool.status);
+
+  const selected = shuffleArray(pool.rows).slice(0, count);
+  return json({ ok: true, categoryTitle: pool.categoryTitle, questions: selected.map(practiceQuestionForClient) });
+}
+
+// Grades one practice answer server-side by comparing the submitted option
+// text against the stored correct_answer — never persisted anywhere.
+async function answerPracticeQuestion(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const selected = String(body?.selected || '');
+  if (!id) return json({ ok: false, error: 'Chybí otázka.' }, 400);
+
+  const row = await env.DB.prepare('SELECT correct_answer FROM practice_choices WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Otázka nenalezena.' }, 404);
+
+  const correct = selected.trim() === String(row.correct_answer).trim();
+  return json({ ok: true, correct, correctAnswer: row.correct_answer });
 }
 
 const SCENARIO_REALMS = ['field', 'hospital', 'psychiatry', 'training'];
