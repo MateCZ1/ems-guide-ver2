@@ -794,6 +794,22 @@ function parseUserRow(row) {
   };
 }
 
+// The stored daily_bonus_streak column is only corrected lazily, inside
+// answerDailyQuestion, when the user actually answers again — it is NOT
+// reset the moment a day is missed. Any endpoint that just reads and
+// displays the streak (rather than updating it) must apply this same
+// "is it still alive" check itself, or it will keep showing an already-
+// broken streak as current until the user's next answer silently fixes it.
+function effectiveDailyStreak(stored) {
+  if (!stored?.dailyBonusLastDate) return 0;
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  if (stored.dailyBonusLastDate === todayKey || stored.dailyBonusLastDate === yesterdayKey) {
+    return stored.dailyBonusStreak || 0;
+  }
+  return 0;
+}
+
 async function getUserData(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště poznámek zatím není na serveru nastavené.' }, 503);
   const row = await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(session.sub).first();
@@ -805,7 +821,7 @@ async function getUserData(env, session) {
     read: stored?.read || [],
     completedScenarios: stored?.completedScenarios || [],
     timeBadges: stored?.timeBadges || [],
-    dailyBonusStreak: stored?.dailyBonusStreak || 0,
+    dailyBonusStreak: effectiveDailyStreak(stored),
     dailyBonusBestStreak: stored?.dailyBonusBestStreak || 0,
     dailyBonusCount: stored?.dailyBonusCount || 0,
     dailyBonusCorrectCount: stored?.dailyBonusCorrectCount || 0,
@@ -1847,7 +1863,7 @@ async function getDailyQuestion(env, session, request) {
     answeredToday,
     lastAnswerCorrect: answeredToday ? (stored?.dailyBonusLastCorrect ?? null) : null,
     lastAnswerCorrectIndex: answeredToday ? picked.correctIndex : null,
-    streak: stored?.dailyBonusStreak || 0,
+    streak: effectiveDailyStreak(stored),
     bestStreak: stored?.dailyBonusBestStreak || 0,
     totalAnswered: stored?.dailyBonusCount || 0,
     totalCorrect: stored?.dailyBonusCorrectCount || 0,
