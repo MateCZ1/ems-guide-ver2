@@ -405,7 +405,17 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .specialist-copy span { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .daily-question-box { display: grid; gap: 10px; padding: 20px 24px; border: 1px solid color-mix(in srgb, var(--amber) 30%, var(--line)); border-radius: 16px; background: var(--amber-soft); }
 .daily-question-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.daily-question-streak { font-size: 12px; font-weight: 700; color: var(--amber); }
+.daily-question-streak { font-size: 12px; font-weight: 700; color: var(--amber); display: inline-flex; align-items: baseline; gap: 3px; }
+
+/* iOS-picker-style rolling digit wheel, sized to match the streak line's
+   own 12px/700 type. Each digit gets its own 0-9 vertical strip; setting
+   the strip's translateY (see setReel in app.js) slides it to the new
+   digit, visibly passing the ones in between — that's what reads as a
+   "roll" rather than a plain number swap. */
+.reel-num { display: inline-flex; }
+.reel-digit { display: inline-block; overflow: hidden; height: 15px; width: 8px; }
+.reel-strip { display: flex; flex-direction: column; transition: transform .6s cubic-bezier(.22,.85,.26,1); will-change: transform; }
+.reel-strip span { height: 15px; line-height: 15px; text-align: center; font: inherit; font-variant-numeric: tabular-nums; }
 .daily-question-topic { margin: 0; color: var(--muted); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .daily-question-streak-warning { margin: 0; color: var(--amber); font-size: 12.5px; font-weight: 700; }
 .daily-question-text { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; }
@@ -431,6 +441,25 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 }
 .daily-question-option.incorrect .daily-question-option-marker::before { transform: translate(-50%, -50%) rotate(45deg); }
 .daily-question-option.incorrect .daily-question-option-marker::after { transform: translate(-50%, -50%) rotate(-45deg); }
+
+/* Feedback animations: these classes only ever land on freshly-created
+   option elements (each render replaces the whole options list), so the
+   animation just needs to be attached to the class — it autoplays once on
+   insertion, no JS replay trigger needed. */
+@keyframes answerCorrectRing {
+  0% { box-shadow: 0 0 0 0 rgba(70,215,187,.5); }
+  70% { box-shadow: 0 0 0 10px rgba(70,215,187,0); }
+  100% { box-shadow: 0 0 0 0 rgba(70,215,187,0); }
+}
+@keyframes answerWrongShake {
+  10%, 90% { transform: translateX(-1px); }
+  20%, 80% { transform: translateX(2px); }
+  30%, 50%, 70% { transform: translateX(-4px); }
+  40%, 60% { transform: translateX(4px); }
+}
+.daily-question-option.correct { animation: answerCorrectRing .7s ease-out; }
+.daily-question-option.correct.no-anim { animation: none; }
+.daily-question-option.incorrect { animation: answerWrongShake .5s; }
 
 .continue-banner { max-width: 1080px; margin: 0 auto 8px; }
 .continue-card { display: flex; align-items: center; gap: 16px; width: 100%; padding: 18px 24px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 16px; background: var(--accent-soft); text-align: left; cursor: pointer; transition: .15s ease; }
@@ -482,7 +511,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .realm-card b { display: block; margin-top: 19px; font: 700 16px/1.3 var(--display); }
 .realm-card span { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
 
-.category-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.category-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; perspective: 1000px; }
 .category-card {
   display: flex;
   min-height: 350px;
@@ -493,9 +522,19 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
   background: var(--panel);
   box-shadow: 0 12px 35px rgba(0,0,0,.05);
   cursor: pointer;
-  transition: .22s ease;
+  position: relative;
+  transform: perspective(800px) rotateX(0deg) rotateY(0deg) translateZ(0);
+  transform-style: preserve-3d;
+  transition: border-color .22s ease, box-shadow .22s ease, transform .4s cubic-bezier(.2,.8,.3,1);
 }
-.category-card:hover { transform: translateY(-5px); border-color: var(--line-strong); box-shadow: var(--shadow); }
+.category-card.tilting { transition: border-color .22s ease, box-shadow .22s ease; }
+.category-card:hover { border-color: var(--line-strong); box-shadow: var(--shadow); }
+.category-card .card-sheen {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: radial-gradient(280px circle at var(--mx,50%) var(--my,50%), rgba(255,255,255,.10), transparent 65%);
+  opacity: 0; transition: opacity .2s ease;
+}
+.category-card:hover .card-sheen { opacity: 1; }
 .category-image { position: relative; height: 174px; overflow: hidden; background: var(--panel-soft); }
 .category-image::after { content: ""; position: absolute; inset: auto 0 0; height: 65%; background: linear-gradient(transparent, rgba(4,11,20,.72)); }
 .category-image img { width: 100%; height: 100%; object-fit: cover; transition: transform .5s ease; }
@@ -693,6 +732,8 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .practice-option.correct .practice-option-letter { background: var(--accent); color: #061a18; }
 .practice-option.wrong { border-color: var(--red); background: var(--red-soft); }
 .practice-option.wrong .practice-option-letter { background: var(--red); color: #2a0505; }
+.practice-option.correct { animation: answerCorrectRing .7s ease-out; }
+.practice-option.wrong { animation: answerWrongShake .5s; }
 .practice-option.disabled { opacity: .55; }
 .practice-feedback { padding: 12px 16px; border-radius: 12px; font-weight: 700; font-size: 14px; }
 .practice-feedback.is-correct { background: var(--accent-soft); color: var(--accent); }
@@ -727,7 +768,14 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .admin-row-actions { display: flex; flex: 0 0 auto; gap: 8px; }
 .progress-row { gap: 20px; }
 .progress-bar { flex: 0 0 100px; height: 6px; border-radius: 4px; background: var(--line); overflow: hidden; }
-.progress-bar span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width 900ms var(--ease-out); }
+.progress-bar span { display: block; position: relative; height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width 900ms var(--ease-out); overflow: hidden; }
+.progress-bar span::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.4) 45%, transparent 60%);
+  transform: translateX(-100%);
+}
+.progress-bar span.shine::after { animation: progressShine 1s ease-out .05s forwards; }
+@keyframes progressShine { to { transform: translateX(220%); } }
 
 .admin-row-wrap { display: flex; align-items: center; gap: 10px; }
 .admin-row-wrap .admin-row { flex: 1; min-width: 0; }
@@ -980,15 +1028,37 @@ dialog[open]::backdrop { opacity: 1; }
 }
 
 .badge-toast-stack { position: fixed; z-index: 200; right: 20px; bottom: 20px; display: grid; gap: 10px; pointer-events: none; }
-.badge-toast { display: flex; align-items: center; gap: 14px; width: 320px; max-width: calc(100vw - 40px); padding: 14px 18px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line)); border-radius: 16px; background: var(--panel); box-shadow: 0 20px 45px rgba(0,0,0,.35); pointer-events: auto; opacity: 0; transform: translateY(12px) scale(.96); transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }
+.badge-toast { position: relative; isolation: isolate; display: flex; align-items: center; gap: 14px; width: 320px; max-width: calc(100vw - 40px); padding: 14px 18px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line)); border-radius: 16px; background: var(--panel); box-shadow: 0 20px 45px rgba(0,0,0,.35); pointer-events: auto; opacity: 0; transform: translateY(12px) scale(.92); transition: opacity .5s cubic-bezier(.2,.85,.3,1.25), transform .5s cubic-bezier(.2,.85,.3,1.25); }
 .badge-toast.show { opacity: 1; transform: translateY(0) scale(1); }
-.badge-toast-icon { flex: 0 0 auto; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--amber-soft); font-size: 22px; }
-.badge-toast-copy { display: grid; gap: 2px; }
+.badge-toast-icon { position: relative; z-index: 2; flex: 0 0 auto; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--amber-soft); font-size: 22px; }
+.badge-toast-copy { position: relative; z-index: 2; display: grid; gap: 2px; }
 .badge-toast-label { color: var(--amber); font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
 .badge-toast-title { font-weight: 800; font-size: 14px; }
 @media (max-width: 640px) {
   .badge-toast-stack { left: 16px; right: 16px; bottom: 16px; }
   .badge-toast { width: 100%; }
+}
+
+/* Confetti: launches from behind the toast's top edge, arcs up out of
+   sight, then flips in front (z-index 0 -> 3, sandwiched around the
+   toast's own z-index: 2 content) as it falls back down across the face. */
+.confetti-layer { position: absolute; top: 0; left: 0; right: 0; height: 0; pointer-events: none; overflow: visible; z-index: 0; }
+.confetti-piece {
+  position: absolute; top: 0; left: 50%; width: 7px; height: 11px;
+  background: var(--c, var(--accent));
+  opacity: 0;
+  border-radius: 2px;
+  z-index: 0;
+  animation: confettiArc 1.15s cubic-bezier(.28,.65,.3,1) forwards;
+  animation-delay: var(--delay, 0s);
+}
+.confetti-piece.round { border-radius: 50%; width: 8px; height: 8px; }
+@keyframes confettiArc {
+  0%   { opacity: 0; transform: translate(calc(-50% + var(--startX, 0px)), 0) rotate(0deg); z-index: 0; }
+  6%   { opacity: 1; }
+  42%  { transform: translate(calc(-50% + var(--midX)), var(--peakY)) rotate(calc(var(--rot) * .35)); z-index: 0; }
+  43%  { z-index: 3; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--endX)), var(--fallY)) rotate(var(--rot)); z-index: 3; }
 }
 
 .champion-name { color: var(--amber); font-weight: 800; }

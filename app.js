@@ -360,9 +360,67 @@
     const bars = $$('.progress-bar > span[data-target]', root);
     const rings = $$('circle[data-target]', root);
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      bars.forEach((el) => { el.style.width = el.dataset.target; });
+      bars.forEach((el) => {
+        el.style.width = el.dataset.target;
+        el.classList.remove('shine');
+        void el.offsetWidth;
+        el.classList.add('shine');
+      });
       rings.forEach((el) => { el.style.strokeDashoffset = el.dataset.target; });
     }));
+  }
+
+  // ---------- confetti burst (badge unlocks) ----------
+  const CONFETTI_COLORS = ['var(--accent)', 'var(--amber)', 'var(--pink)', 'var(--cyan)', 'var(--blue)', 'var(--purple)'];
+  function spawnConfetti(layer, count = 26) {
+    if (!layer) return;
+    layer.innerHTML = '';
+    for (let i = 0; i < count; i++) {
+      const piece = document.createElement('div');
+      piece.className = 'confetti-piece' + (Math.random() < 0.4 ? ' round' : '');
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      const spread = 28 + Math.random() * 78;
+      const startX = dir * Math.random() * 6;
+      const midX = dir * spread;
+      const endX = dir * (spread + 18 + Math.random() * 42);
+      const peakY = -(52 + Math.random() * 48);
+      const fallY = 92 + Math.random() * 68;
+      piece.style.setProperty('--startX', startX.toFixed(1) + 'px');
+      piece.style.setProperty('--midX', midX.toFixed(1) + 'px');
+      piece.style.setProperty('--endX', endX.toFixed(1) + 'px');
+      piece.style.setProperty('--peakY', peakY.toFixed(1) + 'px');
+      piece.style.setProperty('--fallY', fallY.toFixed(1) + 'px');
+      piece.style.setProperty('--rot', (Math.random() * 620 - 310).toFixed(0) + 'deg');
+      piece.style.setProperty('--delay', (Math.random() * 0.12).toFixed(2) + 's');
+      piece.style.setProperty('--c', CONFETTI_COLORS[i % CONFETTI_COLORS.length]);
+      layer.appendChild(piece);
+    }
+    setTimeout(() => { layer.innerHTML = ''; }, 1500);
+  }
+
+  // ---------- iOS-picker-style rolling digit reel ----------
+  function buildReel(container, value) {
+    if (!container) return;
+    const digits = String(value).split('');
+    container.innerHTML = digits.map(() => {
+      let cells = '';
+      for (let d = 0; d <= 9; d++) cells += `<span>${d}</span>`;
+      return `<span class="reel-digit"><span class="reel-strip">${cells}</span></span>`;
+    }).join('');
+    setReel(container, value, false);
+  }
+  function setReel(container, value, animate) {
+    if (!container) return;
+    const digits = String(value).split('');
+    const reels = container.querySelectorAll('.reel-digit');
+    if (reels.length !== digits.length) { buildReel(container, value); return; }
+    reels.forEach((reel, i) => {
+      const strip = reel.querySelector('.reel-strip');
+      const d = Number(digits[i]);
+      if (!animate) strip.style.transition = 'none';
+      strip.style.transform = `translateY(-${d * 15}px)`;
+      if (!animate) requestAnimationFrame(() => { strip.style.transition = ''; });
+    });
   }
 
   function renderHomeProgress() {
@@ -448,11 +506,14 @@
   }
 
   function dailyQuestionOptionsHtml(options, opts) {
-    const { disabled, selectedIndex, correctIndex } = opts;
+    const { disabled, selectedIndex, correctIndex, justAnswered } = opts;
     return `<div class="daily-question-options">${options.map((text, index) => {
       let cls = 'daily-question-option';
       if (correctIndex !== null && correctIndex !== undefined) {
-        if (index === correctIndex) cls += ' correct';
+        // The ring/shake feedback animations key off these classes directly,
+        // so they must only land here right after answering — not on every
+        // page load that happens to show an already-answered question.
+        if (index === correctIndex) cls += justAnswered ? ' correct' : ' correct no-anim';
         else if (index === selectedIndex) cls += ' incorrect';
       }
       return `<button type="button" class="${cls}" data-option-index="${index}" ${disabled ? 'disabled' : ''}>
@@ -460,6 +521,11 @@
         <span class="daily-question-option-text">${escapeHtml(text)}</span>
       </button>`;
     }).join('')}</div>`;
+  }
+
+  function streakUnitText(streak, bestStreak) {
+    const unit = streak === 1 ? 'den' : (streak >= 2 && streak <= 4 ? 'dny' : 'dní');
+    return `${unit} v řadě${bestStreak > streak ? ` · rekord ${bestStreak}` : ''}`;
   }
 
   async function renderDailyQuestion() {
@@ -477,7 +543,7 @@
         <div class="daily-question-box">
           <div class="daily-question-head">
             <span class="eyebrow"><span></span>OTÁZKA DNE</span>
-            <span class="daily-question-streak">🔥 ${streak} ${streak === 1 ? 'den' : streak >= 2 && streak <= 4 ? 'dny' : 'dní'} v řadě${bestStreak > streak ? ` · rekord ${bestStreak}` : ''}</span>
+            <span class="daily-question-streak">🔥 <span class="reel-num"></span> <span class="streak-unit">${streakUnitText(streak, bestStreak)}</span></span>
           </div>
           ${!answeredToday && streak > 0 ? `<p class="daily-question-streak-warning">🔥 Dnes ještě neztrácej svou sérii (${streak} ${streak === 1 ? 'den' : streak >= 2 && streak <= 4 ? 'dny' : 'dní'}) — zodpověz otázku níž.</p>` : ''}
           <p class="daily-question-topic">${escapeHtml(question.topicTitle)}</p>
@@ -489,6 +555,9 @@
           })}</div>
           <p class="daily-question-done" id="dailyQuestionFeedback" ${answeredToday ? '' : 'hidden'}>${answeredToday ? (lastAnswerCorrect ? '✅ Dnes jsi odpověděl/a správně. Zítra je tu další otázka!' : '❌ Dnešní odpověď nebyla správná — správnou možnost vidíš zeleně. Zítra zkus další.') : ''}</p>
         </div>`;
+      const streakReel = $('.reel-num', card);
+      streakReel.dataset.value = String(streak);
+      buildReel(streakReel, streak);
       if (!answeredToday) {
         $$('.daily-question-option', card).forEach((button) => {
           button.onclick = async () => {
@@ -513,13 +582,19 @@
                   disabled: true,
                   selectedIndex,
                   correctIndex: answerResult.correctIndex,
+                  justAnswered: true,
                 });
                 const feedback = $('#dailyQuestionFeedback');
                 feedback.hidden = false;
                 feedback.textContent = answerResult.correct
                   ? '✅ Správně! Série roste. Zítra je tu další otázka.'
                   : '❌ Tentokrát to nevyšlo — správnou možnost vidíš zeleně. Série se nezvýší, ale zůstává, protože jsi dnes odpověděl/a. Zítra zkus další.';
-                $('.daily-question-streak', card).textContent = `🔥 ${answerResult.streak} ${answerResult.streak === 1 ? 'den' : answerResult.streak >= 2 && answerResult.streak <= 4 ? 'dny' : 'dní'} v řadě${answerResult.bestStreak > answerResult.streak ? ` · rekord ${answerResult.bestStreak}` : ''}`;
+                const answerStreakReel = $('.reel-num', card);
+                if (answerStreakReel) {
+                  setReel(answerStreakReel, answerResult.streak, Number(answerStreakReel.dataset.value) !== answerResult.streak);
+                  answerStreakReel.dataset.value = String(answerResult.streak);
+                }
+                $('.streak-unit', card).textContent = streakUnitText(answerResult.streak, answerResult.bestStreak);
                 renderTopStreaks();
                 if (checkAndNotifySecretBadges()) persistUserData();
               } else {
@@ -609,6 +684,7 @@
       const completion = categoryCompletion(category);
       return `
       <article class="category-card" data-open-category="${category.key}" tabindex="0" role="link">
+        <div class="card-sheen"></div>
         <div class="category-image">
           <img src="${category.image.file}" alt="${escapeHtml(category.image.alt)}" loading="lazy">
           <span class="category-tag">${escapeHtml(realmNames[category.realm])}</span>
@@ -626,6 +702,21 @@
       const open = () => { location.hash = `category/${card.dataset.openCategory}`; };
       card.addEventListener('click', open);
       card.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') open(); });
+      const sheen = card.querySelector('.card-sheen');
+      card.addEventListener('mousemove', (event) => {
+        const rect = card.getBoundingClientRect();
+        const px = (event.clientX - rect.left) / rect.width;
+        const py = (event.clientY - rect.top) / rect.height;
+        const rotY = (px - 0.5) * 10;
+        const rotX = (0.5 - py) * 10;
+        card.classList.add('tilting');
+        card.style.transform = `perspective(800px) rotateX(${rotX}deg) rotateY(${rotY}deg) translateZ(6px)`;
+        if (sheen) { sheen.style.setProperty('--mx', (px * 100) + '%'); sheen.style.setProperty('--my', (py * 100) + '%'); }
+      });
+      card.addEventListener('mouseleave', () => {
+        card.classList.remove('tilting');
+        card.style.transform = 'perspective(800px) rotateX(0deg) rotateY(0deg) translateZ(0)';
+      });
     });
   }
 
@@ -1659,9 +1750,13 @@
       <span class="badge-toast-copy">
         <span class="badge-toast-label">Nový odznak!</span>
         <span class="badge-toast-title">${escapeHtml(def.title)}</span>
-      </span>`;
+      </span>
+      <span class="confetti-layer"></span>`;
     stack.appendChild(toast);
-    requestAnimationFrame(() => toast.classList.add('show'));
+    requestAnimationFrame(() => {
+      toast.classList.add('show');
+      spawnConfetti(toast.querySelector('.confetti-layer'));
+    });
     setTimeout(() => {
       toast.classList.remove('show');
       setTimeout(() => toast.remove(), 300);
