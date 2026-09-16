@@ -1918,7 +1918,13 @@ async function answerDailyQuestion(request, env, session) {
   const totalAnswered = (stored.dailyBonusCount || 0) + 1;
   const totalCorrect = (stored.dailyBonusCorrectCount || 0) + (correct ? 1 : 0);
   const bestStreak = Math.max(stored.dailyBonusBestStreak || 0, streak);
-  const correctStreak = correct ? (stored.dailyBonusCorrectStreak || 0) + 1 : 0;
+  // Same day-continuity requirement as the main streak above — a correct
+  // answer only extends this if yesterday was also answered; across a day
+  // gap it restarts at 1 (or 0 if wrong), it never just "continues" from
+  // whatever the last answer happened to be regardless of when that was.
+  const correctStreak = continuedStreak
+    ? (correct ? (stored.dailyBonusCorrectStreak || 0) + 1 : 0)
+    : (correct ? 1 : 0);
   const bestCorrectStreak = Math.max(stored.dailyBonusBestCorrectStreak || 0, correctStreak);
   const monthKey = todayKey.slice(0, 7);
   const monthlyBaseline = stored.dailyBonusMonthlyBestMonthKey === monthKey ? (stored.dailyBonusMonthlyBestStreak || 0) : 0;
