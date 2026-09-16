@@ -323,7 +323,7 @@
     renderSpecialists();
     $('#realmCards').innerHTML = data.realms.filter((realm) => realm.key !== 'all').map((realm) => {
       const count = categories.filter((category) => category.realm === realm.key).reduce((sum, category) => sum + categoryCount(category), 0);
-      return `<button class="realm-card tilt-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" data-tilt-strength="8" data-tilt-lift="4" style="--realm-color:${realmColors[realm.key]}">
+      return `<button class="realm-card tilt-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" data-tilt-strength="11" data-tilt-lift="14" data-tilt-scale="1.03" style="--realm-color:${realmColors[realm.key]}">
         <small>${count} TÉMAT</small><b>${escapeHtml(realm.title)}</b><span>${escapeHtml(realmDescriptions[realm.key])}</span>
       </button>`;
     }).join('');
@@ -345,7 +345,7 @@
     $('#recentSection').hidden = recentTopics.length === 0;
     if (recentTopics.length === 0) return;
     $('#recentList').innerHTML = recentTopics.map((topic) => `
-      <button class="topic-row tilt-card" data-tilt-strength="6" data-tilt-lift="3" data-topic-id="${topic.id}">
+      <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
         <span class="topic-row-icon">${topicIcon(topic)}</span>
         <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
         <span class="level-pill">Otevřít</span>
@@ -450,13 +450,14 @@
     const rect = card.getBoundingClientRect();
     const px = (event.clientX - rect.left) / rect.width;
     const py = (event.clientY - rect.top) / rect.height;
-    const strength = Number(card.dataset.tiltStrength) || 10;
-    const lift = Number(card.dataset.tiltLift) || 6;
+    const strength = Number(card.dataset.tiltStrength) || 13;
+    const lift = Number(card.dataset.tiltLift) || 16;
+    const scale = Number(card.dataset.tiltScale) || 1.035;
     const perspective = Number(card.dataset.tiltPerspective) || 800;
     const rotY = (px - 0.5) * strength;
     const rotX = (0.5 - py) * strength;
     card.classList.add('tilting');
-    card.style.transform = `perspective(${perspective}px) rotateX(${rotX}deg) rotateY(${rotY}deg) translateZ(${lift}px)`;
+    card.style.transform = `perspective(${perspective}px) rotateX(${rotX}deg) rotateY(${rotY}deg) translateZ(${lift}px) scale(${scale})`;
     let sheen = card.querySelector('.card-sheen');
     if (!sheen) {
       sheen = document.createElement('span');
@@ -533,7 +534,7 @@
     const nextTopics = topics.filter((topic) => !topic.reference && !state.read.has(topic.id)).slice(0, 5);
     if (!nextTopics.length) { section.hidden = true; return; }
     $('#recommendedPathList').innerHTML = nextTopics.map((topic) => `
-      <button class="topic-row tilt-card" data-tilt-strength="6" data-tilt-lift="3" data-topic-id="${topic.id}">
+      <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
         <span class="topic-row-icon">${topicIcon(topic)}</span>
         <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
         <span class="level-pill">Otevřít</span>
@@ -786,7 +787,7 @@
     $('#topicCount').textContent = `${visible.length} položek`;
     $('#topicList').innerHTML = visible.length ? visible.map((topic) => {
       const levelClass = topic.level === 'Pokročilé' ? 'advanced' : topic.level === 'Reference' ? 'reference' : '';
-      return `<button class="topic-row tilt-card" data-tilt-strength="6" data-tilt-lift="3" data-topic-id="${topic.id}">
+      return `<button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
         <span class="topic-row-icon">${topicIcon(topic)}</span>
         <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.simple)}</span></span>
         <span class="level-pill ${levelClass}">${escapeHtml(topic.level)}</span>
@@ -961,7 +962,7 @@
     });
     const picks = ordered.slice(0, 4);
     $('#relatedTopicsGrid').innerHTML = picks.map((item) => `
-      <button class="related-topic-card tilt-card" data-tilt-strength="6" data-tilt-lift="3" type="button" data-topic-id="${item.id}">
+      <button class="related-topic-card tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" type="button" data-topic-id="${item.id}">
         <span class="related-topic-icon">${topicIcon(item)}</span>
         <span class="related-topic-copy"><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.simple)}</span></span>
       </button>`).join('');
@@ -1564,7 +1565,7 @@
       return;
     }
     container.innerHTML = `<div class="bookmark-grid">${scenarios.map((scenario) => `
-      <button class="topic-row tilt-card" data-tilt-strength="6" data-tilt-lift="3" data-scenario-id="${escapeHtml(scenario.id)}">
+      <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-scenario-id="${escapeHtml(scenario.id)}">
         <span class="topic-row-icon">🧭</span>
         <span class="topic-row-copy"><b>${escapeHtml(scenario.title)}${state.completedScenarios.has(scenario.id) ? ' <span class="mark-badge mark-correct">✅ Dokončeno</span>' : ''}</b><span>${escapeHtml(scenario.intro || realmNames[scenario.realm] || '')}</span></span>
         <span class="level-pill">Spustit</span>
@@ -1953,7 +1954,7 @@
       <div class="empty-card" style="text-align:left">
         <b>Do odznaku „${escapeHtml(category.title)}“ zbývá ${missing.length} ${missing.length === 1 ? 'téma' : missing.length < 5 ? 'témata' : 'témat'}:</b>
         <div class="admin-list" style="margin-top:10px">${missing.map((topic) => `
-          <button class="topic-row tilt-card" data-tilt-strength="6" data-tilt-lift="3" data-topic-id="${topic.id}">
+          <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
             <span class="topic-row-icon">${topicIcon(topic)}</span>
             <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b></span>
             <span class="level-pill">Otevřít</span>
@@ -2328,7 +2329,7 @@
     document.title = 'Uložené materiály · EMS Field Guide';
     const saved = topics.filter((topic) => state.bookmarks.has(topic.id));
     const rowHtml = (topic) => `
-      <button class="topic-row tilt-card" data-tilt-strength="6" data-tilt-lift="3" data-topic-id="${topic.id}">
+      <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
         <span class="topic-row-icon">${topicIcon(topic)}</span>
         <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
         <span class="level-pill">Otevřít</span>
@@ -2343,7 +2344,7 @@
     document.title = 'Moje poznámky · EMS Field Guide';
     const noted = topics.filter((topic) => state.notes[topic.id]);
     const rowHtml = (topic) => `
-      <button class="topic-row tilt-card" data-tilt-strength="6" data-tilt-lift="3" data-topic-id="${topic.id}">
+      <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
         <span class="topic-row-icon">${topicIcon(topic)}</span>
         <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(state.notes[topic.id])}</span></span>
         <span class="level-pill">Otevřít</span>
