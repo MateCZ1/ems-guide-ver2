@@ -717,6 +717,11 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .read-card-actions { display: flex; flex: 0 0 auto; gap: 10px; }
 .read-card .btn { flex: 0 0 auto; min-height: 42px; padding: 0 16px; font-size: 12px; }
 .read-card .btn.read-done { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 700px) {
+  .read-card { flex-direction: column; align-items: stretch; gap: 14px; }
+  .read-card-actions { flex-wrap: wrap; }
+  .read-card .btn { flex: 1 1 auto; }
+}
 
 .related-topics { max-width: 1080px; margin: 20px auto 0; }
 .related-topics > b { display: block; margin-bottom: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--subtle); }

@@ -441,11 +441,14 @@
   // translateZ(0)` + `transform-style: preserve-3d`; override strength/lift
   // per card type via `data-tilt-strength` / `data-tilt-lift` attributes.
   let tiltedEl = null;
+  const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const finePointerQuery = window.matchMedia('(hover: hover) and (pointer: fine)');
   function resetTilt(el) {
     el.classList.remove('tilting');
     el.style.transform = '';
   }
   document.addEventListener('mousemove', (event) => {
+    if (reducedMotionQuery.matches || !finePointerQuery.matches) return;
     const card = event.target.closest ? event.target.closest('.tilt-card') : null;
     if (card !== tiltedEl) {
       if (tiltedEl) resetTilt(tiltedEl);
