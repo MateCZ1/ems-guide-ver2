@@ -581,6 +581,10 @@
     const card = $('#dailyQuestionCard');
     if (!section || !card) return;
     if (!state.userId) { section.hidden = true; return; }
+    if (!card.innerHTML.trim()) {
+      card.innerHTML = `<div class="daily-question-box" style="min-height:190px">${skeletonHtml(4)}</div>`;
+      section.hidden = false;
+    }
     try {
       const response = await fetch('/api/daily-question', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
