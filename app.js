@@ -89,6 +89,11 @@
       .trim();
   }
 
+  const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>"};
+  function icon(name) {
+    return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
+  }
+
   function skeletonHtml(rows = 3) {
     return `<div class="skeleton-block">${'<div class="skeleton-line"></div>'.repeat(rows)}</div>`;
   }
@@ -255,19 +260,19 @@
       : [];
 
     $('#mainNav').innerHTML = `
-      <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>⌂</span>Přehled</a>
-      ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#xabcde" data-special="xabcde"><span>＋</span>XABCDE</a>' : ''}
-      ${selectedRealm?.key === 'field' ? '<a class="nav-link" href="#als" data-special="als"><span>⚡</span>ALS tahák</a>' : ''}
-      <a class="nav-link" href="#badges" data-special="badges"><span>🏅</span>Odznaky</a>
-      <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>☆</span>Uložené</a>
-      <a class="nav-link" href="#notes" data-special="notes"><span>📝</span>Poznámky</a>
-      <a class="nav-link" href="#mytests" data-special="mytests"><span>🧾</span>Moje testy</a>
-      <a class="nav-link" href="#practice" data-special="practice"><span>🎯</span>Procvičování</a>
-      <a class="nav-link" href="#myactivity" data-special="myactivity"><span>🕘</span>Moje historie</a>
-      <a class="nav-link" href="#scenarios" data-special="scenarios"><span>🧭</span>Modelové situace</a>
-      <a class="nav-link" href="#sources" data-special="sources"><span>□</span>Zdroje</a>
-      <a class="nav-link" href="#help" data-special="help"><span>❓</span>Nápověda</a>
-      ${state.isAdmin ? '<a class="nav-link" href="#admin" data-special="admin"><span>⚙</span>Administrace</a>' : ''}
+      <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Přehled</a>
+      ${selectedRealm?.key === 'field' ? `<a class="nav-link" href="#xabcde" data-special="xabcde"><span>${icon('plus')}</span>XABCDE</a>` : ''}
+      ${selectedRealm?.key === 'field' ? `<a class="nav-link" href="#als" data-special="als"><span>${icon('bolt')}</span>ALS tahák</a>` : ''}
+      <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
+      <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>${icon('star')}</span>Uložené</a>
+      <a class="nav-link" href="#notes" data-special="notes"><span>${icon('note')}</span>Poznámky</a>
+      <a class="nav-link" href="#mytests" data-special="mytests"><span>${icon('clipboard')}</span>Moje testy</a>
+      <a class="nav-link" href="#practice" data-special="practice"><span>${icon('target')}</span>Procvičování</a>
+      <a class="nav-link" href="#myactivity" data-special="myactivity"><span>${icon('clock')}</span>Moje historie</a>
+      <a class="nav-link" href="#scenarios" data-special="scenarios"><span>${icon('compass')}</span>Modelové situace</a>
+      <a class="nav-link" href="#sources" data-special="sources"><span>${icon('book')}</span>Zdroje</a>
+      <a class="nav-link" href="#help" data-special="help"><span>${icon('help')}</span>Nápověda</a>
+      ${state.isAdmin ? `<a class="nav-link" href="#admin" data-special="admin"><span>${icon('sliders')}</span>Administrace</a>` : ''}
     `;
 
     $('#realmNav').innerHTML = selectedRealm
