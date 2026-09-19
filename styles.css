@@ -27,6 +27,8 @@
   --cyan: #4fd8e6;
   --cyan-soft: rgba(79, 216, 230, .13);
   --shadow: 0 28px 80px rgba(0, 0, 0, .28);
+  --sheen: rgba(255, 255, 255, .12);
+  --toast-shadow: rgba(0, 0, 0, .35);
   --radius: 20px;
   --sidebar: 286px;
   --font: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -65,6 +67,8 @@
   --cyan: #0d8fa0;
   --cyan-soft: rgba(13, 143, 160, .1);
   --shadow: 0 28px 80px rgba(24, 55, 75, .12);
+  --sheen: rgba(11, 158, 134, .13);
+  --toast-shadow: rgba(24, 55, 75, .22);
 }
 
 * { box-sizing: border-box; }
@@ -447,9 +451,9 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
    animation just needs to be attached to the class — it autoplays once on
    insertion, no JS replay trigger needed. */
 @keyframes answerCorrectRing {
-  0% { box-shadow: 0 0 0 0 rgba(70,215,187,.5); }
-  70% { box-shadow: 0 0 0 10px rgba(70,215,187,0); }
-  100% { box-shadow: 0 0 0 0 rgba(70,215,187,0); }
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent); }
+  70% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 0%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
 }
 @keyframes answerWrongShake {
   10%, 90% { transform: translateX(-1px); }
@@ -527,7 +531,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .tilt-card { position: relative; }
 .tilt-card .card-sheen {
   position: absolute; inset: 0; pointer-events: none; z-index: 1; border-radius: inherit;
-  background: radial-gradient(240px circle at var(--mx,50%) var(--my,50%), rgba(255,255,255,.12), transparent 65%);
+  background: radial-gradient(240px circle at var(--mx,50%) var(--my,50%), var(--sheen), transparent 65%);
   opacity: 0; transition: opacity .2s ease;
 }
 .tilt-card:hover .card-sheen { opacity: 1; }
@@ -1070,7 +1074,7 @@ dialog[open]::backdrop { opacity: 1; }
 }
 
 .badge-toast-stack { position: fixed; z-index: 200; right: 20px; bottom: 20px; display: grid; gap: 10px; pointer-events: none; }
-.badge-toast { position: relative; isolation: isolate; display: flex; align-items: center; gap: 14px; width: 320px; max-width: calc(100vw - 40px); padding: 14px 18px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line)); border-radius: 16px; background: var(--panel); box-shadow: 0 20px 45px rgba(0,0,0,.35); pointer-events: auto; opacity: 0; transform: translateY(12px) scale(.92); transition: opacity .5s cubic-bezier(.2,.85,.3,1.25), transform .5s cubic-bezier(.2,.85,.3,1.25); }
+.badge-toast { position: relative; isolation: isolate; display: flex; align-items: center; gap: 14px; width: 320px; max-width: calc(100vw - 40px); padding: 14px 18px; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line)); border-radius: 16px; background: var(--panel); box-shadow: 0 20px 45px var(--toast-shadow); pointer-events: auto; opacity: 0; transform: translateY(12px) scale(.92); transition: opacity .5s cubic-bezier(.2,.85,.3,1.25), transform .5s cubic-bezier(.2,.85,.3,1.25); }
 .badge-toast.show { opacity: 1; transform: translateY(0) scale(1); }
 .badge-toast-icon { position: relative; z-index: 2; flex: 0 0 auto; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--amber-soft); font-size: 22px; }
 .badge-toast-copy { position: relative; z-index: 2; display: grid; gap: 2px; }
@@ -1084,7 +1088,7 @@ dialog[open]::backdrop { opacity: 1; }
 /* Confetti: launches from behind the toast's top edge, arcs up out of
    sight, then flips in front (z-index 0 -> 3, sandwiched around the
    toast's own z-index: 2 content) as it falls back down across the face. */
-.confetti-layer { position: absolute; top: 0; left: 0; right: 0; height: 0; pointer-events: none; overflow: visible; z-index: 0; }
+.confetti-layer { position: absolute; top: 0; left: 0; right: 0; height: 0; pointer-events: none; overflow: visible; }
 .confetti-piece {
   position: absolute; top: 0; left: 50%; width: 7px; height: 11px;
   background: var(--c, var(--accent));
