@@ -69,6 +69,9 @@ async function route(request, env) {
   const session = await readSession(request, env);
   if (!session) {
     if (url.pathname === '/api/session') return json({ authenticated: false }, 401);
+    if (url.pathname.startsWith('/api/')) {
+      return json({ ok: false, sessionExpired: true, error: 'Přihlášení vypršelo. Přihlas se prosím znovu.' }, 401);
+    }
     if (isPage(url)) return loginPage(request, env);
     return new Response('Přístup vyžaduje přihlášení přes Discord.', {
       status: 401,

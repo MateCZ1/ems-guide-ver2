@@ -197,6 +197,51 @@ button { color: inherit; }
 .nav-link:hover { color: var(--text); background: var(--panel); }
 .nav-link.active { color: var(--accent); background: var(--accent-soft); }
 .category-nav .nav-link { font-size: 12px; }
+.nav-group-head { display: flex; align-items: stretch; gap: 2px; }
+.nav-group-head .nav-link { flex: 1; min-width: 0; }
+.nav-group.open .nav-group-head .nav-link.active { background: transparent; }
+.nav-chevron { display: grid; place-items: center; flex: 0 0 34px; border: 0; border-radius: 10px; background: transparent; color: var(--subtle); cursor: pointer; transition: color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard); }
+.nav-chevron:hover { color: var(--text); background: var(--panel); }
+.nav-chevron .ico { width: 15px; height: 15px; transition: transform var(--dur-base) var(--ease-standard); }
+.nav-group.open .nav-chevron .ico { transform: rotate(90deg); }
+.nav-sub { display: none; gap: 2px; margin: 2px 0 8px 22px; padding-left: 10px; border-left: 1px solid var(--line); }
+.nav-group.open .nav-sub { display: grid; }
+.nav-sublink { padding: 7px 10px; border-radius: 9px; color: var(--muted); font-size: 12.5px; font-weight: 600; line-height: 1.35; text-decoration: none; transition: color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard); }
+.nav-sublink:hover { color: var(--text); background: var(--panel); }
+.nav-sublink.active { color: var(--accent); background: var(--accent-soft); }
+.session-expired-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 300; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 16px; padding: 10px 16px; background: var(--amber); color: #2a1a00; font-size: 13px; font-weight: 700; }
+.session-expired-bar .btn.primary { background: #2a1a00; color: #fff; box-shadow: none; text-decoration: none; }
+.guide { display: grid; gap: 34px; max-width: 980px; }
+.guide-section h2 { margin: 0 0 14px; font-size: 19px; }
+.guide-section h3 { margin: 0 0 8px; font-size: 14px; }
+.guide-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.guide-roles div { display: grid; gap: 6px; align-content: start; padding: 16px 18px; border-radius: 14px; background: var(--panel); }
+.guide-roles b { font-size: 14px; }
+.guide-roles span { color: var(--body-text); font-size: 13px; line-height: 1.6; }
+.guide-note { max-width: 70ch; margin: 14px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.perm-wrap { overflow-x: auto; border-radius: 14px; background: var(--panel); }
+.perm-table, .howto-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.perm-table { min-width: 560px; }
+.howto-table { min-width: 680px; }
+.perm-table th, .perm-table td, .howto-table th, .howto-table td { padding: 12px 16px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+.perm-table thead th, .howto-table thead th { border-top: 0; color: var(--subtle); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.perm-table thead th:not(:first-child), .perm-table td { width: 120px; text-align: center; }
+.perm-table thead th { white-space: nowrap; }
+.perm-table tbody th { font-weight: 600; }
+.perm-table small, .howto-table small { display: block; margin-top: 3px; color: var(--muted); font-size: 11.5px; font-weight: 500; line-height: 1.45; }
+.perm-table .perm-group th { padding: 9px 16px; background: var(--panel-soft); color: var(--accent); font-size: 11px; letter-spacing: .07em; text-transform: uppercase; }
+.perm { font-size: 15px; font-weight: 800; }
+.perm.yes { color: var(--accent); }
+.perm.no { color: var(--subtle); font-weight: 500; }
+.howto-table tbody th { width: 190px; font-weight: 700; }
+.howto-table a { color: var(--text); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.howto-table td { color: var(--body-text); line-height: 1.6; }
+.howto-table td:first-of-type { width: 280px; }
+.guide-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.guide-split > div { padding: 16px 18px; border-radius: 14px; background: var(--panel); }
+.guide-split ul { display: grid; gap: 7px; margin: 0; padding-left: 18px; color: var(--body-text); font-size: 13px; line-height: 1.55; }
+.guide-split li::marker { color: var(--accent); }
+
 .realm-reset { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 11px 11px; color: var(--subtle); }
 .nav-empty { display: block; margin: 4px 11px; padding: 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--subtle); font-size: 10px; line-height: 1.5; }
 .side-note {

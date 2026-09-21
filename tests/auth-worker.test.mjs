@@ -53,3 +53,10 @@ test('člen bez role je odmítnut', async () => {
   assert.equal(response.status, 403);
   assert.match(await response.text(), /Chybí požadovaná role/);
 });
+
+test('API bez přihlášení vrací JSON 401 místo přihlašovací stránky', async () => {
+  const response = await worker.fetch(new Request('https://ems.test/api/admin/overview', { headers: { Accept: '*/*' } }), env);
+  assert.equal(response.status, 401);
+  const body = await response.json();
+  assert.equal(body.sessionExpired, true);
+});

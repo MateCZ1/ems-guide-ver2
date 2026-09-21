@@ -4,6 +4,23 @@
   const data = window.EMS_DATA;
   if (!data) throw new Error('Chybí data encyklopedie.');
 
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const response = await nativeFetch(...args);
+    if (response.status === 401 && typeof args[0] === 'string' && args[0].startsWith('/api/') && args[0] !== '/api/session') showSessionExpired();
+    return response;
+  };
+
+  function showSessionExpired() {
+    if (document.getElementById('sessionExpiredBar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'sessionExpiredBar';
+    bar.className = 'session-expired-bar';
+    bar.setAttribute('role', 'alert');
+    bar.innerHTML = `<span>Přihlášení vypršelo, změny se už neukládají.</span><a class="btn primary small" href="/auth/login?next=${encodeURIComponent(location.pathname + location.hash)}">Přihlásit se znovu</a>`;
+    document.body.prepend(bar);
+  }
+
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const categories = data.categories;
@@ -90,6 +107,7 @@
   }
 
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>"};
+  ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -272,8 +290,15 @@
       <a class="nav-link" href="#scenarios" data-special="scenarios"><span>${icon('compass')}</span>Modelové situace</a>
       <a class="nav-link" href="#sources" data-special="sources"><span>${icon('book')}</span>Zdroje</a>
       <a class="nav-link" href="#help" data-special="help"><span>${icon('help')}</span>Nápověda</a>
-      ${state.isAdmin ? `<a class="nav-link" href="#admin" data-special="admin"><span>${icon('sliders')}</span>Administrace</a>` : ''}
+      ${state.isAdmin ? adminNavHtml() : ''}
     `;
+    $('#adminNavToggle')?.addEventListener('click', () => {
+      const group = $('#adminNavGroup');
+      const open = !group.classList.contains('open');
+      group.classList.toggle('open', open);
+      $('#adminNavToggle').setAttribute('aria-expanded', String(open));
+      state.adminNavOpen = open;
+    });
 
     $('#realmNav').innerHTML = selectedRealm
       ? `<a class="nav-link active" href="#home" data-realm-link="${selectedRealm.key}">
@@ -2579,26 +2604,41 @@
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
 
-  async function renderAdmin(tab) {
-    state.adminTab = tab || state.adminTab || 'overview';
-    document.title = 'Administrace · EMS Field Guide';
-    $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SPRÁVA</div><h1>Administrace</h1><p>Data uživatelů a nahlášené nepřesnosti na jednom místě.</p></header>
-      <div class="admin-tabs">
-        <button class="admin-tab${state.adminTab === 'overview' ? ' active' : ''}" type="button" data-admin-tab="overview">Přehled</button>
-        <button class="admin-tab${state.adminTab === 'users' ? ' active' : ''}" type="button" data-admin-tab="users">Uživatelská data</button>
-        <button class="admin-tab${state.adminTab === 'reports' ? ' active' : ''}" type="button" data-admin-tab="reports">Nahlášené nepřesnosti</button>
-        <button class="admin-tab${state.adminTab === 'questions' ? ' active' : ''}" type="button" data-admin-tab="questions">Otázky ke kapitolám</button>
-        <button class="admin-tab${state.adminTab === 'tests' ? ' active' : ''}" type="button" data-admin-tab="tests">Testy</button>
-        <button class="admin-tab${state.adminTab === 'scenarios' ? ' active' : ''}" type="button" data-admin-tab="scenarios">Modelové situace</button>
-        <button class="admin-tab${state.adminTab === 'progress' ? ' active' : ''}" type="button" data-admin-tab="progress">Postup</button>
-        <button class="admin-tab${state.adminTab === 'accuracy' ? ' active' : ''}" type="button" data-admin-tab="accuracy">Přesnost témat</button>
-        <button class="admin-tab${state.adminTab === 'inactive' ? ' active' : ''}" type="button" data-admin-tab="inactive">Neaktivní</button>
-        <button class="admin-tab${state.adminTab === 'announcements' ? ' active' : ''}" type="button" data-admin-tab="announcements">Oznámení</button>
-        ${state.isSuperAdmin ? `<button class="admin-tab${state.adminTab === 'activity' ? ' active' : ''}" type="button" data-admin-tab="activity">Log aktivity</button>` : ''}
+  const ADMIN_SECTIONS = [
+    { key: 'overview', label: 'Přehled', desc: 'Co právě čeká na vyřízení.' },
+    { key: 'users', label: 'Uživatelská data', desc: 'Data uživatelů, zadávání testů a jejich správa.' },
+    { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
+    { key: 'questions', label: 'Otázky ke kapitolám', desc: 'Otázky, ze kterých se skládají testy.' },
+    { key: 'tests', label: 'Testy', desc: 'Zadané testy a jejich vyhodnocení.' },
+    { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
+    { key: 'progress', label: 'Postup', desc: 'Kolik lidí přečetlo které téma.' },
+    { key: 'accuracy', label: 'Přesnost témat', desc: 'Ve kterých tématech čtenáři nejvíc chybují.' },
+    { key: 'inactive', label: 'Neaktivní', desc: 'Kdo se na webu dlouho neukázal.' },
+    { key: 'announcements', label: 'Oznámení', desc: 'Zprávy, které se zobrazí všem na hlavní stránce.' },
+    { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
+    { key: 'guide', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
+  ];
+
+  function adminNavHtml() {
+    const onAdmin = /^#\/?admin(\/|$)/.test(location.hash);
+    const open = onAdmin || Boolean(state.adminNavOpen);
+    const items = ADMIN_SECTIONS.filter((section) => !section.superOnly || state.isSuperAdmin);
+    return `<div class="nav-group${open ? ' open' : ''}" id="adminNavGroup">
+      <div class="nav-group-head">
+        <a class="nav-link" href="#admin" data-special="admin"><span>${icon('sliders')}</span>Administrace</a>
+        <button class="nav-chevron" type="button" id="adminNavToggle" aria-label="Rozbalit nebo sbalit administraci" aria-expanded="${open}">${icon('chevron')}</button>
       </div>
+      <div class="nav-sub">${items.map((section) => `<a class="nav-sublink${onAdmin && state.adminTab === section.key ? ' active' : ''}" href="#admin/${section.key}" data-admin-link="${section.key}">${escapeHtml(section.label)}</a>`).join('')}</div>
+    </div>`;
+  }
+
+  async function renderAdmin() {
+    const section = ADMIN_SECTIONS.find((item) => item.key === state.adminTab) || ADMIN_SECTIONS[0];
+    document.title = `${section.label} · Administrace · EMS Field Guide`;
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>ADMINISTRACE</div><h1>${escapeHtml(section.label)}</h1><p>${escapeHtml(section.desc)}</p></header>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
-    $$('[data-admin-tab]').forEach((button) => button.onclick = () => renderAdmin(button.dataset.adminTab));
+    if (state.adminTab === 'guide') { renderAdminGuide(); return; }
     if (state.adminTab === 'reports') await loadAdminReports();
     else if (state.adminTab === 'questions') await loadAdminQuestions();
     else if (state.adminTab === 'tests') await loadAdminTests();
@@ -2610,6 +2650,125 @@
     else if (state.adminTab === 'inactive') await loadInactiveUsers();
     else if (state.adminTab === 'announcements') await renderAnnouncementsAdmin();
     else await loadAdminOverview();
+  }
+
+  const PERMISSION_GROUPS = [
+    { title: 'Čtení a učení', rows: [
+      ['Číst materiály ve svých oblastech', 1, 1, 1],
+      ['Záložky, poznámky a značení přečtených témat', 1, 1, 1],
+      ['Procvičování, denní otázka a odznaky', 1, 1, 1],
+      ['Hrát modelové situace', 1, 1, 1],
+      ['Absolvovat test, který mu někdo zadal', 1, 1, 1],
+      ['Nahlásit nepřesnost v materiálu', 1, 1, 1],
+    ] },
+    { title: 'Správa webu', rows: [
+      ['Vidět sekci Administrace', 0, 1, 1],
+      ['Přehled, Postup, Přesnost témat a Neaktivní', 0, 1, 1],
+      ['Zobrazit data uživatelů a smazat je', 0, 1, 1, 'Smazání je nevratné.'],
+      ['Vyřizovat hlášení nepřesností', 0, 1, 1, 'Přiřadit, změnit stav, dopsat poznámku, i hromadně.'],
+      ['Zadat test (i více lidem), zrušit ho a obodovat', 0, 1, 1, 'Zadaný test přepne uživatele do testovacího režimu.'],
+      ['Upravit otázky ke kapitolám', 0, 1, 1],
+      ['Vytvořit, upravit a smazat modelové situace', 0, 1, 1],
+      ['Zveřejnit oznámení na hlavní stránce', 0, 1, 1],
+    ] },
+    { title: 'Jen super admin', rows: [
+      ['Upravit text materiálů přímo na webu', 0, 0, 1, 'Tužka u každého bloku textu, s historií a návratem na původní znění.'],
+      ['Smazat hlášení nepřesnosti', 0, 0, 1],
+      ['Smazat test nebo testové záznamy (i hromadně)', 0, 0, 1],
+      ['Vynulovat série všem, resetovat sezónu, nastavit testovacího šampiona', 0, 0, 1],
+      ['Prohlížet Log aktivity', 0, 0, 1, 'Kdo z adminů co udělal.'],
+    ] },
+  ];
+
+  const ADMIN_HOWTO = [
+    ['overview', 'Karty ukazují nevyřešená hlášení, běžící testy, testy k obodování a počty uživatelů a situací.', 'Začni den tady. Kliknutím na kartu skočíš rovnou do příslušné sekce.'],
+    ['users', 'Uživatelé, kteří na webu něco uložili (postup, poznámky, série).', 'Otevři uživatele pro detail. Tady také zadáš test jednomu nebo více vybraným lidem. Uživateli se po zadání web přepne do testovacího režimu, dokud test neodešle.'],
+    ['reports', 'Hlášení, která čtenáři posílají tlačítkem „Nahlásit“.', 'Stavy jsou Nové, Probíhá a Zpracováno. Přiřaď hlášení sobě, dopiš poznámku a po vyřízení ho označ jako Zpracováno (jde i u více hlášení najednou). Text materiálu opraví super admin, proto do poznámky napiš, co přesně a kde změnit.'],
+    ['questions', 'Otázky, ze kterých se skládají testy ke každé kapitole.', 'Najdi téma, uprav nebo přidej otázky s odpověďmi a ulož. Změna se použije při dalším zadání testu.'],
+    ['tests', 'Zadané testy a jejich výsledky.', 'U odevzdaného testu projdi odpovědi, u každé označ, zda je správná, a uděl známku. Rozpracovaný test můžeš zrušit. Mazání testů je jen pro super admina.'],
+    ['scenarios', 'Modelové situace, které si čtenáři procházejí krok za krokem.', 'Vytvoř novou nebo uprav existující situaci pro danou oblast a ulož. Smazání je nevratné.'],
+    ['progress', 'Kolik procent lidí s přístupem přečetlo které téma.', 'Rozbal oblast a kapitolu. Hodí se, když hledáš témata, která nikdo nečte.'],
+    ['accuracy', 'Témata, ve kterých čtenáři nejvíc chybují v testech.', 'Seřazeno od nejnižší úspěšnosti. Slabé téma je kandidát na srozumitelnější text, podnět předej super adminovi.'],
+    ['inactive', 'Lidé, kteří se na webu dlouho neukázali.', 'Seřazeno od nejdéle neaktivních. Použij to, když chceš někoho připomenout nebo zkontrolovat, že zaostává.'],
+    ['announcements', 'Zpráva, která se zobrazí všem na hlavní stránce.', 'Napiš text, nastav, do kdy platí, a zveřejni. Po vypršení samo zmizí, aktivní oznámení jde ukončit dřív.'],
+    ['activity', 'Záznam změn, které admini na webu udělali.', 'Slouží ke kontrole a dohledání, kdo co změnil, včetně úprav textu materiálů. Vidí ho jen super admin.'],
+  ];
+
+  function renderAdminGuide() {
+    const permMark = (yes) => (yes
+      ? '<span class="perm yes" role="img" aria-label="Ano">✓</span>'
+      : '<span class="perm no" role="img" aria-label="Ne">—</span>');
+    const permRows = PERMISSION_GROUPS.map((group) => `
+      <tr class="perm-group"><th colspan="4" scope="colgroup">${escapeHtml(group.title)}</th></tr>
+      ${group.rows.map(([label, user, admin, superAdmin, note]) => `
+        <tr>
+          <th scope="row">${escapeHtml(label)}${note ? `<small>${escapeHtml(note)}</small>` : ''}</th>
+          <td>${permMark(user)}</td><td>${permMark(admin)}</td><td>${permMark(superAdmin)}</td>
+        </tr>`).join('')}`).join('');
+    const howtoRows = ADMIN_HOWTO.map(([key, what, how]) => {
+      const section = ADMIN_SECTIONS.find((item) => item.key === key);
+      if (section.superOnly && !state.isSuperAdmin) return '';
+      return `<tr><th scope="row"><a href="#admin/${key}">${escapeHtml(section.label)}</a>${section.superOnly ? '<small>jen super admin</small>' : ''}</th><td>${escapeHtml(what)}</td><td>${escapeHtml(how)}</td></tr>`;
+    }).join('');
+
+    $('#adminList').innerHTML = `
+      <div class="guide">
+        <section class="guide-section">
+          <h2>Tři role</h2>
+          <div class="guide-roles">
+            <div><b>Uživatel</b><span>Čte materiály, učí se a plní testy. Přístup k jednotlivým oblastem (terénní péče, interní péče, psychiatrie, školení) mu dávají role na Discordu.</span></div>
+            <div><b>Admin</b><span>S rolí „správce“ má přístup ke všem oblastem a k Administraci. Řídí testy, hlášení, otázky, modelové situace a oznámení.</span></div>
+            <div><b>Super admin</b><span>Vše, co admin, a navíc úpravu textu materiálů, mazání a hromadné zásahy. Je to záměrně úzký okruh lidí.</span></div>
+          </div>
+          <p class="guide-note">Role se nastavují v Discordu, ne na webu. Web je čte při přihlášení, takže po změně role se dotyčný musí odhlásit a přihlásit znovu.</p>
+        </section>
+
+        <section class="guide-section">
+          <h2>Kdo co smí</h2>
+          <div class="perm-wrap">
+            <table class="perm-table">
+              <thead><tr><th scope="col">Akce</th><th scope="col">Uživatel</th><th scope="col">Admin</th><th scope="col">Super admin</th></tr></thead>
+              <tbody>${permRows}</tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="guide-section">
+          <h2>Jak s jednotlivými sekcemi pracovat</h2>
+          <div class="perm-wrap">
+            <table class="howto-table">
+              <thead><tr><th scope="col">Sekce</th><th scope="col">Co v ní najdeš</th><th scope="col">Jak s ní pracovat</th></tr></thead>
+              <tbody>${howtoRows}</tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="guide-section">
+          <h2>Co zvládneš sám a s čím jít za super adminem</h2>
+          <div class="guide-split">
+            <div>
+              <h3>Vyřiď sám jako admin</h3>
+              <ul>
+                <li>Zadání a obodování testů</li>
+                <li>Vyřízení hlášení nepřesností (stav, přiřazení, poznámka)</li>
+                <li>Úprava otázek ke kapitolám a modelových situací</li>
+                <li>Oznámení na hlavní stránce</li>
+                <li>Sledování postupu, přesnosti témat a neaktivních lidí</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Jdi za super adminem</h3>
+              <ul>
+                <li>Oprava nebo doplnění textu v materiálech</li>
+                <li>Smazání hlášení, testů nebo testových záznamů</li>
+                <li>Reset sezóny, vynulování sérií, testovací šampion</li>
+                <li>Chyba na webu nebo nápad na novou funkci</li>
+                <li>Kontrola, kdo co změnil (Log aktivity)</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      </div>`;
   }
 
   const ACTIVITY_ACTION_LABELS = {
@@ -2882,7 +3041,7 @@
           <span class="overview-value">${card.value}</span>
           <span class="overview-label">${escapeHtml(card.label)}</span>
         </button>`).join('')}</div>`;
-      $$('[data-jump]', container).forEach((button) => button.onclick = () => renderAdmin(button.dataset.jump));
+      $$('[data-jump]', container).forEach((button) => button.onclick = () => { location.hash = `admin/${button.dataset.jump}`; });
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst přehled.')}</div>`;
     }
@@ -4760,6 +4919,11 @@
       if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
       if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
       if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
+      if (hash === 'admin' || hash.startsWith('admin/')) {
+        const key = hash.split('/')[1] || 'overview';
+        state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
+        return renderSpecial('admin');
+      }
       if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
       routeHome();
     };
