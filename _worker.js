@@ -179,6 +179,9 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/topic-accuracy' && request.method === 'GET') return getTopicAccuracyReport(env, session);
   if (url.pathname === '/api/admin/activity-log' && request.method === 'GET') return listActivityLog(env, session, request);
   if (url.pathname === '/api/my-activity' && request.method === 'GET') return getMyActivity(env, session);
+  if (url.pathname === '/api/admin/content' && request.method === 'POST') return saveContentOverride(request, env, session);
+  if (url.pathname === '/api/admin/content' && request.method === 'DELETE') return revertContentOverride(request, env, session);
+  if (url.pathname === '/api/admin/content/history' && request.method === 'GET') return getContentHistory(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -2606,6 +2609,154 @@ async function getMyTest(env, session, testId) {
   });
 }
 
+const CONTENT_MAX_LENGTH = 40000;
+const CONTENT_HISTORY_KEEP = 20;
+
+function isValidContentTarget(target) {
+  return target === 'field:simple' || /^msg:\d{1,4}$/.test(target);
+}
+
+async function loadContentOverrides(env) {
+  if (!env.DB) return [];
+  try {
+    const { results } = await env.DB.prepare('SELECT topic_id, target, value FROM content_overrides').all();
+    return results || [];
+  } catch (error) {
+    console.error('content overrides load failed:', error?.message || error);
+    return [];
+  }
+}
+
+function findContentTarget(data, topicId, target) {
+  for (const category of data.categories || []) {
+    for (const topic of category.topics || []) {
+      if (topic.id !== topicId) continue;
+      if (target === 'field:simple') return { topic, original: topic.simple };
+      const message = topic.messages?.[Number(target.slice(4))];
+      if (!message || message.kind === 'image' || typeof message.content !== 'string') return null;
+      return { topic, message, original: message.content };
+    }
+  }
+  return null;
+}
+
+function applyContentOverrides(data, overrides, markEdited) {
+  for (const override of overrides) {
+    if (!isValidContentTarget(override.target)) continue;
+    const found = findContentTarget(data, override.topic_id, override.target);
+    if (!found) continue;
+    if (override.target === 'field:simple') {
+      found.topic.simple = override.value;
+      if (markEdited) found.topic.simpleEdited = true;
+    } else {
+      found.message.content = override.value;
+      if (markEdited) found.message.edited = true;
+    }
+  }
+}
+
+async function readOriginalData(request, env) {
+  const response = await env.ASSETS.fetch(new Request(new URL('/data.js', request.url)));
+  const raw = await response.text();
+  return JSON.parse(raw.replace(/^window\.EMS_DATA\s*=\s*/, '').replace(/;\s*$/, ''));
+}
+
+async function readContentTarget(request, env, body) {
+  const topicId = String(body?.topicId || '').slice(0, 200).trim();
+  const target = String(body?.target || '');
+  if (!topicId || !isValidContentTarget(target)) return { error: json({ ok: false, error: 'Neplatný cíl úpravy.' }, 400) };
+  let data;
+  try {
+    data = await readOriginalData(request, env);
+  } catch (error) {
+    console.error('content original read failed:', error?.message || error);
+    return { error: json({ ok: false, error: 'Nepodařilo se načíst původní obsah.' }, 500) };
+  }
+  const found = findContentTarget(data, topicId, target);
+  if (!found) return { error: json({ ok: false, error: 'Tento blok už neexistuje.' }, 404) };
+  return { topicId, target, found };
+}
+
+async function recordContentHistory(env, session, topicId, target, action, value) {
+  await env.DB.prepare(
+    'INSERT INTO content_history (topic_id, target, action, value, updated_by_id, updated_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
+  ).bind(topicId, target, action, value, session.sub, session.displayName || null, new Date().toISOString()).run();
+  await env.DB.prepare(
+    'DELETE FROM content_history WHERE topic_id = ?1 AND target = ?2 AND id NOT IN (SELECT id FROM content_history WHERE topic_id = ?1 AND target = ?2 ORDER BY id DESC LIMIT ?3)'
+  ).bind(topicId, target, CONTENT_HISTORY_KEEP).run();
+}
+
+async function saveContentOverride(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  if (typeof body?.value !== 'string') return json({ ok: false, error: 'Chybí text.' }, 400);
+  const value = body.value.replace(/\r\n/g, '\n').trim();
+  if (!value) return json({ ok: false, error: 'Text nesmí být prázdný.' }, 400);
+  if (value.length > CONTENT_MAX_LENGTH) return json({ ok: false, error: `Text je moc dlouhý (max ${CONTENT_MAX_LENGTH} znaků).` }, 400);
+
+  const resolved = await readContentTarget(request, env, body);
+  if (resolved.error) return resolved.error;
+  const { topicId, target, found } = resolved;
+  const label = `${found.topic.title} (${target})`;
+
+  if (value === String(found.original).trim()) {
+    await env.DB.prepare('DELETE FROM content_overrides WHERE topic_id = ?1 AND target = ?2').bind(topicId, target).run();
+    await recordContentHistory(env, session, topicId, target, 'revert', '');
+    await logActivity(env, session, 'content.revert', label, { topicId, target });
+    return json({ ok: true, reverted: true, original: found.original });
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO content_overrides (topic_id, target, value, updated_by_id, updated_by_name, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     ON CONFLICT(topic_id, target) DO UPDATE SET value = ?3, updated_by_id = ?4, updated_by_name = ?5, updated_at = ?6`
+  ).bind(topicId, target, value, session.sub, session.displayName || null, new Date().toISOString()).run();
+  await recordContentHistory(env, session, topicId, target, 'save', value);
+  await logActivity(env, session, 'content.save', label, { topicId, target });
+  return json({ ok: true, reverted: false, value });
+}
+
+async function revertContentOverride(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const resolved = await readContentTarget(request, env, body);
+  if (resolved.error) return resolved.error;
+  const { topicId, target, found } = resolved;
+  await env.DB.prepare('DELETE FROM content_overrides WHERE topic_id = ?1 AND target = ?2').bind(topicId, target).run();
+  await recordContentHistory(env, session, topicId, target, 'revert', '');
+  await logActivity(env, session, 'content.revert', `${found.topic.title} (${target})`, { topicId, target });
+  return json({ ok: true, original: found.original });
+}
+
+async function getContentHistory(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const url = new URL(request.url);
+  const resolved = await readContentTarget(request, env, { topicId: url.searchParams.get('topicId'), target: url.searchParams.get('target') });
+  if (resolved.error) return resolved.error;
+  const { topicId, target, found } = resolved;
+  const { results } = await env.DB.prepare(
+    'SELECT id, action, value, updated_by_name, updated_at FROM content_history WHERE topic_id = ?1 AND target = ?2 ORDER BY id DESC LIMIT ?3'
+  ).bind(topicId, target, CONTENT_HISTORY_KEEP).all();
+  return json({
+    ok: true,
+    original: found.original,
+    entries: (results || []).map((row) => ({ id: row.id, action: row.action, value: row.value, by: row.updated_by_name || '', at: row.updated_at })),
+  });
+}
+
 async function personalizedData(request, env, session, activeTestId) {
   const assetResponse = await env.ASSETS.fetch(request);
   const raw = await assetResponse.text();
@@ -2625,6 +2776,8 @@ async function personalizedData(request, env, session, activeTestId) {
       headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
     });
   }
+
+  applyContentOverrides(data, await loadContentOverrides(env), isSuperAdmin(session));
 
   const realms = Array.isArray(session.realms) ? session.realms : [];
   const hasAllAccess = realms.includes('all');

@@ -810,9 +810,12 @@
     }));
   }
 
+  let currentTopicId = null;
+
   function renderTopic(id) {
     const topic = topicById.get(id);
     if (!topic) return routeHome();
+    currentTopicId = id;
     const category = topic.categoryData;
     state.realm = category.realm;
     localStorage.setItem('ems-realm', state.realm);
@@ -854,6 +857,7 @@
     buildToc();
     renderPager(topic);
     renderRelatedTopics(topic);
+    decorateEditControls();
     scrollTo({ top: 0, behavior: 'smooth' });
     closeSidebar();
   }
@@ -876,6 +880,214 @@
     if (message.kind === 'intro') content = content.replace(new RegExp(`^#\\s+${escapeRegExp(topic.title)}\\s*`), '');
     return `<section class="content-block ${escapeHtml(message.kind || 'detail')}" data-content-index="${index}">${markdownToHtml(content, `block-${index}`)}</section>`;
   }
+
+  // ---------- super admin: inline editing of materials ----------
+  async function contentRequest(method, body, path = '/api/admin/content') {
+    const response = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
+    return result;
+  }
+
+  function setLocalContent(topicId, target, value, edited) {
+    const topic = topicById.get(topicId);
+    if (!topic) return;
+    if (target === 'field:simple') {
+      const source = categories.flatMap((category) => category.topics).find((item) => item.id === topicId);
+      [topic, source].forEach((item) => { if (item) { item.simple = value; item.simpleEdited = edited; } });
+    } else {
+      const message = topic.messages[Number(target.slice(4))];
+      if (message) { message.content = value; message.edited = edited; }
+    }
+    abbrevIndex = null;
+  }
+
+  function decorateEditControls() {
+    if (!state.isSuperAdmin || !currentTopicId || !location.hash.startsWith('#topic/')) return;
+    const topic = topicById.get(currentTopicId);
+    const article = $('#articleContent');
+    if (!topic || !article) return;
+    $$('.content-block[data-content-index]', article).forEach((section) => {
+      const message = topic.messages[Number(section.dataset.contentIndex)];
+      if (!message || message.kind === 'image') return;
+      section.classList.add('editable');
+      section.classList.toggle('is-edited', Boolean(message.edited));
+      const button = section.querySelector('.block-edit-btn');
+      if (button) {
+        button.title = message.edited ? 'Upraveno na webu — upravit znovu' : 'Upravit tento blok';
+      } else {
+        section.insertAdjacentHTML('beforeend', `<button class="block-edit-btn" type="button" data-edit-block="${section.dataset.contentIndex}" aria-label="Upravit tento blok" title="${message.edited ? 'Upraveno na webu — upravit znovu' : 'Upravit tento blok'}">${icon('note')}</button>`);
+      }
+    });
+    const actions = $('#topicHeader .topic-actions');
+    if (actions && !actions.querySelector('[data-edit-simple]')) {
+      actions.insertAdjacentHTML('beforeend', '<button class="bookmark-btn" type="button" data-edit-simple title="Upravit krátký popis pod nadpisem">✏️ Popis</button>');
+    }
+  }
+
+  function formatEditDate(iso) {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function openContentEditor(kind, index) {
+    const topic = topicById.get(currentTopicId);
+    if (!topic || $('.content-editor')) return;
+    const simple = kind === 'simple';
+    const target = simple ? 'field:simple' : `msg:${index}`;
+    const message = simple ? null : topic.messages[index];
+    const initial = simple ? topic.simple : message.content;
+    const wasEdited = simple ? Boolean(topic.simpleEdited) : Boolean(message.edited);
+    const anchor = simple ? $('#topicHeader > p') : $(`.content-block[data-content-index="${index}"]`, $('#articleContent'));
+    if (!anchor) return;
+
+    const editor = document.createElement('div');
+    editor.className = `content-editor${simple ? ' simple' : ' content-block'}`;
+    editor.innerHTML = `
+      <div class="content-editor-head">
+        <b>${simple ? 'Úprava krátkého popisu' : 'Úprava textu bloku'}</b>
+        ${simple ? '' : '<span>Markdown: <code>## nadpis</code> <code>### podnadpis</code> <code>**tučně**</code> <code>- odrážka</code> <code>&gt; citace</code> <code>-# poznámka</code></span>'}
+      </div>
+      <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text k úpravě"></textarea>
+      <div class="content-editor-preview" hidden></div>
+      <p class="content-editor-error" role="alert" hidden></p>
+      <div class="content-editor-actions">
+        <button class="btn primary small" type="button" data-ce="save">Uložit</button>
+        ${simple ? '' : '<button class="btn ghost small" type="button" data-ce="preview">Náhled</button>'}
+        <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
+        <span class="content-editor-spacer"></span>
+        <button class="btn ghost small" type="button" data-ce="history">Historie</button>
+        ${wasEdited ? '<button class="btn ghost small danger" type="button" data-ce="revert">Obnovit původní</button>' : ''}
+      </div>
+      <div class="content-editor-history" hidden></div>`;
+    anchor.classList.add('editing-hidden');
+    anchor.after(editor);
+
+    const textarea = $('.content-editor-text', editor);
+    const preview = $('.content-editor-preview', editor);
+    const errorBox = $('.content-editor-error', editor);
+    const historyBox = $('.content-editor-history', editor);
+    const buttons = $$('[data-ce]', editor);
+    textarea.value = initial;
+    const autosize = () => {
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`;
+    };
+    autosize();
+    textarea.focus();
+    textarea.addEventListener('input', autosize);
+
+    const setBusy = (busy) => buttons.forEach((button) => { button.disabled = busy; });
+    const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
+    const close = () => {
+      editor.remove();
+      anchor.classList.remove('editing-hidden');
+    };
+    const refresh = () => {
+      const fresh = topicById.get(currentTopicId);
+      if (simple) {
+        anchor.textContent = fresh.simple;
+        const editBtn = $('[data-edit-simple]');
+        if (editBtn) editBtn.classList.toggle('is-edited', Boolean(fresh.simpleEdited));
+        return;
+      }
+      anchor.outerHTML = renderMessage(fresh.messages[index], fresh, index);
+      decorateEditControls();
+      buildToc();
+      resetPageFind();
+    };
+
+    const save = async () => {
+      showError('');
+      const value = textarea.value.trim();
+      if (!value) { showError('Text nesmí být prázdný.'); return; }
+      if (value === initial.trim()) { close(); return; }
+      setBusy(true);
+      try {
+        const result = await contentRequest('POST', { topicId: topic.id, target, value });
+        setLocalContent(topic.id, target, result.reverted ? result.original : result.value, !result.reverted);
+        close();
+        refresh();
+      } catch (error) {
+        showError(error.message);
+        setBusy(false);
+      }
+    };
+
+    const revert = async () => {
+      if (!confirm('Vrátit původní text? Tvoje úprava zůstane v historii, takže se dá později obnovit.')) return;
+      showError('');
+      setBusy(true);
+      try {
+        const result = await contentRequest('DELETE', { topicId: topic.id, target });
+        setLocalContent(topic.id, target, result.original, false);
+        close();
+        refresh();
+      } catch (error) {
+        showError(error.message);
+        setBusy(false);
+      }
+    };
+
+    const toggleHistory = async () => {
+      if (!historyBox.hidden) { historyBox.hidden = true; return; }
+      historyBox.hidden = false;
+      historyBox.innerHTML = skeletonHtml(2);
+      try {
+        const result = await contentRequest('GET', null, `/api/admin/content/history?topicId=${encodeURIComponent(topic.id)}&target=${encodeURIComponent(target)}`);
+        const rows = result.entries.map((entry, i) => `
+          <li>
+            <div><b>${entry.action === 'revert' ? 'Návrat na původní text' : 'Uložená verze'}</b><small>${escapeHtml(formatEditDate(entry.at))}${entry.by ? ` · ${escapeHtml(entry.by)}` : ''}</small>
+              ${entry.action === 'save' ? `<p>${escapeHtml(entry.value.slice(0, 140))}${entry.value.length > 140 ? '…' : ''}</p>` : ''}</div>
+            ${entry.action === 'save' ? `<button class="btn ghost small" type="button" data-ce-load="h${i}">Načíst do editoru</button>` : ''}
+          </li>`).join('');
+        historyBox.innerHTML = `<ul>${rows}
+          <li><div><b>Původní text</b><small>ze zdrojového obsahu webu</small></div><button class="btn ghost small" type="button" data-ce-load="orig">Načíst do editoru</button></li></ul>`;
+        $$('[data-ce-load]', historyBox).forEach((button) => button.onclick = () => {
+          const key = button.dataset.ceLoad;
+          textarea.value = key === 'orig' ? result.original : result.entries[Number(key.slice(1))].value;
+          autosize();
+          textarea.focus();
+        });
+      } catch (error) {
+        historyBox.innerHTML = `<p class="content-editor-error">${escapeHtml(error.message)}</p>`;
+      }
+    };
+
+    $('[data-ce="save"]', editor).onclick = save;
+    $('[data-ce="cancel"]', editor).onclick = () => {
+      if (textarea.value !== initial && !confirm('Zahodit neuložené změny?')) return;
+      close();
+    };
+    $('[data-ce="history"]', editor).onclick = toggleHistory;
+    const revertBtn = $('[data-ce="revert"]', editor);
+    if (revertBtn) revertBtn.onclick = revert;
+    const previewBtn = $('[data-ce="preview"]', editor);
+    if (previewBtn) {
+      previewBtn.onclick = () => {
+        preview.hidden = !preview.hidden;
+        if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'preview');
+        previewBtn.textContent = preview.hidden ? 'Náhled' : 'Skrýt náhled';
+      };
+      textarea.addEventListener('input', () => { if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'preview'); });
+    }
+    textarea.addEventListener('keydown', (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') { event.preventDefault(); save(); }
+    });
+  }
+
+  document.addEventListener('click', (event) => {
+    if (!state.isSuperAdmin) return;
+    const block = event.target.closest('[data-edit-block]');
+    if (block) { openContentEditor('block', Number(block.dataset.editBlock)); return; }
+    if (event.target.closest('[data-edit-simple]')) openContentEditor('simple');
+  });
 
   function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -2411,6 +2623,8 @@
     'report.update': 'Upravil hlášení',
     'report.bulk_update': 'Hromadně upravil hlášení',
     'report.delete': 'Smazal hlášení',
+    'content.save': 'Upravil/a text materiálu',
+    'content.revert': 'Vrátil/a materiál na původní text',
     'scenario.save': 'Uložil modelovou situaci',
     'scenario.delete': 'Smazal modelovou situaci',
     'questions.save': 'Uložil otázky ke kapitole',
@@ -4804,6 +5018,7 @@
       renderUserPanelName();
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
+      decorateEditControls();
       if (state.isAdmin) renderSidebarNavigation();
       checkWelcomeSplash(name, session.user.avatarUrl);
       state.sessionExpiresAt = session.expiresAt ? new Date(session.expiresAt).getTime() : null;
