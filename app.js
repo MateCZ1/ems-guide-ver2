@@ -109,6 +109,8 @@
 
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
+  ICON_PATHS.user = '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>';
+  ICON_PATHS.layers = '<path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -281,19 +283,13 @@
 
     $('#mainNav').innerHTML = `
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Přehled</a>
-      ${selectedRealm?.key === 'field' ? `<a class="nav-link" href="#xabcde" data-special="xabcde"><span>${icon('plus')}</span>XABCDE</a>` : ''}
-      ${selectedRealm?.key === 'field' ? `<a class="nav-link" href="#als" data-special="als"><span>${icon('bolt')}</span>ALS tahák</a>` : ''}
+      ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
       ${state.myDepartments.length ? departmentsNavHtml() : ''}
-      <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>${icon('star')}</span>Uložené</a>
-      <a class="nav-link" href="#notes" data-special="notes"><span>${icon('note')}</span>Poznámky</a>
-      <a class="nav-link" href="#mytests" data-special="mytests"><span>${icon('clipboard')}</span>Moje testy</a>
-      <a class="nav-link" href="#practice" data-special="practice"><span>${icon('target')}</span>Procvičování</a>
-      <a class="nav-link" href="#myactivity" data-special="myactivity"><span>${icon('clock')}</span>Moje historie</a>
-      <a class="nav-link" href="#scenarios" data-special="scenarios"><span>${icon('compass')}</span>Modelové situace</a>
-      <a class="nav-link" href="#sources" data-special="sources"><span>${icon('book')}</span>Zdroje</a>
-      <a class="nav-link" href="#help" data-special="help"><span>${icon('help')}</span>Nápověda</a>
+      ${myNavHtml()}
+      ${trainingNavHtml()}
+      ${infoNavHtml()}
       ${state.isAdmin ? adminNavHtml() : ''}
     `;
     $('#adminNavToggle')?.addEventListener('click', () => {
@@ -303,17 +299,24 @@
       $('#adminNavToggle').setAttribute('aria-expanded', String(open));
       state.adminNavOpen = open;
     });
-    const toggleDepartmentsNav = (event) => {
-      event.preventDefault();
-      const group = $('#departmentsNavGroup');
-      if (!group) return;
-      const open = !group.classList.contains('open');
-      group.classList.toggle('open', open);
-      $('#departmentsNavChevron')?.setAttribute('aria-expanded', String(open));
-      state.departmentsNavOpen = open;
+    const bindNavGroupToggle = (idPrefix, stateKey) => {
+      const toggleFn = (event) => {
+        event.preventDefault();
+        const group = $(`#${idPrefix}NavGroup`);
+        if (!group) return;
+        const open = !group.classList.contains('open');
+        group.classList.toggle('open', open);
+        $(`#${idPrefix}NavChevron`)?.setAttribute('aria-expanded', String(open));
+        state[stateKey] = open;
+      };
+      $(`#${idPrefix}NavToggle`)?.addEventListener('click', toggleFn);
+      $(`#${idPrefix}NavChevron`)?.addEventListener('click', toggleFn);
     };
-    $('#departmentsNavToggle')?.addEventListener('click', toggleDepartmentsNav);
-    $('#departmentsNavChevron')?.addEventListener('click', toggleDepartmentsNav);
+    bindNavGroupToggle('departments', 'departmentsNavOpen');
+    bindNavGroupToggle('my', 'myNavOpen');
+    bindNavGroupToggle('fieldTools', 'fieldToolsNavOpen');
+    bindNavGroupToggle('training', 'trainingNavOpen');
+    bindNavGroupToggle('info', 'infoNavOpen');
 
     $('#realmNav').innerHTML = selectedRealm
       ? `<a class="nav-link active" href="#home" data-realm-link="${selectedRealm.key}">
@@ -322,11 +325,16 @@
         <a class="nav-link realm-reset" href="#home" data-reset-realm>
           <span>↶</span>Změnit oblast
         </a>`
-      : data.realms.filter((realm) => realm.key !== 'all').map((realm) => `
-          <a class="nav-link" href="#home" data-realm-link="${realm.key}">
-            <span>${realm.icon}</span>${escapeHtml(realm.title)}
-          </a>
-        `).join('');
+      : `<div class="nav-group${state.realmNavOpen ? ' open' : ''}" id="realmNavGroup">
+          <div class="nav-group-head">
+            <a class="nav-link" href="#" id="realmNavToggle"><span>${icon('layers')}</span>Vybrat oblast</a>
+            <button class="nav-chevron" type="button" id="realmNavChevron" aria-label="Rozbalit nebo sbalit oblasti" aria-expanded="${state.realmNavOpen ? 'true' : 'false'}">${icon('chevron')}</button>
+          </div>
+          <div class="nav-sub">${data.realms.filter((realm) => realm.key !== 'all').map((realm) => `
+            <a class="nav-sublink" href="#home" data-realm-link="${realm.key}">${realm.icon} ${escapeHtml(realm.title)}</a>
+          `).join('')}</div>
+        </div>`;
+    bindNavGroupToggle('realm', 'realmNavOpen');
 
     $('#categoryNav').innerHTML = visibleCategories.length
       ? visibleCategories.map((category) => `
@@ -2657,6 +2665,70 @@
         <button class="nav-chevron" type="button" id="departmentsNavChevron" aria-label="Rozbalit nebo sbalit oddělení" aria-expanded="${open}">${icon('chevron')}</button>
       </div>
       <div class="nav-sub">${state.myDepartments.map((department) => `<a class="nav-sublink${location.hash === `#department/${department.id}` ? ' active' : ''}" href="#department/${department.id}" data-department-link="${department.id}">${escapeHtml(department.name)}</a>`).join('')}</div>
+    </div>`;
+  }
+
+  const MY_NAV_ITEMS = [
+    { key: 'bookmarks', label: 'Uložené' },
+    { key: 'notes', label: 'Poznámky' },
+    { key: 'mytests', label: 'Moje testy' },
+    { key: 'myactivity', label: 'Moje historie' },
+  ];
+
+  function myNavHtml() {
+    const onMy = /^#\/?(bookmarks|notes|mytests|myactivity)(\/|$)/.test(location.hash);
+    const open = onMy || Boolean(state.myNavOpen);
+    return `<div class="nav-group${open ? ' open' : ''}" id="myNavGroup">
+      <div class="nav-group-head">
+        <a class="nav-link" href="#" id="myNavToggle"><span>${icon('user')}</span>Moje</a>
+        <button class="nav-chevron" type="button" id="myNavChevron" aria-label="Rozbalit nebo sbalit moje" aria-expanded="${open}">${icon('chevron')}</button>
+      </div>
+      <div class="nav-sub">${MY_NAV_ITEMS.map((item) => `<a class="nav-sublink${location.hash === `#${item.key}` ? ' active' : ''}" href="#${item.key}" data-special="${item.key}">${escapeHtml(item.label)}</a>`).join('')}</div>
+    </div>`;
+  }
+
+  function fieldToolsNavHtml() {
+    const onFieldTools = /^#\/?(xabcde|als)(\/|$)/.test(location.hash);
+    const open = onFieldTools || Boolean(state.fieldToolsNavOpen);
+    return `<div class="nav-group${open ? ' open' : ''}" id="fieldToolsNavGroup">
+      <div class="nav-group-head">
+        <a class="nav-link" href="#" id="fieldToolsNavToggle"><span>${icon('bolt')}</span>Pomůcky v terénu</a>
+        <button class="nav-chevron" type="button" id="fieldToolsNavChevron" aria-label="Rozbalit nebo sbalit pomůcky v terénu" aria-expanded="${open}">${icon('chevron')}</button>
+      </div>
+      <div class="nav-sub">
+        <a class="nav-sublink${location.hash === '#xabcde' ? ' active' : ''}" href="#xabcde" data-special="xabcde">XABCDE</a>
+        <a class="nav-sublink${location.hash === '#als' ? ' active' : ''}" href="#als" data-special="als">ALS tahák</a>
+      </div>
+    </div>`;
+  }
+
+  function trainingNavHtml() {
+    const onTraining = /^#\/?(practice|scenario|scenarios)(\/|$)/.test(location.hash);
+    const open = onTraining || Boolean(state.trainingNavOpen);
+    return `<div class="nav-group${open ? ' open' : ''}" id="trainingNavGroup">
+      <div class="nav-group-head">
+        <a class="nav-link" href="#" id="trainingNavToggle"><span>${icon('target')}</span>Výcvik</a>
+        <button class="nav-chevron" type="button" id="trainingNavChevron" aria-label="Rozbalit nebo sbalit výcvik" aria-expanded="${open}">${icon('chevron')}</button>
+      </div>
+      <div class="nav-sub">
+        <a class="nav-sublink${location.hash === '#practice' ? ' active' : ''}" href="#practice" data-special="practice">Procvičování</a>
+        <a class="nav-sublink${location.hash === '#scenarios' ? ' active' : ''}" href="#scenarios" data-special="scenarios">Modelové situace</a>
+      </div>
+    </div>`;
+  }
+
+  function infoNavHtml() {
+    const onInfo = /^#\/?(sources|help)(\/|$)/.test(location.hash);
+    const open = onInfo || Boolean(state.infoNavOpen);
+    return `<div class="nav-group${open ? ' open' : ''}" id="infoNavGroup">
+      <div class="nav-group-head">
+        <a class="nav-link" href="#" id="infoNavToggle"><span>${icon('book')}</span>Informace</a>
+        <button class="nav-chevron" type="button" id="infoNavChevron" aria-label="Rozbalit nebo sbalit informace" aria-expanded="${open}">${icon('chevron')}</button>
+      </div>
+      <div class="nav-sub">
+        <a class="nav-sublink${location.hash === '#sources' ? ' active' : ''}" href="#sources" data-special="sources">Zdroje</a>
+        <a class="nav-sublink${location.hash === '#help' ? ' active' : ''}" href="#help" data-special="help">Nápověda</a>
+      </div>
     </div>`;
   }
 
