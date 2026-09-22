@@ -285,7 +285,7 @@
       ${selectedRealm?.key === 'field' ? `<a class="nav-link" href="#als" data-special="als"><span>${icon('bolt')}</span>ALS tahák</a>` : ''}
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
-      ${state.myDepartments.map((department) => `<a class="nav-link${location.hash === `#department/${department.id}` ? ' active' : ''}" href="#department/${department.id}" data-department-link="${department.id}"><span>${icon('folder')}</span>${escapeHtml(department.name)}</a>`).join('')}
+      ${state.myDepartments.length ? departmentsNavHtml() : ''}
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>${icon('star')}</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>${icon('note')}</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>${icon('clipboard')}</span>Moje testy</a>
@@ -303,6 +303,17 @@
       $('#adminNavToggle').setAttribute('aria-expanded', String(open));
       state.adminNavOpen = open;
     });
+    const toggleDepartmentsNav = (event) => {
+      event.preventDefault();
+      const group = $('#departmentsNavGroup');
+      if (!group) return;
+      const open = !group.classList.contains('open');
+      group.classList.toggle('open', open);
+      $('#departmentsNavChevron')?.setAttribute('aria-expanded', String(open));
+      state.departmentsNavOpen = open;
+    };
+    $('#departmentsNavToggle')?.addEventListener('click', toggleDepartmentsNav);
+    $('#departmentsNavChevron')?.addEventListener('click', toggleDepartmentsNav);
 
     $('#realmNav').innerHTML = selectedRealm
       ? `<a class="nav-link active" href="#home" data-realm-link="${selectedRealm.key}">
@@ -2634,6 +2645,18 @@
         <button class="nav-chevron" type="button" id="adminNavToggle" aria-label="Rozbalit nebo sbalit administraci" aria-expanded="${open}">${icon('chevron')}</button>
       </div>
       <div class="nav-sub">${items.map((section) => `<a class="nav-sublink${onAdmin && state.adminTab === section.key ? ' active' : ''}" href="#admin/${section.key}" data-admin-link="${section.key}">${escapeHtml(section.label)}</a>`).join('')}</div>
+    </div>`;
+  }
+
+  function departmentsNavHtml() {
+    const onDepartments = /^#\/?department\//.test(location.hash);
+    const open = onDepartments || Boolean(state.departmentsNavOpen);
+    return `<div class="nav-group${open ? ' open' : ''}" id="departmentsNavGroup">
+      <div class="nav-group-head">
+        <a class="nav-link" href="#" id="departmentsNavToggle"><span>${icon('folder')}</span>Oddělení</a>
+        <button class="nav-chevron" type="button" id="departmentsNavChevron" aria-label="Rozbalit nebo sbalit oddělení" aria-expanded="${open}">${icon('chevron')}</button>
+      </div>
+      <div class="nav-sub">${state.myDepartments.map((department) => `<a class="nav-sublink${location.hash === `#department/${department.id}` ? ' active' : ''}" href="#department/${department.id}" data-department-link="${department.id}">${escapeHtml(department.name)}</a>`).join('')}</div>
     </div>`;
   }
 

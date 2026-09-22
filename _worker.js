@@ -3191,6 +3191,17 @@ async function triggerRosterResync(env, session) {
 async function getMyDepartments(env, session) {
   if (!env.DB) return [];
   try {
+    if (isAdmin(session)) {
+      // Admins/superadmins have view+edit rights on every department, so the nav
+      // should list all of them, not just ones they personally happen to be a member of.
+      const { results } = await env.DB.prepare(
+        `SELECT rd.id AS department_id, rd.name,
+                COALESCE((SELECT is_chief FROM roster_member_departments WHERE discord_id = ?1 AND department_id = rd.id), 0) AS is_chief
+         FROM roster_departments rd
+         ORDER BY rd.name ASC`
+      ).bind(session.sub).all();
+      return (results || []).map((row) => ({ id: row.department_id, name: row.name, isChief: Boolean(row.is_chief) }));
+    }
     const { results } = await env.DB.prepare(
       `SELECT rmd.department_id, rmd.is_chief, rd.name
        FROM roster_member_departments rmd

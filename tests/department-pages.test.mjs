@@ -45,6 +45,15 @@ function makeEnv() {
           .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
         return { results: rows };
       }
+      if (sql.startsWith('SELECT rd.id AS department_id')) {
+        const rows = [...departments.values()]
+          .map((d) => {
+            const md = memberDepartments.get(`${args[0]}|${d.id}`);
+            return { department_id: d.id, name: d.name, is_chief: md ? md.is_chief : 0 };
+          })
+          .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        return { results: rows };
+      }
       if (sql.includes('FROM department_sections')) {
         const rows = [...sections.values()].filter((s) => s.department_id === args[0]).sort((a, b) => a.sort_order - b.sort_order);
         return { results: rows };
@@ -157,6 +166,31 @@ test('/api/session vrací vlastní oddělení uživatele pro navigaci', async ()
   const cookie = await loginCookie(env, READER_ROLES, { id: '1', nick: null });
   const response = await (await call(env, cookie, 'GET', '/api/session')).json();
   assert.deepEqual(response.myDepartments, [{ id: 'cardiology', name: 'Cardiology', isChief: true }]);
+});
+
+test('admin a superadmin vidí v navigaci úplně všechna oddělení, ne jen svá vlastní', async () => {
+  const { env, db } = makeEnv();
+  db.members.set('99', { discord_id: '99', tag: 'EMT', number: 1, full_name: 'Admin Osoba', active: 1 });
+  // Deliberately no roster_member_departments row for '99' — an admin/superadmin
+  // should still see every department, not only ones they're personally assigned to.
+  const cookie = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '99', nick: null });
+  const response = await (await call(env, cookie, 'GET', '/api/session')).json();
+  assert.deepEqual(response.myDepartments, [
+    { id: 'cardiology', name: 'Cardiology', isChief: false },
+    { id: 'surgery', name: 'Surgery', isChief: false },
+  ]);
+});
+
+test('admin, který je zároveň osobně chief jednoho oddělení, má u něj isChief true v seznamu všech oddělení', async () => {
+  const { env, db } = makeEnv();
+  db.members.set('98', { discord_id: '98', tag: 'EMT', number: 1, full_name: 'Admin Chief', active: 1 });
+  directAssign(db, '98', 'surgery', true);
+  const cookie = await loginCookie(env, ADMIN_ROLES, { id: '98', nick: null });
+  const response = await (await call(env, cookie, 'GET', '/api/session')).json();
+  assert.deepEqual(response.myDepartments, [
+    { id: 'cardiology', name: 'Cardiology', isChief: false },
+    { id: 'surgery', name: 'Surgery', isChief: true },
+  ]);
 });
 
 test('člověk bez přiděleného oddělení na jeho stránku nesmí', async () => {
