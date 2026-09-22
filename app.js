@@ -2815,13 +2815,13 @@
   function renderRosterBody() {
     const container = $('#adminList');
     if (!rosterCache) return;
-    const { tags, members } = rosterCache;
+    const { members } = rosterCache;
     container.innerHTML = `
       <div class="roster-toolbar">
         <label class="roster-search-box"><input type="search" id="rosterSearchInput" placeholder="Hledat jméno nebo volačku…"></label>
         <select class="roster-filter-select" id="rosterTagFilter">
           <option value="">Všechny hodnosti</option>
-          ${tags.map((tag) => `<option value="${escapeHtml(tag)}"${rosterFilterTag === tag ? ' selected' : ''}>${escapeHtml(tag)}</option>`).join('')}
+          ${[...rosterCache.allPositions].sort((a, b) => a.order - b.order).map((position) => `<option value="${escapeHtml(position.tag)}"${rosterFilterTag === position.tag ? ' selected' : ''}>${escapeHtml(position.name)}</option>`).join('')}
         </select>
         <select class="roster-filter-select" id="rosterDeptFilter">
           <option value="">Všechna oddělení</option>
