@@ -1,6 +1,6 @@
 {
-  "name": "EMS Field Guide — Kalifornská RP encyklopedie",
-  "short_name": "EMS Guide",
+  "name": "EMS Internal System — Kalifornská RP encyklopedie",
+  "short_name": "EMS Internal",
   "start_url": "./#home",
   "display": "standalone",
   "background_color": "#07111f",

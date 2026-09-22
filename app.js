@@ -798,7 +798,7 @@
     renderSidebarNavigation();
     setView('category');
     setActiveNav('category', key);
-    document.title = `${category.title} · EMS Field Guide`;
+    document.title = `${category.title} · EMS Internal System`;
     const completion = categoryCompletion(category);
     $('#categoryHero').innerHTML = `
       <img src="${category.image.file}" alt="${escapeHtml(category.image.alt)}">
@@ -849,7 +849,7 @@
     renderSidebarNavigation();
     setView('topic');
     setActiveNav('topic', topic.category);
-    document.title = `${topic.title} · EMS Field Guide`;
+    document.title = `${topic.title} · EMS Internal System`;
     $('#breadcrumbs').innerHTML = `
       <button data-crumb-home>Přehled</button><span>›</span>
       <button data-crumb-category="${category.key}">${escapeHtml(category.title)}</button><span>›</span>
@@ -1597,7 +1597,7 @@
   function renderTestView() {
     setView('special');
     setActiveNav('special', 'test');
-    document.title = 'Test znalostí · EMS Field Guide';
+    document.title = 'Test znalostí · EMS Internal System';
     closeSidebar();
     const test = state.activeTest;
     if (!test) {
@@ -1718,7 +1718,7 @@
   }
 
   function renderXabcde() {
-    document.title = 'XABCDE · EMS Field Guide';
+    document.title = 'XABCDE · EMS Internal System';
     const steps = [
       ['X', 'Masivní krvácení', 'Najdi a okamžitě zastav život ohrožující zevní krvácení. Ověř účinek a poznamenej čas turniketu.', 'procedures/x-masivni-krvaceni'],
       ['A', 'Dýchací cesty', 'Ověř, zda pacient mluví a zda jsou dýchací cesty průchodné. Při problému je zprůchodni v rozsahu kompetencí.', 'procedures/a-dychaci-cesty'],
@@ -1735,7 +1735,7 @@
   }
 
   function renderAls() {
-    document.title = 'ALS tahák · EMS Field Guide';
+    document.title = 'ALS tahák · EMS Internal System';
     const steps = [
       ['🌬️', 'Pokročilé zajištění cest', 'Když základní opatření nestačí — zvaž pokročilé zajištění dýchacích cest v rozsahu kompetencí.', 'procedures/a-dychaci-cesty'],
       ['💉', 'Žilní / kostní vstup', 'Zajisti vstup pro tekutiny a léky — periferní žíla jako první volba, intraoseální jako záloha.', 'medicbag/kapsa-c-obeh-a-zilni-vstup'],
@@ -1751,7 +1751,7 @@
   }
 
   async function renderScenariosList() {
-    document.title = 'Modelové situace · EMS Field Guide';
+    document.title = 'Modelové situace · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>NACVIČ SI ROZHODOVÁNÍ</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p>
       <button type="button" class="btn primary" id="scenarioRandomBtn" style="display:none">🎲 Náhodná situace</button></header>
@@ -1836,7 +1836,7 @@
     setView('special');
     setActiveNav('special', 'scenarios');
     closeSidebar();
-    document.title = 'Modelová situace · EMS Field Guide';
+    document.title = 'Modelová situace · EMS Internal System';
     $('#specialView').innerHTML = `<div class="empty-card">${skeletonHtml()}</div>`;
     try {
       const response = await fetch(`/api/scenarios?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
@@ -2080,7 +2080,7 @@
 
     ctx.fillStyle = '#46d7bb';
     ctx.font = '700 20px sans-serif';
-    ctx.fillText('EMS FIELD GUIDE', 48, 56);
+    ctx.fillText('EMS INTERNAL SYSTEM', 48, 56);
 
     const titleDefs = [
       { flag: stats.isChampion, text: '🏆 Šampion série', color: '#ffbd5b' },
@@ -2152,17 +2152,17 @@
 
     ctx.fillStyle = '#5b6b80';
     ctx.font = '400 13px sans-serif';
-    ctx.fillText('FiveM roleplay EMS Field Guide', 48, 440);
+    ctx.fillText('FiveM roleplay EMS Internal System', 48, 440);
 
     const link = document.createElement('a');
     const safeName = (stats.displayName || 'zachranar').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'zachranar';
-    link.download = `ems-field-guide-odznaky-${safeName}.png`;
+    link.download = `ems-internal-system-odznaky-${safeName}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
   }
 
   async function renderMyActivity() {
-    document.title = 'Moje historie · EMS Field Guide';
+    document.title = 'Moje historie · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>ČASOVÁ OSA</div><h1>Moje historie</h1><p>Přehled toho, co jsi četl/a a jaké testy jsi dostal/a, v čase.</p></header>
       <div id="myActivityList"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -2216,7 +2216,7 @@
   }
 
   async function renderBadges() {
-    document.title = 'Moje odznaky · EMS Field Guide';
+    document.title = 'Moje odznaky · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head">
         <div class="eyebrow"><span></span>SBÍREJ A SOUTĚŽ</div><h1>Moje odznaky</h1>
@@ -2508,7 +2508,7 @@
   }
 
   async function renderHallOfFame() {
-    document.title = 'Síň slávy · EMS Field Guide';
+    document.title = 'Síň slávy · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head">
         <div class="eyebrow"><span></span>MINULÉ SEZÓNY</div><h1>Síň slávy</h1>
@@ -2577,7 +2577,7 @@
   }
 
   function renderBookmarks() {
-    document.title = 'Uložené materiály · EMS Field Guide';
+    document.title = 'Uložené materiály · EMS Internal System';
     const saved = topics.filter((topic) => state.bookmarks.has(topic.id));
     const rowHtml = (topic) => `
       <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
@@ -2592,7 +2592,7 @@
   }
 
   function renderNotes() {
-    document.title = 'Moje poznámky · EMS Field Guide';
+    document.title = 'Moje poznámky · EMS Internal System';
     const noted = topics.filter((topic) => state.notes[topic.id]);
     const rowHtml = (topic) => `
       <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
@@ -2636,7 +2636,7 @@
 
   async function renderAdmin() {
     const section = ADMIN_SECTIONS.find((item) => item.key === state.adminTab) || ADMIN_SECTIONS[0];
-    document.title = `${section.label} · Administrace · EMS Field Guide`;
+    document.title = `${section.label} · Administrace · EMS Internal System`;
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>ADMINISTRACE</div><h1>${escapeHtml(section.label)}</h1><p>${escapeHtml(section.desc)}</p></header>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -2785,7 +2785,7 @@
   let rosterFilterDept = '';
 
   async function renderStaffRoster() {
-    document.title = 'Zaměstnanci · EMS Field Guide';
+    document.title = 'Zaměstnanci · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>KDO JE KDO</div><h1>Zaměstnanci</h1><p>Volačka a jméno se doplní samy podle přezdívky na Discordu ve tvaru „[EMT] Jméno“. IC číslo, telefon a e-mail si každý vyplní sám u svého řádku.</p></header>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -4961,7 +4961,7 @@
   }
 
   async function renderMyTests() {
-    document.title = 'Moje testy · EMS Field Guide';
+    document.title = 'Moje testy · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Moje testy</h1><p>Testy, které ti zadal správce, a jejich výsledky.</p></header>
       <div id="myWeakTopics"></div>
@@ -5010,7 +5010,7 @@
   const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 
   function renderPracticeMenu() {
-    document.title = 'Procvičování · EMS Field Guide';
+    document.title = 'Procvičování · EMS Internal System';
     practiceState = null;
     const cards = categories.map((category) => `
       <button class="practice-pick tilt-card" type="button" data-practice-category="${category.key}">
@@ -5268,7 +5268,7 @@
   }
 
   function renderSources() {
-    document.title = 'Ověřovací zdroje · EMS Field Guide';
+    document.title = 'Ověřovací zdroje · EMS Internal System';
     const groups = [
       ['Kalifornský EMS a kompetence', [
         ['California EMSA — Scope of Practice', 'https://emsa.ca.gov/scope_of_practice/'],
@@ -5311,7 +5311,7 @@
   }
 
   function renderHelp() {
-    document.title = 'Nápověda · EMS Field Guide';
+    document.title = 'Nápověda · EMS Internal System';
     const groups = [
       ['Hledání a orientace', [
         ['🔎', 'Vyhledávání', 'Lupa nahoře (nebo Ctrl+K) prohledá názvy, obsah i zkratky napříč všemi materiály, ke kterým máš přístup — stačí napsat i jen rozepsanou zkratku.'],
@@ -5361,7 +5361,7 @@
       ]],
     ];
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>NÁVOD</div><h1>Jak Field Guide funguje</h1><p>Rychlý přehled všech funkcí, které máš jako čtenář k dispozici — od vyhledávání až po testy a modelové situace.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>NÁVOD</div><h1>Jak EMS Internal System funguje</h1><p>Rychlý přehled všech funkcí, které máš jako čtenář k dispozici — od vyhledávání až po testy a modelové situace.</p></header>
       <div class="help-groups">${groups.map(([title, items]) => `
         <section class="help-group">
           <h2>${escapeHtml(title)}</h2>
@@ -5518,7 +5518,7 @@
       if (hash === 'home') {
         setView('home');
         setActiveNav('home');
-        document.title = 'EMS Field Guide · Kalifornská RP encyklopedie';
+        document.title = 'EMS Internal System · Kalifornská RP encyklopedie';
         renderHome();
         closeSidebar();
         return;
@@ -5920,7 +5920,7 @@
     const iconEl = $('#welcomeSplashIcon');
     if (isFirst) {
       iconEl.textContent = '🚑';
-      $('#welcomeSplashTitle').textContent = 'Vítej v EMS Field Guide!';
+      $('#welcomeSplashTitle').textContent = 'Vítej v EMS Internal System!';
       $('#welcomeSplashText').innerHTML = 'Materiály najdeš rozdělené podle oblastí — stačí si jednu vybrat v postranním menu. Témata si můžeš označovat jako přečtená, procvičovat u nich otázky, projít modelové situace, a když ti správce zadá test, uvidíš ho hned po přihlášení. Klidně se rozkoukej.<br><br>Appka ale nabízí mnohem víc než jen materiály — odznaky, žebříčky, denní otázky a spoustu dalšího. Všechno je vysvětlené v <a href="#help">Nápovědě</a>.';
     } else {
       if (avatarUrl) {

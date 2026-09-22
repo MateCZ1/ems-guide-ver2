@@ -3448,9 +3448,9 @@ function loginPage(request, env) {
   const content = missing.length
     ? `<div class="notice"><b>Chybí nastavení Cloudflare</b><span>${escapeHtml(missing.join(', '))}</span></div>`
     : '<a class="discord-button" id="discordLogin" href="/auth/login">Přihlásit se přes Discord <span>→</span></a>';
-  return page('Přihlášení · EMS Field Guide', `
-    <img class="logo" src="/assets/server-icon.png" alt="EMS Field Guide">
-    <span class="eyebrow">CHRÁNĚNÁ ZNALOSTNÍ BÁZE</span><h1>EMS Field Guide</h1>
+  return page('Přihlášení · EMS Internal System', `
+    <img class="logo" src="/assets/server-icon.png" alt="EMS Internal System">
+    <span class="eyebrow">CHRÁNĚNÁ ZNALOSTNÍ BÁZE</span><h1>EMS Internal System</h1>
     <p>Materiály jsou určené pouze členům propojeného Discord serveru${role ? ' s povolenou rolí' : ''}.</p>${content}
     <small>Web ověří pouze Discord účet, členství na serveru${role ? ' a požadovanou roli' : ''}. Tvoje heslo nikdy neuvidí.</small>
     <script>const a=document.getElementById('discordLogin');if(a)a.href='/auth/login?next='+encodeURIComponent(location.pathname+location.search+location.hash)</script>`, 200);
@@ -3461,8 +3461,8 @@ function configPage(missing) {
 }
 
 function noAccessPage(request) {
-  return page('Bez přiřazené sekce · EMS Field Guide', `
-    <img class="logo" src="/assets/server-icon.png" alt="EMS Field Guide">
+  return page('Bez přiřazené sekce · EMS Internal System', `
+    <img class="logo" src="/assets/server-icon.png" alt="EMS Internal System">
     <span class="eyebrow">PŘÍSTUP OMEZEN</span><h1>Zatím nemáš přiřazenou sekci</h1>
     <p>Tvůj Discord účet je ověřený, ale nemáš žádnou z rolí, které odemykají obsah (terénní péče, nemocniční péče, psychiatrie, školení). Ozvi se administrátorovi serveru, ať ti přiřadí roli.</p>
     <form method="post" action="/auth/logout"><button class="discord-button" type="submit">Odhlásit se a zkusit znovu <span>→</span></button></form>
@@ -3470,8 +3470,8 @@ function noAccessPage(request) {
 }
 
 function messagePage(title, message, status, retry = true) {
-  return page(`${title} · EMS Field Guide`, `
-    <img class="logo" src="/assets/server-icon.png" alt="EMS Field Guide">
+  return page(`${title} · EMS Internal System`, `
+    <img class="logo" src="/assets/server-icon.png" alt="EMS Internal System">
     <span class="eyebrow">OVĚŘENÍ PŘÍSTUPU</span><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>
     ${retry ? '<a class="discord-button" href="/auth/login">Zkusit přihlášení znovu <span>→</span></a>' : ''}
     <small>Pokud máš mít přístup, obrať se na správce Discord serveru.</small>`, status);
