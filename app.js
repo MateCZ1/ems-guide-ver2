@@ -2891,8 +2891,8 @@
     const visibleTags = rosterFilterTag ? tags.filter((tag) => tag === rosterFilterTag) : tags;
     const matchesDept = (member) => {
       if (!rosterFilterDept) return true;
-      if (rosterFilterDept === '__none__') return !member.departmentId;
-      return member.departmentId === rosterFilterDept;
+      if (rosterFilterDept === '__none__') return member.departments.length === 0;
+      return member.departments.some((department) => department.id === rosterFilterDept);
     };
     groupsEl.innerHTML = visibleTags.map((tag) => {
       const rows = members.filter((member) => member.tag === tag
@@ -2921,13 +2921,17 @@
       const row = button.closest('.roster-row');
       row.classList.toggle('assigning-dept');
     });
-    $$('[data-roster-dept-save]', groupsEl).forEach((button) => button.onclick = () => saveRosterDepartmentAssignment(button));
     $$('[data-roster-dept-cancel]', groupsEl).forEach((button) => button.onclick = () => button.closest('.roster-row').classList.remove('assigning-dept'));
+    $$('[data-dept-remove]', groupsEl).forEach((button) => button.onclick = () => removeRosterDepartmentAssignment(button));
+    $$('[data-dept-chief]', groupsEl).forEach((checkbox) => checkbox.onchange = () => toggleRosterDepartmentChief(checkbox));
+    $$('[data-dept-add]', groupsEl).forEach((button) => button.onclick = () => addRosterDepartmentAssignment(button));
   }
 
-  function rosterDepartmentOptionsHtml(selectedId) {
-    return `<option value="">— bez oddělení —</option>${rosterCache.allDepartments.map((department) =>
-      `<option value="${escapeHtml(department.id)}"${department.id === selectedId ? ' selected' : ''}>${escapeHtml(department.name)}</option>`).join('')}`;
+  function rosterAvailableDepartmentOptionsHtml(member) {
+    const assignedIds = new Set(member.departments.map((department) => department.id));
+    const available = rosterCache.allDepartments.filter((department) => !assignedIds.has(department.id));
+    if (!available.length) return '<option value="">— žádná další —</option>';
+    return available.map((department) => `<option value="${escapeHtml(department.id)}">${escapeHtml(department.name)}</option>`).join('');
   }
 
   function rosterRowHtml(member) {
@@ -2940,7 +2944,7 @@
             <b>${escapeHtml(member.fullName)}</b>
             ${member.isYou ? '<span class="you-pill">Ty</span>' : ''}
           </div>
-          ${member.departmentName ? `<small class="dept-tag${member.isChief ? ' is-chief' : ''}">${member.isChief ? `👑 Chief of ${escapeHtml(member.departmentName)}` : escapeHtml(member.departmentName)}</small>` : ''}
+          ${member.departments.length ? `<div class="dept-tags">${member.departments.map((department) => `<span class="dept-tag${department.isChief ? ' is-chief' : ''}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</span>`).join('')}</div>` : ''}
         </div>
         <div class="roster-meta">
           <div class="meta-field"><span class="k">IC číslo</span><span class="v">${empty(member.icNumber)}</span></div>
@@ -2979,17 +2983,91 @@
         </div>
       </div>
       <div class="roster-edit roster-dept-edit">
-        <div class="edit-fields">
-          <div class="edit-field"><label>Oddělení</label><select data-f="department">${rosterDepartmentOptionsHtml(member.departmentId)}</select></div>
-          <div class="edit-field edit-field-checkbox"><label><input type="checkbox" data-f="chief"${member.isChief ? ' checked' : ''}> Je Chief tohoto oddělení</label></div>
+        <div class="dept-assign-list">
+          ${member.departments.length ? member.departments.map((department) => `
+            <div class="dept-assign-row" data-department-id="${escapeHtml(department.id)}">
+              <span class="dept-assign-name">${escapeHtml(department.name)}</span>
+              <label class="dept-assign-chief"><input type="checkbox" data-dept-chief${department.isChief ? ' checked' : ''}> Chief</label>
+              <button type="button" class="btn ghost small danger" data-dept-remove>Odebrat</button>
+            </div>`).join('') : '<p class="edit-note">Zatím žádné oddělení.</p>'}
         </div>
-        <p class="edit-note">Chief v oddělení může být jen jeden — nastavením se komukoli jinému ve stejném oddělení odebere.</p>
-        <div class="edit-actions">
-          <button type="button" class="btn-save" data-roster-dept-save>Uložit</button>
-          <button type="button" class="btn-cancel" data-roster-dept-cancel>Zrušit</button>
+        <div class="dept-assign-add">
+          <select data-dept-new>${rosterAvailableDepartmentOptionsHtml(member)}</select>
+          <label class="dept-assign-chief"><input type="checkbox" data-dept-new-chief> Chief</label>
+          <button type="button" class="btn primary small" data-dept-add>+ Přidat</button>
         </div>
+        <p class="edit-note">Jeden člověk může mít víc oddělení najednou. Chief může být na oddělení jen jeden — zaškrtnutím se odebere předchozímu.</p>
       </div>` : ''}
     </div>`;
+  }
+
+  async function toggleRosterDepartmentChief(checkbox) {
+    const departmentRow = checkbox.closest('.dept-assign-row');
+    const memberRow = checkbox.closest('.roster-row');
+    const discordId = memberRow.dataset.discordId;
+    const departmentId = departmentRow.dataset.departmentId;
+    checkbox.disabled = true;
+    try {
+      const response = await fetch('/api/admin/roster/department', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ discordId, departmentId, isChief: checkbox.checked }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to uložit.');
+      await loadStaffRoster();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se to uložit.');
+      checkbox.checked = !checkbox.checked;
+      checkbox.disabled = false;
+    }
+  }
+
+  async function removeRosterDepartmentAssignment(button) {
+    const departmentRow = button.closest('.dept-assign-row');
+    const memberRow = button.closest('.roster-row');
+    const discordId = memberRow.dataset.discordId;
+    const departmentId = departmentRow.dataset.departmentId;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/admin/roster/department', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ discordId, departmentId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to odebrat.');
+      await loadStaffRoster();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se to odebrat.');
+      button.disabled = false;
+    }
+  }
+
+  async function addRosterDepartmentAssignment(button) {
+    const panel = button.closest('.roster-dept-edit');
+    const memberRow = button.closest('.roster-row');
+    const discordId = memberRow.dataset.discordId;
+    const departmentId = $('[data-dept-new]', panel).value;
+    const isChief = $('[data-dept-new-chief]', panel).checked;
+    if (!departmentId) { alert('Vyber oddělení.'); return; }
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/admin/roster/department', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ discordId, departmentId, isChief }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se přidat.');
+      await loadStaffRoster();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se přidat.');
+      button.disabled = false;
+    }
   }
 
   async function saveRosterSelf(button) {
@@ -3035,28 +3113,6 @@
       await loadStaffRoster();
     } catch (error) {
       alert(error.message || 'Nepodařilo se to opravit.');
-      button.disabled = false;
-    }
-  }
-
-  async function saveRosterDepartmentAssignment(button) {
-    const row = button.closest('.roster-row');
-    const discordId = row.dataset.discordId;
-    const departmentId = $('[data-f="department"]', row).value || null;
-    const isChief = $('[data-f="chief"]', row).checked;
-    button.disabled = true;
-    try {
-      const response = await fetch('/api/admin/roster/department', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ discordId, departmentId, isChief }),
-      });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to uložit.');
-      await loadStaffRoster();
-    } catch (error) {
-      alert(error.message || 'Nepodařilo se to uložit.');
       button.disabled = false;
     }
   }
@@ -3318,6 +3374,11 @@
     'roster.override': 'Ručně opravil volačku',
     'roster.position_save': 'Uložil hodnost v seznamu zaměstnanců',
     'roster.position_delete': 'Smazal hodnost ze seznamu zaměstnanců',
+    'roster.department_assign': 'Přiřadil oddělení / nastavil Chiefa',
+    'roster.department_remove': 'Odebral oddělení',
+    'roster.department_save': 'Uložil oddělení v seznamu zaměstnanců',
+    'roster.department_delete': 'Smazal oddělení ze seznamu zaměstnanců',
+    'roster.resync': 'Ručně spustil synchronizaci s Discordem',
   };
 
   async function loadActivityLog() {

@@ -269,7 +269,8 @@ button { color: inherit; }
 .roster-name-row { display: flex; align-items: center; gap: 8px; }
 .roster-name b { font-size: 13.5px; font-weight: 700; }
 .you-pill { padding: 2px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
-.dept-tag { display: block; margin-top: 2px; color: var(--blue); font-size: 10.5px; font-weight: 700; }
+.dept-tags { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; }
+.dept-tag { color: var(--blue); font-size: 10.5px; font-weight: 700; }
 .dept-tag.is-chief { color: var(--amber); font-weight: 800; }
 .roster-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; min-width: 0; }
 .roster-meta .meta-field { display: grid; gap: 2px; min-width: 96px; }
@@ -288,6 +289,13 @@ button { color: inherit; }
 .roster-edit .edit-field-checkbox { display: flex; align-items: center; }
 .roster-edit .edit-field-checkbox label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: 12.5px; font-weight: 600; text-transform: none; letter-spacing: 0; }
 .roster-edit .edit-field-checkbox input { width: 16px; height: 16px; accent-color: var(--accent); }
+.dept-assign-list { display: grid; gap: 8px; }
+.dept-assign-row, .dept-assign-add { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); }
+.dept-assign-name { flex: 1 1 140px; font-size: 12.5px; font-weight: 700; }
+.dept-assign-chief { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.dept-assign-chief input { width: 16px; height: 16px; accent-color: var(--amber); }
+.dept-assign-add select { min-height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 12.5px; flex: 1 1 160px; }
+.dept-assign-add select:focus { outline: 0; border-color: var(--accent); }
 .roster-add-row .roster-edit { display: grid; border-top: 0; padding: 16px; }
 .roster-edit .edit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
 .roster-edit .edit-field label { display: block; margin-bottom: 5px; color: var(--subtle); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
