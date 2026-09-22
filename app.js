@@ -2781,7 +2781,8 @@
 
   // ---------- staff roster ----------
   let rosterCache = null;
-  let rosterFilterTag = null;
+  let rosterFilterTag = '';
+  let rosterFilterDept = '';
 
   async function renderAdminRoster() {
     const container = $('#adminList');
@@ -2795,7 +2796,8 @@
       rosterCache = roster;
       rosterCache.allPositions = positionsResponse ? (await positionsResponse.json()).positions || [] : roster.positions;
       rosterCache.allDepartments = roster.departments || [];
-      rosterFilterTag = null;
+      rosterFilterTag = '';
+      rosterFilterDept = '';
       renderRosterBody();
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst seznam zaměstnanců.')}</div>`;
@@ -2809,10 +2811,15 @@
     container.innerHTML = `
       <div class="roster-toolbar">
         <label class="roster-search-box"><input type="search" id="rosterSearchInput" placeholder="Hledat jméno nebo volačku…"></label>
-        <div class="callsign-chips" id="rosterChips">
-          <button type="button" class="chip${rosterFilterTag ? '' : ' active'}" data-roster-chip="">Vše</button>
-          ${tags.map((tag) => `<button type="button" class="chip${rosterFilterTag === tag ? ' active' : ''}" data-roster-chip="${escapeHtml(tag)}">${escapeHtml(tag)}</button>`).join('')}
-        </div>
+        <select class="roster-filter-select" id="rosterTagFilter">
+          <option value="">Všechny hodnosti</option>
+          ${tags.map((tag) => `<option value="${escapeHtml(tag)}"${rosterFilterTag === tag ? ' selected' : ''}>${escapeHtml(tag)}</option>`).join('')}
+        </select>
+        <select class="roster-filter-select" id="rosterDeptFilter">
+          <option value="">Všechna oddělení</option>
+          <option value="__none__"${rosterFilterDept === '__none__' ? ' selected' : ''}>Bez oddělení</option>
+          ${rosterCache.allDepartments.map((department) => `<option value="${escapeHtml(department.id)}"${rosterFilterDept === department.id ? ' selected' : ''}>${escapeHtml(department.name)}</option>`).join('')}
+        </select>
         <button type="button" class="btn ghost" id="rosterAddManualBtn">+ Přidat ručně</button>
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManagePositionsBtn">⚙️ Spravovat hodnosti</button>' : ''}
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManageDepartmentsBtn">🏥 Spravovat oddělení</button>' : ''}
@@ -2823,10 +2830,8 @@
       <div id="rosterGroups"></div>
       ${members.length === 0 ? '<div class="empty-card">Zatím tu nikdo nemá volačku — objeví se, jakmile se přihlásí někdo s přezdívkou ve tvaru „[EMT] Jméno“, nebo ho ručně přidáš.</div>' : ''}`;
 
-    $$('[data-roster-chip]').forEach((chip) => chip.onclick = () => {
-      rosterFilterTag = chip.dataset.rosterChip || null;
-      renderRosterBody();
-    });
+    $('#rosterTagFilter').onchange = (event) => { rosterFilterTag = event.target.value; renderRosterGroups(); };
+    $('#rosterDeptFilter').onchange = (event) => { rosterFilterDept = event.target.value; renderRosterGroups(); };
     $('#rosterSearchInput').oninput = renderRosterGroups;
     $('#rosterAddManualBtn').onclick = () => toggleRosterAddPanel();
     if (state.isSuperAdmin) $('#rosterManagePositionsBtn').onclick = () => toggleRosterManagePanel();
@@ -2848,8 +2853,14 @@
     const query = ($('#rosterSearchInput')?.value || '').trim().toLocaleLowerCase('cs');
     const { tags, members } = rosterCache;
     const visibleTags = rosterFilterTag ? tags.filter((tag) => tag === rosterFilterTag) : tags;
+    const matchesDept = (member) => {
+      if (!rosterFilterDept) return true;
+      if (rosterFilterDept === '__none__') return !member.departmentId;
+      return member.departmentId === rosterFilterDept;
+    };
     groupsEl.innerHTML = visibleTags.map((tag) => {
       const rows = members.filter((member) => member.tag === tag
+        && matchesDept(member)
         && (!query || `${member.callsign} ${member.fullName}`.toLocaleLowerCase('cs').includes(query)));
       if (!rows.length) return '';
       return `<div class="callsign-section">

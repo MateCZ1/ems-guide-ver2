@@ -245,10 +245,9 @@ button { color: inherit; }
 .roster-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 18px; }
 .roster-search-box { flex: 1 1 220px; display: flex; align-items: center; min-height: 42px; padding: 0 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-solid); }
 .roster-search-box input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; }
-.callsign-chips { display: flex; flex-wrap: wrap; gap: 7px; }
-.chip { appearance: none; display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-solid); color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
-.chip:hover { border-color: var(--line-strong); color: var(--text); }
-.chip.active { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--accent-soft); color: var(--accent); }
+.roster-filter-select { min-height: 42px; padding: 0 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-solid); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.roster-filter-select:hover { border-color: var(--line-strong); }
+.roster-filter-select:focus { outline: 0; border-color: var(--accent); }
 
 .callsign-section { margin-bottom: 20px; }
 .section-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px 2px; }
