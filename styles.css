@@ -318,6 +318,25 @@ button { color: inherit; }
 .roster-position-row input:focus { outline: 0; border-color: var(--accent); }
 .roster-position-new { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); }
 
+/* Department pages */
+.dept-page-members { margin-bottom: 22px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.dept-page-members > b { display: block; margin-bottom: 10px; font-size: 13px; }
+.dept-page-member-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.dept-page-member { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 11px; border-radius: 9px; background: var(--panel-soft); font-size: 12.5px; font-weight: 700; }
+.dept-page-member.is-chief { background: var(--amber-soft); color: var(--amber); }
+.dept-page-member small { color: var(--subtle); font-size: 10.5px; font-weight: 600; }
+.dept-page-member.empty { color: var(--subtle); font-weight: 500; font-style: italic; background: transparent; }
+.dept-page-sections { display: grid; gap: 16px; margin-bottom: 16px; }
+.dept-section { padding: clamp(18px, 3vw, 28px); border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
+.dept-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 6px; }
+.dept-section-head h2 { margin: 0; font-size: clamp(17px, 2vw, 21px); }
+.dept-section-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+.dept-section-body p { color: var(--body-text, var(--muted)); font-size: 13.5px; line-height: 1.7; }
+.dept-section-editor { margin-top: 10px; }
+.dept-section-editor.content-editor { margin-bottom: 16px; }
+.content-editor-title { width: 100%; min-height: 42px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: 700 14px/1 inherit; }
+.content-editor-title:focus { outline: 0; border-color: var(--accent); }
+
 @media (max-width: 700px) {
   .roster-row-main { grid-template-columns: 1fr; justify-items: start; }
   .roster-row-actions { justify-content: flex-start; width: 100%; }

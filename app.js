@@ -51,6 +51,7 @@
     displayName: null,
     isAdmin: false,
     isSuperAdmin: false,
+    myDepartments: [],
     userId: null,
     adminTab: 'overview',
     scenarioRealm: 'all',
@@ -106,7 +107,7 @@
       .trim();
   }
 
-  const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>"};
+  const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -256,6 +257,7 @@
     if (type === 'home') $('[data-home].nav-link')?.classList.add('active');
     if (type === 'special') $(`[data-special="${key}"]`)?.classList.add('active');
     if (type === 'category' || type === 'topic') $(`[data-category-link="${key}"]`)?.classList.add('active');
+    if (type === 'department') $(`[data-department-link="${key}"]`)?.classList.add('active');
   }
 
   function closeSidebar() {
@@ -283,6 +285,7 @@
       ${selectedRealm?.key === 'field' ? `<a class="nav-link" href="#als" data-special="als"><span>${icon('bolt')}</span>ALS tahák</a>` : ''}
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
+      ${state.myDepartments.map((department) => `<a class="nav-link${location.hash === `#department/${department.id}` ? ' active' : ''}" href="#department/${department.id}" data-department-link="${department.id}"><span>${icon('folder')}</span>${escapeHtml(department.name)}</a>`).join('')}
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>${icon('star')}</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>${icon('note')}</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>${icon('clipboard')}</span>Moje testy</a>
@@ -3226,6 +3229,154 @@
     };
   }
 
+  // ---------- department pages ----------
+  let departmentPageCache = null;
+
+  async function renderDepartmentPage(departmentId) {
+    setView('special');
+    setActiveNav('department', departmentId);
+    closeSidebar();
+    document.title = 'Oddělení · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1 id="departmentPageTitle">Oddělení</h1><p>Vlastní stránka oddělení, kterou spravuje jeho Chief.</p></header>
+      <div id="departmentPageBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const response = await fetch(`/api/department?id=${encodeURIComponent(departmentId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst stránku oddělení.');
+      departmentPageCache = { id: departmentId, ...result };
+      document.title = `${result.department.name} · EMS Internal System`;
+      $('#departmentPageTitle').textContent = result.department.name;
+      renderDepartmentPageBody();
+    } catch (error) {
+      $('#departmentPageBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst stránku oddělení.')}</div>`;
+    }
+  }
+
+  function renderDepartmentPageBody() {
+    const container = $('#departmentPageBody');
+    if (!container || !departmentPageCache) return;
+    const { members, sections, canEdit } = departmentPageCache;
+    container.innerHTML = `
+      <div class="dept-page-members">
+        <b>Tým oddělení</b>
+        <div class="dept-page-member-list">${members.map((member) => `<span class="dept-page-member${member.isChief ? ' is-chief' : ''}">${member.isChief ? '👑 ' : ''}${escapeHtml(member.fullName)} <small>${escapeHtml(member.callsign)}</small></span>`).join('') || '<span class="dept-page-member empty">Zatím tu nikdo není.</span>'}</div>
+      </div>
+      <div class="dept-page-sections" id="departmentSections">
+        ${sections.map((section) => departmentSectionHtml(section, canEdit)).join('') || (canEdit ? '' : '<div class="empty-card">Zatím tu není žádná sekce.</div>')}
+      </div>
+      ${canEdit ? '<button type="button" class="btn ghost" id="departmentAddSectionBtn">+ Přidat sekci</button>' : ''}
+      <div id="departmentAddSectionPanel"></div>`;
+
+    $$('[data-dept-section-edit]', container).forEach((button) => button.onclick = () => openDepartmentSectionEditor(button.dataset.deptSectionEdit));
+    $$('[data-dept-section-delete]', container).forEach((button) => button.onclick = () => deleteDepartmentSectionFor(button.dataset.deptSectionDelete));
+    if (canEdit) $('#departmentAddSectionBtn').onclick = () => openDepartmentSectionEditor(null);
+  }
+
+  function departmentSectionHtml(section, canEdit) {
+    return `<article class="dept-section" data-section-id="${escapeHtml(section.id)}">
+      <div class="dept-section-head">
+        <h2>${escapeHtml(section.title)}</h2>
+        ${canEdit ? `<div class="dept-section-actions">
+          <button type="button" class="edit-btn" data-dept-section-edit="${escapeHtml(section.id)}">${icon('note')}Upravit</button>
+          <button type="button" class="btn ghost small danger" data-dept-section-delete="${escapeHtml(section.id)}">Smazat</button>
+        </div>` : ''}
+      </div>
+      <div class="dept-section-body">${markdownToHtml(section.content, `dept-${section.id}`)}</div>
+    </article>`;
+  }
+
+  function openDepartmentSectionEditor(sectionId) {
+    if ($('.content-editor')) return;
+    const section = sectionId ? departmentPageCache.sections.find((item) => item.id === sectionId) : null;
+    const anchor = sectionId ? $(`.dept-section[data-section-id="${sectionId}"]`) : $('#departmentAddSectionPanel');
+    if (!anchor) return;
+
+    const editor = document.createElement('div');
+    editor.className = 'content-editor dept-section-editor';
+    editor.innerHTML = `
+      <div class="content-editor-head">
+        <b>${section ? 'Úprava sekce' : 'Nová sekce'}</b>
+        <span>Markdown: <code>## nadpis</code> <code>**tučně**</code> <code>- odrážka</code> <code>&gt; citace</code></span>
+      </div>
+      <input type="text" class="content-editor-title" placeholder="Název sekce" value="${section ? escapeHtml(section.title) : ''}" maxlength="100">
+      <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text sekce"></textarea>
+      <div class="content-editor-preview" hidden></div>
+      <p class="content-editor-error" role="alert" hidden></p>
+      <div class="content-editor-actions">
+        <button class="btn primary small" type="button" data-ce="save">Uložit</button>
+        <button class="btn ghost small" type="button" data-ce="preview">Náhled</button>
+        <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
+      </div>`;
+    if (sectionId) { anchor.classList.add('editing-hidden'); anchor.after(editor); }
+    else anchor.appendChild(editor);
+
+    const titleInput = $('.content-editor-title', editor);
+    const textarea = $('.content-editor-text', editor);
+    const preview = $('.content-editor-preview', editor);
+    const errorBox = $('.content-editor-error', editor);
+    const buttons = $$('[data-ce]', editor);
+    textarea.value = section ? section.content : '';
+    const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`; };
+    autosize();
+    textarea.addEventListener('input', autosize);
+    titleInput.focus();
+
+    const setBusy = (busy) => buttons.forEach((button) => { button.disabled = busy; });
+    const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
+    const close = () => { editor.remove(); if (sectionId) anchor.classList.remove('editing-hidden'); };
+
+    $('[data-ce="save"]', editor).onclick = async () => {
+      showError('');
+      const title = titleInput.value.trim();
+      const content = textarea.value.trim();
+      if (!title) { showError('Vyplň název sekce.'); return; }
+      setBusy(true);
+      try {
+        const response = await fetch('/api/department/sections', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ departmentId: departmentPageCache.id, id: sectionId || undefined, title, content }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
+        close();
+        await renderDepartmentPage(departmentPageCache.id);
+      } catch (error) {
+        showError(error.message);
+        setBusy(false);
+      }
+    };
+    $('[data-ce="cancel"]', editor).onclick = () => {
+      if ((titleInput.value.trim() || textarea.value.trim()) && !confirm('Zahodit neuložené změny?')) return;
+      close();
+    };
+    $('[data-ce="preview"]', editor).onclick = () => {
+      preview.hidden = !preview.hidden;
+      if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'dept-preview');
+    };
+    textarea.addEventListener('input', () => { if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'dept-preview'); });
+  }
+
+  async function deleteDepartmentSectionFor(sectionId) {
+    if (!confirm('Smazat tuhle sekci? Nejde to vzít zpátky.')) return;
+    try {
+      const response = await fetch('/api/department/sections', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ departmentId: departmentPageCache.id, id: sectionId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
+      await renderDepartmentPage(departmentPageCache.id);
+    } catch (error) {
+      alert(error.message || 'Smazání se nepovedlo.');
+    }
+  }
+
   function toggleRosterAddPanel() {
     const panel = $('#rosterAddPanel');
     if (panel.innerHTML) { panel.innerHTML = ''; return; }
@@ -5524,6 +5675,7 @@
       if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
       if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
       if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
+      if (hash.startsWith('department/')) return renderDepartmentPage(hash.slice('department/'.length));
       if (hash === 'admin' || hash.startsWith('admin/')) {
         const key = hash.split('/')[1] || 'overview';
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
@@ -5787,8 +5939,9 @@
       renderUserPanelName();
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
+      state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];
       decorateEditControls();
-      if (state.isAdmin) renderSidebarNavigation();
+      if (state.isAdmin || state.myDepartments.length) renderSidebarNavigation();
       checkWelcomeSplash(name, session.user.avatarUrl);
       state.sessionExpiresAt = session.expiresAt ? new Date(session.expiresAt).getTime() : null;
       if (session.activeTest) {

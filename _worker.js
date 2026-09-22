@@ -108,6 +108,7 @@ async function route(request, env) {
       isSuperAdmin: isSuperAdmin(session),
       activeTest: Boolean(activeTestId),
       expiresAt: new Date(session.exp * 1000).toISOString(),
+      myDepartments: await getMyDepartments(env, session),
     });
   }
   if (url.pathname === '/api/session/refresh' && request.method === 'POST') return refreshSession(request, env, session);
@@ -202,6 +203,9 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'POST') return saveRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'DELETE') return deleteRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/resync' && request.method === 'POST') return triggerRosterResync(env, session);
+  if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
+  if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
+  if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -3176,6 +3180,141 @@ async function triggerRosterResync(env, session) {
   if (!result.ok) return json(result, 503);
   await logActivity(env, session, 'roster.resync', `${result.updated} aktualizováno z ${result.totalMembers}, ${result.freed} uvolněno`, null);
   return json(result);
+}
+
+// ---------- department pages ----------
+// Visible to admins/superadmins always, and to anyone who has that
+// department assigned in the roster (chief or plain member); editable by
+// admins/superadmins and by that department's chief specifically. Chief
+// status is per (person, department), not a site-wide role, so these
+// checks always take a departmentId.
+async function getMyDepartments(env, session) {
+  if (!env.DB) return [];
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT rmd.department_id, rmd.is_chief, rd.name
+       FROM roster_member_departments rmd
+       JOIN roster_departments rd ON rd.id = rmd.department_id
+       WHERE rmd.discord_id = ?1
+       ORDER BY rd.name ASC`
+    ).bind(session.sub).all();
+    return (results || []).map((row) => ({ id: row.department_id, name: row.name, isChief: Boolean(row.is_chief) }));
+  } catch (error) {
+    console.error('getMyDepartments failed:', error?.message || error);
+    return [];
+  }
+}
+
+async function canViewDepartment(env, session, departmentId) {
+  if (isAdmin(session)) return true;
+  if (!env.DB) return false;
+  const row = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(session.sub, departmentId).first();
+  return Boolean(row);
+}
+
+async function canEditDepartment(env, session, departmentId) {
+  if (isAdmin(session)) return true;
+  if (!env.DB) return false;
+  const row = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2 AND is_chief = 1').bind(session.sub, departmentId).first();
+  return Boolean(row);
+}
+
+async function getDepartmentPage(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const url = new URL(request.url);
+  const departmentId = String(url.searchParams.get('id') || '').trim();
+  if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
+  const department = await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const canEdit = await canEditDepartment(env, session, departmentId);
+
+  const [{ results: memberRows }, { results: sectionRows }] = await Promise.all([
+    env.DB.prepare(
+      `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rmd.is_chief
+       FROM roster_member_departments rmd
+       JOIN roster_members rm ON rm.discord_id = rmd.discord_id AND rm.active = 1
+       WHERE rmd.department_id = ?1
+       ORDER BY rmd.is_chief DESC, rm.full_name ASC`
+    ).bind(departmentId).all(),
+    env.DB.prepare('SELECT id, title, content, sort_order, created_by_name, updated_at FROM department_sections WHERE department_id = ?1 ORDER BY sort_order ASC, updated_at ASC').bind(departmentId).all(),
+  ]);
+
+  return json({
+    ok: true,
+    department: { id: department.id, name: department.name },
+    canEdit,
+    members: (memberRows || []).map((row) => ({
+      discordId: row.discord_id,
+      callsign: `${row.tag}-${row.number}`,
+      fullName: row.full_name,
+      isChief: Boolean(row.is_chief),
+    })),
+    sections: (sectionRows || []).map((row) => ({
+      id: row.id,
+      title: row.title,
+      content: row.content,
+      order: row.sort_order,
+      updatedBy: row.created_by_name || '',
+      updatedAt: row.updated_at,
+    })),
+  });
+}
+
+async function saveDepartmentSection(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const departmentId = String(body?.departmentId || '').trim();
+  const title = String(body?.title || '').slice(0, 100).trim();
+  const content = String(body?.content || '').slice(0, 20000).trim();
+  if (!departmentId || !title) return json({ ok: false, error: 'Vyplň název sekce.' }, 400);
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
+
+  const nowIso = new Date().toISOString();
+  const id = body?.id ? String(body.id) : crypto.randomUUID();
+  if (body?.id) {
+    const existing = await env.DB.prepare('SELECT department_id FROM department_sections WHERE id = ?1').bind(id).first();
+    if (!existing || existing.department_id !== departmentId) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+    await env.DB.prepare('UPDATE department_sections SET title = ?2, content = ?3, created_by_id = ?4, created_by_name = ?5, updated_at = ?6 WHERE id = ?1')
+      .bind(id, title, content, session.sub, session.displayName || null, nowIso).run();
+  } else {
+    let order = Number(body?.order);
+    if (!Number.isFinite(order)) {
+      const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM department_sections WHERE department_id = ?1').bind(departmentId).first();
+      order = (max?.m || 0) + 10;
+    }
+    await env.DB.prepare(
+      'INSERT INTO department_sections (id, department_id, title, content, sort_order, created_by_id, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
+    ).bind(id, departmentId, title, content, order, session.sub, session.displayName || null, nowIso).run();
+  }
+  await logActivity(env, session, 'department.section_save', `${department.name} — ${title}`, { departmentId });
+  return json({ ok: true, id });
+}
+
+async function deleteDepartmentSection(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const departmentId = String(body?.departmentId || '').trim();
+  const id = String(body?.id || '').trim();
+  if (!departmentId || !id) return json({ ok: false, error: 'Chybí sekce.' }, 400);
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const row = await env.DB.prepare('SELECT title FROM department_sections WHERE id = ?1 AND department_id = ?2').bind(id, departmentId).first();
+  if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  await env.DB.prepare('DELETE FROM department_sections WHERE id = ?1').bind(id).run();
+  await logActivity(env, session, 'department.section_delete', row.title, { departmentId });
+  return json({ ok: true });
 }
 
 async function personalizedData(request, env, session, activeTestId) {
