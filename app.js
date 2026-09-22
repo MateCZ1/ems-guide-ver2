@@ -2939,9 +2939,11 @@
           <div class="meta-field"><span class="k">Telefon</span><span class="v">${empty(member.phone)}</span></div>
           <div class="meta-field"><span class="k">E-mail</span><span class="v">${empty(member.email)}</span></div>
         </div>
-        ${member.isYou ? `<button type="button" class="edit-btn" data-roster-edit-self>${icon('note')}Upravit své údaje</button>` : ''}
-        ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
-        ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
+        <div class="roster-row-actions">
+          ${member.isYou ? `<button type="button" class="edit-btn" data-roster-edit-self>${icon('note')}Upravit své údaje</button>` : ''}
+          ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
+          ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
+        </div>
       </div>
       ${member.isYou ? `
       <div class="roster-edit roster-self-edit">
