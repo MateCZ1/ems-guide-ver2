@@ -25,6 +25,7 @@ function makeEnv() {
   const departments = new Map(SEED_DEPARTMENTS.map((d) => [d.id, { ...d }]));
   const members = new Map();
   const memberDepartments = new Map(); // key: `${discordId}|${departmentId}`
+  const departmentSections = new Map();
   const activity = [];
 
   const memberDeptsFor = (discordId) => [...memberDepartments.values()].filter((row) => row.discord_id === discordId);
@@ -121,6 +122,8 @@ function makeEnv() {
         if (d) { d.name = args[1]; d.sort_order = args[2]; }
       } else if (sql.startsWith('DELETE FROM roster_departments')) {
         departments.delete(args[0]);
+      } else if (sql.startsWith('INSERT INTO department_sections')) {
+        departmentSections.set(args[0], { id: args[0], department_id: args[1], title: args[2], content: args[3], sort_order: args[4], created_by_id: args[5], created_by_name: args[6], updated_at: args[7] });
       } else if (sql.startsWith('UPDATE roster_member_departments SET is_chief = 0 WHERE department_id')) {
         memberDepartments.forEach((row) => { if (row.department_id === args[0] && row.discord_id !== args[1]) row.is_chief = 0; });
       } else if (sql.startsWith('INSERT INTO roster_member_departments')) {
@@ -139,7 +142,7 @@ function makeEnv() {
     },
   });
   const db = {
-    positions, departments, members, memberDepartments, activity,
+    positions, departments, members, memberDepartments, departmentSections, activity,
     memberDeptsFor,
     prepare(sql) {
       return { ...statement(sql, []), bind: (...args) => statement(sql, args) };
@@ -412,6 +415,23 @@ test('správa oddělení (přidat/mazat) je jen pro super admina, přiřazení j
   await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '132', nick: '[EMT] Osoba E' });
   const assign = await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '132', departmentId: id });
   assert.equal(assign.status, 200, 'obyčejný admin smí přiřadit oddělení, i když ho nesmí zakládat');
+});
+
+test('nově založené oddělení dostane rovnou 2 výchozí sekce, úprava existujícího oddělení sekce nezakládá', async () => {
+  const { env, db } = makeEnv();
+  const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '133', nick: null });
+
+  const created = await call(env, superAdmin, 'POST', '/api/admin/roster/departments', { name: 'Toxicology' });
+  const { id } = await created.json();
+  const seeded = [...db.departmentSections.values()].filter((s) => s.department_id === id);
+  assert.deepEqual(seeded.map((s) => s.title).sort(), ['O oddělení', 'Protokoly oddělení']);
+  assert.ok(seeded.every((s) => s.content.trim().length > 0), 'výchozí sekce nejsou prázdné');
+
+  // Renaming an existing department must not seed sections again.
+  const renamed = await call(env, superAdmin, 'POST', '/api/admin/roster/departments', { id, name: 'Toxicology Unit' });
+  assert.equal(renamed.status, 200);
+  const afterRename = [...db.departmentSections.values()].filter((s) => s.department_id === id);
+  assert.equal(afterRename.length, 2, 'úprava názvu nesmí přidat další sekce');
 });
 
 test('čtenář bez admin role nesmí odebrat oddělení', async () => {

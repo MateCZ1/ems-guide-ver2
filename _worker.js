@@ -3080,6 +3080,7 @@ async function saveRosterDepartment(request, env, session) {
     await env.DB.prepare('UPDATE roster_departments SET name = ?2, sort_order = ?3 WHERE id = ?1').bind(id, name, order).run();
   } else {
     await env.DB.prepare('INSERT INTO roster_departments (id, name, sort_order, created_at) VALUES (?1, ?2, ?3, ?4)').bind(id, name, order, nowIso).run();
+    await seedDefaultDepartmentSections(env, id);
   }
   await logActivity(env, session, 'roster.department_save', name, null);
   return json({ ok: true, id });
@@ -3188,6 +3189,27 @@ async function triggerRosterResync(env, session) {
 // admins/superadmins and by that department's chief specifically. Chief
 // status is per (person, department), not a site-wide role, so these
 // checks always take a departmentId.
+
+// Seeded once into every newly created department (and, one time, backfilled
+// into all pre-existing ones via migration 0015) so a department page never
+// starts completely blank. Deliberately just these two, and deliberately
+// placeholder text a Chief is expected to replace — not real content.
+const DEFAULT_DEPARTMENT_SECTIONS = [
+  { title: 'O oddělení', content: 'Stručně popište, čím se oddělení zabývá a kdy je vhodné se na něj obrátit.' },
+  { title: 'Protokoly oddělení', content: 'Sem doplňte postupy specifické pro toto oddělení.' },
+];
+
+async function seedDefaultDepartmentSections(env, departmentId) {
+  const nowIso = new Date().toISOString();
+  let order = 10;
+  for (const section of DEFAULT_DEPARTMENT_SECTIONS) {
+    await env.DB.prepare(
+      'INSERT INTO department_sections (id, department_id, title, content, sort_order, created_by_id, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
+    ).bind(crypto.randomUUID(), departmentId, section.title, section.content, order, null, 'Výchozí šablona', nowIso).run();
+    order += 10;
+  }
+}
+
 async function getMyDepartments(env, session) {
   if (!env.DB) return [];
   try {
