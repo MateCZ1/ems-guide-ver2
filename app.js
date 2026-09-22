@@ -2892,9 +2892,8 @@
           <div class="roster-name-row">
             <b>${escapeHtml(member.fullName)}</b>
             ${member.isYou ? '<span class="you-pill">Ty</span>' : ''}
-            ${member.isChief ? '<span class="chief-pill">👑 Chief</span>' : ''}
           </div>
-          ${member.departmentName ? `<small class="dept-tag">${escapeHtml(member.departmentName)}</small>` : ''}
+          ${member.departmentName ? `<small class="dept-tag${member.isChief ? ' is-chief' : ''}">${member.isChief ? `👑 Chief of ${escapeHtml(member.departmentName)}` : escapeHtml(member.departmentName)}</small>` : ''}
         </div>
         <div class="roster-meta">
           <div class="meta-field"><span class="k">IC číslo</span><span class="v">${empty(member.icNumber)}</span></div>
