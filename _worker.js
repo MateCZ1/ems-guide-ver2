@@ -43,6 +43,11 @@ export default {
       return messagePage('Přihlášení se nepodařilo', 'Nastala technická chyba. Zkus přihlášení znovu nebo kontaktuj správce.', 500);
     }
   },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(
+      fullRosterResync(env).catch((error) => console.error('nightly roster resync failed:', error?.message || error))
+    );
+  },
 };
 
 async function route(request, env) {
@@ -195,6 +200,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'GET') return listRosterDepartments(env, session);
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'POST') return saveRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'DELETE') return deleteRosterDepartment(request, env, session);
+  if (url.pathname === '/api/admin/roster/resync' && request.method === 'POST') return triggerRosterResync(env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -2844,7 +2850,6 @@ async function syncRosterMember(env, discordId, nick, fallbackName) {
 }
 
 async function getRoster(env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const [positions, departments] = await Promise.all([loadRosterPositions(env), loadRosterDepartments(env)]);
   const departmentById = new Map(departments.map((department) => [department.id, department.name]));
@@ -2879,7 +2884,6 @@ async function getRoster(env, session) {
 }
 
 async function updateRosterSelf(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const row = await env.DB.prepare('SELECT discord_id FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
   if (!row) return json({ ok: false, error: 'Nemáš v seznamu zaměstnanců přiřazenou volačku.' }, 404);
@@ -3069,6 +3073,85 @@ async function deleteRosterDepartment(request, env, session) {
   await env.DB.prepare('UPDATE roster_members SET department_id = NULL, is_chief = 0 WHERE department_id = ?1').bind(id).run();
   if (row) await logActivity(env, session, 'roster.department_delete', row.name, null);
   return json({ ok: true });
+}
+
+// ---------- staff roster: full nightly resync via a Discord bot ----------
+// Unlike the OAuth login flow (which only ever sees the logged-in user's
+// own member object), a full resync needs every member's current
+// nickname, which Discord only hands out to a bot with the privileged
+// "Server Members Intent" — env.DISCORD_BOT_TOKEN. Until that's set up,
+// this quietly no-ops instead of failing the whole cron run.
+async function fetchAllGuildMembers(env) {
+  const token = String(env.DISCORD_BOT_TOKEN || '').trim();
+  if (!token) return null;
+  const guildId = env.DISCORD_GUILD_ID.trim();
+  const members = [];
+  let after = '0';
+  for (;;) {
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/members?limit=1000&after=${encodeURIComponent(after)}`, {
+      headers: { Authorization: `Bot ${token}` },
+    });
+    if (!response.ok) {
+      console.error('roster resync: guild members fetch failed', response.status);
+      return null;
+    }
+    const batch = await response.json();
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    members.push(...batch);
+    if (batch.length < 1000) break;
+    after = batch[batch.length - 1]?.user?.id;
+    if (!after) break;
+  }
+  return members;
+}
+
+async function fullRosterResync(env) {
+  if (!env.DB) return { ok: false, error: 'Úložiště zatím není na serveru nastavené.' };
+  const members = await fetchAllGuildMembers(env);
+  if (members === null) {
+    return { ok: false, error: 'Discord bot ještě není nastavený (chybí DISCORD_BOT_TOKEN), nebo se seznam členů nepodařilo načíst.' };
+  }
+
+  const seenIds = new Set();
+  for (const member of members) {
+    const discordId = String(member.user?.id || '');
+    if (!discordId) continue;
+    const parsed = parseRosterNick(member.nick);
+    if (!parsed) continue;
+    const canonicalTag = await canonicalRosterTag(env, parsed.tag);
+    if (!canonicalTag) continue;
+    seenIds.add(discordId);
+  }
+
+  // Free anyone who left (or dropped their bracket tag) before assigning
+  // numbers, so a slot vacated this run is immediately reusable this run
+  // instead of sitting empty until the next pull.
+  const { results: activeRows } = await env.DB.prepare('SELECT discord_id FROM roster_members WHERE active = 1').all();
+  let freed = 0;
+  const nowIso = new Date().toISOString();
+  for (const row of (activeRows || [])) {
+    if (!seenIds.has(row.discord_id)) {
+      await env.DB.prepare('UPDATE roster_members SET active = 0, updated_at = ?2 WHERE discord_id = ?1').bind(row.discord_id, nowIso).run();
+      freed += 1;
+    }
+  }
+
+  let updated = 0;
+  for (const member of members) {
+    const discordId = String(member.user?.id || '');
+    if (!discordId || !seenIds.has(discordId)) continue;
+    await syncRosterMember(env, discordId, member.nick, member.user.global_name || member.user.username);
+    updated += 1;
+  }
+  return { ok: true, totalMembers: members.length, updated, freed };
+}
+
+async function triggerRosterResync(env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  const result = await fullRosterResync(env);
+  if (!result.ok) return json(result, 503);
+  await logActivity(env, session, 'roster.resync', `${result.updated} aktualizováno z ${result.totalMembers}, ${result.freed} uvolněno`, null);
+  return json(result);
 }
 
 async function personalizedData(request, env, session, activeTestId) {

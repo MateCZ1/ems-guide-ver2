@@ -25,6 +25,9 @@
     { "name": "LOGIN_LIMITER", "namespace_id": "1", "simple": { "limit": 20, "period": 60 } },
     { "name": "WRITE_LIMITER", "namespace_id": "2", "simple": { "limit": 60, "period": 60 } }
   ],
+  "triggers": {
+    "crons": ["0 23 * * *"]
+  },
   "observability": {
     "enabled": true
   }

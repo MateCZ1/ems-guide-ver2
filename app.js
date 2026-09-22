@@ -106,7 +106,7 @@
       .trim();
   }
 
-  const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>"};
+  const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>"};
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -282,6 +282,7 @@
       ${selectedRealm?.key === 'field' ? `<a class="nav-link" href="#xabcde" data-special="xabcde"><span>${icon('plus')}</span>XABCDE</a>` : ''}
       ${selectedRealm?.key === 'field' ? `<a class="nav-link" href="#als" data-special="als"><span>${icon('bolt')}</span>ALS tahák</a>` : ''}
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
+      <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
       <a class="nav-link" href="#bookmarks" data-special="bookmarks"><span>${icon('star')}</span>Uložené</a>
       <a class="nav-link" href="#notes" data-special="notes"><span>${icon('note')}</span>Poznámky</a>
       <a class="nav-link" href="#mytests" data-special="mytests"><span>${icon('clipboard')}</span>Moje testy</a>
@@ -1572,6 +1573,7 @@
     else if (type === 'bookmarks') renderBookmarks();
     else if (type === 'notes') renderNotes();
     else if (type === 'admin') renderAdmin();
+    else if (type === 'staff') renderStaffRoster();
     else if (type === 'mytests') renderMyTests();
     else if (type === 'practice') renderPracticeMenu();
     else if (type === 'myactivity') renderMyActivity();
@@ -2606,7 +2608,6 @@
 
   const ADMIN_SECTIONS = [
     { key: 'overview', label: 'Přehled', desc: 'Co právě čeká na vyřízení.' },
-    { key: 'roster', label: 'Zaměstnanci', desc: 'Volačky, jména a kontakty, doplňované automaticky z Discordu.' },
     { key: 'users', label: 'Uživatelská data', desc: 'Data uživatelů, zadávání testů a jejich správa.' },
     { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
     { key: 'questions', label: 'Otázky ke kapitolám', desc: 'Otázky, ze kterých se skládají testy.' },
@@ -2640,7 +2641,6 @@
       <header class="special-head"><div class="eyebrow"><span></span>ADMINISTRACE</div><h1>${escapeHtml(section.label)}</h1><p>${escapeHtml(section.desc)}</p></header>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     if (state.adminTab === 'guide') { renderAdminGuide(); return; }
-    if (state.adminTab === 'roster') { await renderAdminRoster(); return; }
     if (state.adminTab === 'reports') await loadAdminReports();
     else if (state.adminTab === 'questions') await loadAdminQuestions();
     else if (state.adminTab === 'tests') await loadAdminTests();
@@ -2662,6 +2662,7 @@
       ['Hrát modelové situace', 1, 1, 1],
       ['Absolvovat test, který mu někdo zadal', 1, 1, 1],
       ['Nahlásit nepřesnost v materiálu', 1, 1, 1],
+      ['Vidět seznam zaměstnanců a upravit svůj vlastní řádek', 1, 1, 1, 'Volačka a jméno se doplní samy z Discordu; IC číslo, telefon a e-mail si vyplňuje každý sám.'],
     ] },
     { title: 'Správa webu', rows: [
       ['Vidět sekci Administrace', 0, 1, 1],
@@ -2672,7 +2673,6 @@
       ['Upravit otázky ke kapitolám', 0, 1, 1],
       ['Vytvořit, upravit a smazat modelové situace', 0, 1, 1],
       ['Zveřejnit oznámení na hlavní stránce', 0, 1, 1],
-      ['Vidět seznam zaměstnanců a upravit svůj vlastní řádek', 0, 1, 1, 'Volačka a jméno se doplní samy z Discordu; IC číslo, telefon a e-mail si vyplňuje každý sám.'],
       ['Ručně opravit volačku komukoli', 0, 1, 1, 'Pojistka pro případ, že se přezdívka nesynchronizuje správně.'],
       ['Přiřadit oddělení a nastavit Chiefa oddělení', 0, 1, 1, 'V oddělení může být Chief jen jeden — nastavením se odebere předchozímu.'],
     ] },
@@ -2684,13 +2684,13 @@
       ['Prohlížet Log aktivity', 0, 0, 1, 'Kdo z adminů co udělal.'],
       ['Přidávat, upravovat a mazat hodnosti/volačky v seznamu zaměstnanců', 0, 0, 1, 'Nová hodnost se tím propíše i do filtru bez zásahu do kódu.'],
       ['Přidávat, upravovat a mazat oddělení v seznamu zaměstnanců', 0, 0, 1],
+      ['Ručně spustit synchronizaci seznamu zaměstnanců s Discordem', 0, 0, 1, 'Jinak běží sama každou noc. Vyžaduje nastaveného Discord bota.'],
     ] },
   ];
 
   const ADMIN_HOWTO = [
     ['overview', 'Karty ukazují nevyřešená hlášení, běžící testy, testy k obodování a počty uživatelů a situací.', 'Začni den tady. Kliknutím na kartu skočíš rovnou do příslušné sekce.'],
     ['users', 'Uživatelé, kteří na webu něco uložili (postup, poznámky, série).', 'Otevři uživatele pro detail. Tady také zadáš test jednomu nebo více vybraným lidem. Uživateli se po zadání web přepne do testovacího režimu, dokud test neodešle.'],
-    ['roster', 'Kdo má jakou volačku a oddělení — volačka se přiřadí automaticky podle přezdívky na Discordu ve tvaru „[EMT] Jméno“.', 'IC číslo, telefon a e-mail si každý vyplňuje sám u svého řádku. Oddělení a Chiefa nastavuje admin tlačítkem „Oddělení“ u konkrétního člověka. Spravovat samotný seznam hodností nebo oddělení (přidat/smazat) může jen super admin.'],
     ['reports', 'Hlášení, která čtenáři posílají tlačítkem „Nahlásit“.', 'Stavy jsou Nové, Probíhá a Zpracováno. Přiřaď hlášení sobě, dopiš poznámku a po vyřízení ho označ jako Zpracováno (jde i u více hlášení najednou). Text materiálu opraví super admin, proto do poznámky napiš, co přesně a kde změnit.'],
     ['questions', 'Otázky, ze kterých se skládají testy ke každé kapitole.', 'Najdi téma, uprav nebo přidej otázky s odpověďmi a ulož. Změna se použije při dalším zadání testu.'],
     ['tests', 'Zadané testy a jejich výsledky.', 'U odevzdaného testu projdi odpovědi, u každé označ, zda je správná, a uděl známku. Rozpracovaný test můžeš zrušit. Mazání testů je jen pro super admina.'],
@@ -2784,7 +2784,15 @@
   let rosterFilterTag = '';
   let rosterFilterDept = '';
 
-  async function renderAdminRoster() {
+  async function renderStaffRoster() {
+    document.title = 'Zaměstnanci · EMS Field Guide';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>KDO JE KDO</div><h1>Zaměstnanci</h1><p>Volačka a jméno se doplní samy podle přezdívky na Discordu ve tvaru „[EMT] Jméno“. IC číslo, telefon a e-mail si každý vyplní sám u svého řádku.</p></header>
+      <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    await loadStaffRoster();
+  }
+
+  async function loadStaffRoster() {
     const container = $('#adminList');
     try {
       const [rosterResponse, positionsResponse] = await Promise.all([
@@ -2820,9 +2828,10 @@
           <option value="__none__"${rosterFilterDept === '__none__' ? ' selected' : ''}>Bez oddělení</option>
           ${rosterCache.allDepartments.map((department) => `<option value="${escapeHtml(department.id)}"${rosterFilterDept === department.id ? ' selected' : ''}>${escapeHtml(department.name)}</option>`).join('')}
         </select>
-        <button type="button" class="btn ghost" id="rosterAddManualBtn">+ Přidat ručně</button>
+        ${state.isAdmin ? '<button type="button" class="btn ghost" id="rosterAddManualBtn">+ Přidat ručně</button>' : ''}
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManagePositionsBtn">⚙️ Spravovat hodnosti</button>' : ''}
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManageDepartmentsBtn">🏥 Spravovat oddělení</button>' : ''}
+        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterResyncBtn">🔄 Natáhnout znovu z Discordu</button>' : ''}
       </div>
       <div id="rosterManagePanel"></div>
       <div id="rosterDepartmentsPanel"></div>
@@ -2833,10 +2842,29 @@
     $('#rosterTagFilter').onchange = (event) => { rosterFilterTag = event.target.value; renderRosterGroups(); };
     $('#rosterDeptFilter').onchange = (event) => { rosterFilterDept = event.target.value; renderRosterGroups(); };
     $('#rosterSearchInput').oninput = renderRosterGroups;
-    $('#rosterAddManualBtn').onclick = () => toggleRosterAddPanel();
+    if (state.isAdmin) $('#rosterAddManualBtn').onclick = () => toggleRosterAddPanel();
     if (state.isSuperAdmin) $('#rosterManagePositionsBtn').onclick = () => toggleRosterManagePanel();
     if (state.isSuperAdmin) $('#rosterManageDepartmentsBtn').onclick = () => toggleRosterDepartmentsPanel();
+    if (state.isSuperAdmin) $('#rosterResyncBtn').onclick = () => triggerRosterResync();
     renderRosterGroups();
+  }
+
+  async function triggerRosterResync() {
+    const button = $('#rosterResyncBtn');
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Natahuju z Discordu…';
+    try {
+      const response = await fetch('/api/admin/roster/resync', { method: 'POST', credentials: 'same-origin' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to natáhnout.');
+      alert(`Hotovo. Z ${result.totalMembers} členů serveru aktualizováno ${result.updated}, uvolněno ${result.freed}.`);
+      await loadStaffRoster();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se to natáhnout.');
+      button.disabled = false;
+      button.textContent = original;
+    }
   }
 
   function rosterCallsignOptionsHtml(selectedTag) {
@@ -2994,7 +3022,7 @@
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to opravit.');
-      await renderAdminRoster();
+      await loadStaffRoster();
     } catch (error) {
       alert(error.message || 'Nepodařilo se to opravit.');
       button.disabled = false;
@@ -3016,7 +3044,7 @@
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to uložit.');
-      await renderAdminRoster();
+      await loadStaffRoster();
     } catch (error) {
       alert(error.message || 'Nepodařilo se to uložit.');
       button.disabled = false;
@@ -3067,7 +3095,7 @@
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
-        await renderAdminRoster();
+        await loadStaffRoster();
         toggleRosterDepartmentsPanel();
       } catch (error) {
         alert(error.message || 'Uložení se nepovedlo.');
@@ -3086,7 +3114,7 @@
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
-        await renderAdminRoster();
+        await loadStaffRoster();
         toggleRosterDepartmentsPanel();
       } catch (error) {
         alert(error.message || 'Smazání se nepovedlo.');
@@ -3106,7 +3134,7 @@
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Přidání se nepovedlo.');
-        await renderAdminRoster();
+        await loadStaffRoster();
         toggleRosterDepartmentsPanel();
       } catch (error) {
         alert(error.message || 'Přidání se nepovedlo.');
@@ -3153,7 +3181,7 @@
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se přidat.');
         panel.innerHTML = '';
-        await renderAdminRoster();
+        await loadStaffRoster();
       } catch (error) {
         alert(error.message || 'Nepodařilo se přidat.');
         btn.disabled = false;
@@ -3208,7 +3236,7 @@
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
-        await renderAdminRoster();
+        await loadStaffRoster();
         toggleRosterManagePanel();
       } catch (error) {
         alert(error.message || 'Uložení se nepovedlo.');
@@ -3227,7 +3255,7 @@
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
-        await renderAdminRoster();
+        await loadStaffRoster();
         toggleRosterManagePanel();
       } catch (error) {
         alert(error.message || 'Smazání se nepovedlo.');
@@ -3248,7 +3276,7 @@
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Přidání se nepovedlo.');
-        await renderAdminRoster();
+        await loadStaffRoster();
         toggleRosterManagePanel();
       } catch (error) {
         alert(error.message || 'Přidání se nepovedlo.');
@@ -5413,7 +5441,7 @@
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
       routeHome();
     };
 

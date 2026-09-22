@@ -89,6 +89,9 @@ function makeEnv() {
       } else if (sql.startsWith('UPDATE roster_members SET ic_number')) {
         const m = members.get(args[0]);
         if (m) { m.ic_number = args[1]; m.phone = args[2]; m.email = args[3]; m.updated_at = args[4]; }
+      } else if (sql.startsWith('UPDATE roster_members SET active = 0')) {
+        const m = members.get(args[0]);
+        if (m) { m.active = 0; m.updated_at = args[1]; }
       } else if (sql.startsWith('INSERT INTO roster_positions')) {
         positions.set(args[0], { id: args[0], name: args[1], tag: args[2], sort_order: args[3], created_at: args[4] });
       } else if (sql.startsWith('UPDATE roster_positions SET')) {
@@ -162,11 +165,30 @@ function call(env, cookie, method, path, body) {
   }), env);
 }
 
-test('čtenář bez admin role nesmí vidět seznam zaměstnanců', async () => {
+test('kdokoli přihlášený vidí seznam zaměstnanců, i bez admin role', async () => {
   const { env } = makeEnv();
   const reader = await loginCookie(env, READER_ROLES, { id: '1', nick: '[EMT] Reader Bez Role' });
   const response = await call(env, reader, 'GET', '/api/roster');
-  assert.equal(response.status, 403);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+});
+
+test('kdokoli přihlášený si upraví svůj vlastní řádek, i bez admin role', async () => {
+  const { env, db } = makeEnv();
+  const reader = await loginCookie(env, READER_ROLES, { id: '2', nick: '[EMT] Reader Bez Role' });
+  const response = await call(env, reader, 'POST', '/api/roster/me', { icNumber: 'EMS-9999', phone: '555-9999', email: 'reader@ems.local' });
+  assert.equal(response.status, 200);
+  assert.equal(db.members.get('2').ic_number, 'EMS-9999');
+});
+
+test('čtenář bez admin role nesmí opravovat volačku ani přiřazovat oddělení', async () => {
+  const { env } = makeEnv();
+  const reader = await loginCookie(env, READER_ROLES, { id: '3', nick: '[EMT] Reader Bez Role' });
+  const fix = await call(env, reader, 'POST', '/api/admin/roster/override', { discordId: '3', fullName: 'Reader Bez Role', tag: 'EMT' });
+  assert.equal(fix.status, 403);
+  const dept = await call(env, reader, 'POST', '/api/admin/roster/department', { discordId: '3', departmentId: 'cardiology' });
+  assert.equal(dept.status, 403);
 });
 
 test('přihlášení s přezdívkou [EMT] přiřadí první volné číslo v pořadí', async () => {
@@ -337,4 +359,56 @@ test('správa oddělení (přidat/mazat) je jen pro super admina, přiřazení j
   await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '132', nick: '[EMT] Osoba E' });
   const assign = await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '132', departmentId: id });
   assert.equal(assign.status, 200, 'obyčejný admin smí přiřadit oddělení, i když ho nesmí zakládat');
+});
+
+test('bez nastaveného bot tokenu resync vrátí srozumitelnou chybu', async () => {
+  const { env } = makeEnv();
+  const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '140', nick: null });
+  const response = await call(env, superAdmin, 'POST', '/api/admin/roster/resync');
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.match(body.error, /bot/i);
+});
+
+test('plný resync s botem aktualizuje podle Discordu a uvolní ty, co zmizeli', async () => {
+  const { env, db } = makeEnv();
+  env.DISCORD_BOT_TOKEN = 'bot-token-xyz';
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '150', nick: '[EMT] Bude pryč' });
+  assert.equal(db.members.get('150').active, 1);
+  const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '151', nick: null });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('/guilds/999/members')) {
+      const after = new URL(url).searchParams.get('after');
+      if (after === '0') {
+        return Response.json([{ user: { id: '160', username: 'nova', global_name: 'Nová Osoba' }, nick: '[EMT] Nová Osoba' }]);
+      }
+      return Response.json([]);
+    }
+    throw new Error(`Unexpected fetch in resync test: ${url}`);
+  };
+  let body;
+  try {
+    const response = await call(env, superAdmin, 'POST', '/api/admin/roster/resync');
+    assert.equal(response.status, 200);
+    body = await response.json();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(body.ok, true);
+  assert.equal(body.updated, 1);
+  assert.equal(body.freed, 1);
+  assert.equal(db.members.get('150').active, 0, 'osoba, co zmizela z Discordu, je teď neaktivní');
+  assert.equal(db.members.get('160').tag, 'EMT');
+  assert.equal(db.members.get('160').number, 1, 'uvolněné EMT-1 dostala nová osoba');
+});
+
+test('ruční spuštění resyncu je jen pro super admina', async () => {
+  const { env } = makeEnv();
+  env.DISCORD_BOT_TOKEN = 'bot-token-xyz';
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '170', nick: null });
+  const response = await call(env, admin, 'POST', '/api/admin/roster/resync');
+  assert.equal(response.status, 403);
 });
