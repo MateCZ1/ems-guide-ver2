@@ -241,6 +241,67 @@ button { color: inherit; }
 .guide-split > div { padding: 16px 18px; border-radius: 14px; background: var(--panel); }
 .guide-split ul { display: grid; gap: 7px; margin: 0; padding-left: 18px; color: var(--body-text); font-size: 13px; line-height: 1.55; }
 .guide-split li::marker { color: var(--accent); }
+/* Staff roster */
+.roster-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 18px; }
+.roster-search-box { flex: 1 1 220px; display: flex; align-items: center; min-height: 42px; padding: 0 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-solid); }
+.roster-search-box input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; }
+.callsign-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.chip { appearance: none; display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-solid); color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.chip:hover { border-color: var(--line-strong); color: var(--text); }
+.chip.active { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--accent-soft); color: var(--accent); }
+
+.callsign-section { margin-bottom: 20px; }
+.section-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px 2px; }
+.section-head b { font-family: var(--display); font-weight: 800; font-size: 15px; }
+.section-head span { color: var(--subtle); font-size: 11.5px; }
+
+.roster-list { display: grid; gap: 8px; }
+.roster-row { border: 1px solid var(--line); border-radius: 13px; background: var(--panel); transition: border-color .15s ease; }
+.roster-row.is-you { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.roster-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; padding: 13px 16px; }
+.roster-row .callsign { flex: 0 0 auto; display: grid; place-items: center; min-width: 58px; padding: 7px 10px; border-radius: 9px; background: var(--panel-soft); color: var(--accent); font-family: var(--display); font-weight: 800; font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
+.roster-name { flex: 1 1 170px; min-width: 0; }
+.roster-name-row { display: flex; align-items: center; gap: 8px; }
+.roster-name b { font-size: 13.5px; font-weight: 700; }
+.you-pill { padding: 2px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+.roster-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; flex: 1 1 280px; }
+.roster-meta .meta-field { display: grid; gap: 2px; min-width: 96px; }
+.roster-meta .meta-field .k { color: var(--subtle); font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+.roster-meta .meta-field .v { font-size: 12px; font-weight: 600; }
+.roster-meta .meta-field .v.empty { color: var(--subtle); font-weight: 500; font-style: italic; }
+.roster-row-main .edit-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-solid); color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.roster-row-main .edit-btn:hover { border-color: var(--line-strong); color: var(--text); }
+.roster-row-main .edit-btn .ico { width: 13px; height: 13px; }
+
+.roster-row .roster-edit { display: none; gap: 12px; padding: 4px 16px 16px; border-top: 1px dashed var(--line); }
+.roster-row.editing .roster-edit:not(.roster-fix-edit) { display: grid; }
+.roster-row.fixing .roster-fix-edit { display: grid; }
+.roster-add-row .roster-edit { display: grid; border-top: 0; padding: 16px; }
+.roster-edit .edit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.roster-edit .edit-field label { display: block; margin-bottom: 5px; color: var(--subtle); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.roster-edit .edit-field input, .roster-edit .edit-field select { width: 100%; min-height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13px; }
+.roster-edit .edit-field input:focus, .roster-edit .edit-field select:focus { outline: 0; border-color: var(--accent); }
+.roster-edit .edit-note { margin: 0; color: var(--subtle); font-size: 11px; line-height: 1.5; }
+.roster-edit .edit-actions { display: flex; align-items: center; gap: 8px; }
+.roster-edit .btn-save, .roster-edit .btn-cancel { min-height: 36px; padding: 0 16px; border-radius: 9px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.roster-edit .btn-save { border: 0; background: var(--accent); color: var(--bg-deep); }
+.roster-edit .btn-cancel { border: 1px solid var(--line); background: var(--panel-solid); color: var(--text); }
+
+.roster-manage-card { margin-bottom: 20px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.roster-manage-card > b { font-size: 13.5px; }
+.roster-position-list { display: grid; gap: 8px; margin-top: 12px; }
+.roster-position-row { display: grid; grid-template-columns: 1.4fr 1fr 90px auto auto; align-items: center; gap: 8px; }
+.roster-position-row input { min-height: 38px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 12.5px; }
+.roster-position-row input:focus { outline: 0; border-color: var(--accent); }
+.roster-position-new { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); }
+
+@media (max-width: 700px) {
+  .roster-row-main { align-items: flex-start; }
+  .roster-row-main .edit-btn { margin-left: 0; }
+  .roster-position-row { grid-template-columns: 1fr 1fr; }
+  .roster-position-row button { grid-column: span 1; }
+}
+
 
 .realm-reset { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 11px 11px; color: var(--subtle); }
 .nav-empty { display: block; margin: 4px 11px; padding: 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--subtle); font-size: 10px; line-height: 1.5; }

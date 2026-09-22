@@ -185,6 +185,12 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/content' && request.method === 'POST') return saveContentOverride(request, env, session);
   if (url.pathname === '/api/admin/content' && request.method === 'DELETE') return revertContentOverride(request, env, session);
   if (url.pathname === '/api/admin/content/history' && request.method === 'GET') return getContentHistory(request, env, session);
+  if (url.pathname === '/api/roster' && request.method === 'GET') return getRoster(env, session);
+  if (url.pathname === '/api/roster/me' && request.method === 'POST') return updateRosterSelf(request, env, session);
+  if (url.pathname === '/api/admin/roster/override' && request.method === 'POST') return overrideRosterMember(request, env, session);
+  if (url.pathname === '/api/admin/roster/positions' && request.method === 'GET') return listRosterPositions(env, session);
+  if (url.pathname === '/api/admin/roster/positions' && request.method === 'POST') return saveRosterPosition(request, env, session);
+  if (url.pathname === '/api/admin/roster/positions' && request.method === 'DELETE') return deleteRosterPosition(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -2760,6 +2766,202 @@ async function getContentHistory(request, env, session) {
   });
 }
 
+// ---------- staff roster: auto-synced from Discord nicknames ----------
+// A nickname like "[EMT] Benjamin Walker" assigns the person the first
+// unused number within that tag's pool (EMT-1, EMT-2, ...). Once assigned,
+// a number is kept for as long as the person keeps that tag — it is never
+// reshuffled to "fill gaps" left by someone who moved on or left; a freed
+// number just becomes available for the next new person in that tag.
+function parseRosterNick(nick) {
+  if (!nick) return null;
+  const match = String(nick).match(/^\[([^\]]+)\]\s*(.+)$/);
+  if (!match) return null;
+  const tag = match[1].trim();
+  const name = match[2].trim();
+  if (!tag || !name) return null;
+  return { tag, name };
+}
+
+async function loadRosterPositions(env) {
+  if (!env.DB) return [];
+  try {
+    const { results } = await env.DB.prepare('SELECT id, name, tag, sort_order FROM roster_positions ORDER BY sort_order ASC, name ASC').all();
+    return results || [];
+  } catch (error) {
+    console.error('roster positions load failed:', error?.message || error);
+    return [];
+  }
+}
+
+async function canonicalRosterTag(env, rawTag) {
+  const positions = await loadRosterPositions(env);
+  const match = positions.find((position) => position.tag.toLowerCase() === String(rawTag).toLowerCase());
+  return match ? match.tag : null;
+}
+
+async function nextRosterNumber(env, tag, excludeDiscordId) {
+  const { results } = await env.DB.prepare('SELECT discord_id, number FROM roster_members WHERE tag = ?1 AND active = 1').bind(tag).all();
+  const used = new Set((results || []).filter((row) => row.discord_id !== excludeDiscordId).map((row) => row.number));
+  let candidate = 1;
+  while (used.has(candidate)) candidate += 1;
+  return candidate;
+}
+
+async function syncRosterMember(env, discordId, nick, fallbackName) {
+  if (!env.DB) return;
+  const parsed = parseRosterNick(nick);
+  if (!parsed) return;
+  const canonicalTag = await canonicalRosterTag(env, parsed.tag);
+  if (!canonicalTag) return;
+  const nowIso = new Date().toISOString();
+  const existing = await env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
+  if (existing && existing.tag === canonicalTag) {
+    await env.DB.prepare('UPDATE roster_members SET full_name = ?2, active = 1, updated_at = ?3 WHERE discord_id = ?1')
+      .bind(discordId, parsed.name || fallbackName, nowIso).run();
+    return;
+  }
+  const number = await nextRosterNumber(env, canonicalTag, discordId);
+  await env.DB.prepare(
+    `INSERT INTO roster_members (discord_id, tag, number, full_name, active, assigned_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
+     ON CONFLICT(discord_id) DO UPDATE SET tag = ?2, number = ?3, full_name = ?4, active = 1, updated_at = ?5`
+  ).bind(discordId, canonicalTag, number, parsed.name || fallbackName, nowIso).run();
+}
+
+async function getRoster(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const positions = await loadRosterPositions(env);
+  const { results } = await env.DB.prepare(
+    'SELECT discord_id, tag, number, full_name, ic_number, phone, email, updated_at FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC'
+  ).all();
+  const tagOrder = new Map();
+  positions.forEach((position) => { if (!tagOrder.has(position.tag)) tagOrder.set(position.tag, position.sort_order); });
+  const tags = [...tagOrder.entries()].sort((a, b) => a[1] - b[1]).map(([tag]) => tag);
+  const members = (results || []).map((row) => ({
+    discordId: row.discord_id,
+    tag: row.tag,
+    number: row.number,
+    callsign: `${row.tag}-${row.number}`,
+    fullName: row.full_name,
+    icNumber: row.ic_number || '',
+    phone: row.phone || '',
+    email: row.email || '',
+    isYou: row.discord_id === session.sub,
+    updatedAt: row.updated_at,
+  }));
+  return json({
+    ok: true,
+    tags,
+    members,
+    positions: positions.map((position) => ({ id: position.id, name: position.name, tag: position.tag, order: position.sort_order })),
+  });
+}
+
+async function updateRosterSelf(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const row = await env.DB.prepare('SELECT discord_id FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  if (!row) return json({ ok: false, error: 'Nemáš v seznamu zaměstnanců přiřazenou volačku.' }, 404);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const icNumber = String(body?.icNumber || '').slice(0, 60).trim();
+  const phone = String(body?.phone || '').slice(0, 40).trim();
+  const email = String(body?.email || '').slice(0, 120).trim();
+  await env.DB.prepare('UPDATE roster_members SET ic_number = ?2, phone = ?3, email = ?4, updated_at = ?5 WHERE discord_id = ?1')
+    .bind(session.sub, icNumber, phone, email, new Date().toISOString()).run();
+  return json({ ok: true });
+}
+
+async function overrideRosterMember(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const fullName = String(body?.fullName || '').slice(0, 120).trim();
+  const rawTag = String(body?.tag || '').trim();
+  if (!discordId || !fullName || !rawTag) return json({ ok: false, error: 'Vyplň Discord ID, jméno a hodnost.' }, 400);
+  const canonicalTag = await canonicalRosterTag(env, rawTag);
+  if (!canonicalTag) return json({ ok: false, error: 'Neznámá hodnost — nejdřív ji přidej do seznamu hodností.' }, 400);
+  let number = Number(body?.number);
+  if (!Number.isInteger(number) || number < 1) number = null;
+  if (number) {
+    const clash = await env.DB.prepare('SELECT discord_id FROM roster_members WHERE tag = ?1 AND number = ?2 AND active = 1 AND discord_id != ?3')
+      .bind(canonicalTag, number, discordId).first();
+    if (clash) return json({ ok: false, error: `Volačku ${canonicalTag}-${number} už má někdo jiný.` }, 409);
+  } else {
+    number = await nextRosterNumber(env, canonicalTag, discordId);
+  }
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO roster_members (discord_id, tag, number, full_name, active, assigned_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
+     ON CONFLICT(discord_id) DO UPDATE SET tag = ?2, number = ?3, full_name = ?4, active = 1, updated_at = ?5`
+  ).bind(discordId, canonicalTag, number, fullName, nowIso).run();
+  await logActivity(env, session, 'roster.override', `${fullName} → ${canonicalTag}-${number}`, { discordId });
+  return json({ ok: true, callsign: `${canonicalTag}-${number}` });
+}
+
+async function listRosterPositions(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const positions = await loadRosterPositions(env);
+  return json({ ok: true, positions: positions.map((position) => ({ id: position.id, name: position.name, tag: position.tag, order: position.sort_order })) });
+}
+
+async function saveRosterPosition(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const name = String(body?.name || '').slice(0, 80).trim();
+  const tag = String(body?.tag || '').slice(0, 24).trim();
+  if (!name || !tag) return json({ ok: false, error: 'Vyplň název i volačku.' }, 400);
+  let order = Number(body?.order);
+  if (!Number.isFinite(order)) {
+    const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM roster_positions').first();
+    order = (max?.m || 0) + 10;
+  }
+  const id = body?.id ? String(body.id) : crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  if (body?.id) {
+    await env.DB.prepare('UPDATE roster_positions SET name = ?2, tag = ?3, sort_order = ?4 WHERE id = ?1').bind(id, name, tag, order).run();
+  } else {
+    await env.DB.prepare('INSERT INTO roster_positions (id, name, tag, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5)').bind(id, name, tag, order, nowIso).run();
+  }
+  await logActivity(env, session, 'roster.position_save', `${name} (${tag})`, null);
+  return json({ ok: true, id });
+}
+
+async function deleteRosterPosition(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí ID hodnosti.' }, 400);
+  const row = await env.DB.prepare('SELECT name, tag FROM roster_positions WHERE id = ?1').bind(id).first();
+  await env.DB.prepare('DELETE FROM roster_positions WHERE id = ?1').bind(id).run();
+  if (row) await logActivity(env, session, 'roster.position_delete', `${row.name} (${row.tag})`, null);
+  return json({ ok: true });
+}
+
 async function personalizedData(request, env, session, activeTestId) {
   const assetResponse = await env.ASSETS.fetch(request);
   const raw = await assetResponse.text();
@@ -2905,6 +3107,7 @@ async function finishLogin(request, env) {
   const existedBefore = env.DB ? Boolean(await env.DB.prepare('SELECT 1 FROM users WHERE discord_id = ?1').bind(sessionPayload.sub).first()) : true;
   const session = await sign(sessionPayload, env.SESSION_SECRET);
   await touchUserRecord(env, sessionPayload);
+  await syncRosterMember(env, sessionPayload.sub, member.nick, sessionPayload.displayName);
 
   const returnTo = state.returnTo || '/';
   const separator = returnTo.includes('?') ? '&' : '?';

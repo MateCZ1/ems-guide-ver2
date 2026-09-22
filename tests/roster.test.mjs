@@ -1,0 +1,236 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+
+const SUPER_ADMIN_ROLE = '1539518101597462669';
+const ALL_ACCESS_ROLE = '1539150568981794827';
+const ADMIN_ROLES = ['555', ALL_ACCESS_ROLE, SUPER_ADMIN_ROLE];
+const PLAIN_ADMIN_ROLES = ['555', ALL_ACCESS_ROLE];
+const READER_ROLES = ['555'];
+
+const SEED_POSITIONS = [
+  { id: 'emt', name: 'EMT', tag: 'EMT', sort_order: 110 },
+  { id: 'advanced-emt', name: 'Advanced EMT', tag: 'AEMT', sort_order: 100 },
+  { id: 'hospital-director', name: 'Hospital Director', tag: 'Director', sort_order: 10 },
+  { id: 'deputy-director', name: 'Deputy Director', tag: 'Director', sort_order: 20 },
+];
+
+function makeEnv() {
+  const positions = new Map(SEED_POSITIONS.map((p) => [p.id, { ...p }]));
+  const members = new Map();
+  const activity = [];
+  const statement = (sql, args) => ({
+    async all() {
+      if (sql.includes('FROM roster_positions')) {
+        return { results: [...positions.values()].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)) };
+      }
+      if (sql.includes('FROM roster_members WHERE tag')) {
+        return { results: [...members.values()].filter((m) => m.tag === args[0] && m.active) };
+      }
+      if (sql.includes('FROM roster_members WHERE active')) {
+        return { results: [...members.values()].filter((m) => m.active).sort((a, b) => a.tag.localeCompare(b.tag) || a.number - b.number) };
+      }
+      return { results: [] };
+    },
+    async first() {
+      if (sql.startsWith('SELECT tag FROM roster_members WHERE discord_id')) {
+        const m = members.get(args[0]);
+        return m ? { tag: m.tag } : null;
+      }
+      if (sql.startsWith('SELECT discord_id FROM roster_members WHERE discord_id')) {
+        const m = members.get(args[0]);
+        return m && m.active ? { discord_id: m.discord_id } : null;
+      }
+      if (sql.startsWith('SELECT discord_id FROM roster_members WHERE tag = ?1 AND number')) {
+        const clash = [...members.values()].find((m) => m.tag === args[0] && m.number === args[1] && m.active && m.discord_id !== args[2]);
+        return clash ? { discord_id: clash.discord_id } : null;
+      }
+      if (sql.startsWith('SELECT name, tag FROM roster_positions')) {
+        const p = positions.get(args[0]);
+        return p ? { name: p.name, tag: p.tag } : null;
+      }
+      if (sql.startsWith('SELECT MAX(sort_order)')) {
+        const m = Math.max(0, ...[...positions.values()].map((p) => p.sort_order));
+        return { m };
+      }
+      return null;
+    },
+    async run() {
+      if (sql.startsWith('INSERT INTO roster_members')) {
+        members.set(args[0], { discord_id: args[0], tag: args[1], number: args[2], full_name: args[3], active: 1, updated_at: args[4], ic_number: '', phone: '', email: '' });
+      } else if (sql.startsWith('UPDATE roster_members SET full_name')) {
+        const m = members.get(args[0]);
+        if (m) { m.full_name = args[1]; m.active = 1; m.updated_at = args[2]; }
+      } else if (sql.startsWith('UPDATE roster_members SET ic_number')) {
+        const m = members.get(args[0]);
+        if (m) { m.ic_number = args[1]; m.phone = args[2]; m.email = args[3]; m.updated_at = args[4]; }
+      } else if (sql.startsWith('INSERT INTO roster_positions')) {
+        positions.set(args[0], { id: args[0], name: args[1], tag: args[2], sort_order: args[3], created_at: args[4] });
+      } else if (sql.startsWith('UPDATE roster_positions SET')) {
+        const p = positions.get(args[0]);
+        if (p) { p.name = args[1]; p.tag = args[2]; p.sort_order = args[3]; }
+      } else if (sql.startsWith('DELETE FROM roster_positions')) {
+        positions.delete(args[0]);
+      } else if (sql.startsWith('INSERT INTO activity_log')) {
+        activity.push(args[3]);
+      }
+      return {};
+    },
+  });
+  const db = {
+    positions, members, activity,
+    prepare(sql) {
+      return { ...statement(sql, []), bind: (...args) => statement(sql, args) };
+    },
+  };
+  return {
+    db,
+    env: {
+      DISCORD_CLIENT_ID: '123', DISCORD_CLIENT_SECRET: 'secret', DISCORD_GUILD_ID: '999',
+      DISCORD_REQUIRED_ROLE_ID: '555', SESSION_SECRET: 'long-test-secret-at-least-thirty-two-characters',
+      SESSION_TTL_HOURS: '8', SITE_URL: 'https://ems.test',
+      DB: db,
+      ASSETS: { fetch: async () => new Response('window.EMS_DATA = {"categories":[],"stats":{}};') },
+    },
+  };
+}
+
+async function loginCookie(env, roles, { id = '42', nick = null } = {}) {
+  const start = await worker.fetch(new Request('https://ems.test/auth/login?next=%2F'), env);
+  const state = new URL(start.headers.get('location')).searchParams.get('state');
+  const stateCookie = start.headers.getSetCookie().find((v) => v.startsWith('ems_oauth_state=')).split(';')[0];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/api/oauth2/token')) return Response.json({ access_token: 'token' });
+    if (url.endsWith('/users/@me')) return Response.json({ id, username: `tester${id}`, global_name: 'Tester' });
+    if (url.includes('/guilds/999/member')) return Response.json({ roles, nick });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  try {
+    const callback = await worker.fetch(new Request(`https://ems.test/auth/callback?code=x&state=${encodeURIComponent(state)}`, { headers: { Cookie: stateCookie } }), env);
+    return callback.headers.getSetCookie().find((v) => v.startsWith('ems_session=')).split(';')[0];
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+function call(env, cookie, method, path, body) {
+  return worker.fetch(new Request(`https://ems.test${path}`, {
+    method,
+    headers: { Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }), env);
+}
+
+test('čtenář bez admin role nesmí vidět seznam zaměstnanců', async () => {
+  const { env } = makeEnv();
+  const reader = await loginCookie(env, READER_ROLES, { id: '1', nick: '[EMT] Reader Bez Role' });
+  const response = await call(env, reader, 'GET', '/api/roster');
+  assert.equal(response.status, 403);
+});
+
+test('přihlášení s přezdívkou [EMT] přiřadí první volné číslo v pořadí', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '10', nick: '[EMT] Benjamin Walker' });
+  const cookie = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '11', nick: '[EMT] Sarah Kowalski' });
+  assert.equal(db.members.get('10').number, 1);
+  assert.equal(db.members.get('11').number, 2);
+
+  const roster = await (await call(env, cookie, 'GET', '/api/roster')).json();
+  assert.equal(roster.ok, true);
+  assert.deepEqual(roster.tags, ['Director', 'AEMT', 'EMT']);
+  const emt = roster.members.filter((m) => m.tag === 'EMT');
+  assert.deepEqual(emt.map((m) => m.callsign), ['EMT-1', 'EMT-2']);
+});
+
+test('opětovné přihlášení se stejnou hodností si drží stejné číslo', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '20', nick: '[EMT] Diego Ramirez' });
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '20', nick: '[EMT] Diego R. Ramirez' });
+  assert.equal(db.members.get('20').number, 1);
+  assert.equal(db.members.get('20').full_name, 'Diego R. Ramirez');
+});
+
+test('změna hodnosti uvolní staré číslo pro dalšího nového člověka', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '30', nick: '[EMT] Osoba A' });
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '31', nick: '[EMT] Osoba B' });
+  assert.equal(db.members.get('30').number, 1);
+  assert.equal(db.members.get('31').number, 2);
+
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '30', nick: '[AEMT] Osoba A Povýšena' });
+  assert.equal(db.members.get('30').tag, 'AEMT');
+  assert.equal(db.members.get('30').number, 1);
+
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '32', nick: '[EMT] Osoba C Nová' });
+  assert.equal(db.members.get('32').number, 1, 'uvolněné EMT-1 dostane nový člověk');
+});
+
+test('přezdívka bez závorky nebo s neznámou hodností roster nezmění', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '40', nick: 'Bez Zavorky Jmeno' });
+  assert.equal(db.members.has('40'), false);
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '41', nick: '[NEZNAMA] Cizí Hodnost' });
+  assert.equal(db.members.has('41'), false);
+});
+
+test('sám upraví jen svůj vlastní řádek', async () => {
+  const { env, db } = makeEnv();
+  const cookieA = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '50', nick: '[EMT] Osoba A' });
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '51', nick: '[EMT] Osoba B' });
+
+  const saved = await call(env, cookieA, 'POST', '/api/roster/me', { icNumber: 'EMS-0001', phone: '555-1111', email: 'a@ems.local' });
+  assert.equal(saved.status, 200);
+  assert.equal(db.members.get('50').ic_number, 'EMS-0001');
+  assert.equal(db.members.get('51').ic_number, '', 'cizí řádek zůstal nedotčený');
+});
+
+test('uživatel bez řádku v rosteru nemůže sám nic upravit', async () => {
+  const { env } = makeEnv();
+  const cookie = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '60', nick: null });
+  const response = await call(env, cookie, 'POST', '/api/roster/me', { icNumber: 'x' });
+  assert.equal(response.status, 404);
+});
+
+test('admin může ručně opravit volačku, i vytvořit nový záznam', async () => {
+  const { env, db } = makeEnv();
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '70', nick: null });
+  const created = await call(env, admin, 'POST', '/api/admin/roster/override', { discordId: '999999', fullName: 'Nový Člověk', tag: 'emt' });
+  assert.equal(created.status, 200);
+  assert.equal(db.members.get('999999').tag, 'EMT');
+  assert.equal(db.members.get('999999').number, 1);
+
+  const clash = await call(env, admin, 'POST', '/api/admin/roster/override', { discordId: '888888', fullName: 'Konflikt', tag: 'EMT', number: 1 });
+  assert.equal(clash.status, 409);
+  assert.deepEqual(db.activity, ['roster.override']);
+});
+
+test('nová hodnost bez lidí se hned objeví ve filtru volaček', async () => {
+  const { env } = makeEnv();
+  const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '90', nick: null });
+  const created = await call(env, superAdmin, 'POST', '/api/admin/roster/positions', { name: 'Flight Medic', tag: 'FM', order: 75 });
+  assert.equal(created.status, 200);
+  const roster = await (await call(env, superAdmin, 'GET', '/api/roster')).json();
+  assert.ok(roster.tags.includes('FM'), 'FM se objevilo ve filtru, i když v něm ještě nikdo není');
+});
+
+test('mazání a přidávání hodností je jen pro super admina', async () => {
+  const { env, db } = makeEnv();
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '80', nick: null });
+  const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '81', nick: null });
+
+  const deniedSave = await call(env, admin, 'POST', '/api/admin/roster/positions', { name: 'Flight Medic', tag: 'FM' });
+  assert.equal(deniedSave.status, 403);
+
+  const okSave = await call(env, superAdmin, 'POST', '/api/admin/roster/positions', { name: 'Flight Medic', tag: 'FM' });
+  assert.equal(okSave.status, 200);
+  const { id } = await okSave.json();
+  assert.ok([...db.positions.values()].some((p) => p.id === id && p.tag === 'FM'));
+
+  const deniedDelete = await call(env, admin, 'DELETE', '/api/admin/roster/positions', { id });
+  assert.equal(deniedDelete.status, 403);
+  const okDelete = await call(env, superAdmin, 'DELETE', '/api/admin/roster/positions', { id });
+  assert.equal(okDelete.status, 200);
+  assert.equal(db.positions.has(id), false);
+});

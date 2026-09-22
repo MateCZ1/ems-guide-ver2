@@ -2606,6 +2606,7 @@
 
   const ADMIN_SECTIONS = [
     { key: 'overview', label: 'Přehled', desc: 'Co právě čeká na vyřízení.' },
+    { key: 'roster', label: 'Zaměstnanci', desc: 'Volačky, jména a kontakty, doplňované automaticky z Discordu.' },
     { key: 'users', label: 'Uživatelská data', desc: 'Data uživatelů, zadávání testů a jejich správa.' },
     { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
     { key: 'questions', label: 'Otázky ke kapitolám', desc: 'Otázky, ze kterých se skládají testy.' },
@@ -2639,6 +2640,7 @@
       <header class="special-head"><div class="eyebrow"><span></span>ADMINISTRACE</div><h1>${escapeHtml(section.label)}</h1><p>${escapeHtml(section.desc)}</p></header>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     if (state.adminTab === 'guide') { renderAdminGuide(); return; }
+    if (state.adminTab === 'roster') { await renderAdminRoster(); return; }
     if (state.adminTab === 'reports') await loadAdminReports();
     else if (state.adminTab === 'questions') await loadAdminQuestions();
     else if (state.adminTab === 'tests') await loadAdminTests();
@@ -2670,6 +2672,8 @@
       ['Upravit otázky ke kapitolám', 0, 1, 1],
       ['Vytvořit, upravit a smazat modelové situace', 0, 1, 1],
       ['Zveřejnit oznámení na hlavní stránce', 0, 1, 1],
+      ['Vidět seznam zaměstnanců a upravit svůj vlastní řádek', 0, 1, 1, 'Volačka a jméno se doplní samy z Discordu; IC číslo, telefon a e-mail si vyplňuje každý sám.'],
+      ['Ručně opravit volačku komukoli', 0, 1, 1, 'Pojistka pro případ, že se přezdívka nesynchronizuje správně.'],
     ] },
     { title: 'Jen super admin', rows: [
       ['Upravit text materiálů přímo na webu', 0, 0, 1, 'Tužka u každého bloku textu, s historií a návratem na původní znění.'],
@@ -2677,12 +2681,14 @@
       ['Smazat test nebo testové záznamy (i hromadně)', 0, 0, 1],
       ['Vynulovat série všem, resetovat sezónu, nastavit testovacího šampiona', 0, 0, 1],
       ['Prohlížet Log aktivity', 0, 0, 1, 'Kdo z adminů co udělal.'],
+      ['Přidávat, upravovat a mazat hodnosti/volačky v seznamu zaměstnanců', 0, 0, 1, 'Nová hodnost se tím propíše i do filtru bez zásahu do kódu.'],
     ] },
   ];
 
   const ADMIN_HOWTO = [
     ['overview', 'Karty ukazují nevyřešená hlášení, běžící testy, testy k obodování a počty uživatelů a situací.', 'Začni den tady. Kliknutím na kartu skočíš rovnou do příslušné sekce.'],
     ['users', 'Uživatelé, kteří na webu něco uložili (postup, poznámky, série).', 'Otevři uživatele pro detail. Tady také zadáš test jednomu nebo více vybraným lidem. Uživateli se po zadání web přepne do testovacího režimu, dokud test neodešle.'],
+    ['roster', 'Kdo má jakou volačku — přiřadí se automaticky podle přezdívky na Discordu ve tvaru „[EMT] Jméno“.', 'IC číslo, telefon a e-mail si každý vyplňuje sám u svého řádku. Jde to sám opravit, jen když nesedí volačka — spravovat samotné hodnosti (přidat/smazat) může jen super admin.'],
     ['reports', 'Hlášení, která čtenáři posílají tlačítkem „Nahlásit“.', 'Stavy jsou Nové, Probíhá a Zpracováno. Přiřaď hlášení sobě, dopiš poznámku a po vyřízení ho označ jako Zpracováno (jde i u více hlášení najednou). Text materiálu opraví super admin, proto do poznámky napiš, co přesně a kde změnit.'],
     ['questions', 'Otázky, ze kterých se skládají testy ke každé kapitole.', 'Najdi téma, uprav nebo přidej otázky s odpověďmi a ulož. Změna se použije při dalším zadání testu.'],
     ['tests', 'Zadané testy a jejich výsledky.', 'U odevzdaného testu projdi odpovědi, u každé označ, zda je správná, a uděl známku. Rozpracovaný test můžeš zrušit. Mazání testů je jen pro super admina.'],
@@ -2771,6 +2777,326 @@
       </div>`;
   }
 
+  // ---------- staff roster ----------
+  let rosterCache = null;
+  let rosterFilterTag = null;
+
+  async function renderAdminRoster() {
+    const container = $('#adminList');
+    try {
+      const [rosterResponse, positionsResponse] = await Promise.all([
+        fetch('/api/roster', { credentials: 'same-origin', cache: 'no-store' }),
+        state.isSuperAdmin ? fetch('/api/admin/roster/positions', { credentials: 'same-origin', cache: 'no-store' }) : Promise.resolve(null),
+      ]);
+      const roster = await rosterResponse.json();
+      if (!rosterResponse.ok || !roster.ok) throw new Error(roster.error || 'Nepodařilo se načíst seznam zaměstnanců.');
+      rosterCache = roster;
+      rosterCache.allPositions = positionsResponse ? (await positionsResponse.json()).positions || [] : roster.positions;
+      rosterFilterTag = null;
+      renderRosterBody();
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst seznam zaměstnanců.')}</div>`;
+    }
+  }
+
+  function renderRosterBody() {
+    const container = $('#adminList');
+    if (!rosterCache) return;
+    const { tags, members } = rosterCache;
+    container.innerHTML = `
+      <div class="roster-toolbar">
+        <label class="roster-search-box"><input type="search" id="rosterSearchInput" placeholder="Hledat jméno nebo volačku…"></label>
+        <div class="callsign-chips" id="rosterChips">
+          <button type="button" class="chip${rosterFilterTag ? '' : ' active'}" data-roster-chip="">Vše</button>
+          ${tags.map((tag) => `<button type="button" class="chip${rosterFilterTag === tag ? ' active' : ''}" data-roster-chip="${escapeHtml(tag)}">${escapeHtml(tag)}</button>`).join('')}
+        </div>
+        <button type="button" class="btn ghost" id="rosterAddManualBtn">+ Přidat ručně</button>
+        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManagePositionsBtn">⚙️ Spravovat hodnosti</button>' : ''}
+      </div>
+      <div id="rosterManagePanel"></div>
+      <div id="rosterAddPanel"></div>
+      <div id="rosterGroups"></div>
+      ${members.length === 0 ? '<div class="empty-card">Zatím tu nikdo nemá volačku — objeví se, jakmile se přihlásí někdo s přezdívkou ve tvaru „[EMT] Jméno“, nebo ho ručně přidáš.</div>' : ''}`;
+
+    $$('[data-roster-chip]').forEach((chip) => chip.onclick = () => {
+      rosterFilterTag = chip.dataset.rosterChip || null;
+      renderRosterBody();
+    });
+    $('#rosterSearchInput').oninput = renderRosterGroups;
+    $('#rosterAddManualBtn').onclick = () => toggleRosterAddPanel();
+    if (state.isSuperAdmin) $('#rosterManagePositionsBtn').onclick = () => toggleRosterManagePanel();
+    renderRosterGroups();
+  }
+
+  function rosterCallsignOptionsHtml(selectedTag) {
+    const seen = new Set();
+    return rosterCache.allPositions
+      .filter((position) => (seen.has(position.tag) ? false : (seen.add(position.tag), true)))
+      .map((position) => `<option value="${escapeHtml(position.tag)}"${position.tag === selectedTag ? ' selected' : ''}>${escapeHtml(position.tag)} — ${escapeHtml(position.name)}</option>`)
+      .join('');
+  }
+
+  function renderRosterGroups() {
+    const groupsEl = $('#rosterGroups');
+    if (!groupsEl || !rosterCache) return;
+    const query = ($('#rosterSearchInput')?.value || '').trim().toLocaleLowerCase('cs');
+    const { tags, members } = rosterCache;
+    const visibleTags = rosterFilterTag ? tags.filter((tag) => tag === rosterFilterTag) : tags;
+    groupsEl.innerHTML = visibleTags.map((tag) => {
+      const rows = members.filter((member) => member.tag === tag
+        && (!query || `${member.callsign} ${member.fullName}`.toLocaleLowerCase('cs').includes(query)));
+      if (!rows.length) return '';
+      return `<div class="callsign-section">
+        <div class="section-head"><b>${escapeHtml(tag)}</b><span>${rows.length} ${rows.length === 1 ? 'volačka' : rows.length < 5 ? 'volačky' : 'volaček'}</span></div>
+        <div class="roster-list">${rows.map((member) => rosterRowHtml(member)).join('')}</div>
+      </div>`;
+    }).join('') || '<div class="empty-card">Nic tomu neodpovídá.</div>';
+
+    $$('[data-roster-edit-self]', groupsEl).forEach((button) => button.onclick = () => {
+      const row = button.closest('.roster-row');
+      row.classList.toggle('editing');
+    });
+    $$('[data-roster-save-self]', groupsEl).forEach((button) => button.onclick = () => saveRosterSelf(button));
+    $$('[data-roster-cancel-self]', groupsEl).forEach((button) => button.onclick = () => button.closest('.roster-row').classList.remove('editing'));
+    $$('[data-roster-fix]', groupsEl).forEach((button) => button.onclick = () => {
+      const row = button.closest('.roster-row');
+      row.classList.toggle('fixing');
+    });
+    $$('[data-roster-fix-save]', groupsEl).forEach((button) => button.onclick = () => saveRosterOverride(button));
+    $$('[data-roster-fix-cancel]', groupsEl).forEach((button) => button.onclick = () => button.closest('.roster-row').classList.remove('fixing'));
+  }
+
+  function rosterRowHtml(member) {
+    const empty = (value) => (value ? escapeHtml(value) : '<span class="v empty">nevyplněno</span>');
+    return `<div class="roster-row${member.isYou ? ' is-you' : ''}" data-discord-id="${escapeHtml(member.discordId)}">
+      <div class="roster-row-main">
+        <span class="callsign">${escapeHtml(member.callsign)}</span>
+        <div class="roster-name"><div class="roster-name-row"><b>${escapeHtml(member.fullName)}</b>${member.isYou ? '<span class="you-pill">Ty</span>' : ''}</div></div>
+        <div class="roster-meta">
+          <div class="meta-field"><span class="k">IC číslo</span><span class="v">${empty(member.icNumber)}</span></div>
+          <div class="meta-field"><span class="k">Telefon</span><span class="v">${empty(member.phone)}</span></div>
+          <div class="meta-field"><span class="k">E-mail</span><span class="v">${empty(member.email)}</span></div>
+        </div>
+        ${member.isYou ? `<button type="button" class="edit-btn" data-roster-edit-self>${icon('note')}Upravit své údaje</button>` : ''}
+        ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
+      </div>
+      ${member.isYou ? `
+      <div class="roster-edit">
+        <div class="edit-fields">
+          <div class="edit-field"><label>IC číslo</label><input type="text" data-f="ic" value="${escapeHtml(member.icNumber)}" maxlength="60"></div>
+          <div class="edit-field"><label>Telefon</label><input type="text" data-f="phone" value="${escapeHtml(member.phone)}" maxlength="40"></div>
+          <div class="edit-field"><label>E-mail</label><input type="email" data-f="email" value="${escapeHtml(member.email)}" maxlength="120"></div>
+        </div>
+        <p class="edit-note">Tahle tři pole vidí každý, kdo má přístup do administrace. Volačku a jméno spravuje automatická synchronizace s Discordem.</p>
+        <div class="edit-actions">
+          <button type="button" class="btn-save" data-roster-save-self>Uložit</button>
+          <button type="button" class="btn-cancel" data-roster-cancel-self>Zrušit</button>
+        </div>
+      </div>` : ''}
+      ${state.isAdmin ? `
+      <div class="roster-edit roster-fix-edit">
+        <div class="edit-fields">
+          <div class="edit-field"><label>Hodnost</label><select data-f="tag">${rosterCallsignOptionsHtml(member.tag)}</select></div>
+          <div class="edit-field"><label>Číslo</label><input type="number" min="1" data-f="number" value="${member.number}"></div>
+        </div>
+        <p class="edit-note">Použij, když se přezdívka na Discordu nesynchronizovala správně. Příští přihlášení dotyčného (nebo noční pull) tuhle opravu zase přepíše podle jeho skutečné přezdívky.</p>
+        <div class="edit-actions">
+          <button type="button" class="btn-save" data-roster-fix-save>Uložit</button>
+          <button type="button" class="btn-cancel" data-roster-fix-cancel>Zrušit</button>
+        </div>
+      </div>` : ''}
+    </div>`;
+  }
+
+  async function saveRosterSelf(button) {
+    const row = button.closest('.roster-row');
+    const icNumber = $('[data-f="ic"]', row).value;
+    const phone = $('[data-f="phone"]', row).value;
+    const email = $('[data-f="email"]', row).value;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/roster/me', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ icNumber, phone, email }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
+      const member = rosterCache.members.find((item) => item.discordId === row.dataset.discordId);
+      if (member) { member.icNumber = icNumber.trim(); member.phone = phone.trim(); member.email = email.trim(); }
+      renderRosterGroups();
+    } catch (error) {
+      alert(error.message || 'Uložení se nepovedlo.');
+      button.disabled = false;
+    }
+  }
+
+  async function saveRosterOverride(button) {
+    const row = button.closest('.roster-row');
+    const tag = $('[data-f="tag"]', row).value;
+    const number = Number($('[data-f="number"]', row).value) || undefined;
+    const discordId = row.dataset.discordId;
+    const member = rosterCache.members.find((item) => item.discordId === discordId);
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/admin/roster/override', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ discordId, fullName: member.fullName, tag, number }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to opravit.');
+      await renderAdminRoster();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se to opravit.');
+      button.disabled = false;
+    }
+  }
+
+  function toggleRosterAddPanel() {
+    const panel = $('#rosterAddPanel');
+    if (panel.innerHTML) { panel.innerHTML = ''; return; }
+    panel.innerHTML = `
+      <div class="roster-row roster-add-row">
+        <div class="roster-edit" style="display:grid">
+          <div class="edit-fields">
+            <div class="edit-field"><label>Discord ID</label><input type="text" id="rosterNewId" placeholder="např. 123456789012345678"></div>
+            <div class="edit-field"><label>Jméno</label><input type="text" id="rosterNewName" placeholder="Jméno Příjmení"></div>
+            <div class="edit-field"><label>Hodnost</label><select id="rosterNewTag">${rosterCallsignOptionsHtml(null)}</select></div>
+            <div class="edit-field"><label>Číslo (nepovinné)</label><input type="number" min="1" id="rosterNewNumber" placeholder="automaticky první volné"></div>
+          </div>
+          <p class="edit-note">Použij pro někoho, kdo se ještě nikdy nepřihlásil. Jakmile se sám přihlásí s přezdívkou ve tvaru „[Hodnost] Jméno“, přebere si vlastní řádek podle svého Discordu.</p>
+          <div class="edit-actions">
+            <button type="button" class="btn-save" id="rosterNewSaveBtn">Přidat</button>
+            <button type="button" class="btn-cancel" id="rosterNewCancelBtn">Zrušit</button>
+          </div>
+        </div>
+      </div>`;
+    $('#rosterNewCancelBtn').onclick = () => { panel.innerHTML = ''; };
+    $('#rosterNewSaveBtn').onclick = async (event) => {
+      const btn = event.currentTarget;
+      const discordId = $('#rosterNewId').value.trim();
+      const fullName = $('#rosterNewName').value.trim();
+      const tag = $('#rosterNewTag').value;
+      const number = Number($('#rosterNewNumber').value) || undefined;
+      if (!discordId || !fullName) { alert('Vyplň Discord ID i jméno.'); return; }
+      btn.disabled = true;
+      try {
+        const response = await fetch('/api/admin/roster/override', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ discordId, fullName, tag, number }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se přidat.');
+        panel.innerHTML = '';
+        await renderAdminRoster();
+      } catch (error) {
+        alert(error.message || 'Nepodařilo se přidat.');
+        btn.disabled = false;
+      }
+    };
+  }
+
+  function toggleRosterManagePanel() {
+    const panel = $('#rosterManagePanel');
+    if (panel.innerHTML) { panel.innerHTML = ''; return; }
+    renderRosterManagePanel();
+  }
+
+  function renderRosterManagePanel() {
+    const panel = $('#rosterManagePanel');
+    const positions = [...rosterCache.allPositions].sort((a, b) => a.order - b.order);
+    panel.innerHTML = `
+      <div class="roster-manage-card">
+        <b>Hodnosti a volačky</b>
+        <p class="edit-note">Nová hodnost se hned objeví ve filtru i v nabídce u ruční opravy volačky. Volačka (např. „EMT“) je to, co se hledá v Discordí přezdívce v hranatých závorkách.</p>
+        <div class="roster-position-list">
+          ${positions.map((position) => `
+            <div class="roster-position-row" data-position-id="${escapeHtml(position.id)}">
+              <input type="text" data-pf="name" value="${escapeHtml(position.name)}" placeholder="Název">
+              <input type="text" data-pf="tag" value="${escapeHtml(position.tag)}" placeholder="Volačka">
+              <input type="number" data-pf="order" value="${position.order}" title="Pořadí">
+              <button type="button" class="btn ghost small" data-position-save>Uložit</button>
+              <button type="button" class="btn ghost small danger" data-position-delete>Smazat</button>
+            </div>`).join('')}
+        </div>
+        <div class="roster-position-row roster-position-new">
+          <input type="text" id="rosterPosNewName" placeholder="Název (např. Flight Medic)">
+          <input type="text" id="rosterPosNewTag" placeholder="Volačka (např. FM)">
+          <input type="number" id="rosterPosNewOrder" placeholder="Pořadí">
+          <button type="button" class="btn primary small" id="rosterPosAddBtn">+ Přidat hodnost</button>
+          <span></span>
+        </div>
+      </div>`;
+
+    $$('[data-position-save]', panel).forEach((button) => button.onclick = async () => {
+      const row = button.closest('.roster-position-row');
+      const id = row.dataset.positionId;
+      const name = $('[data-pf="name"]', row).value.trim();
+      const tag = $('[data-pf="tag"]', row).value.trim();
+      const order = Number($('[data-pf="order"]', row).value) || 0;
+      if (!name || !tag) { alert('Vyplň název i volačku.'); return; }
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/admin/roster/positions', {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, name, tag, order }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
+        await renderAdminRoster();
+        toggleRosterManagePanel();
+      } catch (error) {
+        alert(error.message || 'Uložení se nepovedlo.');
+        button.disabled = false;
+      }
+    });
+    $$('[data-position-delete]', panel).forEach((button) => button.onclick = async () => {
+      const row = button.closest('.roster-position-row');
+      const id = row.dataset.positionId;
+      if (!confirm('Smazat tuhle hodnost? Lidé, kteří ji už mají, v seznamu zůstanou, ale zmizí z filtru, dokud hodnost znovu nepřidáš.')) return;
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/admin/roster/positions', {
+          method: 'DELETE', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
+        await renderAdminRoster();
+        toggleRosterManagePanel();
+      } catch (error) {
+        alert(error.message || 'Smazání se nepovedlo.');
+        button.disabled = false;
+      }
+    });
+    $('#rosterPosAddBtn').onclick = async (event) => {
+      const btn = event.currentTarget;
+      const name = $('#rosterPosNewName').value.trim();
+      const tag = $('#rosterPosNewTag').value.trim();
+      const order = Number($('#rosterPosNewOrder').value) || undefined;
+      if (!name || !tag) { alert('Vyplň název i volačku.'); return; }
+      btn.disabled = true;
+      try {
+        const response = await fetch('/api/admin/roster/positions', {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, tag, order }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Přidání se nepovedlo.');
+        await renderAdminRoster();
+        toggleRosterManagePanel();
+      } catch (error) {
+        alert(error.message || 'Přidání se nepovedlo.');
+        btn.disabled = false;
+      }
+    };
+  }
+
   const ACTIVITY_ACTION_LABELS = {
     'announcement.create': 'Zveřejnil/a oznámení',
     'announcement.delete': 'Ukončil/a oznámení',
@@ -2791,6 +3117,9 @@
     'user.delete': 'Smazal uživatelská data',
     'streaks.reset': 'Vynuloval streaky všem',
     'season.reset': 'Resetoval sezónu',
+    'roster.override': 'Ručně opravil volačku',
+    'roster.position_save': 'Uložil hodnost v seznamu zaměstnanců',
+    'roster.position_delete': 'Smazal hodnost ze seznamu zaměstnanců',
   };
 
   async function loadActivityLog() {
