@@ -191,6 +191,10 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/roster/positions' && request.method === 'GET') return listRosterPositions(env, session);
   if (url.pathname === '/api/admin/roster/positions' && request.method === 'POST') return saveRosterPosition(request, env, session);
   if (url.pathname === '/api/admin/roster/positions' && request.method === 'DELETE') return deleteRosterPosition(request, env, session);
+  if (url.pathname === '/api/admin/roster/department' && request.method === 'POST') return assignRosterDepartment(request, env, session);
+  if (url.pathname === '/api/admin/roster/departments' && request.method === 'GET') return listRosterDepartments(env, session);
+  if (url.pathname === '/api/admin/roster/departments' && request.method === 'POST') return saveRosterDepartment(request, env, session);
+  if (url.pathname === '/api/admin/roster/departments' && request.method === 'DELETE') return deleteRosterDepartment(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -2793,6 +2797,17 @@ async function loadRosterPositions(env) {
   }
 }
 
+async function loadRosterDepartments(env) {
+  if (!env.DB) return [];
+  try {
+    const { results } = await env.DB.prepare('SELECT id, name, sort_order FROM roster_departments ORDER BY sort_order ASC, name ASC').all();
+    return results || [];
+  } catch (error) {
+    console.error('roster departments load failed:', error?.message || error);
+    return [];
+  }
+}
+
 async function canonicalRosterTag(env, rawTag) {
   const positions = await loadRosterPositions(env);
   const match = positions.find((position) => position.tag.toLowerCase() === String(rawTag).toLowerCase());
@@ -2831,9 +2846,10 @@ async function syncRosterMember(env, discordId, nick, fallbackName) {
 async function getRoster(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
-  const positions = await loadRosterPositions(env);
+  const [positions, departments] = await Promise.all([loadRosterPositions(env), loadRosterDepartments(env)]);
+  const departmentById = new Map(departments.map((department) => [department.id, department.name]));
   const { results } = await env.DB.prepare(
-    'SELECT discord_id, tag, number, full_name, ic_number, phone, email, updated_at FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC'
+    'SELECT discord_id, tag, number, full_name, ic_number, phone, email, department_id, is_chief, updated_at FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC'
   ).all();
   const tagOrder = new Map();
   positions.forEach((position) => { if (!tagOrder.has(position.tag)) tagOrder.set(position.tag, position.sort_order); });
@@ -2847,6 +2863,9 @@ async function getRoster(env, session) {
     icNumber: row.ic_number || '',
     phone: row.phone || '',
     email: row.email || '',
+    departmentId: row.department_id || null,
+    departmentName: row.department_id ? (departmentById.get(row.department_id) || null) : null,
+    isChief: Boolean(row.is_chief),
     isYou: row.discord_id === session.sub,
     updatedAt: row.updated_at,
   }));
@@ -2855,6 +2874,7 @@ async function getRoster(env, session) {
     tags,
     members,
     positions: positions.map((position) => ({ id: position.id, name: position.name, tag: position.tag, order: position.sort_order })),
+    departments: departments.map((department) => ({ id: department.id, name: department.name, order: department.sort_order })),
   });
 }
 
@@ -2959,6 +2979,95 @@ async function deleteRosterPosition(request, env, session) {
   const row = await env.DB.prepare('SELECT name, tag FROM roster_positions WHERE id = ?1').bind(id).first();
   await env.DB.prepare('DELETE FROM roster_positions WHERE id = ?1').bind(id).run();
   if (row) await logActivity(env, session, 'roster.position_delete', `${row.name} (${row.tag})`, null);
+  return json({ ok: true });
+}
+
+async function assignRosterDepartment(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  if (!discordId) return json({ ok: false, error: 'Chybí Discord ID.' }, 400);
+  const member = await env.DB.prepare('SELECT discord_id, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(discordId).first();
+  if (!member) return json({ ok: false, error: 'Tenhle člověk zatím nemá volačku — nejdřív mu ji přiřaď.' }, 404);
+
+  const departmentIdRaw = body?.departmentId;
+  let departmentId = null;
+  let departmentName = null;
+  if (departmentIdRaw) {
+    const department = await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(String(departmentIdRaw)).first();
+    if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
+    departmentId = department.id;
+    departmentName = department.name;
+  }
+  const isChief = Boolean(body?.isChief) && Boolean(departmentId);
+  const nowIso = new Date().toISOString();
+
+  if (isChief) {
+    await env.DB.prepare('UPDATE roster_members SET is_chief = 0 WHERE department_id = ?1 AND discord_id != ?2 AND active = 1')
+      .bind(departmentId, discordId).run();
+  }
+  await env.DB.prepare('UPDATE roster_members SET department_id = ?2, is_chief = ?3, updated_at = ?4 WHERE discord_id = ?1')
+    .bind(discordId, departmentId, isChief ? 1 : 0, nowIso).run();
+
+  await logActivity(env, session, 'roster.department_assign',
+    `${member.full_name} → ${departmentName || 'bez oddělení'}${isChief ? ' (Chief)' : ''}`, { discordId });
+  return json({ ok: true, departmentId, departmentName, isChief });
+}
+
+async function listRosterDepartments(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const departments = await loadRosterDepartments(env);
+  return json({ ok: true, departments: departments.map((department) => ({ id: department.id, name: department.name, order: department.sort_order })) });
+}
+
+async function saveRosterDepartment(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const name = String(body?.name || '').slice(0, 80).trim();
+  if (!name) return json({ ok: false, error: 'Vyplň název oddělení.' }, 400);
+  let order = Number(body?.order);
+  if (!Number.isFinite(order)) {
+    const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM roster_departments').first();
+    order = (max?.m || 0) + 10;
+  }
+  const id = body?.id ? String(body.id) : crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  if (body?.id) {
+    await env.DB.prepare('UPDATE roster_departments SET name = ?2, sort_order = ?3 WHERE id = ?1').bind(id, name, order).run();
+  } else {
+    await env.DB.prepare('INSERT INTO roster_departments (id, name, sort_order, created_at) VALUES (?1, ?2, ?3, ?4)').bind(id, name, order, nowIso).run();
+  }
+  await logActivity(env, session, 'roster.department_save', name, null);
+  return json({ ok: true, id });
+}
+
+async function deleteRosterDepartment(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí ID oddělení.' }, 400);
+  const row = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(id).first();
+  await env.DB.prepare('DELETE FROM roster_departments WHERE id = ?1').bind(id).run();
+  await env.DB.prepare('UPDATE roster_members SET department_id = NULL, is_chief = 0 WHERE department_id = ?1').bind(id).run();
+  if (row) await logActivity(env, session, 'roster.department_delete', row.name, null);
   return json({ ok: true });
 }
 

@@ -15,14 +15,23 @@ const SEED_POSITIONS = [
   { id: 'deputy-director', name: 'Deputy Director', tag: 'Director', sort_order: 20 },
 ];
 
+const SEED_DEPARTMENTS = [
+  { id: 'cardiology', name: 'Cardiology', sort_order: 30 },
+  { id: 'surgery', name: 'Surgery', sort_order: 20 },
+];
+
 function makeEnv() {
   const positions = new Map(SEED_POSITIONS.map((p) => [p.id, { ...p }]));
+  const departments = new Map(SEED_DEPARTMENTS.map((d) => [d.id, { ...d }]));
   const members = new Map();
   const activity = [];
   const statement = (sql, args) => ({
     async all() {
       if (sql.includes('FROM roster_positions')) {
         return { results: [...positions.values()].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)) };
+      }
+      if (sql.includes('FROM roster_departments')) {
+        return { results: [...departments.values()].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)) };
       }
       if (sql.includes('FROM roster_members WHERE tag')) {
         return { results: [...members.values()].filter((m) => m.tag === args[0] && m.active) };
@@ -49,15 +58,31 @@ function makeEnv() {
         const p = positions.get(args[0]);
         return p ? { name: p.name, tag: p.tag } : null;
       }
-      if (sql.startsWith('SELECT MAX(sort_order)')) {
+      if (sql.startsWith('SELECT MAX(sort_order) AS m FROM roster_positions')) {
         const m = Math.max(0, ...[...positions.values()].map((p) => p.sort_order));
         return { m };
+      }
+      if (sql.startsWith('SELECT MAX(sort_order) AS m FROM roster_departments')) {
+        const m = Math.max(0, ...[...departments.values()].map((d) => d.sort_order));
+        return { m };
+      }
+      if (sql.startsWith('SELECT discord_id, full_name FROM roster_members')) {
+        const m = members.get(args[0]);
+        return m && m.active ? { discord_id: m.discord_id, full_name: m.full_name } : null;
+      }
+      if (sql.startsWith('SELECT id, name FROM roster_departments')) {
+        const d = departments.get(args[0]);
+        return d ? { id: d.id, name: d.name } : null;
+      }
+      if (sql.startsWith('SELECT name FROM roster_departments')) {
+        const d = departments.get(args[0]);
+        return d ? { name: d.name } : null;
       }
       return null;
     },
     async run() {
       if (sql.startsWith('INSERT INTO roster_members')) {
-        members.set(args[0], { discord_id: args[0], tag: args[1], number: args[2], full_name: args[3], active: 1, updated_at: args[4], ic_number: '', phone: '', email: '' });
+        members.set(args[0], { discord_id: args[0], tag: args[1], number: args[2], full_name: args[3], active: 1, updated_at: args[4], ic_number: '', phone: '', email: '', department_id: null, is_chief: 0 });
       } else if (sql.startsWith('UPDATE roster_members SET full_name')) {
         const m = members.get(args[0]);
         if (m) { m.full_name = args[1]; m.active = 1; m.updated_at = args[2]; }
@@ -71,6 +96,20 @@ function makeEnv() {
         if (p) { p.name = args[1]; p.tag = args[2]; p.sort_order = args[3]; }
       } else if (sql.startsWith('DELETE FROM roster_positions')) {
         positions.delete(args[0]);
+      } else if (sql.startsWith('INSERT INTO roster_departments')) {
+        departments.set(args[0], { id: args[0], name: args[1], sort_order: args[2], created_at: args[3] });
+      } else if (sql.startsWith('UPDATE roster_departments SET')) {
+        const d = departments.get(args[0]);
+        if (d) { d.name = args[1]; d.sort_order = args[2]; }
+      } else if (sql.startsWith('DELETE FROM roster_departments')) {
+        departments.delete(args[0]);
+      } else if (sql.startsWith('UPDATE roster_members SET is_chief = 0 WHERE department_id')) {
+        members.forEach((m) => { if (m.department_id === args[0] && m.discord_id !== args[1]) m.is_chief = 0; });
+      } else if (sql.startsWith('UPDATE roster_members SET department_id = NULL')) {
+        members.forEach((m) => { if (m.department_id === args[0]) { m.department_id = null; m.is_chief = 0; } });
+      } else if (sql.startsWith('UPDATE roster_members SET department_id')) {
+        const m = members.get(args[0]);
+        if (m) { m.department_id = args[1]; m.is_chief = args[2]; m.updated_at = args[3]; }
       } else if (sql.startsWith('INSERT INTO activity_log')) {
         activity.push(args[3]);
       }
@@ -78,7 +117,7 @@ function makeEnv() {
     },
   });
   const db = {
-    positions, members, activity,
+    positions, departments, members, activity,
     prepare(sql) {
       return { ...statement(sql, []), bind: (...args) => statement(sql, args) };
     },
@@ -233,4 +272,69 @@ test('mazání a přidávání hodností je jen pro super admina', async () => {
   const okDelete = await call(env, superAdmin, 'DELETE', '/api/admin/roster/positions', { id });
   assert.equal(okDelete.status, 200);
   assert.equal(db.positions.has(id), false);
+});
+
+test('admin přiřadí oddělení a nastaví chiefa, druhý chief v oddělení nahradí prvního', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '100', nick: '[EMT] Osoba A' });
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '101', nick: '[EMT] Osoba B' });
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '102', nick: null });
+
+  const first = await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '100', departmentId: 'cardiology', isChief: true });
+  assert.equal(first.status, 200);
+  assert.equal(db.members.get('100').department_id, 'cardiology');
+  assert.equal(db.members.get('100').is_chief, 1);
+
+  const second = await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '101', departmentId: 'cardiology', isChief: true });
+  assert.equal(second.status, 200);
+  assert.equal(db.members.get('101').is_chief, 1);
+  assert.equal(db.members.get('100').is_chief, 0, 'první chief byl nahrazen druhým');
+
+  const roster = await (await call(env, admin, 'GET', '/api/roster')).json();
+  const b = roster.members.find((m) => m.discordId === '101');
+  assert.equal(b.departmentName, 'Cardiology');
+  assert.equal(b.isChief, true);
+});
+
+test('přiřazení oddělení vyžaduje existující volačku a platné oddělení', async () => {
+  const { env } = makeEnv();
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '110', nick: null });
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '111', nick: '[EMT] Osoba C' });
+
+  const noRoster = await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '999999', departmentId: 'cardiology' });
+  assert.equal(noRoster.status, 404);
+
+  const badDept = await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '111', departmentId: 'neznama' });
+  assert.equal(badDept.status, 400);
+});
+
+test('smazání oddělení uvolní přiřazení všem, kdo ho měli', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '120', nick: '[EMT] Osoba D' });
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '121', nick: null });
+  await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '120', departmentId: 'surgery', isChief: true });
+  assert.equal(db.members.get('120').department_id, 'surgery');
+
+  const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '122', nick: null });
+  const deleted = await call(env, superAdmin, 'DELETE', '/api/admin/roster/departments', { id: 'surgery' });
+  assert.equal(deleted.status, 200);
+  assert.equal(db.members.get('120').department_id, null);
+  assert.equal(db.members.get('120').is_chief, 0);
+});
+
+test('správa oddělení (přidat/mazat) je jen pro super admina, přiřazení jde i běžnému adminovi', async () => {
+  const { env, db } = makeEnv();
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '130', nick: null });
+  const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '131', nick: null });
+
+  const deniedCreate = await call(env, admin, 'POST', '/api/admin/roster/departments', { name: 'Toxicology' });
+  assert.equal(deniedCreate.status, 403);
+  const okCreate = await call(env, superAdmin, 'POST', '/api/admin/roster/departments', { name: 'Toxicology' });
+  assert.equal(okCreate.status, 200);
+  const { id } = await okCreate.json();
+  assert.ok(db.departments.has(id));
+
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '132', nick: '[EMT] Osoba E' });
+  const assign = await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '132', departmentId: id });
+  assert.equal(assign.status, 200, 'obyčejný admin smí přiřadit oddělení, i když ho nesmí zakládat');
 });
