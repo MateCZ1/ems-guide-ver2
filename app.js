@@ -2888,22 +2888,41 @@
     if (!groupsEl || !rosterCache) return;
     const query = ($('#rosterSearchInput')?.value || '').trim().toLocaleLowerCase('cs');
     const { tags, members } = rosterCache;
-    const visibleTags = rosterFilterTag ? tags.filter((tag) => tag === rosterFilterTag) : tags;
+    const matchesTag = (member) => !rosterFilterTag || member.tag === rosterFilterTag;
     const matchesDept = (member) => {
       if (!rosterFilterDept) return true;
       if (rosterFilterDept === '__none__') return member.departments.length === 0;
       return member.departments.some((department) => department.id === rosterFilterDept);
     };
-    groupsEl.innerHTML = visibleTags.map((tag) => {
-      const rows = members.filter((member) => member.tag === tag
-        && matchesDept(member)
-        && (!query || `${member.callsign} ${member.fullName}`.toLocaleLowerCase('cs').includes(query)));
-      if (!rows.length) return '';
-      return `<div class="callsign-section">
-        <div class="section-head"><b>${escapeHtml(rosterTagLabel(tag))}</b><span>${rows.length} ${rows.length === 1 ? 'volačka' : rows.length < 5 ? 'volačky' : 'volaček'}</span></div>
-        <div class="roster-list">${rows.map((member) => rosterRowHtml(member)).join('')}</div>
-      </div>`;
-    }).join('') || '<div class="empty-card">Nic tomu neodpovídá.</div>';
+    const matchesQuery = (member) => !query || `${member.callsign} ${member.fullName}`.toLocaleLowerCase('cs').includes(query);
+    const isSpecificDept = Boolean(rosterFilterDept) && rosterFilterDept !== '__none__';
+
+    if (isSpecificDept) {
+      const department = rosterCache.allDepartments.find((item) => item.id === rosterFilterDept);
+      const rows = members.filter((member) => matchesTag(member) && matchesDept(member) && matchesQuery(member))
+        .slice()
+        .sort((a, b) => {
+          const chiefA = a.departments.find((item) => item.id === rosterFilterDept)?.isChief ? 1 : 0;
+          const chiefB = b.departments.find((item) => item.id === rosterFilterDept)?.isChief ? 1 : 0;
+          return (chiefB - chiefA) || a.fullName.localeCompare(b.fullName, 'cs');
+        });
+      groupsEl.innerHTML = rows.length
+        ? `<div class="callsign-section">
+            <div class="section-head"><b>${escapeHtml(department ? department.name : 'Oddělení')}</b><span>${rows.length} ${rows.length === 1 ? 'člověk' : rows.length < 5 ? 'lidé' : 'lidí'}</span></div>
+            <div class="roster-list">${rows.map((member) => rosterRowHtml(member)).join('')}</div>
+          </div>`
+        : '<div class="empty-card">Nic tomu neodpovídá.</div>';
+    } else {
+      const visibleTags = rosterFilterTag ? tags.filter((tag) => tag === rosterFilterTag) : tags;
+      groupsEl.innerHTML = visibleTags.map((tag) => {
+        const rows = members.filter((member) => member.tag === tag && matchesDept(member) && matchesQuery(member));
+        if (!rows.length) return '';
+        return `<div class="callsign-section">
+          <div class="section-head"><b>${escapeHtml(rosterTagLabel(tag))}</b><span>${rows.length} ${rows.length === 1 ? 'volačka' : rows.length < 5 ? 'volačky' : 'volaček'}</span></div>
+          <div class="roster-list">${rows.map((member) => rosterRowHtml(member)).join('')}</div>
+        </div>`;
+      }).join('') || '<div class="empty-card">Nic tomu neodpovídá.</div>';
+    }
 
     $$('[data-roster-edit-self]', groupsEl).forEach((button) => button.onclick = () => {
       const row = button.closest('.roster-row');

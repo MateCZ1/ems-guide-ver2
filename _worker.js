@@ -2878,7 +2878,7 @@ async function getRoster(env, session) {
     icNumber: row.ic_number || '',
     phone: row.phone || '',
     email: row.email || '',
-    departments: (departmentsByMember.get(row.discord_id) || []).sort((a, b) => a.name.localeCompare(b.name, 'cs')),
+    departments: (departmentsByMember.get(row.discord_id) || []).sort((a, b) => (b.isChief - a.isChief) || a.name.localeCompare(b.name, 'cs')),
     isYou: row.discord_id === session.sub,
     updatedAt: row.updated_at,
   }));
