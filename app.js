@@ -2662,7 +2662,7 @@
       ['Hrát modelové situace', 1, 1, 1],
       ['Absolvovat test, který mu někdo zadal', 1, 1, 1],
       ['Nahlásit nepřesnost v materiálu', 1, 1, 1],
-      ['Vidět seznam zaměstnanců a upravit svůj vlastní řádek', 1, 1, 1, 'Volačka a jméno se doplní samy z Discordu; IC číslo, telefon a e-mail si vyplňuje každý sám.'],
+      ['Vidět seznam zaměstnanců a upravit svůj vlastní řádek', 1, 1, 1, 'Volačka, jméno a e-mail (Discord) se doplní samy; telefon si vyplňuje každý sám.'],
     ] },
     { title: 'Správa webu', rows: [
       ['Vidět sekci Administrace', 0, 1, 1],
@@ -2787,7 +2787,7 @@
   async function renderStaffRoster() {
     document.title = 'Zaměstnanci · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>KDO JE KDO</div><h1>Zaměstnanci</h1><p>Volačka a jméno se doplní samy podle přezdívky na Discordu ve tvaru „[EMT] Jméno“. IC číslo, telefon a e-mail si každý vyplní sám u svého řádku.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>KDO JE KDO</div><h1>Zaměstnanci</h1><p>Volačka, jméno a e-mail (Discord) se doplní samy podle přezdívky a účtu na Discordu ve tvaru „[EMT] Jméno“. Telefon si každý vyplní sám u svého řádku.</p></header>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadStaffRoster();
   }
@@ -2930,6 +2930,7 @@
     });
     $$('[data-roster-save-self]', groupsEl).forEach((button) => button.onclick = () => saveRosterSelf(button));
     $$('[data-roster-cancel-self]', groupsEl).forEach((button) => button.onclick = () => button.closest('.roster-row').classList.remove('editing'));
+    $$('[data-spoiler]', groupsEl).forEach((el) => el.onclick = () => el.classList.toggle('revealed'));
     $$('[data-roster-fix]', groupsEl).forEach((button) => button.onclick = () => {
       const row = button.closest('.roster-row');
       row.classList.toggle('fixing');
@@ -2966,9 +2967,10 @@
           ${member.departments.length ? `<div class="dept-tags">${member.departments.map((department) => `<span class="dept-tag${department.isChief ? ' is-chief' : ''}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</span>`).join('')}</div>` : ''}
         </div>
         <div class="roster-meta">
-          <div class="meta-field"><span class="k">IC číslo</span><span class="v">${empty(member.icNumber)}</span></div>
           <div class="meta-field"><span class="k">Telefon</span><span class="v">${empty(member.phone)}</span></div>
-          <div class="meta-field"><span class="k">E-mail</span><span class="v">${empty(member.email)}</span></div>
+          <div class="meta-field"><span class="k">E-mail</span>${member.discordUsername
+            ? `<button type="button" class="v dc-spoiler" data-spoiler>${escapeHtml(member.discordUsername)}</button>`
+            : '<span class="v empty">nevyplněno</span>'}</div>
         </div>
         <div class="roster-row-actions">
           ${member.isYou ? `<button type="button" class="edit-btn" data-roster-edit-self>${icon('note')}Upravit své údaje</button>` : ''}
@@ -2979,11 +2981,9 @@
       ${member.isYou ? `
       <div class="roster-edit roster-self-edit">
         <div class="edit-fields">
-          <div class="edit-field"><label>IC číslo</label><input type="text" data-f="ic" value="${escapeHtml(member.icNumber)}" maxlength="60"></div>
           <div class="edit-field"><label>Telefon</label><input type="text" data-f="phone" value="${escapeHtml(member.phone)}" maxlength="40"></div>
-          <div class="edit-field"><label>E-mail</label><input type="email" data-f="email" value="${escapeHtml(member.email)}" maxlength="120"></div>
         </div>
-        <p class="edit-note">Tahle tři pole vidí každý, kdo má přístup do administrace. Volačku a jméno spravuje automatická synchronizace s Discordem.</p>
+        <p class="edit-note">Telefon vidí každý, kdo má přístup do administrace. Volačku, jméno a e-mail (Discord) spravuje automatická synchronizace s Discordem.</p>
         <div class="edit-actions">
           <button type="button" class="btn-save" data-roster-save-self>Uložit</button>
           <button type="button" class="btn-cancel" data-roster-cancel-self>Zrušit</button>
@@ -3091,21 +3091,19 @@
 
   async function saveRosterSelf(button) {
     const row = button.closest('.roster-row');
-    const icNumber = $('[data-f="ic"]', row).value;
     const phone = $('[data-f="phone"]', row).value;
-    const email = $('[data-f="email"]', row).value;
     button.disabled = true;
     try {
       const response = await fetch('/api/roster/me', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ icNumber, phone, email }),
+        body: JSON.stringify({ phone }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
       const member = rosterCache.members.find((item) => item.discordId === row.dataset.discordId);
-      if (member) { member.icNumber = icNumber.trim(); member.phone = phone.trim(); member.email = email.trim(); }
+      if (member) { member.phone = phone.trim(); }
       renderRosterGroups();
     } catch (error) {
       alert(error.message || 'Uložení se nepovedlo.');

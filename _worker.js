@@ -2829,25 +2829,26 @@ async function nextRosterNumber(env, tag, excludeDiscordId) {
   return candidate;
 }
 
-async function syncRosterMember(env, discordId, nick, fallbackName) {
+async function syncRosterMember(env, discordId, nick, fallbackName, discordUsername) {
   if (!env.DB) return;
   const parsed = parseRosterNick(nick);
   if (!parsed) return;
   const canonicalTag = await canonicalRosterTag(env, parsed.tag);
   if (!canonicalTag) return;
   const nowIso = new Date().toISOString();
+  const username = discordUsername || '';
   const existing = await env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
   if (existing && existing.tag === canonicalTag) {
-    await env.DB.prepare('UPDATE roster_members SET full_name = ?2, active = 1, updated_at = ?3 WHERE discord_id = ?1')
-      .bind(discordId, parsed.name || fallbackName, nowIso).run();
+    await env.DB.prepare('UPDATE roster_members SET full_name = ?2, discord_username = ?3, active = 1, updated_at = ?4 WHERE discord_id = ?1')
+      .bind(discordId, parsed.name || fallbackName, username, nowIso).run();
     return;
   }
   const number = await nextRosterNumber(env, canonicalTag, discordId);
   await env.DB.prepare(
-    `INSERT INTO roster_members (discord_id, tag, number, full_name, active, assigned_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
-     ON CONFLICT(discord_id) DO UPDATE SET tag = ?2, number = ?3, full_name = ?4, active = 1, updated_at = ?5`
-  ).bind(discordId, canonicalTag, number, parsed.name || fallbackName, nowIso).run();
+    `INSERT INTO roster_members (discord_id, tag, number, full_name, discord_username, active, assigned_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?6)
+     ON CONFLICT(discord_id) DO UPDATE SET tag = ?2, number = ?3, full_name = ?4, discord_username = ?5, active = 1, updated_at = ?6`
+  ).bind(discordId, canonicalTag, number, parsed.name || fallbackName, username, nowIso).run();
 }
 
 async function getRoster(env, session) {
@@ -2856,7 +2857,7 @@ async function getRoster(env, session) {
   const departmentById = new Map(departments.map((department) => [department.id, department.name]));
   const [{ results }, { results: deptRows }] = await Promise.all([
     env.DB.prepare(
-      'SELECT discord_id, tag, number, full_name, ic_number, phone, email, updated_at FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC'
+      'SELECT discord_id, tag, number, full_name, phone, discord_username, updated_at FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC'
     ).all(),
     env.DB.prepare('SELECT discord_id, department_id, is_chief FROM roster_member_departments').all(),
   ]);
@@ -2875,9 +2876,8 @@ async function getRoster(env, session) {
     number: row.number,
     callsign: `${row.tag}-${row.number}`,
     fullName: row.full_name,
-    icNumber: row.ic_number || '',
     phone: row.phone || '',
-    email: row.email || '',
+    discordUsername: row.discord_username || '',
     departments: (departmentsByMember.get(row.discord_id) || []).sort((a, b) => (b.isChief - a.isChief) || a.name.localeCompare(b.name, 'cs')),
     isYou: row.discord_id === session.sub,
     updatedAt: row.updated_at,
@@ -2901,11 +2901,9 @@ async function updateRosterSelf(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const icNumber = String(body?.icNumber || '').slice(0, 60).trim();
   const phone = String(body?.phone || '').slice(0, 40).trim();
-  const email = String(body?.email || '').slice(0, 120).trim();
-  await env.DB.prepare('UPDATE roster_members SET ic_number = ?2, phone = ?3, email = ?4, updated_at = ?5 WHERE discord_id = ?1')
-    .bind(session.sub, icNumber, phone, email, new Date().toISOString()).run();
+  await env.DB.prepare('UPDATE roster_members SET phone = ?2, updated_at = ?3 WHERE discord_id = ?1')
+    .bind(session.sub, phone, new Date().toISOString()).run();
   return json({ ok: true });
 }
 
@@ -3166,7 +3164,7 @@ async function fullRosterResync(env) {
   for (const member of members) {
     const discordId = String(member.user?.id || '');
     if (!discordId || !seenIds.has(discordId)) continue;
-    await syncRosterMember(env, discordId, member.nick, member.user.global_name || member.user.username);
+    await syncRosterMember(env, discordId, member.nick, member.user.global_name || member.user.username, member.user.username);
     updated += 1;
   }
   return { ok: true, totalMembers: members.length, updated, freed };
@@ -3325,7 +3323,7 @@ async function finishLogin(request, env) {
   const existedBefore = env.DB ? Boolean(await env.DB.prepare('SELECT 1 FROM users WHERE discord_id = ?1').bind(sessionPayload.sub).first()) : true;
   const session = await sign(sessionPayload, env.SESSION_SECRET);
   await touchUserRecord(env, sessionPayload);
-  await syncRosterMember(env, sessionPayload.sub, member.nick, sessionPayload.displayName);
+  await syncRosterMember(env, sessionPayload.sub, member.nick, sessionPayload.displayName, sessionPayload.username);
 
   const returnTo = state.returnTo || '/';
   const separator = returnTo.includes('?') ? '&' : '?';

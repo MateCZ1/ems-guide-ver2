@@ -277,6 +277,9 @@ button { color: inherit; }
 .roster-meta .meta-field .k { color: var(--subtle); font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
 .roster-meta .meta-field .v { font-size: 12px; font-weight: 600; }
 .roster-meta .meta-field .v.empty { color: var(--subtle); font-weight: 500; font-style: italic; }
+.dc-spoiler { display: inline-flex; align-items: center; justify-self: start; border: 0; border-radius: 4px; padding: 1px 7px; margin: -1px -7px; font-family: inherit; text-align: left; cursor: pointer; background: var(--line-strong); color: var(--line-strong); transition: filter .1s ease; }
+.dc-spoiler:not(.revealed):hover { filter: brightness(1.3); }
+.dc-spoiler.revealed { background: var(--panel-soft); color: var(--text); cursor: text; user-select: text; }
 .roster-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .roster-row-main .edit-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-solid); color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
 .roster-row-main .edit-btn:hover { border-color: var(--line-strong); color: var(--text); }

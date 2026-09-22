@@ -92,14 +92,18 @@ function makeEnv() {
       return null;
     },
     async run() {
-      if (sql.startsWith('INSERT INTO roster_members')) {
-        members.set(args[0], { discord_id: args[0], tag: args[1], number: args[2], full_name: args[3], active: 1, updated_at: args[4], ic_number: '', phone: '', email: '' });
+      if (sql.startsWith('INSERT INTO roster_members') && sql.includes('discord_username')) {
+        const existing = members.get(args[0]);
+        members.set(args[0], { discord_id: args[0], tag: args[1], number: args[2], full_name: args[3], discord_username: args[4] || '', active: 1, updated_at: args[5], phone: existing?.phone || '' });
+      } else if (sql.startsWith('INSERT INTO roster_members')) {
+        const existing = members.get(args[0]);
+        members.set(args[0], { discord_id: args[0], tag: args[1], number: args[2], full_name: args[3], active: 1, updated_at: args[4], discord_username: existing?.discord_username || '', phone: existing?.phone || '' });
       } else if (sql.startsWith('UPDATE roster_members SET full_name')) {
         const m = members.get(args[0]);
-        if (m) { m.full_name = args[1]; m.active = 1; m.updated_at = args[2]; }
-      } else if (sql.startsWith('UPDATE roster_members SET ic_number')) {
+        if (m) { m.full_name = args[1]; m.discord_username = args[2] || ''; m.active = 1; m.updated_at = args[3]; }
+      } else if (sql.startsWith('UPDATE roster_members SET phone')) {
         const m = members.get(args[0]);
-        if (m) { m.ic_number = args[1]; m.phone = args[2]; m.email = args[3]; m.updated_at = args[4]; }
+        if (m) { m.phone = args[1]; m.updated_at = args[2]; }
       } else if (sql.startsWith('UPDATE roster_members SET active = 0')) {
         const m = members.get(args[0]);
         if (m) { m.active = 0; m.updated_at = args[1]; }
@@ -190,12 +194,12 @@ test('kdokoli přihlášený vidí seznam zaměstnanců, i bez admin role', asyn
   assert.equal(body.ok, true);
 });
 
-test('kdokoli přihlášený si upraví svůj vlastní řádek, i bez admin role', async () => {
+test('kdokoli přihlášený si upraví svůj vlastní telefon, i bez admin role', async () => {
   const { env, db } = makeEnv();
   const reader = await loginCookie(env, READER_ROLES, { id: '2', nick: '[EMT] Reader Bez Role' });
-  const response = await call(env, reader, 'POST', '/api/roster/me', { icNumber: 'EMS-9999', phone: '555-9999', email: 'reader@ems.local' });
+  const response = await call(env, reader, 'POST', '/api/roster/me', { phone: '555-9999' });
   assert.equal(response.status, 200);
-  assert.equal(db.members.get('2').ic_number, 'EMS-9999');
+  assert.equal(db.members.get('2').phone, '555-9999');
 });
 
 test('čtenář bez admin role nesmí opravovat volačku ani přiřazovat oddělení', async () => {
@@ -257,17 +261,28 @@ test('sám upraví jen svůj vlastní řádek', async () => {
   const cookieA = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '50', nick: '[EMT] Osoba A' });
   await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '51', nick: '[EMT] Osoba B' });
 
-  const saved = await call(env, cookieA, 'POST', '/api/roster/me', { icNumber: 'EMS-0001', phone: '555-1111', email: 'a@ems.local' });
+  const saved = await call(env, cookieA, 'POST', '/api/roster/me', { phone: '555-1111' });
   assert.equal(saved.status, 200);
-  assert.equal(db.members.get('50').ic_number, 'EMS-0001');
-  assert.equal(db.members.get('51').ic_number, '', 'cizí řádek zůstal nedotčený');
+  assert.equal(db.members.get('50').phone, '555-1111');
+  assert.equal(db.members.get('51').phone, '', 'cizí řádek zůstal nedotčený');
 });
 
 test('uživatel bez řádku v rosteru nemůže sám nic upravit', async () => {
   const { env } = makeEnv();
   const cookie = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '60', nick: null });
-  const response = await call(env, cookie, 'POST', '/api/roster/me', { icNumber: 'x' });
+  const response = await call(env, cookie, 'POST', '/api/roster/me', { phone: 'x' });
   assert.equal(response.status, 404);
+});
+
+test('přihlášení uloží i Discord uživatelské jméno, ne jen přezdívku', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '55', nick: '[EMT] Osoba S Diskordem' });
+  assert.equal(db.members.get('55').discord_username, 'tester55');
+
+  const roster = await (await call(env, await loginCookie(env, ADMIN_ROLES, { id: '56', nick: null }), 'GET', '/api/roster')).json();
+  const member = roster.members.find((m) => m.discordId === '55');
+  assert.equal(member.discordUsername, 'tester55');
+  assert.equal(member.icNumber, undefined, 'IC číslo se už z API nevrací');
 });
 
 test('admin může ručně opravit volačku, i vytvořit nový záznam', async () => {
@@ -460,4 +475,17 @@ test('ruční spuštění resyncu je jen pro super admina', async () => {
   const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '170', nick: null });
   const response = await call(env, admin, 'POST', '/api/admin/roster/resync');
   assert.equal(response.status, 403);
+});
+
+test('oddělení, kde je člověk chief, se v jeho seznamu ukáže první', async () => {
+  const { env } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '180', nick: '[EMT] Víceoborová Osoba' });
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '181', nick: null });
+
+  await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '180', departmentId: 'cardiology', isChief: false });
+  await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '180', departmentId: 'surgery', isChief: true });
+
+  const roster = await (await call(env, admin, 'GET', '/api/roster')).json();
+  const member = roster.members.find((m) => m.discordId === '180');
+  assert.deepEqual(member.departments.map((d) => d.id), ['surgery', 'cardiology'], 'Surgery (kde je chief) je první, přestože abecedně je až druhé');
 });
