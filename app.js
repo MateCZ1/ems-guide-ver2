@@ -2875,6 +2875,14 @@
       .join('');
   }
 
+  function rosterTagLabel(tag) {
+    const names = rosterCache.allPositions
+      .filter((position) => position.tag === tag)
+      .sort((a, b) => a.order - b.order)
+      .map((position) => position.name);
+    return names.length ? names.join(' / ') : tag;
+  }
+
   function renderRosterGroups() {
     const groupsEl = $('#rosterGroups');
     if (!groupsEl || !rosterCache) return;
@@ -2892,7 +2900,7 @@
         && (!query || `${member.callsign} ${member.fullName}`.toLocaleLowerCase('cs').includes(query)));
       if (!rows.length) return '';
       return `<div class="callsign-section">
-        <div class="section-head"><b>${escapeHtml(tag)}</b><span>${rows.length} ${rows.length === 1 ? 'volačka' : rows.length < 5 ? 'volačky' : 'volaček'}</span></div>
+        <div class="section-head"><b>${escapeHtml(rosterTagLabel(tag))}</b><span>${rows.length} ${rows.length === 1 ? 'volačka' : rows.length < 5 ? 'volačky' : 'volaček'}</span></div>
         <div class="roster-list">${rows.map((member) => rosterRowHtml(member)).join('')}</div>
       </div>`;
     }).join('') || '<div class="empty-card">Nic tomu neodpovídá.</div>';
