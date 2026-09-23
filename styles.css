@@ -281,9 +281,9 @@ button { color: inherit; }
 .dc-spoiler:not(.revealed):hover { filter: brightness(1.3); }
 .dc-spoiler.revealed { background: var(--panel-soft); color: var(--text); cursor: text; user-select: text; }
 .roster-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.roster-row-main .edit-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-solid); color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
-.roster-row-main .edit-btn:hover { border-color: var(--line-strong); color: var(--text); }
-.roster-row-main .edit-btn .ico { width: 13px; height: 13px; }
+.roster-row-main .edit-btn, .dept-section-actions .edit-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-solid); color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.roster-row-main .edit-btn:hover, .dept-section-actions .edit-btn:hover { border-color: var(--line-strong); color: var(--text); }
+.roster-row-main .edit-btn .ico, .dept-section-actions .edit-btn .ico { width: 13px; height: 13px; }
 
 .roster-row .roster-edit { display: none; gap: 12px; padding: 4px 16px 16px; border-top: 1px dashed var(--line); }
 .roster-row.editing .roster-self-edit { display: grid; }
@@ -417,6 +417,32 @@ button { color: inherit; }
 .changelog-entry-head small { display: block; margin-top: 4px; color: var(--subtle); font-size: 11px; }
 .changelog-entry-body p { color: var(--body-text, var(--muted)); font-size: 13.5px; line-height: 1.7; }
 .changelog-editor { margin: 0 0 16px; }
+
+.uniform-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.uniform-toolbar .roster-filter-select { flex: 1 1 260px; max-width: 460px; }
+.uniform-list { display: grid; gap: 16px; }
+.uniform-card { padding: clamp(18px, 3vw, 28px); border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
+.uniform-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; }
+.uniform-card-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: clamp(17px, 2vw, 21px); }
+.uniform-variant { padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 20px; color: var(--muted); font-size: 11.5px; font-weight: 700; }
+.uniform-ranks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.uniform-rank-chip { padding: 3px 9px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .02em; }
+.uniform-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 18px; }
+.uniform-photo { position: relative; }
+.uniform-photo a { display: block; overflow: hidden; aspect-ratio: 3 / 4; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-soft); }
+.uniform-photo img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .2s ease; }
+.uniform-photo a:hover img { transform: scale(1.03); }
+.uniform-photo-add { display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 4; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; transition: .15s ease; }
+.uniform-photo-add:hover { border-color: var(--accent); color: var(--accent); }
+.uniform-body { margin-top: 16px; }
+.uniform-body p, .uniform-body li { color: var(--body-text, var(--muted)); font-size: 13.5px; line-height: 1.7; }
+.uniform-meta { display: block; margin-top: 14px; color: var(--subtle); font-size: 11px; }
+.uniform-editor { margin: 0 0 16px; padding: clamp(16px, 3vw, 24px); border: 1px solid var(--accent); border-radius: 17px; background: var(--panel); }
+.uniform-rank-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.uniform-rank-picker legend { padding: 0 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.uniform-rank-picker label { display: flex; align-items: baseline; gap: 6px; color: var(--text); font-size: 13px; cursor: pointer; }
+.uniform-rank-picker small { overflow: hidden; color: var(--subtle); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.uniform-editor .edit-note { margin: 0; color: var(--subtle); font-size: 11.5px; }
 
 @media (max-width: 700px) {
   .roster-row-main { grid-template-columns: 1fr; justify-items: start; }

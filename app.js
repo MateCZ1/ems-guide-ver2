@@ -116,6 +116,7 @@
   ICON_PATHS.grid = '<rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="7.5" rx="1.5"/>';
   ICON_PATHS.pill = '<path d="M4.5 14.5 14.5 4.5a5 5 0 0 1 7 7l-10 10a5 5 0 0 1-7-7z"/><path d="m8.5 8.5 7 7"/>';
   ICON_PATHS.rankup = '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>';
+  ICON_PATHS.shirt = '<path d="M9 4 4.5 6.5 6 11l2-.8V20h8v-9.8l2 .8 1.5-4.5L15 4c-.4 1.4-1.6 2.3-3 2.3S9.4 5.4 9 4z"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -295,6 +296,7 @@
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
       <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nástěnka</a>
       <a class="nav-link" href="#promotions" data-special="promotions"><span>${icon('rankup')}</span>Povýšení</a>
+      <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
       ${state.myDepartments.length ? departmentsNavHtml() : ''}
       ${myNavHtml()}
       ${trainingNavHtml()}
@@ -1712,6 +1714,7 @@
     else if (type === 'meds') renderMedications();
     else if (type === 'promotions') renderPromotions();
     else if (type === 'changelog') renderChangelog();
+    else if (type === 'uniforms') renderUniforms();
     else if (type === 'help') renderHelp();
     else renderSources();
   }
@@ -2290,6 +2293,236 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
       await renderChangelog();
+    } catch (error) {
+      alert(error.message || 'Smazání se nepovedlo.');
+    }
+  }
+
+  // ---------- uniforms ("Oblečení") ----------
+  // Members get only their own rank's uniforms from the server; admins get all
+  // of them plus the rank list, and can filter/edit here.
+  let uniformsCache = null;
+  let uniformsFilter = 'all';
+
+  async function renderUniforms() {
+    document.title = 'Oblečení · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>DRESS CODE</div><h1>Oblečení</h1><p id="uniformsIntro">Předepsané oblečení pro tvou hodnost.</p></header>
+      <div id="uniformsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    await loadUniforms();
+  }
+
+  async function loadUniforms() {
+    try {
+      const response = await fetch('/api/uniforms', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst oblečení.');
+      uniformsCache = result;
+      renderUniformsBody();
+    } catch (error) {
+      const container = $('#uniformsBody');
+      if (container) container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst oblečení.')}</div>`;
+    }
+  }
+
+  function uniformImageHtml(image, canManage) {
+    const url = `/api/uniforms/images?id=${encodeURIComponent(image.id)}`;
+    return `<div class="uniform-photo">
+      <a href="${url}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(image.filename)}"><img src="${url}" alt="${escapeHtml(image.filename)}" loading="lazy"></a>
+      ${canManage ? `<button type="button" class="dept-attachment-remove" data-uniform-image-delete="${escapeHtml(image.id)}" aria-label="Smazat obrázek ${escapeHtml(image.filename)}">×</button>` : ''}
+    </div>`;
+  }
+
+  function uniformCardHtml(uniform, canManage) {
+    const images = uniform.images || [];
+    return `<article class="uniform-card" data-uniform-id="${escapeHtml(uniform.id)}">
+      <div class="uniform-card-head">
+        <div>
+          <h2>${escapeHtml(uniform.title)}${uniform.variant ? ` <span class="uniform-variant">${escapeHtml(uniform.variant)}</span>` : ''}</h2>
+          ${canManage ? `<div class="uniform-ranks">${(uniform.tags || []).map((tag) => `<span class="uniform-rank-chip">${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
+        </div>
+        ${canManage ? `<div class="dept-section-actions">
+          <button type="button" class="edit-btn" data-uniform-edit="${escapeHtml(uniform.id)}">${icon('note')}Upravit</button>
+          <button type="button" class="btn ghost small danger" data-uniform-delete="${escapeHtml(uniform.id)}">Smazat</button>
+        </div>` : ''}
+      </div>
+      ${(images.length || canManage) ? `<div class="uniform-gallery">
+        ${images.map((image) => uniformImageHtml(image, canManage)).join('')}
+        ${canManage ? `<label class="uniform-photo-add">
+          <input type="file" data-uniform-image-upload="${escapeHtml(uniform.id)}" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <span>+ Obrázek</span>
+        </label>` : ''}
+      </div>` : ''}
+      ${uniform.body ? `<div class="uniform-body">${markdownToHtml(uniform.body, `uniform-${uniform.id}`)}</div>` : ''}
+      ${canManage && uniform.updatedAt ? `<small class="uniform-meta">Upraveno ${escapeHtml(formatEditDate(uniform.updatedAt))}${uniform.updatedBy ? ` · ${escapeHtml(uniform.updatedBy)}` : ''}</small>` : ''}
+    </article>`;
+  }
+
+  function renderUniformsBody() {
+    const container = $('#uniformsBody');
+    if (!container || !uniformsCache) return;
+    const { canManage, myTag, ranks, uniforms } = uniformsCache;
+    const intro = $('#uniformsIntro');
+
+    if (!canManage && !myTag) {
+      if (intro) intro.textContent = 'Oblečení se zobrazuje podle hodnosti z tvé volačky.';
+      container.innerHTML = '<div class="empty-card">Zatím nemáš v systému volačku, takže nevíme, jakou máš hodnost. Přihlas se znovu s přezdívkou ve tvaru „[Hodnost] Jméno“ na Discordu.</div>';
+      return;
+    }
+    if (intro) {
+      intro.innerHTML = canManage
+        ? `Jako správce vidíš oblečení všech hodností a můžeš ho přidávat a upravovat.${myTag ? ` Tvoje hodnost: <b>${escapeHtml(myTag)}</b>.` : ''}`
+        : `Předepsané oblečení pro tvou hodnost <b>${escapeHtml(myTag)}</b>.`;
+    }
+
+    if (canManage && uniformsFilter !== 'all' && !ranks.some((rank) => rank.tag === uniformsFilter)) uniformsFilter = 'all';
+    const visible = canManage && uniformsFilter !== 'all'
+      ? uniforms.filter((uniform) => (uniform.tags || []).includes(uniformsFilter))
+      : uniforms;
+    const countFor = (tag) => uniforms.filter((uniform) => (uniform.tags || []).includes(tag)).length;
+    const emptyText = canManage
+      ? (uniformsFilter === 'all' ? 'Zatím tu žádné oblečení není — přidej první.' : `Pro hodnost ${uniformsFilter} zatím žádné oblečení není.`)
+      : `Pro hodnost ${myTag} zatím není žádné oblečení zadané.`;
+
+    container.innerHTML = `
+      ${canManage ? `<div class="uniform-toolbar">
+        <select class="roster-filter-select" id="uniformRankFilter" aria-label="Filtrovat podle hodnosti">
+          <option value="all">Všechny hodnosti (${uniforms.length})</option>
+          ${ranks.map((rank) => `<option value="${escapeHtml(rank.tag)}"${uniformsFilter === rank.tag ? ' selected' : ''}>${escapeHtml(rank.tag)} — ${escapeHtml(rank.names.join(', '))} (${countFor(rank.tag)})</option>`).join('')}
+        </select>
+        <button type="button" class="btn primary" id="uniformAddBtn">+ Přidat oblečení</button>
+      </div>` : ''}
+      <div id="uniformEditorPanel"></div>
+      <div class="uniform-list">
+        ${visible.map((uniform) => uniformCardHtml(uniform, canManage)).join('') || `<div class="empty-card">${escapeHtml(emptyText)}</div>`}
+      </div>`;
+
+    if (!canManage) return;
+    $('#uniformRankFilter').onchange = (event) => { uniformsFilter = event.target.value; renderUniformsBody(); };
+    $('#uniformAddBtn').onclick = () => openUniformEditor(null);
+    $$('[data-uniform-edit]', container).forEach((button) => button.onclick = () => openUniformEditor(uniforms.find((u) => u.id === button.dataset.uniformEdit)));
+    $$('[data-uniform-delete]', container).forEach((button) => button.onclick = () => deleteUniformFor(button.dataset.uniformDelete));
+    $$('[data-uniform-image-upload]', container).forEach((input) => input.onchange = () => uploadUniformImage(input));
+    $$('[data-uniform-image-delete]', container).forEach((button) => button.onclick = () => deleteUniformImageFor(button.dataset.uniformImageDelete));
+  }
+
+  function openUniformEditor(uniform) {
+    if ($('.content-editor')) return;
+    const { ranks } = uniformsCache;
+    const card = uniform ? $(`.uniform-card[data-uniform-id="${CSS.escape(uniform.id)}"]`) : null;
+    const selectedTags = new Set(uniform ? (uniform.tags || []) : (uniformsFilter !== 'all' ? [uniformsFilter] : []));
+    const editor = document.createElement('div');
+    editor.className = 'content-editor uniform-editor';
+    editor.innerHTML = `
+      <div class="content-editor-head">
+        <b>${uniform ? 'Upravit oblečení' : 'Nové oblečení'}</b>
+        <span>Markdown: <code>**tučně**</code> <code>- odrážka</code> <code>## nadpis</code></span>
+      </div>
+      <input type="text" class="content-editor-title" id="uniformTitleInput" placeholder="Název, např. Služební uniforma" maxlength="120" value="${escapeHtml(uniform?.title || '')}">
+      <input type="text" class="content-editor-title uniform-variant-input" id="uniformVariantInput" placeholder="Varianta (nepovinné), např. Letní / Zimní / Muž / Žena" maxlength="60" value="${escapeHtml(uniform?.variant || '')}">
+      <fieldset class="uniform-rank-picker">
+        <legend>Pro které hodnosti platí</legend>
+        ${ranks.map((rank) => `<label><input type="checkbox" value="${escapeHtml(rank.tag)}"${selectedTags.has(rank.tag) ? ' checked' : ''}> <b>${escapeHtml(rank.tag)}</b> <small>${escapeHtml(rank.names.join(', '))}</small></label>`).join('')}
+      </fieldset>
+      <textarea class="content-editor-text" id="uniformBodyInput" spellcheck="true" lang="cs" aria-label="Popis oblečení" placeholder="- **Bunda:** 250, textura 3&#10;- **Kalhoty:** 96, textura 0&#10;- **Boty:** 25, textura 0&#10;- **Doplňky:** reflexní vesta">${escapeHtml(uniform?.body || '')}</textarea>
+      <div class="content-editor-preview" hidden></div>
+      <p class="content-editor-error" role="alert" hidden></p>
+      <div class="content-editor-actions">
+        <button class="btn primary small" type="button" data-ce="save">${uniform ? 'Uložit' : 'Přidat'}</button>
+        <button class="btn ghost small" type="button" data-ce="preview">Náhled</button>
+        <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
+      </div>
+      ${uniform ? '' : '<p class="edit-note">Obrázky přidáš po uložení přímo na kartě oblečení.</p>'}`;
+    if (card) { card.hidden = true; card.after(editor); } else { $('#uniformEditorPanel').appendChild(editor); }
+
+    const textarea = $('#uniformBodyInput', editor);
+    const preview = $('.content-editor-preview', editor);
+    const errorBox = $('.content-editor-error', editor);
+    const buttons = $$('[data-ce]', editor);
+    const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
+    const close = () => { editor.remove(); if (card) card.hidden = false; };
+    $('#uniformTitleInput', editor).focus();
+
+    $('[data-ce="save"]', editor).onclick = async () => {
+      showError('');
+      const title = $('#uniformTitleInput', editor).value.trim();
+      const tags = $$('.uniform-rank-picker input:checked', editor).map((input) => input.value);
+      if (!title) { showError('Vyplň název oblečení.'); return; }
+      if (!tags.length) { showError('Vyber aspoň jednu hodnost.'); return; }
+      buttons.forEach((button) => { button.disabled = true; });
+      try {
+        const response = await fetch('/api/uniforms', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: uniform?.id, title, variant: $('#uniformVariantInput', editor).value.trim(), body: textarea.value.trim(), tags }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
+        editor.remove();
+        await loadUniforms();
+      } catch (error) {
+        showError(error.message);
+        buttons.forEach((button) => { button.disabled = false; });
+      }
+    };
+    $('[data-ce="cancel"]', editor).onclick = close;
+    $('[data-ce="preview"]', editor).onclick = () => {
+      preview.hidden = !preview.hidden;
+      if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'uniform-preview');
+    };
+    textarea.addEventListener('input', () => { if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'uniform-preview'); });
+  }
+
+  async function deleteUniformFor(id) {
+    if (!confirm('Smazat tohle oblečení i s obrázky? Nejde to vzít zpátky.')) return;
+    try {
+      const response = await fetch('/api/uniforms', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
+      await loadUniforms();
+    } catch (error) {
+      alert(error.message || 'Smazání se nepovedlo.');
+    }
+  }
+
+  async function uploadUniformImage(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { alert('Obrázek je moc velký (max 5 MB).'); input.value = ''; return; }
+    const formData = new FormData();
+    formData.append('uniformId', input.dataset.uniformImageUpload);
+    formData.append('file', file);
+    input.disabled = true;
+    try {
+      const response = await fetch('/api/uniforms/images', { method: 'POST', credentials: 'same-origin', body: formData });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nahrání se nepovedlo.');
+      await loadUniforms();
+    } catch (error) {
+      alert(error.message || 'Nahrání se nepovedlo.');
+      input.disabled = false;
+      input.value = '';
+    }
+  }
+
+  async function deleteUniformImageFor(id) {
+    if (!confirm('Smazat tenhle obrázek?')) return;
+    try {
+      const response = await fetch('/api/uniforms/images', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
+      await loadUniforms();
     } catch (error) {
       alert(error.message || 'Smazání se nepovedlo.');
     }
@@ -6620,7 +6853,7 @@
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
       routeHome();
     };
 

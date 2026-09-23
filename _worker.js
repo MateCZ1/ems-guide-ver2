@@ -242,6 +242,12 @@ async function route(request, env) {
   if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
   if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
+  if (url.pathname === '/api/uniforms' && request.method === 'GET') return getUniforms(env, session);
+  if (url.pathname === '/api/uniforms' && request.method === 'POST') return saveUniform(request, env, session);
+  if (url.pathname === '/api/uniforms' && request.method === 'DELETE') return deleteUniform(request, env, session);
+  if (url.pathname === '/api/uniforms/images' && request.method === 'GET') return getUniformImage(request, env, session);
+  if (url.pathname === '/api/uniforms/images' && request.method === 'POST') return uploadUniformImage(request, env, session);
+  if (url.pathname === '/api/uniforms/images' && request.method === 'DELETE') return deleteUniformImage(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -3926,6 +3932,221 @@ async function deleteChangelogEntry(request, env, session) {
   const row = await env.DB.prepare('SELECT title FROM changelog_entries WHERE id = ?1').bind(id).first();
   await env.DB.prepare('DELETE FROM changelog_entries WHERE id = ?1').bind(id).run();
   if (row) await logActivity(env, session, 'changelog.delete', row.title, {});
+  return json({ ok: true });
+}
+
+// ---------- uniforms ("Oblečení") ----------
+// Dress code per rank. A rank here is the roster tag (the callsign prefix,
+// e.g. "EMT", "PM") — the same thing people see as their hodnost. Members only
+// ever receive uniforms tagged with their own current tag (filtered in SQL,
+// not just hidden in the UI); admins/superadmins see and manage all of them.
+// Images live in the same R2 bucket as department attachments, under "uniforms/".
+const UNIFORM_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const UNIFORM_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+async function currentRosterTag(env, session) {
+  const row = await env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  return row?.tag || null;
+}
+
+async function canViewUniform(env, session, uniformId) {
+  if (isAdmin(session)) return true;
+  const tag = await currentRosterTag(env, session);
+  if (!tag) return false;
+  const row = await env.DB.prepare('SELECT 1 AS x FROM uniform_ranks WHERE uniform_id = ?1 AND tag = ?2').bind(uniformId, tag).first();
+  return Boolean(row);
+}
+
+// One entry per distinct tag, labelled with the position names that use it
+// (several positions can share a tag, e.g. Director ← Hospital/Deputy Director).
+function rankOptionsFromPositions(positions) {
+  const byTag = new Map();
+  for (const position of positions) {
+    if (!byTag.has(position.tag)) byTag.set(position.tag, []);
+    byTag.get(position.tag).push(position.name);
+  }
+  return [...byTag.entries()].map(([tag, names]) => ({ tag, names }));
+}
+
+async function getUniforms(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const admin = isAdmin(session);
+  const myTag = await currentRosterTag(env, session);
+  if (!admin && !myTag) return json({ ok: true, canManage: false, myTag: null, ranks: [], uniforms: [] });
+
+  const [uniformResult, rankResult, imageResult, positions] = await Promise.all([
+    admin
+      ? env.DB.prepare('SELECT id, title, variant, body, updated_by_name, updated_at FROM uniforms ORDER BY sort_order ASC, title ASC').all()
+      : env.DB.prepare(
+          `SELECT u.id, u.title, u.variant, u.body, u.updated_by_name, u.updated_at
+           FROM uniforms u JOIN uniform_ranks r ON r.uniform_id = u.id
+           WHERE r.tag = ?1 ORDER BY u.sort_order ASC, u.title ASC`
+        ).bind(myTag).all(),
+    admin ? env.DB.prepare('SELECT uniform_id, tag FROM uniform_ranks').all() : null,
+    env.DB.prepare('SELECT id, uniform_id, filename, content_type FROM uniform_images ORDER BY uploaded_at ASC').all(),
+    admin ? loadRosterPositions(env) : [],
+  ]);
+
+  const uniformRows = uniformResult.results || [];
+  const visibleIds = new Set(uniformRows.map((row) => row.id));
+  const tagsByUniform = new Map();
+  for (const row of (rankResult?.results || [])) {
+    if (!tagsByUniform.has(row.uniform_id)) tagsByUniform.set(row.uniform_id, []);
+    tagsByUniform.get(row.uniform_id).push(row.tag);
+  }
+  const imagesByUniform = new Map();
+  for (const row of (imageResult.results || [])) {
+    if (!visibleIds.has(row.uniform_id)) continue;
+    if (!imagesByUniform.has(row.uniform_id)) imagesByUniform.set(row.uniform_id, []);
+    imagesByUniform.get(row.uniform_id).push({ id: row.id, filename: row.filename, contentType: row.content_type });
+  }
+
+  return json({
+    ok: true,
+    canManage: admin,
+    myTag,
+    ranks: admin ? rankOptionsFromPositions(positions) : [],
+    uniforms: uniformRows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      variant: row.variant || '',
+      body: row.body || '',
+      updatedBy: row.updated_by_name || '',
+      updatedAt: row.updated_at,
+      ...(admin ? { tags: tagsByUniform.get(row.id) || [] } : {}),
+      images: imagesByUniform.get(row.id) || [],
+    })),
+  });
+}
+
+async function saveUniform(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const title = String(body?.title || '').slice(0, 120).trim();
+  const variant = String(body?.variant || '').slice(0, 60).trim();
+  const text = String(body?.body || '').slice(0, 8000).trim();
+  const requestedTags = Array.isArray(body?.tags) ? [...new Set(body.tags.map((tag) => String(tag).trim()).filter(Boolean))] : [];
+  if (!title) return json({ ok: false, error: 'Vyplň název oblečení.' }, 400);
+  if (!requestedTags.length) return json({ ok: false, error: 'Vyber aspoň jednu hodnost, pro kterou oblečení platí.' }, 400);
+  const knownTags = new Set((await loadRosterPositions(env)).map((position) => position.tag));
+  const unknown = requestedTags.filter((tag) => !knownTags.has(tag));
+  if (unknown.length) return json({ ok: false, error: `Neznámá hodnost: ${unknown.join(', ')}` }, 400);
+
+  const nowIso = new Date().toISOString();
+  let id = body?.id ? String(body.id).trim() : null;
+  let upsert;
+  if (id) {
+    const existing = await env.DB.prepare('SELECT id FROM uniforms WHERE id = ?1').bind(id).first();
+    if (!existing) return json({ ok: false, error: 'Oblečení nenalezeno.' }, 404);
+    upsert = env.DB.prepare('UPDATE uniforms SET title = ?2, variant = ?3, body = ?4, updated_by_id = ?5, updated_by_name = ?6, updated_at = ?7 WHERE id = ?1')
+      .bind(id, title, variant, text, session.sub, session.displayName || null, nowIso);
+  } else {
+    id = crypto.randomUUID();
+    const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM uniforms').first();
+    upsert = env.DB.prepare('INSERT INTO uniforms (id, title, variant, body, sort_order, updated_by_id, updated_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
+      .bind(id, title, variant, text, (max?.m || 0) + 10, session.sub, session.displayName || null, nowIso);
+  }
+  await env.DB.batch([
+    upsert,
+    env.DB.prepare('DELETE FROM uniform_ranks WHERE uniform_id = ?1').bind(id),
+    ...requestedTags.map((tag) => env.DB.prepare('INSERT INTO uniform_ranks (uniform_id, tag) VALUES (?1, ?2)').bind(id, tag)),
+  ]);
+  await logActivity(env, session, 'uniform.save', `${title}${variant ? ` (${variant})` : ''} → ${requestedTags.join(', ')}`, { id });
+  return json({ ok: true, id });
+}
+
+async function deleteUniform(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí oblečení.' }, 400);
+  const row = await env.DB.prepare('SELECT title FROM uniforms WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Oblečení nenalezeno.' }, 404);
+  const { results: imageRows } = await env.DB.prepare('SELECT r2_key FROM uniform_images WHERE uniform_id = ?1').bind(id).all();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM uniforms WHERE id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM uniform_ranks WHERE uniform_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM uniform_images WHERE uniform_id = ?1').bind(id),
+  ]);
+  if (env.DEPT_FILES) {
+    for (const image of (imageRows || [])) await env.DEPT_FILES.delete(image.r2_key).catch(() => {});
+  }
+  await logActivity(env, session, 'uniform.delete', row.title, { id });
+  return json({ ok: true });
+}
+
+async function uploadUniformImage(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const uniformId = String(form.get('uniformId') || '').trim();
+  const file = form.get('file');
+  if (!uniformId || !(file instanceof File)) return json({ ok: false, error: 'Chybí oblečení nebo obrázek.' }, 400);
+  const uniform = await env.DB.prepare('SELECT title FROM uniforms WHERE id = ?1').bind(uniformId).first();
+  if (!uniform) return json({ ok: false, error: 'Oblečení nenalezeno.' }, 404);
+  if (!UNIFORM_IMAGE_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen obrázky (PNG/JPEG/WEBP/GIF).' }, 400);
+  if (file.size > UNIFORM_IMAGE_MAX_BYTES) return json({ ok: false, error: 'Obrázek je moc velký (max 5 MB).' }, 400);
+
+  const id = crypto.randomUUID();
+  const filename = String(file.name || 'obrazek').slice(0, 180);
+  const r2Key = `uniforms/${uniformId}/${id}-${filename}`;
+  await env.DEPT_FILES.put(r2Key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  await env.DB.prepare(
+    'INSERT INTO uniform_images (id, uniform_id, filename, content_type, size, r2_key, uploaded_by_id, uploaded_by_name, uploaded_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)'
+  ).bind(id, uniformId, filename, file.type, file.size, r2Key, session.sub, session.displayName || null, new Date().toISOString()).run();
+  await logActivity(env, session, 'uniform.image_upload', `${uniform.title} — ${filename}`, { uniformId });
+  return json({ ok: true, id, filename, contentType: file.type });
+}
+
+async function getUniformImage(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  const id = String(new URL(request.url).searchParams.get('id') || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí obrázek.' }, 400);
+  const row = await env.DB.prepare('SELECT uniform_id, filename, content_type, r2_key FROM uniform_images WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Obrázek nenalezen.' }, 404);
+  if (!(await canViewUniform(env, session, row.uniform_id))) return json({ ok: false, error: 'Tohle oblečení není pro tvou hodnost.' }, 403);
+  const object = await env.DEPT_FILES.get(row.r2_key);
+  if (!object) return json({ ok: false, error: 'Soubor nenalezen v úložišti.' }, 404);
+  return new Response(object.body, {
+    headers: { ...securityHeaders(row.content_type), 'Content-Disposition': contentDisposition(row.filename) },
+  });
+}
+
+async function deleteUniformImage(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí obrázek.' }, 400);
+  const row = await env.DB.prepare('SELECT filename, r2_key FROM uniform_images WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Obrázek nenalezen.' }, 404);
+  await env.DB.prepare('DELETE FROM uniform_images WHERE id = ?1').bind(id).run();
+  if (env.DEPT_FILES) await env.DEPT_FILES.delete(row.r2_key).catch(() => {});
+  await logActivity(env, session, 'uniform.image_delete', row.filename, null);
   return json({ ok: true });
 }
 
