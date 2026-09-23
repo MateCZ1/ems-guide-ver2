@@ -112,6 +112,7 @@
   ICON_PATHS.user = '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>';
   ICON_PATHS.layers = '<path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>';
   ICON_PATHS.megaphone = '<path d="M3 10v4a1 1 0 0 0 1 1h2l4 4V5L6 9H4a1 1 0 0 0-1 1z"/><path d="M14 8a4 4 0 0 1 0 8"/><path d="M17 5a8 8 0 0 1 0 14"/>';
+  ICON_PATHS.grid = '<rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="7.5" rx="1.5"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -243,7 +244,7 @@
   }
 
   function setView(view) {
-    const views = { home: '#homeView', category: '#categoryView', topic: '#topicView', special: '#specialView' };
+    const views = { home: '#homeView', library: '#libraryView', category: '#categoryView', topic: '#topicView', special: '#specialView' };
     for (const [key, selector] of Object.entries(views)) {
       $(selector).hidden = view !== key;
     }
@@ -284,6 +285,7 @@
 
     $('#mainNav').innerHTML = `
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Přehled</a>
+      <a class="nav-link" href="#library" data-special="library"><span>${icon('grid')}</span>Materiály</a>
       ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
@@ -321,10 +323,10 @@
     bindNavGroupToggle('info', 'infoNavOpen');
 
     $('#realmNav').innerHTML = selectedRealm
-      ? `<a class="nav-link active" href="#home" data-realm-link="${selectedRealm.key}">
+      ? `<a class="nav-link active" href="#library" data-realm-link="${selectedRealm.key}">
           <span>${selectedRealm.icon}</span>${escapeHtml(selectedRealm.title)}
         </a>
-        <a class="nav-link realm-reset" href="#home" data-reset-realm>
+        <a class="nav-link realm-reset" href="#library" data-reset-realm>
           <span>↶</span>Změnit oblast
         </a>`
       : `<div class="nav-group${state.realmNavOpen ? ' open' : ''}" id="realmNavGroup">
@@ -333,7 +335,7 @@
             <button class="nav-chevron" type="button" id="realmNavChevron" aria-label="Rozbalit nebo sbalit oblasti" aria-expanded="${state.realmNavOpen ? 'true' : 'false'}">${icon('chevron')}</button>
           </div>
           <div class="nav-sub">${data.realms.filter((realm) => realm.key !== 'all').map((realm) => `
-            <a class="nav-sublink" href="#home" data-realm-link="${realm.key}">${realm.icon} ${escapeHtml(realm.title)}</a>
+            <a class="nav-sublink" href="#library" data-realm-link="${realm.key}">${realm.icon} ${escapeHtml(realm.title)}</a>
           `).join('')}</div>
         </div>`;
     bindNavGroupToggle('realm', 'realmNavOpen');
@@ -346,17 +348,20 @@
         `).join('')
       : '<span class="nav-empty">Nejdřív vyber oblast materiálů.</span>';
 
+    // Picking a realm always lands on the library page. If we're already
+    // there, the hash doesn't change so no hashchange fires — re-render by
+    // hand; otherwise the <a href="#library"> navigation triggers route().
     $$('[data-realm-link]').forEach((link) => link.addEventListener('click', () => {
       state.realm = link.dataset.realmLink;
       localStorage.setItem('ems-realm', state.realm);
-      renderLibrary();
       closeSidebar();
+      if (location.hash.replace(/^#\/?/, '') === 'library') renderLibrary();
     }));
     $('[data-reset-realm]')?.addEventListener('click', () => {
       state.realm = 'all';
       localStorage.setItem('ems-realm', state.realm);
-      renderHome();
       closeSidebar();
+      if (location.hash.replace(/^#\/?/, '') === 'library') renderLibrary();
     });
     $$('[data-home]', $('#mainNav')).forEach((link) => link.addEventListener('click', closeSidebar));
   }
@@ -371,35 +376,28 @@
     $('#disclaimerText').textContent = data.disclaimer;
     loadSiteAnnouncement();
     renderHomeProgress();
-    renderContinueBanner();
+    renderRecent();
     renderRecommendedPath();
     renderDailyQuestion();
     renderTopStreaks();
     renderSpecialists();
-    $('#realmCards').innerHTML = data.realms.filter((realm) => realm.key !== 'all').map((realm) => {
-      const count = categories.filter((category) => category.realm === realm.key).reduce((sum, category) => sum + categoryCount(category), 0);
-      return `<button class="realm-card tilt-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" data-tilt-strength="11" data-tilt-lift="14" data-tilt-scale="1.03" style="--realm-color:${realmColors[realm.key]}">
-        <small>${count} TÉMAT</small><b>${escapeHtml(realm.title)}</b><span>${escapeHtml(realmDescriptions[realm.key])}</span>
-      </button>`;
-    }).join('');
-    $$('.realm-card').forEach((button) => {
-      button.addEventListener('click', () => {
-        state.realm = button.dataset.realm;
-        localStorage.setItem('ems-realm', state.realm);
-        renderHome();
-        renderLibrary();
-        $('#library').scrollIntoView({ behavior: 'smooth' });
-      });
-    });
-    renderRecent();
-    renderLibrary();
   }
 
+  // "Pokračovat ve čtení" merges what used to be two separate sections: a
+  // big "continue" banner (just state.recent[0]) and a full "Naposledy
+  // navštívené" list below it — the banner was always a strict subset of
+  // the list, so showing both was pure duplication. The most recent topic
+  // now gets the featured continue-card; the rest render as a plain list
+  // underneath it, under one shared section/heading.
   function renderRecent() {
     const recentTopics = state.recent.map((id) => topicById.get(id)).filter(Boolean);
     $('#recentSection').hidden = recentTopics.length === 0;
     if (recentTopics.length === 0) return;
-    $('#recentList').innerHTML = recentTopics.map((topic) => `
+    const [first, ...rest] = recentTopics;
+    $('#continueTitle').textContent = first.title;
+    $('#continueMeta').textContent = first.categoryData.title;
+    $('#continueCard').onclick = () => { location.hash = `topic/${first.id}`; };
+    $('#recentList').innerHTML = rest.map((topic) => `
       <button class="topic-row tilt-card" data-tilt-strength="9" data-tilt-lift="10" data-tilt-scale="1.02" data-topic-id="${topic.id}">
         <span class="topic-row-icon">${topicIcon(topic)}</span>
         <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
@@ -601,16 +599,6 @@
     section.hidden = false;
   }
 
-  function renderContinueBanner() {
-    const lastId = state.recent[0];
-    const topic = lastId ? topicById.get(lastId) : null;
-    if (!topic) { $('#continueBanner').hidden = true; return; }
-    $('#continueTitle').textContent = topic.title;
-    $('#continueMeta').textContent = topic.categoryData.title;
-    $('#continueCard').onclick = () => { location.hash = `topic/${topic.id}`; };
-    $('#continueBanner').hidden = false;
-  }
-
   function dailyQuestionOptionsHtml(options, opts) {
     const { disabled, selectedIndex, correctIndex, justAnswered } = opts;
     return `<div class="daily-question-options">${options.map((text, index) => {
@@ -780,7 +768,36 @@
     return { readCount, total: realTopics.length, percent };
   }
 
+  // Standalone "Materiály" page (#library) — used to live glued to the
+  // bottom of the home page; split out because it's a distinct task
+  // ("go pick a chapter and read it") from the personal dashboard above.
+  function renderLibraryPage() {
+    setView('library');
+    document.title = 'Materiály · EMS Internal System';
+    scrollTo({ top: 0, behavior: 'smooth' });
+    closeSidebar();
+    // renderLibrary() rebuilds the sidebar nav itself (to sync the realm/
+    // chapter sub-nav to state.realm), so mark "Materiály" active only
+    // after that rebuild — otherwise it gets wiped out immediately.
+    renderLibrary();
+    setActiveNav('special', 'library');
+  }
+
   function renderLibrary() {
+    $('#realmCards').innerHTML = data.realms.filter((realm) => realm.key !== 'all').map((realm) => {
+      const count = categories.filter((category) => category.realm === realm.key).reduce((sum, category) => sum + categoryCount(category), 0);
+      return `<button class="realm-card tilt-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" data-tilt-strength="11" data-tilt-lift="14" data-tilt-scale="1.03" style="--realm-color:${realmColors[realm.key]}">
+        <small>${count} TÉMAT</small><b>${escapeHtml(realm.title)}</b><span>${escapeHtml(realmDescriptions[realm.key])}</span>
+      </button>`;
+    }).join('');
+    $$('.realm-card').forEach((button) => {
+      button.addEventListener('click', () => {
+        state.realm = button.dataset.realm;
+        localStorage.setItem('ems-realm', state.realm);
+        renderLibrary();
+      });
+    });
+
     const selected = data.realms.find((realm) => realm.key === state.realm) || data.realms[0];
     const visible = state.realm === 'all' ? [] : categories.filter((category) => category.realm === state.realm);
     $('#libraryTitle').textContent = state.realm === 'all' ? 'Nejdřív vyber oblast' : selected.title;
@@ -875,10 +892,10 @@
     setActiveNav('topic', topic.category);
     document.title = `${topic.title} · EMS Internal System`;
     $('#breadcrumbs').innerHTML = `
-      <button data-crumb-home>Přehled</button><span>›</span>
+      <button data-crumb-home>Materiály</button><span>›</span>
       <button data-crumb-category="${category.key}">${escapeHtml(category.title)}</button><span>›</span>
       <span>${escapeHtml(topic.title)}</span>`;
-    $('[data-crumb-home]').onclick = () => { location.hash = 'home'; };
+    $('[data-crumb-home]').onclick = () => { location.hash = 'library'; };
     $('[data-crumb-category]').onclick = () => { location.hash = `category/${category.key}`; };
     const saved = state.bookmarks.has(topic.id);
     $('#topicHeader').dataset.icon = topicIcon(topic);
@@ -6023,6 +6040,7 @@
         closeSidebar();
         return;
       }
+      if (hash === 'library') return renderLibraryPage();
       if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
       if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
       if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
@@ -6079,10 +6097,10 @@
     $('#searchTrigger').onclick = openSearch;
     $('#sidebarSearchTrigger').onclick = openSearch;
     $('#heroSearchBtn').onclick = openSearch;
-    $('#browseBtn').onclick = () => $('#library').scrollIntoView({ behavior: 'smooth' });
+    $('#browseBtn').onclick = () => { location.hash = 'library'; };
     $('#quickBtn').onclick = () => { location.hash = 'xabcde'; };
     $$('[data-home]').forEach((link) => link.addEventListener('click', closeSidebar));
-    $$('[data-back-home]').forEach((button) => button.onclick = () => { location.hash = 'home'; });
+    $$('[data-back-home]').forEach((button) => button.onclick = () => { location.hash = 'library'; });
 
     $('#themeBtn').onclick = () => {
       const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';

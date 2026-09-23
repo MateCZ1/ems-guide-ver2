@@ -581,8 +581,9 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .realm-ring-percent { position: relative; font: 800 11px/1 var(--display); }
 .realm-ring-label { position: absolute; bottom: -20px; font-size: 14px; }
 
-.daily-question-section { max-width: 1080px; margin: 0 auto 8px; }
-.top-streaks-section { max-width: 1080px; margin: 0 auto 24px; }
+.engagement-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; max-width: 1080px; margin: 0 auto 24px; }
+.daily-question-section { flex: 2 1 380px; min-width: 0; }
+.top-streaks-section { flex: 1 1 300px; min-width: 0; }
 .top-streaks-title { margin: 0 0 12px; font-size: 17px; }
 .top-streaks-list { max-width: 420px; }
 .hero-visual { display: flex; flex-direction: column; gap: 18px; }
@@ -652,7 +653,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .daily-question-option.correct.no-anim { animation: none; }
 .daily-question-option.incorrect { animation: answerWrongShake .5s; }
 
-.continue-banner { max-width: 1080px; margin: 0 auto 8px; }
+.recent-section .continue-card { margin-bottom: 14px; }
 .continue-card { display: flex; align-items: center; gap: 16px; width: 100%; padding: 18px 24px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 16px; background: var(--accent-soft); text-align: left; cursor: pointer; transition: .15s ease; }
 .continue-card:hover { border-color: var(--accent); transform: translateY(-1px); }
 .continue-label { flex: 0 0 auto; padding: 4px 10px; border-radius: 20px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 9.5px; font-weight: 800; letter-spacing: .08em; }
@@ -765,6 +766,8 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .disclaimer-card > span { font-size: 25px; }
 .disclaimer-card b { font-size: 12px; }
 .disclaimer-card p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+.disclaimer-note { margin: 32px 0 0; padding-top: 14px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 11px; line-height: 1.6; }
+.disclaimer-note b { color: var(--muted); font-weight: 700; }
 
 .back-link { margin: 26px 0 20px; padding: 8px 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; transition: color var(--dur-fast) var(--ease-standard); }
 .back-link:hover { color: var(--accent); }

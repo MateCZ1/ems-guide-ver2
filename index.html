@@ -140,13 +140,17 @@
           </div>
         </section>
 
-        <section class="continue-banner" id="continueBanner" hidden>
+        <section class="content-section recent-section" id="recentSection" hidden>
+          <div class="section-intro compact">
+            <div><span class="kicker">POKRAČOVAT</span><h2>Pokračovat ve čtení</h2></div>
+          </div>
           <button class="continue-card" type="button" id="continueCard">
-            <span class="continue-label">POKRAČOVAT VE ČTENÍ</span>
+            <span class="continue-label">NAPOSLEDY OTEVŘENO</span>
             <b id="continueTitle"></b>
             <span id="continueMeta"></span>
             <span class="continue-arrow">→</span>
           </button>
+          <div class="bookmark-grid" id="recentList"></div>
         </section>
 
         <section class="content-section recommended-path-section" id="recommendedPathSection" hidden>
@@ -156,21 +160,19 @@
           <div class="bookmark-grid" id="recommendedPathList"></div>
         </section>
 
-        <section class="daily-question-section" id="dailyQuestionSection" hidden>
-          <div id="dailyQuestionCard"></div>
+        <section class="engagement-row">
+          <section class="daily-question-section" id="dailyQuestionSection" hidden>
+            <div id="dailyQuestionCard"></div>
+          </section>
+          <section class="top-streaks-section" id="topStreaksSection" hidden>
+            <div id="topStreaksCard"></div>
+          </section>
         </section>
 
-        <section class="top-streaks-section" id="topStreaksSection" hidden>
-          <div id="topStreaksCard"></div>
-        </section>
+        <p class="disclaimer-note"><span aria-hidden="true">🎭</span> <b>Materiál pro roleplay</b> — <span id="disclaimerText"></span></p>
+      </section>
 
-        <section class="content-section recent-section" id="recentSection" hidden>
-          <div class="section-intro compact">
-            <div><span class="kicker">POKRAČOVAT</span><h2>Naposledy navštívené</h2></div>
-          </div>
-          <div class="bookmark-grid" id="recentList"></div>
-        </section>
-
+      <section class="library-view" id="libraryView" hidden>
         <section class="role-switcher" aria-label="Výběr oblasti">
           <div class="section-intro compact">
             <div><span class="kicker">RYCHLÝ VÝBĚR</span><h2>Kterou oblast potřebuješ?</h2></div>
@@ -186,15 +188,10 @@
           </div>
           <div class="category-grid" id="categoryGrid"></div>
         </section>
-
-        <section class="disclaimer-card">
-          <span>🎭</span>
-          <div><b>Materiál pro roleplay</b><p id="disclaimerText"></p></div>
-        </section>
       </section>
 
       <section class="category-view" id="categoryView" hidden>
-        <button class="back-link" type="button" data-back-home>← Zpět na přehled</button>
+        <button class="back-link" type="button" data-back-home>← Zpět na materiály</button>
         <div class="category-hero" id="categoryHero"></div>
         <div class="topic-toolbar">
           <div><span id="topicCount"></span><small>Vyber jedno téma a otevři celý postup.</small></div>
