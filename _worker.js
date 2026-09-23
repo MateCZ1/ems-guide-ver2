@@ -227,6 +227,7 @@ async function route(request, env) {
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
+  if (url.pathname === '/api/department/settings' && request.method === 'POST') return saveDepartmentSettings(request, env, session);
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'POST') return uploadDepartmentSectionAttachment(request, env, session);
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'GET') return getDepartmentSectionAttachment(request, env, session);
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'DELETE') return deleteDepartmentSectionAttachment(request, env, session);
@@ -3291,23 +3292,43 @@ async function triggerRosterResync(env, session) {
 // mirrors CONTENT_HISTORY_KEEP's cap for material content-override history.
 const DEPARTMENT_SECTION_HISTORY_KEEP = 20;
 
-// Seeded once into every newly created department (and, one time, backfilled
-// into all pre-existing ones via migration 0015) so a department page never
-// starts completely blank. Deliberately just these two, and deliberately
-// placeholder text a Chief is expected to replace — not real content.
+// Department pages are a two-level tree: sections (parent_id NULL, shown as
+// tiles on the department home) holding pages. Every newly created department
+// gets this template; migration 0023 converted the pre-existing departments to
+// exactly the same shape, so old and new departments look alike. Placeholder
+// text a Chief is expected to replace — not real content.
 const DEFAULT_DEPARTMENT_SECTIONS = [
-  { title: 'O oddělení', content: 'Stručně popište, čím se oddělení zabývá a kdy je vhodné se na něj obrátit.' },
-  { title: 'Protokoly oddělení', content: 'Sem doplňte postupy specifické pro toto oddělení.' },
+  { title: 'O oddělení', pages: [{ title: 'Základní informace', content: 'Stručně popište, čím se oddělení zabývá a kdy je vhodné se na něj obrátit.' }] },
+  { title: 'Protokoly oddělení', pages: [{ title: 'Obecné postupy', content: 'Sem doplňte postupy specifické pro toto oddělení.' }] },
 ];
+
+// Widgets a Chief can show on the department home, in this default order.
+// NULL in roster_departments.widgets means "use DEFAULT_DEPARTMENT_WIDGETS".
+const DEPARTMENT_WIDGET_KEYS = ['announcement', 'members', 'recent', 'recruitment', 'chief', 'links', 'files'];
+const DEFAULT_DEPARTMENT_WIDGETS = ['announcement', 'members', 'recent', 'recruitment'];
+const DEPARTMENT_PINNED_MAX = 8;
 
 async function seedDefaultDepartmentSections(env, departmentId) {
   const nowIso = new Date().toISOString();
-  let order = 10;
-  for (const section of DEFAULT_DEPARTMENT_SECTIONS) {
-    await env.DB.prepare(
-      'INSERT INTO department_sections (id, department_id, title, content, sort_order, created_by_id, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
-    ).bind(crypto.randomUUID(), departmentId, section.title, section.content, order, null, 'Výchozí šablona', nowIso).run();
-    order += 10;
+  const insert = (id, parentId, title, content, order) => env.DB.prepare(
+    'INSERT INTO department_sections (id, department_id, parent_id, title, content, sort_order, created_by_id, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)'
+  ).bind(id, departmentId, parentId, title, content, order, null, 'Výchozí šablona', nowIso);
+  const statements = [];
+  DEFAULT_DEPARTMENT_SECTIONS.forEach((section, sectionIndex) => {
+    const sectionId = crypto.randomUUID();
+    statements.push(insert(sectionId, null, section.title, '', (sectionIndex + 1) * 10));
+    section.pages.forEach((page, pageIndex) => statements.push(insert(crypto.randomUUID(), sectionId, page.title, page.content, (pageIndex + 1) * 10)));
+  });
+  await env.DB.batch(statements);
+}
+
+function parseJsonList(raw) {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    return Array.isArray(value) ? value.map(String) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -3358,22 +3379,33 @@ async function getDepartmentPage(request, env, session) {
   const url = new URL(request.url);
   const departmentId = String(url.searchParams.get('id') || '').trim();
   if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
-  const department = await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const department = await env.DB.prepare('SELECT id, name, widgets, announcement, pinned_pages FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
   const canEdit = await canEditDepartment(env, session, departmentId);
 
-  const [{ results: memberRows }, { results: sectionRows }, { results: attachmentRows }] = await Promise.all([
+  const [{ results: memberRows }, { results: sectionRows }, { results: attachmentRows }, { results: postingRows }, pendingRow] = await Promise.all([
     env.DB.prepare(
-      `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rmd.is_chief
+      `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rm.phone, rmd.is_chief
        FROM roster_member_departments rmd
        JOIN roster_members rm ON rm.discord_id = rmd.discord_id AND rm.active = 1
        WHERE rmd.department_id = ?1
        ORDER BY rmd.is_chief DESC, rm.full_name ASC`
     ).bind(departmentId).all(),
-    env.DB.prepare('SELECT id, title, content, sort_order, created_by_name, updated_at FROM department_sections WHERE department_id = ?1 ORDER BY sort_order ASC, updated_at ASC').bind(departmentId).all(),
+    env.DB.prepare('SELECT id, parent_id, title, content, sort_order, created_by_name, updated_at FROM department_sections WHERE department_id = ?1 ORDER BY sort_order ASC, updated_at ASC').bind(departmentId).all(),
     env.DB.prepare('SELECT id, section_id, filename, content_type, size, uploaded_by_name, uploaded_at FROM department_section_attachments WHERE department_id = ?1 ORDER BY uploaded_at ASC').bind(departmentId).all(),
+    env.DB.prepare('SELECT id, title, created_at FROM department_postings WHERE department_id = ?1 ORDER BY created_at DESC LIMIT 5').bind(departmentId).all(),
+    canEdit
+      ? env.DB.prepare("SELECT COUNT(*) AS n FROM department_accreditation_requests WHERE department_id = ?1 AND status = 'pending'").bind(departmentId).first()
+      : null,
   ]);
+
+  const pageIds = new Set((sectionRows || []).filter((row) => row.parent_id).map((row) => row.id));
+  const storedWidgets = parseJsonList(department.widgets);
+  const widgets = storedWidgets
+    ? [...new Set(storedWidgets.filter((key) => DEPARTMENT_WIDGET_KEYS.includes(key)))]
+    : DEFAULT_DEPARTMENT_WIDGETS;
+  const pinned = (parseJsonList(department.pinned_pages) || []).filter((id) => pageIds.has(id));
 
   const attachmentsBySection = new Map();
   for (const row of (attachmentRows || [])) {
@@ -3387,16 +3419,22 @@ async function getDepartmentPage(request, env, session) {
 
   return json({
     ok: true,
-    department: { id: department.id, name: department.name },
+    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned },
     canEdit,
     members: (memberRows || []).map((row) => ({
       discordId: row.discord_id,
       callsign: `${row.tag}-${row.number}`,
       fullName: row.full_name,
+      phone: row.phone || '',
       isChief: Boolean(row.is_chief),
     })),
+    recruitment: {
+      postings: (postingRows || []).map((row) => ({ id: row.id, title: row.title, createdAt: row.created_at })),
+      pendingCount: pendingRow ? (pendingRow.n || 0) : null,
+    },
     sections: (sectionRows || []).map((row) => ({
       id: row.id,
+      parentId: row.parent_id || null,
       title: row.title,
       content: row.content,
       order: row.sort_order,
@@ -3418,7 +3456,8 @@ async function saveDepartmentSection(request, env, session) {
   const departmentId = String(body?.departmentId || '').trim();
   const title = String(body?.title || '').slice(0, 100).trim();
   const content = String(body?.content || '').slice(0, 20000).trim();
-  if (!departmentId || !title) return json({ ok: false, error: 'Vyplň název sekce.' }, 400);
+  const parentId = body?.parentId ? String(body.parentId).trim() : null;
+  if (!departmentId || !title) return json({ ok: false, error: 'Vyplň název.' }, 400);
   if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
@@ -3426,19 +3465,23 @@ async function saveDepartmentSection(request, env, session) {
   const nowIso = new Date().toISOString();
   const id = body?.id ? String(body.id) : crypto.randomUUID();
   if (body?.id) {
+    // Editing never moves a node in the tree — only its title/text change.
     const existing = await env.DB.prepare('SELECT department_id FROM department_sections WHERE id = ?1').bind(id).first();
     if (!existing || existing.department_id !== departmentId) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
     await env.DB.prepare('UPDATE department_sections SET title = ?2, content = ?3, created_by_id = ?4, created_by_name = ?5, updated_at = ?6 WHERE id = ?1')
       .bind(id, title, content, session.sub, session.displayName || null, nowIso).run();
   } else {
-    let order = Number(body?.order);
-    if (!Number.isFinite(order)) {
-      const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM department_sections WHERE department_id = ?1').bind(departmentId).first();
-      order = (max?.m || 0) + 10;
+    if (parentId) {
+      // Two levels only: a page's parent must be a top-level section of this department.
+      const parent = await env.DB.prepare('SELECT department_id, parent_id FROM department_sections WHERE id = ?1').bind(parentId).first();
+      if (!parent || parent.department_id !== departmentId) return json({ ok: false, error: 'Nadřazená sekce nenalezena.' }, 404);
+      if (parent.parent_id) return json({ ok: false, error: 'Stránky jde vkládat jen do sekce, ne do jiné stránky.' }, 400);
     }
+    const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM department_sections WHERE department_id = ?1 AND parent_id IS ?2').bind(departmentId, parentId).first();
+    const order = (max?.m || 0) + 10;
     await env.DB.prepare(
-      'INSERT INTO department_sections (id, department_id, title, content, sort_order, created_by_id, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
-    ).bind(id, departmentId, title, content, order, session.sub, session.displayName || null, nowIso).run();
+      'INSERT INTO department_sections (id, department_id, parent_id, title, content, sort_order, created_by_id, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)'
+    ).bind(id, departmentId, parentId, title, content, order, session.sub, session.displayName || null, nowIso).run();
   }
   await recordDepartmentSectionHistory(env, session, id, departmentId, title, content, nowIso);
   await logActivity(env, session, 'department.section_save', `${department.name} — ${title}`, { departmentId });
@@ -3491,10 +3534,48 @@ async function deleteDepartmentSection(request, env, session) {
   if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const row = await env.DB.prepare('SELECT title FROM department_sections WHERE id = ?1 AND department_id = ?2').bind(id, departmentId).first();
   if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  // Deleting a section takes its pages (and their files) with it.
+  const { results: childRows } = await env.DB.prepare('SELECT id FROM department_sections WHERE parent_id = ?1').bind(id).all();
+  for (const child of (childRows || [])) {
+    await env.DB.prepare('DELETE FROM department_sections WHERE id = ?1').bind(child.id).run();
+    await deleteAttachmentsForSection(env, child.id);
+  }
   await env.DB.prepare('DELETE FROM department_sections WHERE id = ?1').bind(id).run();
   await deleteAttachmentsForSection(env, id);
-  await logActivity(env, session, 'department.section_delete', row.title, { departmentId });
+  await logActivity(env, session, 'department.section_delete', row.title, { departmentId, pages: (childRows || []).length });
   return json({ ok: true });
+}
+
+// Chief/admin choose which widgets the department home shows (and in which
+// order), the short announcement, and the pages pinned in "Rychlé odkazy".
+async function saveDepartmentSettings(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const departmentId = String(body?.departmentId || '').trim();
+  if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+
+  const widgets = Array.isArray(body?.widgets) ? [...new Set(body.widgets.map(String))] : [];
+  const unknown = widgets.filter((key) => !DEPARTMENT_WIDGET_KEYS.includes(key));
+  if (unknown.length) return json({ ok: false, error: `Neznámý widget: ${unknown.join(', ')}` }, 400);
+  const announcement = String(body?.announcement || '').slice(0, 500).trim();
+  const requestedPinned = Array.isArray(body?.pinned) ? [...new Set(body.pinned.map(String))] : [];
+  if (requestedPinned.length > DEPARTMENT_PINNED_MAX) return json({ ok: false, error: `Připnout jde nejvýš ${DEPARTMENT_PINNED_MAX} stránek.` }, 400);
+  const { results: pageRows } = await env.DB.prepare('SELECT id FROM department_sections WHERE department_id = ?1 AND parent_id IS NOT NULL').bind(departmentId).all();
+  const pageIds = new Set((pageRows || []).map((row) => row.id));
+  if (requestedPinned.some((id) => !pageIds.has(id))) return json({ ok: false, error: 'Připnout jde jen stránky tohoto oddělení.' }, 400);
+
+  await env.DB.prepare('UPDATE roster_departments SET widgets = ?2, announcement = ?3, pinned_pages = ?4 WHERE id = ?1')
+    .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned)).run();
+  await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets });
+  return json({ ok: true, widgets, announcement, pinned: requestedPinned });
 }
 
 // ---------- department section attachments (R2) ----------

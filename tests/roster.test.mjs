@@ -132,7 +132,7 @@ function makeEnv() {
       } else if (sql.startsWith('DELETE FROM department_sections WHERE department_id')) {
         [...departmentSections.keys()].forEach((key) => { if (departmentSections.get(key).department_id === args[0]) departmentSections.delete(key); });
       } else if (sql.startsWith('INSERT INTO department_sections')) {
-        departmentSections.set(args[0], { id: args[0], department_id: args[1], title: args[2], content: args[3], sort_order: args[4], created_by_id: args[5], created_by_name: args[6], updated_at: args[7] });
+        departmentSections.set(args[0], { id: args[0], department_id: args[1], parent_id: args[2], title: args[3], content: args[4], sort_order: args[5], created_by_id: args[6], created_by_name: args[7], updated_at: args[8] });
       } else if (sql.startsWith('UPDATE roster_member_departments SET is_chief = 0 WHERE department_id')) {
         memberDepartments.forEach((row) => { if (row.department_id === args[0] && row.discord_id !== args[1]) row.is_chief = 0; });
       } else if (sql.startsWith('INSERT INTO roster_member_departments')) {
@@ -461,21 +461,25 @@ test('správa oddělení (přidat/mazat) je jen pro super admina, přiřazení j
   assert.equal(assign.status, 200, 'obyčejný admin smí přiřadit oddělení, i když ho nesmí zakládat');
 });
 
-test('nově založené oddělení dostane rovnou 2 výchozí sekce, úprava existujícího oddělení sekce nezakládá', async () => {
+test('nově založené oddělení dostane stejnou šablonu jako ostatní (2 sekce, každá s 1 stránkou), úprava oddělení nic nezakládá', async () => {
   const { env, db } = makeEnv();
   const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '133', nick: null });
 
   const created = await call(env, superAdmin, 'POST', '/api/admin/roster/departments', { name: 'Toxicology' });
   const { id } = await created.json();
   const seeded = [...db.departmentSections.values()].filter((s) => s.department_id === id);
-  assert.deepEqual(seeded.map((s) => s.title).sort(), ['O oddělení', 'Protokoly oddělení']);
-  assert.ok(seeded.every((s) => s.content.trim().length > 0), 'výchozí sekce nejsou prázdné');
+  const sections = seeded.filter((s) => !s.parent_id).sort((a, b) => a.sort_order - b.sort_order);
+  const pagesOf = (section) => seeded.filter((s) => s.parent_id === section.id).map((s) => s.title);
+  // Musí přesně odpovídat tomu, co migrace 0023 vyrobila ze stávajících oddělení.
+  assert.deepEqual(sections.map((s) => s.title), ['O oddělení', 'Protokoly oddělení']);
+  assert.deepEqual(sections.map(pagesOf), [['Základní informace'], ['Obecné postupy']]);
+  assert.ok(seeded.filter((s) => s.parent_id).every((s) => s.content.trim().length > 0), 'výchozí stránky nejsou prázdné');
 
   // Renaming an existing department must not seed sections again.
   const renamed = await call(env, superAdmin, 'POST', '/api/admin/roster/departments', { id, name: 'Toxicology Unit' });
   assert.equal(renamed.status, 200);
   const afterRename = [...db.departmentSections.values()].filter((s) => s.department_id === id);
-  assert.equal(afterRename.length, 2, 'úprava názvu nesmí přidat další sekce');
+  assert.equal(afterRename.length, 4, 'úprava názvu nesmí přidat další sekce ani stránky');
 });
 
 test('Chief oddělení smí přiřadit a odebrat členy jen svého oddělení, ne cizího ani chief status', async () => {

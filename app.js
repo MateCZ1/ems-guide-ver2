@@ -116,6 +116,7 @@
   ICON_PATHS.grid = '<rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="7.5" rx="1.5"/>';
   ICON_PATHS.pill = '<path d="M4.5 14.5 14.5 4.5a5 5 0 0 1 7 7l-10 10a5 5 0 0 1-7-7z"/><path d="m8.5 8.5 7 7"/>';
   ICON_PATHS.rankup = '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>';
+  ICON_PATHS.phone = '<path d="M6.5 3.5h3l1.5 4-2 1.3a10 10 0 0 0 5.2 5.2l1.3-2 4 1.5v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2z"/>';
   ICON_PATHS.female = '<circle cx="12" cy="9" r="5"/><path d="M12 14v7M9 18h6"/>';
   ICON_PATHS.male = '<circle cx="10" cy="14" r="5"/><path d="m13.5 10.5 6-6M15 4.5h4.5V9"/>';
   ICON_PATHS.shirt ='<path d="M9 4 4.5 6.5 6 11l2-.8V20h8v-9.8l2 .8 1.5-4.5L15 4c-.4 1.4-1.6 2.3-3 2.3S9.4 5.4 9 4z"/>';
@@ -3456,7 +3457,7 @@
         <a class="nav-link" href="#" id="departmentsNavToggle"><span>${icon('folder')}</span>Oddělení</a>
         <button class="nav-chevron" type="button" id="departmentsNavChevron" aria-label="Rozbalit nebo sbalit oddělení" aria-expanded="${open}">${icon('chevron')}</button>
       </div>
-      <div class="nav-sub">${state.myDepartments.map((department) => `<a class="nav-sublink${location.hash === `#department/${department.id}` ? ' active' : ''}" href="#department/${department.id}" data-department-link="${department.id}">${escapeHtml(department.name)}</a>`).join('')}</div>
+      <div class="nav-sub">${state.myDepartments.map((department) => `<a class="nav-sublink${location.hash === `#department/${department.id}` || location.hash.startsWith(`#department/${department.id}/`) ? ' active' : ''}" href="#department/${department.id}" data-department-link="${department.id}">${escapeHtml(department.name)}</a>`).join('')}</div>
     </div>`;
   }
 
@@ -4134,78 +4135,236 @@
   }
 
   // ---------- department pages ----------
+  // A two-level tree: sections (parentId null) shown as tiles on the department
+  // home, each holding pages. The home also shows the widgets the Chief picked.
   let departmentPageCache = null;
 
-  async function renderDepartmentPage(departmentId) {
+  const DEPARTMENT_WIDGETS = [
+    { key: 'announcement', label: 'Oznámení oddělení', icon: 'megaphone' },
+    { key: 'members', label: 'Členové', icon: 'users' },
+    { key: 'recent', label: 'Naposledy upraveno', icon: 'clock' },
+    { key: 'recruitment', label: 'Nábor', icon: 'plus' },
+    { key: 'chief', label: 'Kontakt na chiefa', icon: 'user' },
+    { key: 'links', label: 'Rychlé odkazy', icon: 'star' },
+    { key: 'files', label: 'Nové soubory', icon: 'folder' },
+  ];
+
+  function czechCount(count, one, few, many) {
+    if (count === 1) return `${count} ${one}`;
+    if (count >= 2 && count <= 4) return `${count} ${few}`;
+    return `${count} ${many}`;
+  }
+
+  function departmentHref(nodeId) {
+    const base = `#department/${encodeURIComponent(departmentPageCache.id)}`;
+    return nodeId ? `${base}/${encodeURIComponent(nodeId)}` : base;
+  }
+
+  function departmentTree() {
+    const all = departmentPageCache.sections;
+    return all.filter((node) => !node.parentId).map((section) => ({ ...section, pages: all.filter((node) => node.parentId === section.id) }));
+  }
+
+  function departmentPages() {
+    return departmentPageCache.sections.filter((node) => node.parentId);
+  }
+
+  function departmentSectionTitle(sectionId) {
+    return departmentPageCache.sections.find((node) => node.id === sectionId)?.title || '';
+  }
+
+  async function renderDepartmentPage(departmentId, nodeId = null) {
     setView('special');
     setActiveNav('department', departmentId);
     closeSidebar();
-    document.title = 'Oddělení · EMS Internal System';
-    $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1 id="departmentPageTitle">Oddělení</h1><p>Vlastní stránka oddělení, kterou spravuje jeho Chief.</p></header>
-      <div id="departmentPageBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
-    scrollTo({ top: 0, behavior: 'smooth' });
+    const sameDepartment = departmentPageCache && departmentPageCache.id === departmentId;
+    if (!sameDepartment) {
+      document.title = 'Oddělení · EMS Internal System';
+      $('#specialView').innerHTML = `
+        <header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1>Oddělení</h1></header>
+        <div class="empty-card">${skeletonHtml()}</div>`;
+    }
+    if (!sameDepartment || departmentPageCache.nodeId !== nodeId) scrollTo({ top: 0, behavior: 'smooth' });
     try {
       const response = await fetch(`/api/department?id=${encodeURIComponent(departmentId)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst stránku oddělení.');
-      departmentPageCache = { id: departmentId, ...result };
-      document.title = `${result.department.name} · EMS Internal System`;
-      $('#departmentPageTitle').textContent = result.department.name;
-      renderDepartmentPageBody();
+      departmentPageCache = { id: departmentId, nodeId, ...result };
+      renderDepartmentView();
     } catch (error) {
-      $('#departmentPageBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst stránku oddělení.')}</div>`;
+      departmentPageCache = null;
+      $('#specialView').innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1>Oddělení</h1></header>
+        <div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst stránku oddělení.')}</div>`;
     }
   }
 
-  function renderDepartmentPageBody() {
-    const container = $('#departmentPageBody');
-    if (!container || !departmentPageCache) return;
-    const { members, sections, canEdit } = departmentPageCache;
-    container.innerHTML = `
-      ${canEdit ? `<div class="dept-page-logs">
-        <button type="button" class="btn ghost small" id="departmentLogsBtn">${icon('clock')}Logy</button>
-        <div class="dept-page-logs-panel" id="departmentLogsPanel" hidden></div>
-      </div>` : ''}
-      <div class="dept-page-members">
-        <b>Tým oddělení</b>
-        <div class="dept-page-member-list">${members.map((member) => `<span class="dept-page-member${member.isChief ? ' is-chief' : ''}">${member.isChief ? '👑 ' : ''}${escapeHtml(member.fullName)} <small>${escapeHtml(member.callsign)}</small></span>`).join('') || '<span class="dept-page-member empty">Zatím tu nikdo není.</span>'}</div>
-      </div>
-      <div class="dept-page-sections" id="departmentSections">
-        ${sections.map((section) => departmentSectionHtml(section, canEdit)).join('') || (canEdit ? '' : '<div class="empty-card">Zatím tu není žádná sekce.</div>')}
-      </div>
-      ${canEdit ? '<button type="button" class="btn ghost" id="departmentAddSectionBtn">+ Přidat sekci</button>' : ''}
-      <div id="departmentAddSectionPanel"></div>`;
-
-    $$('[data-dept-section-edit]', container).forEach((button) => button.onclick = () => openDepartmentSectionEditor(button.dataset.deptSectionEdit));
-    $$('[data-dept-section-delete]', container).forEach((button) => button.onclick = () => deleteDepartmentSectionFor(button.dataset.deptSectionDelete));
-    $$('[data-dept-attachment-upload]', container).forEach((input) => input.onchange = () => uploadDepartmentAttachment(input));
-    $$('[data-dept-attachment-delete]', container).forEach((button) => button.onclick = () => deleteDepartmentAttachmentFor(button.dataset.deptAttachmentDelete));
-    if (canEdit) {
-      $('#departmentAddSectionBtn').onclick = () => openDepartmentSectionEditor(null);
-      $('#departmentLogsBtn').onclick = toggleDepartmentLogs;
-    }
+  function rerenderDepartment() {
+    return renderDepartmentPage(departmentPageCache.id, departmentPageCache.nodeId);
   }
 
-  function departmentSectionHtml(section, canEdit) {
-    const attachments = section.attachments || [];
-    return `<article class="dept-section" data-section-id="${escapeHtml(section.id)}">
-      <div class="dept-section-head">
-        <h2>${escapeHtml(section.title)}</h2>
-        ${canEdit ? `<div class="dept-section-actions">
-          <button type="button" class="edit-btn" data-dept-section-edit="${escapeHtml(section.id)}">${icon('note')}Upravit</button>
-          <button type="button" class="btn ghost small danger" data-dept-section-delete="${escapeHtml(section.id)}">Smazat</button>
+  function renderDepartmentView() {
+    const { nodeId, sections, department } = departmentPageCache;
+    if (!nodeId) return renderDepartmentHome();
+    const node = sections.find((item) => item.id === nodeId);
+    if (!node) {
+      document.title = `${department.name} · EMS Internal System`;
+      $('#specialView').innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1>${escapeHtml(department.name)}</h1></header>
+        <div class="empty-card">Tahle sekce nebo stránka už neexistuje. <a href="${departmentHref(null)}">Zpět na oddělení</a></div>`;
+      return;
+    }
+    renderDepartmentNode(node);
+  }
+
+  // ----- department home: widgets + section tiles -----
+  function departmentWidgetBody(key) {
+    const { department, members, recruitment, canEdit } = departmentPageCache;
+    if (key === 'announcement') {
+      if (department.announcement) return `<div class="dept-widget-text">${markdownToHtml(department.announcement, 'dept-announcement')}</div>`;
+      return canEdit ? '<p class="dept-widget-empty">Zatím bez oznámení — napíšeš ho v „Upravit hlavní stranu“.</p>' : null;
+    }
+    if (key === 'members') {
+      if (!members.length) return '<p class="dept-widget-empty">Zatím tu nikdo není.</p>';
+      const shown = members.slice(0, 8);
+      return `<ul class="dept-widget-list">${shown.map((member) => `<li><span>${escapeHtml(member.fullName)}</span>${member.isChief ? '<span class="dept-chip">Chief</span>' : `<small>${escapeHtml(member.callsign)}</small>`}</li>`).join('')}</ul>
+        ${members.length > shown.length ? `<p class="dept-widget-more">a dalších ${members.length - shown.length}</p>` : ''}`;
+    }
+    if (key === 'recent') {
+      const pages = [...departmentPages()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 5);
+      if (!pages.length) return '<p class="dept-widget-empty">Zatím žádné stránky.</p>';
+      return `<ul class="dept-widget-list">${pages.map((page) => `<li><a href="${departmentHref(page.id)}">${escapeHtml(page.title)}</a><small>${escapeHtml(formatEditDate(page.updatedAt))}</small></li>`).join('')}</ul>`;
+    }
+    if (key === 'recruitment') {
+      const postings = recruitment?.postings || [];
+      const pending = recruitment?.pendingCount;
+      return `${postings.length
+        ? `<ul class="dept-widget-list">${postings.map((posting) => `<li><a href="#board">${escapeHtml(posting.title)}</a><small>Nástěnka</small></li>`).join('')}</ul>`
+        : '<p class="dept-widget-empty">Oddělení teď nenabírá.</p>'}
+        ${pending !== null && pending !== undefined ? `<a class="dept-widget-pending" href="#board">Čekající žádosti o akreditaci <span class="dept-chip">${pending}</span></a>` : ''}`;
+    }
+    if (key === 'chief') {
+      const chief = members.find((member) => member.isChief);
+      if (!chief) return '<p class="dept-widget-empty">Oddělení zatím nemá chiefa.</p>';
+      return `<p class="dept-widget-contact"><b>${escapeHtml(chief.fullName)}</b><small>${escapeHtml(chief.callsign)}</small></p>
+        <p class="dept-widget-contact-line">${icon('phone')}${chief.phone ? escapeHtml(chief.phone) : '<span class="dept-widget-empty">telefon nezadán</span>'}</p>`;
+    }
+    if (key === 'links') {
+      const pages = department.pinned.map((id) => departmentPageCache.sections.find((node) => node.id === id)).filter(Boolean);
+      if (!pages.length) return canEdit ? '<p class="dept-widget-empty">Žádné připnuté stránky — vybereš je v „Upravit hlavní stranu“.</p>' : null;
+      return `<ul class="dept-widget-list">${pages.map((page) => `<li><a href="${departmentHref(page.id)}">${escapeHtml(page.title)}</a><small>${escapeHtml(departmentSectionTitle(page.parentId))}</small></li>`).join('')}</ul>`;
+    }
+    if (key === 'files') {
+      const files = departmentPageCache.sections
+        .flatMap((node) => (node.attachments || []).map((file) => ({ ...file, nodeTitle: node.title })))
+        .sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt)))
+        .slice(0, 5);
+      if (!files.length) return '<p class="dept-widget-empty">Zatím žádné soubory.</p>';
+      return `<ul class="dept-widget-list">${files.map((file) => `<li><a href="/api/department/sections/attachments?id=${encodeURIComponent(file.id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(file.filename)}</a><small>${escapeHtml(file.nodeTitle)}</small></li>`).join('')}</ul>`;
+    }
+    return null;
+  }
+
+  function departmentWidgetsHtml() {
+    return departmentPageCache.department.widgets.map((key) => {
+      const meta = DEPARTMENT_WIDGETS.find((widget) => widget.key === key);
+      const body = meta ? departmentWidgetBody(key) : null;
+      if (body === null) return '';
+      return `<section class="dept-widget dept-widget-${key}"><h3>${icon(meta.icon)}${meta.label}</h3>${body}</section>`;
+    }).join('');
+  }
+
+  function renderDepartmentHome() {
+    const { department, canEdit } = departmentPageCache;
+    document.title = `${department.name} · EMS Internal System`;
+    const tree = departmentTree();
+    const widgets = departmentWidgetsHtml();
+    $('#specialView').innerHTML = `
+      <header class="special-head dept-home-head">
+        <div class="eyebrow"><span></span>ODDĚLENÍ</div>
+        <h1>${escapeHtml(department.name)}</h1>
+        ${canEdit ? `<div class="dept-toolbar">
+          <button type="button" class="btn ghost small" id="deptSettingsBtn">${icon('sliders')}Upravit hlavní stranu</button>
+          <button type="button" class="btn ghost small" id="deptAddSectionBtn">${icon('plus')}Nová sekce</button>
+          <button type="button" class="btn ghost small" id="departmentLogsBtn">${icon('clock')}Logy</button>
+        </div>
+        <div class="dept-page-logs-panel" id="departmentLogsPanel" hidden></div>` : ''}
+      </header>
+      <div id="deptEditorPanel"></div>
+      ${widgets ? `<div class="dept-widgets">${widgets}</div>` : ''}
+      <h2 class="dept-block-title">Sekce</h2>
+      <div class="dept-section-tiles">
+        ${tree.map((section) => `<a class="dept-section-tile tilt-card" data-tilt-strength="7" href="${departmentHref(section.id)}">
+          <b>${escapeHtml(section.title)}</b>
+          <span>${czechCount(section.pages.length, 'stránka', 'stránky', 'stránek')}</span>
+        </a>`).join('') || `<div class="empty-card">${canEdit ? 'Zatím tu není žádná sekce — přidej první přes „Nová sekce“.' : 'Zatím tu není žádná sekce.'}</div>`}
+      </div>`;
+    if (!canEdit) return;
+    $('#deptSettingsBtn').onclick = openDepartmentSettings;
+    $('#deptAddSectionBtn').onclick = () => openDepartmentNodeEditor({ kind: 'section' });
+    $('#departmentLogsBtn').onclick = toggleDepartmentLogs;
+  }
+
+  // ----- section / page view with the tree on the side -----
+  function departmentTreeNavHtml(activeId) {
+    const { department } = departmentPageCache;
+    return `<nav class="dept-tree" aria-label="Obsah oddělení">
+      <a class="dept-tree-home" href="${departmentHref(null)}">${icon('home')}${escapeHtml(department.name)}</a>
+      ${departmentTree().map((section) => `<div class="dept-tree-group">
+        <a class="dept-tree-section${section.id === activeId ? ' active' : ''}" href="${departmentHref(section.id)}">${escapeHtml(section.title)}</a>
+        ${section.pages.map((page) => `<a class="dept-tree-page${page.id === activeId ? ' active' : ''}" href="${departmentHref(page.id)}">${escapeHtml(page.title)}</a>`).join('')}
+      </div>`).join('')}
+    </nav>`;
+  }
+
+  function renderDepartmentNode(node) {
+    const { department, canEdit } = departmentPageCache;
+    const isSection = !node.parentId;
+    const section = isSection ? null : departmentPageCache.sections.find((item) => item.id === node.parentId);
+    const pages = isSection ? departmentPages().filter((page) => page.parentId === node.id) : [];
+    document.title = `${node.title} · ${department.name} · EMS Internal System`;
+    const attachments = node.attachments || [];
+
+    const actions = canEdit ? `<div class="dept-section-actions">
+      <button type="button" class="edit-btn" id="deptNodeEditBtn">${icon('note')}Upravit</button>
+      ${isSection ? `<button type="button" class="edit-btn" id="deptAddPageBtn">${icon('plus')}Stránka</button>` : ''}
+      <button type="button" class="btn ghost small danger" id="deptNodeDeleteBtn">Smazat</button>
+    </div>` : '';
+
+    const bodyHtml = isSection
+      ? `${node.content ? `<div class="dept-section-body">${markdownToHtml(node.content, `dept-${node.id}`)}</div>` : ''}
+        <div class="dept-page-list">
+          ${pages.map((page) => `<a class="dept-page-link" href="${departmentHref(page.id)}"><b>${escapeHtml(page.title)}</b><small>${escapeHtml(stripMarkdown(page.content || '').slice(0, 140))}</small></a>`).join('')
+            || `<div class="empty-card">${canEdit ? 'Sekce zatím nemá žádnou stránku — přidej první přes „Stránka“.' : 'Zatím tu nic není.'}</div>`}
+        </div>`
+      : `<div class="dept-section-body">${markdownToHtml(node.content, `dept-${node.id}`)}</div>
+        ${(attachments.length || canEdit) ? `<div class="dept-section-attachments">
+          ${attachments.map((attachment) => departmentAttachmentHtml(attachment, canEdit)).join('')}
+          ${canEdit ? `<label class="dept-attachment-add">
+            <input type="file" class="dept-attachment-input" data-dept-attachment-upload="${escapeHtml(node.id)}" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" hidden>
+            <span>+ Příloha</span>
+          </label>` : ''}
         </div>` : ''}
-      </div>
-      <div class="dept-section-body">${markdownToHtml(section.content, `dept-${section.id}`)}</div>
-      ${(attachments.length || canEdit) ? `<div class="dept-section-attachments">
-        ${attachments.map((attachment) => departmentAttachmentHtml(attachment, canEdit)).join('')}
-        ${canEdit ? `<label class="dept-attachment-add">
-          <input type="file" class="dept-attachment-input" data-dept-attachment-upload="${escapeHtml(section.id)}" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" hidden>
-          <span>+ Příloha</span>
-        </label>` : ''}
-      </div>` : ''}
-    </article>`;
+        ${node.updatedAt ? `<small class="dept-node-meta">Upraveno ${escapeHtml(formatEditDate(node.updatedAt))}${node.updatedBy ? ` · ${escapeHtml(node.updatedBy)}` : ''}</small>` : ''}`;
+
+    $('#specialView').innerHTML = `
+      <div class="dept-node-layout">
+        ${departmentTreeNavHtml(node.id)}
+        <article class="dept-node" data-node-id="${escapeHtml(node.id)}">
+          <p class="dept-crumb"><a href="${departmentHref(null)}">${escapeHtml(department.name)}</a>${section ? ` › <a href="${departmentHref(section.id)}">${escapeHtml(section.title)}</a>` : ''}</p>
+          <div class="dept-node-head">
+            <h1>${escapeHtml(node.title)}</h1>
+            ${actions}
+          </div>
+          <div id="deptEditorPanel"></div>
+          <div class="dept-node-body">${bodyHtml}</div>
+        </article>
+      </div>`;
+
+    $$('[data-dept-attachment-upload]').forEach((input) => input.onchange = () => uploadDepartmentAttachment(input));
+    $$('[data-dept-attachment-delete]').forEach((button) => button.onclick = () => deleteDepartmentAttachmentFor(button.dataset.deptAttachmentDelete));
+    if (!canEdit) return;
+    $('#deptNodeEditBtn').onclick = () => openDepartmentNodeEditor({ kind: isSection ? 'section' : 'page', node });
+    $('#deptNodeDeleteBtn').onclick = () => deleteDepartmentNode(node, pages.length);
+    if (isSection) $('#deptAddPageBtn').onclick = () => openDepartmentNodeEditor({ kind: 'page', parentId: node.id });
   }
 
   function departmentAttachmentHtml(attachment, canEdit) {
@@ -4239,7 +4398,7 @@
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nahrání se nepovedlo.');
-      await renderDepartmentPage(departmentPageCache.id);
+      await rerenderDepartment();
     } catch (error) {
       alert(error.message || 'Nahrání se nepovedlo.');
       input.disabled = false;
@@ -4258,7 +4417,7 @@
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
-      await renderDepartmentPage(departmentPageCache.id);
+      await rerenderDepartment();
     } catch (error) {
       alert(error.message || 'Smazání se nepovedlo.');
     }
@@ -4285,21 +4444,23 @@
     }
   }
 
-  function openDepartmentSectionEditor(sectionId) {
+  // One editor for both levels: a section (title + optional intro text) or a page (title + text).
+  function openDepartmentNodeEditor({ kind, node = null, parentId = null }) {
     if ($('.content-editor')) return;
-    const section = sectionId ? departmentPageCache.sections.find((item) => item.id === sectionId) : null;
-    const anchor = sectionId ? $(`.dept-section[data-section-id="${sectionId}"]`) : $('#departmentAddSectionPanel');
+    const anchor = $('#deptEditorPanel');
     if (!anchor) return;
+    const isSection = kind === 'section';
+    const heading = node ? (isSection ? 'Úprava sekce' : 'Úprava stránky') : (isSection ? 'Nová sekce' : `Nová stránka v sekci „${departmentSectionTitle(parentId)}“`);
 
     const editor = document.createElement('div');
     editor.className = 'content-editor dept-section-editor';
     editor.innerHTML = `
       <div class="content-editor-head">
-        <b>${section ? 'Úprava sekce' : 'Nová sekce'}</b>
+        <b>${escapeHtml(heading)}</b>
         <span>Markdown: <code>## nadpis</code> <code>**tučně**</code> <code>- odrážka</code> <code>&gt; citace</code></span>
       </div>
-      <input type="text" class="content-editor-title" placeholder="Název sekce" value="${section ? escapeHtml(section.title) : ''}" maxlength="100">
-      <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text sekce"></textarea>
+      <input type="text" class="content-editor-title" placeholder="${isSection ? 'Název sekce, např. Protokoly' : 'Název stránky, např. STEMI'}" value="${node ? escapeHtml(node.title) : ''}" maxlength="100">
+      <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="${isSection ? 'Úvodní text sekce' : 'Text stránky'}" placeholder="${isSection ? 'Úvodní text sekce (nepovinné) — zobrazí se nad seznamem stránek.' : ''}"></textarea>
       <div class="content-editor-preview" hidden></div>
       <p class="content-editor-error" role="alert" hidden></p>
       <div class="content-editor-actions">
@@ -4307,15 +4468,16 @@
         <button class="btn ghost small" type="button" data-ce="preview">Náhled</button>
         <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
       </div>`;
-    if (sectionId) { anchor.classList.add('editing-hidden'); anchor.after(editor); }
-    else anchor.appendChild(editor);
+    anchor.appendChild(editor);
+    const body = $('.dept-node-body');
+    if (node && body) body.hidden = true;
 
     const titleInput = $('.content-editor-title', editor);
     const textarea = $('.content-editor-text', editor);
     const preview = $('.content-editor-preview', editor);
     const errorBox = $('.content-editor-error', editor);
     const buttons = $$('[data-ce]', editor);
-    textarea.value = section ? section.content : '';
+    textarea.value = node ? node.content : '';
     const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`; };
     autosize();
     textarea.addEventListener('input', autosize);
@@ -4323,32 +4485,35 @@
 
     const setBusy = (busy) => buttons.forEach((button) => { button.disabled = busy; });
     const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
-    const close = () => { editor.remove(); if (sectionId) anchor.classList.remove('editing-hidden'); };
+    const close = () => { editor.remove(); if (body) body.hidden = false; };
 
     $('[data-ce="save"]', editor).onclick = async () => {
       showError('');
       const title = titleInput.value.trim();
       const content = textarea.value.trim();
-      if (!title) { showError('Vyplň název sekce.'); return; }
+      if (!title) { showError(isSection ? 'Vyplň název sekce.' : 'Vyplň název stránky.'); return; }
       setBusy(true);
       try {
         const response = await fetch('/api/department/sections', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ departmentId: departmentPageCache.id, id: sectionId || undefined, title, content }),
+          body: JSON.stringify({ departmentId: departmentPageCache.id, id: node?.id, parentId: node ? undefined : (parentId || undefined), title, content }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
-        close();
-        await renderDepartmentPage(departmentPageCache.id);
+        editor.remove();
+        const target = departmentHref(result.id);
+        if (location.hash === target) await rerenderDepartment();
+        else location.hash = target;
       } catch (error) {
         showError(error.message);
         setBusy(false);
       }
     };
     $('[data-ce="cancel"]', editor).onclick = () => {
-      if ((titleInput.value.trim() || textarea.value.trim()) && !confirm('Zahodit neuložené změny?')) return;
+      const dirty = node ? (titleInput.value.trim() !== node.title || textarea.value.trim() !== (node.content || '').trim()) : (titleInput.value.trim() || textarea.value.trim());
+      if (dirty && !confirm('Zahodit neuložené změny?')) return;
       close();
     };
     $('[data-ce="preview"]', editor).onclick = () => {
@@ -4358,21 +4523,115 @@
     textarea.addEventListener('input', () => { if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'dept-preview'); });
   }
 
-  async function deleteDepartmentSectionFor(sectionId) {
-    if (!confirm('Smazat tuhle sekci? Nejde to vzít zpátky.')) return;
+  async function deleteDepartmentNode(node, pageCount) {
+    const question = node.parentId
+      ? `Smazat stránku „${node.title}“ i s jejími přílohami? Nejde to vzít zpátky.`
+      : `Smazat sekci „${node.title}“${pageCount ? ` včetně ${czechCount(pageCount, 'stránky', 'stránek', 'stránek')} a jejich příloh` : ''}? Nejde to vzít zpátky.`;
+    if (!confirm(question)) return;
     try {
       const response = await fetch('/api/department/sections', {
         method: 'DELETE',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ departmentId: departmentPageCache.id, id: sectionId }),
+        body: JSON.stringify({ departmentId: departmentPageCache.id, id: node.id }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
-      await renderDepartmentPage(departmentPageCache.id);
+      location.hash = departmentHref(node.parentId || null);
     } catch (error) {
       alert(error.message || 'Smazání se nepovedlo.');
     }
+  }
+
+  // Chief picks widgets (on/off + order), the announcement and pinned pages.
+  function openDepartmentSettings() {
+    if ($('.content-editor')) return;
+    const anchor = $('#deptEditorPanel');
+    if (!anchor) return;
+    const { department } = departmentPageCache;
+    const enabled = new Set(department.widgets);
+    let order = [...department.widgets, ...DEPARTMENT_WIDGETS.map((widget) => widget.key).filter((key) => !enabled.has(key))];
+    const pinned = new Set(department.pinned);
+
+    const editor = document.createElement('div');
+    editor.className = 'content-editor dept-settings-editor';
+    editor.innerHTML = `
+      <div class="content-editor-head"><b>Hlavní strana oddělení</b><span>Nastavení platí pro všechny členy oddělení.</span></div>
+      <fieldset class="dept-settings-group">
+        <legend>Widgety — zaškrtni, co se má zobrazit, a šipkami urči pořadí</legend>
+        <ol class="dept-widget-picker" id="deptWidgetPicker"></ol>
+      </fieldset>
+      <fieldset class="dept-settings-group">
+        <legend>Oznámení oddělení</legend>
+        <textarea class="content-editor-text dept-announcement-input" id="deptAnnouncementInput" maxlength="500" placeholder="Např. Od pondělí platí nový postup u STEMI — viz Protokoly.">${escapeHtml(department.announcement)}</textarea>
+      </fieldset>
+      <fieldset class="dept-settings-group">
+        <legend>Rychlé odkazy — připnuté stránky (nejvýš 8)</legend>
+        ${departmentTree().filter((section) => section.pages.length).map((section) => `<div class="dept-pin-group"><b>${escapeHtml(section.title)}</b>
+          ${section.pages.map((page) => `<label><input type="checkbox" value="${escapeHtml(page.id)}"${pinned.has(page.id) ? ' checked' : ''}> ${escapeHtml(page.title)}</label>`).join('')}
+        </div>`).join('') || '<p class="dept-widget-empty">Oddělení zatím nemá žádné stránky.</p>'}
+      </fieldset>
+      <p class="content-editor-error" role="alert" hidden></p>
+      <div class="content-editor-actions">
+        <button class="btn primary small" type="button" data-ce="save">Uložit</button>
+        <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
+      </div>`;
+    anchor.appendChild(editor);
+
+    const picker = $('#deptWidgetPicker', editor);
+    const renderPicker = () => {
+      picker.innerHTML = order.map((key, index) => {
+        const meta = DEPARTMENT_WIDGETS.find((widget) => widget.key === key);
+        return `<li>
+          <label><input type="checkbox" data-widget-key="${key}"${enabled.has(key) ? ' checked' : ''}> ${icon(meta.icon)}${meta.label}</label>
+          <span class="dept-widget-move">
+            <button type="button" class="btn ghost small" data-move="${index}" data-dir="-1" aria-label="Posunout ${meta.label} nahoru"${index === 0 ? ' disabled' : ''}>↑</button>
+            <button type="button" class="btn ghost small" data-move="${index}" data-dir="1" aria-label="Posunout ${meta.label} dolů"${index === order.length - 1 ? ' disabled' : ''}>↓</button>
+          </span>
+        </li>`;
+      }).join('');
+      $$('[data-widget-key]', picker).forEach((input) => input.onchange = () => {
+        if (input.checked) enabled.add(input.dataset.widgetKey); else enabled.delete(input.dataset.widgetKey);
+      });
+      $$('[data-move]', picker).forEach((button) => button.onclick = () => {
+        const from = Number(button.dataset.move);
+        const to = from + Number(button.dataset.dir);
+        [order[from], order[to]] = [order[to], order[from]];
+        renderPicker();
+      });
+    };
+    renderPicker();
+
+    const errorBox = $('.content-editor-error', editor);
+    const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
+    $('[data-ce="cancel"]', editor).onclick = () => editor.remove();
+    $('[data-ce="save"]', editor).onclick = async () => {
+      showError('');
+      const pinnedIds = $$('.dept-pin-group input:checked', editor).map((input) => input.value);
+      if (pinnedIds.length > 8) { showError('Připnout jde nejvýš 8 stránek.'); return; }
+      const buttons = $$('[data-ce]', editor);
+      buttons.forEach((button) => { button.disabled = true; });
+      try {
+        const response = await fetch('/api/department/settings', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            departmentId: departmentPageCache.id,
+            widgets: order.filter((key) => enabled.has(key)),
+            announcement: $('#deptAnnouncementInput', editor).value.trim(),
+            pinned: pinnedIds,
+          }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
+        editor.remove();
+        await rerenderDepartment();
+      } catch (error) {
+        showError(error.message);
+        buttons.forEach((button) => { button.disabled = false; });
+      }
+    };
   }
 
   // ---------- department recruitment board ----------
@@ -6883,7 +7142,10 @@
       if (hash.startsWith('category/')) return renderCategory(hash.slice('category/'.length));
       if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
       if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
-      if (hash.startsWith('department/')) return renderDepartmentPage(hash.slice('department/'.length));
+      if (hash.startsWith('department/')) {
+        const [departmentId, nodeId] = hash.slice('department/'.length).split('/').map((part) => decodeURIComponent(part));
+        return renderDepartmentPage(departmentId, nodeId || null);
+      }
       if (hash === 'admin' || hash.startsWith('admin/')) {
         const key = hash.split('/')[1] || 'overview';
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';

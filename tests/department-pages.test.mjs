@@ -10,8 +10,8 @@ const READER_ROLES = ['555'];
 
 const SEED_POSITIONS = [{ id: 'emt', name: 'EMT', tag: 'EMT', sort_order: 110 }];
 const SEED_DEPARTMENTS = [
-  { id: 'cardiology', name: 'Cardiology', sort_order: 30 },
-  { id: 'surgery', name: 'Surgery', sort_order: 20 },
+  { id: 'cardiology', name: 'Cardiology', sort_order: 30, widgets: null, announcement: '', pinned_pages: null },
+  { id: 'surgery', name: 'Surgery', sort_order: 20, widgets: null, announcement: '', pinned_pages: null },
 ];
 
 function makeEnv() {
@@ -23,6 +23,7 @@ function makeEnv() {
   const sectionHistory = [];
   let historyIdSeq = 1;
   const activity = [];
+  const pendingRequests = new Map(); // departmentId -> count
 
   const statement = (sql, args) => ({
     async all() {
@@ -34,7 +35,7 @@ function makeEnv() {
           .filter((r) => r.department_id === args[0])
           .map((r) => {
             const m = members.get(r.discord_id);
-            return m ? { discord_id: m.discord_id, tag: m.tag, number: m.number, full_name: m.full_name, is_chief: r.is_chief } : null;
+            return m ? { discord_id: m.discord_id, tag: m.tag, number: m.number, full_name: m.full_name, phone: m.phone || '', is_chief: r.is_chief } : null;
           })
           .filter(Boolean)
           .sort((a, b) => b.is_chief - a.is_chief || a.full_name.localeCompare(b.full_name));
@@ -56,6 +57,12 @@ function makeEnv() {
           .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
         return { results: rows };
       }
+      if (sql.startsWith('SELECT id FROM department_sections WHERE parent_id')) {
+        return { results: [...sections.values()].filter((s) => s.parent_id === args[0]) };
+      }
+      if (sql.startsWith('SELECT id FROM department_sections WHERE department_id = ?1 AND parent_id IS NOT NULL')) {
+        return { results: [...sections.values()].filter((s) => s.department_id === args[0] && s.parent_id) };
+      }
       if (sql.includes('FROM department_sections')) {
         const rows = [...sections.values()].filter((s) => s.department_id === args[0]).sort((a, b) => a.sort_order - b.sort_order);
         return { results: rows };
@@ -69,9 +76,16 @@ function makeEnv() {
       return { results: [] };
     },
     async first() {
-      if (sql.startsWith('SELECT id, name FROM roster_departments')) {
+      if (sql.startsWith('SELECT id, name') && sql.includes('FROM roster_departments')) {
         const d = departments.get(args[0]);
-        return d ? { id: d.id, name: d.name } : null;
+        return d ? { ...d } : null;
+      }
+      if (sql.includes('FROM department_accreditation_requests')) {
+        return { n: pendingRequests.get(args[0]) || 0 };
+      }
+      if (sql.startsWith('SELECT department_id, parent_id FROM department_sections')) {
+        const s = sections.get(args[0]);
+        return s ? { department_id: s.department_id, parent_id: s.parent_id } : null;
       }
       if (sql.startsWith('SELECT name FROM roster_departments')) {
         const d = departments.get(args[0]);
@@ -93,8 +107,8 @@ function makeEnv() {
         return s && s.department_id === args[1] ? { title: s.title } : null;
       }
       if (sql.startsWith('SELECT MAX(sort_order) AS m FROM department_sections')) {
-        const rows = [...sections.values()].filter((s) => s.department_id === args[0]);
-        return { m: Math.max(0, ...rows.map((s) => s.sort_order)) };
+        const rows = [...sections.values()].filter((s) => s.department_id === args[0] && (s.parent_id || null) === (args[1] || null));
+        return { m: rows.length ? Math.max(...rows.map((s) => s.sort_order)) : null };
       }
       return null;
     },
@@ -105,7 +119,7 @@ function makeEnv() {
         const key = `${args[0]}|${args[1]}`;
         memberDepartments.set(key, { discord_id: args[0], department_id: args[1], is_chief: args[2] });
       } else if (sql.startsWith('INSERT INTO department_sections')) {
-        sections.set(args[0], { id: args[0], department_id: args[1], title: args[2], content: args[3], sort_order: args[4], created_by_name: args[6], updated_at: args[7] });
+        sections.set(args[0], { id: args[0], department_id: args[1], parent_id: args[2], title: args[3], content: args[4], sort_order: args[5], created_by_name: args[7], updated_at: args[8] });
       } else if (sql.startsWith('UPDATE department_sections SET title')) {
         const s = sections.get(args[0]);
         if (s) { s.title = args[1]; s.content = args[2]; s.created_by_name = args[4]; s.updated_at = args[5]; }
@@ -123,6 +137,8 @@ function makeEnv() {
         for (let i = sectionHistory.length - 1; i >= 0; i--) {
           if (sectionHistory[i].section_id === sectionId && !keepIds.has(sectionHistory[i].id)) sectionHistory.splice(i, 1);
         }
+      } else if (sql.startsWith('UPDATE roster_departments SET widgets')) {
+        Object.assign(departments.get(args[0]), { widgets: args[1], announcement: args[2], pinned_pages: args[3] });
       } else if (sql.startsWith('INSERT INTO activity_log')) {
         activity.push(args[3]);
       }
@@ -130,7 +146,7 @@ function makeEnv() {
     },
   });
   const db = {
-    positions, departments, members, memberDepartments, sections, sectionHistory, activity,
+    positions, departments, members, memberDepartments, sections, sectionHistory, activity, pendingRequests,
     prepare(sql) {
       return { ...statement(sql, []), bind: (...args) => statement(sql, args) };
     },
@@ -353,4 +369,111 @@ test('neplatné požadavky na sekce jsou odmítnuty', async () => {
 
   const unknownDept = await call(env, cookie, 'GET', '/api/department?id=neexistuje');
   assert.equal(unknownDept.status, 404);
+});
+
+async function chiefOf(env, db, departmentId, id = '40') {
+  db.members.set(id, { discord_id: id, tag: 'EMT', number: 1, full_name: `Chief ${id}`, phone: '555-0101', active: 1 });
+  directAssign(db, id, departmentId, true);
+  return loginCookie(env, READER_ROLES, { id, nick: null });
+}
+
+test('stránky se vkládají pod sekci; pod stránku ani do cizího oddělení to nejde', async () => {
+  const { env, db } = makeEnv();
+  const cookie = await chiefOf(env, db, 'cardiology');
+  const section = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'Protokoly' })).json();
+  const page = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', parentId: section.id, title: 'STEMI', content: 'EKG do 10 min' })).json();
+  const page2 = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', parentId: section.id, title: 'Arytmie' })).json();
+  assert.equal(db.sections.get(page.id).parent_id, section.id);
+  assert.ok(db.sections.get(page2.id).sort_order > db.sections.get(page.id).sort_order, 'nová stránka jde na konec sekce');
+
+  const nested = await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', parentId: page.id, title: 'Podstránka' });
+  assert.equal(nested.status, 400, 'strom má jen dvě úrovně');
+
+  const surgeryAdmin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '41', nick: null });
+  const surgerySection = await (await call(env, surgeryAdmin, 'POST', '/api/department/sections', { departmentId: 'surgery', title: 'Sál' })).json();
+  const crossDepartment = await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', parentId: surgerySection.id, title: 'Cizí' });
+  assert.equal(crossDepartment.status, 404);
+
+  const view = await (await call(env, cookie, 'GET', '/api/department?id=cardiology')).json();
+  const byTitle = Object.fromEntries(view.sections.map((s) => [s.title, s.parentId]));
+  assert.deepEqual(byTitle, { Protokoly: null, STEMI: section.id, Arytmie: section.id });
+});
+
+test('smazání sekce smaže i její stránky; smazání stránky nechá sekci být', async () => {
+  const { env, db } = makeEnv();
+  const cookie = await chiefOf(env, db, 'cardiology');
+  const a = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'A' })).json();
+  const a1 = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', parentId: a.id, title: 'A1' })).json();
+  const a2 = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', parentId: a.id, title: 'A2' })).json();
+  const b = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'B' })).json();
+  const b1 = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', parentId: b.id, title: 'B1' })).json();
+
+  assert.equal((await call(env, cookie, 'DELETE', '/api/department/sections', { departmentId: 'cardiology', id: b1.id })).status, 200);
+  assert.equal(db.sections.has(b.id), true);
+
+  assert.equal((await call(env, cookie, 'DELETE', '/api/department/sections', { departmentId: 'cardiology', id: a.id })).status, 200);
+  assert.deepEqual([a.id, a1.id, a2.id].map((id) => db.sections.has(id)), [false, false, false]);
+  assert.equal(db.sections.has(b.id), true);
+});
+
+test('bez nastavení má oddělení výchozí widgety; chief je změní, přidá oznámení a připne stránky', async () => {
+  const { env, db } = makeEnv();
+  const cookie = await chiefOf(env, db, 'cardiology');
+  const section = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'Protokoly' })).json();
+  const page = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', parentId: section.id, title: 'STEMI' })).json();
+
+  const before = await (await call(env, cookie, 'GET', '/api/department?id=cardiology')).json();
+  assert.deepEqual(before.department.widgets, ['announcement', 'members', 'recent', 'recruitment']);
+  assert.equal(before.department.announcement, '');
+  assert.deepEqual(before.department.pinned, []);
+
+  const saved = await call(env, cookie, 'POST', '/api/department/settings', {
+    departmentId: 'cardiology', widgets: ['chief', 'links', 'announcement'], announcement: 'Nový postup u STEMI', pinned: [page.id],
+  });
+  assert.equal(saved.status, 200);
+  const after = await (await call(env, cookie, 'GET', '/api/department?id=cardiology')).json();
+  assert.deepEqual(after.department.widgets, ['chief', 'links', 'announcement'], 'pořadí zůstane, jak ho chief nastavil');
+  assert.equal(after.department.announcement, 'Nový postup u STEMI');
+  assert.deepEqual(after.department.pinned, [page.id]);
+
+  const none = await call(env, cookie, 'POST', '/api/department/settings', { departmentId: 'cardiology', widgets: [], announcement: '', pinned: [] });
+  assert.equal(none.status, 200);
+  assert.deepEqual((await (await call(env, cookie, 'GET', '/api/department?id=cardiology')).json()).department.widgets, [], 'chief smí vypnout všechny widgety');
+});
+
+test('nastavení hlavní strany: jen chief/admin, neznámé widgety a připnutí sekce místo stránky se odmítnou', async () => {
+  const { env, db } = makeEnv();
+  const cookie = await chiefOf(env, db, 'cardiology');
+  const section = await (await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'Protokoly' })).json();
+
+  assert.equal((await call(env, cookie, 'POST', '/api/department/settings', { departmentId: 'cardiology', widgets: ['hacker'] })).status, 400);
+  assert.equal((await call(env, cookie, 'POST', '/api/department/settings', { departmentId: 'cardiology', widgets: [], pinned: [section.id] })).status, 400, 'připnout jde jen stránky');
+
+  db.members.set('42', { discord_id: '42', tag: 'EMT', number: 2, full_name: 'Člen', active: 1 });
+  directAssign(db, '42', 'cardiology', false);
+  const member = await loginCookie(env, READER_ROLES, { id: '42', nick: null });
+  assert.equal((await call(env, member, 'POST', '/api/department/settings', { departmentId: 'cardiology', widgets: [] })).status, 403);
+
+  const otherChief = await chiefOf(env, db, 'surgery', '43');
+  assert.equal((await call(env, otherChief, 'POST', '/api/department/settings', { departmentId: 'cardiology', widgets: [] })).status, 403);
+
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '44', nick: null });
+  assert.equal((await call(env, admin, 'POST', '/api/department/settings', { departmentId: 'cardiology', widgets: ['members'] })).status, 200);
+});
+
+test('data pro widgety: telefon členů pro kontakt a počet čekajících žádostí jen pro chiefa', async () => {
+  const { env, db } = makeEnv();
+  const chief = await chiefOf(env, db, 'cardiology');
+  db.pendingRequests.set('cardiology', 3);
+  db.members.set('45', { discord_id: '45', tag: 'EMT', number: 2, full_name: 'Člen', active: 1 });
+  directAssign(db, '45', 'cardiology', false);
+  const member = await loginCookie(env, READER_ROLES, { id: '45', nick: null });
+
+  const chiefView = await (await call(env, chief, 'GET', '/api/department?id=cardiology')).json();
+  assert.equal(chiefView.recruitment.pendingCount, 3);
+  assert.equal(chiefView.members.find((m) => m.isChief).phone, '555-0101');
+
+  const memberView = await (await call(env, member, 'GET', '/api/department?id=cardiology')).json();
+  assert.equal(memberView.recruitment.pendingCount, null, 'plain člen počet žádostí nevidí');
+  assert.deepEqual(memberView.recruitment.postings, []);
 });
