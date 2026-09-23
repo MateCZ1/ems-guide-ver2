@@ -7552,9 +7552,10 @@
       <input type="text" id="profileName" class="profile-gate-input" maxlength="40" autocomplete="off" placeholder="Jan Novák">
       <label class="profile-gate-label" for="profileTag">Volačka</label>
       <select id="profileTag" class="profile-gate-input">
-        <option value="">— vyber volačku —</option>
+        ${options.ranks.length === 1 ? '' : '<option value="">— vyber volačku —</option>'}
         ${options.ranks.map((rank) => `<option value="${escapeHtml(rank.tag)}">${escapeHtml(rank.tag)} — ${escapeHtml(rank.names.join(', '))}</option>`).join('')}
       </select>
+      <p class="profile-gate-hint">Noví členové začínají jako EMT. Vyšší hodnost získáš přes žádost o povýšení.</p>
       <p class="profile-gate-preview">Tvoje přezdívka bude: <b id="profilePreview">—</b> <small id="profileLength"></small></p>
       <p class="content-editor-error" id="profileError" role="alert" hidden></p>
       <div class="profile-gate-actions">

@@ -1667,3 +1667,4 @@ body.profile-gate-open { overflow: hidden; }
 .profile-gate-preview small { float: right; color: var(--subtle); font-variant-numeric: tabular-nums; }
 .profile-gate-preview small.over { color: var(--red); font-weight: 700; }
 .profile-gate-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.profile-gate-hint { margin: 0 !important; color: var(--subtle) !important; font-size: 12px !important; }

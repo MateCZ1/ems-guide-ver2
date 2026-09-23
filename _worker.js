@@ -3212,14 +3212,20 @@ async function deleteRosterDepartment(request, env, session) {
 
 // ---------- first-login profile gate ----------
 // Someone without an active roster row (no "[TAG] Name" nickname the system
-// recognises) is let in only as far as this form: they pick their rank from the
-// known tags and type their IC name, the bot sets their Discord nickname to
+// recognises) is let in only as far as this form: they type their IC name and
+// pick a starting callsign, the bot sets their Discord nickname to
 // "[TAG] Name", and the roster picks it up exactly like a normal login would.
+// Newcomers may only start as EMT — higher ranks come through promotions.
 const PROFILE_GATE_ALLOWED_PATHS = new Set(['/api/session', '/api/session/refresh', '/api/profile/options', '/api/profile/setup']);
 const PROFILE_NAME_PATTERN = /^[\p{L}][\p{L}\p{M} .'-]*$/u;
+const PROFILE_STARTING_TAGS = ['EMT'];
+
+function isStartingTag(tag) {
+  return PROFILE_STARTING_TAGS.some((allowed) => allowed.toLowerCase() === String(tag || '').toLowerCase());
+}
 
 async function getProfileOptions(env, session) {
-  const positions = await loadRosterPositions(env);
+  const positions = (await loadRosterPositions(env)).filter((position) => isStartingTag(position.tag));
   const suggestedName = String(session.displayName || '').replace(/^\[[^\]]*\]\s*/, '').trim();
   return json({ ok: true, ranks: rankOptionsFromPositions(positions), suggestedName, maxNickLength: DISCORD_NICK_MAX });
 }
@@ -3235,6 +3241,7 @@ async function setupProfile(request, env, session) {
   const fullName = String(body?.fullName || '').replace(/\s+/g, ' ').trim();
   const tag = await canonicalRosterTag(env, String(body?.tag || '').trim());
   if (!tag) return json({ ok: false, error: 'Vyber volačku ze seznamu.' }, 400);
+  if (!isStartingTag(tag)) return json({ ok: false, error: `Noví členové začínají jako ${PROFILE_STARTING_TAGS.join(' / ')} — vyšší hodnost se získává povýšením.` }, 400);
   if (fullName.length < 2 || !PROFILE_NAME_PATTERN.test(fullName)) return json({ ok: false, error: 'Zadej IC jméno — jen písmena, mezery, tečka, apostrof nebo pomlčka.' }, 400);
   const nick = `[${tag}] ${fullName}`;
   if (nick.length > DISCORD_NICK_MAX) return json({ ok: false, error: `Přezdívka „${nick}“ je delší než ${DISCORD_NICK_MAX} znaků, což Discord nedovolí. Zkrať jméno.` }, 400);

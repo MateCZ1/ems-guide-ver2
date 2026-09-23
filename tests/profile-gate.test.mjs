@@ -105,7 +105,7 @@ test('kdo nemá volačku, dostane jen formulář — ostatní API i materiály j
   assert.match(data, /"categories":\[\]/, 'materiály se bez volačky neposílají');
 
   const options = await (await call(env, cookie, 'GET', '/api/profile/options')).json();
-  assert.deepEqual(options.ranks.map((r) => r.tag), ['EMT', 'PM']);
+  assert.deepEqual(options.ranks.map((r) => r.tag), ['EMT'], 'nový člen si může vybrat jen EMT');
   assert.equal(options.suggestedName, 'Pepa bez volačky');
 });
 
@@ -137,6 +137,7 @@ test('formulář přijme jen známou volačku a rozumné jméno, které se vejde
   const cookie = await loginCookie(env, { nick: null });
   const bad = async (body) => (await call(env, cookie, 'POST', '/api/profile/setup', body)).status;
   assert.equal(await bad({ fullName: 'Jan Novák', tag: 'GENERÁL' }), 400, 'volačka, kterou systém nezná');
+  assert.equal(await bad({ fullName: 'Jan Novák', tag: 'PM' }), 400, 'vyšší hodnost si nový člen sám nastavit nemůže');
   assert.equal(await bad({ fullName: 'J', tag: 'EMT' }), 400);
   assert.equal(await bad({ fullName: '<script>', tag: 'EMT' }), 400);
   assert.equal(await bad({ fullName: 'Maximilián Alexandr Novák-Dvořák', tag: 'EMT' }), 400, 'přes 32 znaků');
