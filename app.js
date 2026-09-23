@@ -2051,10 +2051,10 @@
   function promotionMyRequestHtml(request) {
     const status = promotionStatusLabel(request.status);
     return `<div class="promo-my-request">
-      <div class="promo-my-request-head"><b>Tvoje žádost</b><span class="promo-status ${status.cls}">${status.text}</span></div>
+      <div class="promo-my-request-head"><span class="promo-status ${status.cls}">${status.text}</span></div>
       <p>${escapeHtml(request.currentPosition)} → <b>${escapeHtml(request.desiredPosition)}</b></p>
       ${request.message ? `<p class="promo-message">${escapeHtml(request.message)}</p>` : ''}
-      <small>Odesláno ${escapeHtml(formatEditDate(request.createdAt))}</small>
+      <small>Odesláno ${escapeHtml(formatEditDate(request.createdAt))}${request.decidedAt ? ` · Vyřízeno ${escapeHtml(formatEditDate(request.decidedAt))}` : ''}</small>
     </div>`;
   }
 
@@ -2077,38 +2077,44 @@
   function renderPromotionsBody() {
     const container = $('#promotionsBody');
     if (!container || !promotionsCache) return;
-    const { positions, currentCallsign, joinedAt, myRequest, pendingRequests } = promotionsCache;
+    const { positions, currentCallsign, currentPositionName, joinedAt, myRequests, hasPendingRequest, pendingRequests } = promotionsCache;
     const tenureText = formatTenure(joinedAt);
     const positionOptionsHtml = `<option value="">— vyber —</option>${positions.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('')}`;
+    const canSubmit = currentCallsign && !hasPendingRequest;
 
     container.innerHTML = `
       ${pendingRequests.length ? `<div class="promo-requests">
         <b>Čekající žádosti o povýšení</b>
         ${pendingRequests.map(promotionRequestRowHtml).join('')}
       </div>` : ''}
-      ${myRequest ? promotionMyRequestHtml(myRequest) : (currentCallsign ? `
+      ${myRequests.length ? `<div class="promo-history">
+        <b>Tvoje žádosti</b>
+        ${myRequests.map(promotionMyRequestHtml).join('')}
+      </div>` : ''}
+      ${canSubmit ? `
         <div class="promo-form-card">
           <h2>Nová žádost</h2>
-          <div class="promo-field"><label for="promoCurrentPosition">Aktuální pozice</label><select id="promoCurrentPosition">${positionOptionsHtml}</select></div>
+          <div class="promo-field"><label>Aktuální pozice</label><input type="text" value="${escapeHtml(currentPositionName || currentCallsign)}" disabled></div>
           <div class="promo-field"><label for="promoDesiredPosition">Požadovaná pozice</label><select id="promoDesiredPosition">${positionOptionsHtml}</select></div>
           <div class="promo-field"><label>Doba u EMS</label><input type="text" value="${tenureText ? `${tenureText} (volačka ${escapeHtml(currentCallsign)})` : 'Neznámá'}" disabled></div>
           <div class="promo-field"><label for="promoMessage">Zdůvodnění</label><textarea id="promoMessage" maxlength="1500" placeholder="Proč by sis povýšení zasloužil/a?"></textarea></div>
           <p class="promo-error" id="promoError" hidden></p>
           <button type="button" class="btn primary" id="promoSubmitBtn">Odeslat žádost</button>
-        </div>` : '<div class="empty-card">Nejdřív potřebuješ mít v systému volačku.</div>')}`;
+        </div>` : ''}
+      ${!currentCallsign ? '<div class="empty-card">Nejdřív potřebuješ mít v systému volačku.</div>' : ''}
+      ${hasPendingRequest ? '<p class="edit-note">Čekáš na vyřízení předchozí žádosti — novou budeš moct poslat, jakmile se tahle vyřídí.</p>' : ''}`;
 
     $$('[data-promo-decide]', container).forEach((button) => button.onclick = () => decidePromotion(button));
-    if (!myRequest && currentCallsign) $('#promoSubmitBtn').onclick = submitPromotionRequest;
+    if (canSubmit) $('#promoSubmitBtn').onclick = submitPromotionRequest;
   }
 
   async function submitPromotionRequest() {
     const errorBox = $('#promoError');
     errorBox.hidden = true;
-    const currentPosition = $('#promoCurrentPosition').value;
     const desiredPosition = $('#promoDesiredPosition').value;
     const message = $('#promoMessage').value.trim();
-    if (!currentPosition || !desiredPosition) {
-      errorBox.textContent = 'Vyber aktuální i požadovanou pozici.';
+    if (!desiredPosition) {
+      errorBox.textContent = 'Vyber požadovanou pozici.';
       errorBox.hidden = false;
       return;
     }
@@ -2119,7 +2125,7 @@
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentPosition, desiredPosition, message }),
+        body: JSON.stringify({ desiredPosition, message }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Odeslání se nepovedlo.');

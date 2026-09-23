@@ -11,6 +11,8 @@ const READER_ROLES = ['555'];
 const SEED_POSITIONS = [
   { id: 'emt', name: 'EMT', tag: 'EMT', sort_order: 110 },
   { id: 'advanced-emt', name: 'Advanced EMT', tag: 'AEMT', sort_order: 100 },
+  { id: 'hospital-director', name: 'Hospital Director', tag: 'Director', sort_order: 10 },
+  { id: 'deputy-director', name: 'Deputy Director', tag: 'Director', sort_order: 20 },
 ];
 
 function makeEnv() {
@@ -28,6 +30,10 @@ function makeEnv() {
         const rows = [...requests.values()].filter((r) => r.status === 'pending').sort((a, b) => a.created_at.localeCompare(b.created_at));
         return { results: rows };
       }
+      if (sql.startsWith('SELECT id, current_position, desired_position, message, status, created_at, decided_at FROM promotion_requests WHERE discord_id')) {
+        const rows = [...requests.values()].filter((r) => r.discord_id === args[0]).sort((a, b) => b.created_at.localeCompare(a.created_at));
+        return { results: rows };
+      }
       return { results: [] };
     },
     async first() {
@@ -35,13 +41,9 @@ function makeEnv() {
         const m = members.get(args[0]);
         return m && m.active ? { tag: m.tag, number: m.number, assigned_at: m.assigned_at } : null;
       }
-      if (sql.startsWith('SELECT discord_id, full_name, assigned_at FROM roster_members')) {
+      if (sql.startsWith('SELECT discord_id, full_name, tag, assigned_at FROM roster_members')) {
         const m = members.get(args[0]);
-        return m && m.active ? { discord_id: m.discord_id, full_name: m.full_name, assigned_at: m.assigned_at } : null;
-      }
-      if (sql.startsWith('SELECT id, current_position, desired_position, message, status, created_at, decided_at FROM promotion_requests WHERE discord_id')) {
-        const rows = [...requests.values()].filter((r) => r.discord_id === args[0]).sort((a, b) => b.created_at.localeCompare(a.created_at));
-        return rows[0] || null;
+        return m && m.active ? { discord_id: m.discord_id, full_name: m.full_name, tag: m.tag, assigned_at: m.assigned_at } : null;
       }
       if (sql.startsWith("SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND status = 'pending'")) {
         const has = [...requests.values()].some((r) => r.discord_id === args[0] && r.status === 'pending');
@@ -116,33 +118,37 @@ function call(env, cookie, method, path, body) {
   }), env);
 }
 
-test('žádost o povýšení vyžaduje volačku a nejde poslat duplicitně', async () => {
+test('žádost o povýšení vyžaduje volačku a nejde poslat duplicitně, dokud čeká na vyřízení', async () => {
   const { env, db } = makeEnv();
   const noRoster = await loginCookie(env, READER_ROLES, { id: '1', nick: null });
-  const denied = await call(env, noRoster, 'POST', '/api/promotions', { currentPosition: 'EMT', desiredPosition: 'Advanced EMT' });
+  const denied = await call(env, noRoster, 'POST', '/api/promotions', { desiredPosition: 'Advanced EMT' });
   assert.equal(denied.status, 400);
 
   db.members.set('2', { discord_id: '2', tag: 'EMT', number: 1, full_name: 'Žadatel', assigned_at: '2024-01-15T00:00:00.000Z', active: 1 });
   const withRoster = await loginCookie(env, READER_ROLES, { id: '2', nick: null });
-  const ok = await call(env, withRoster, 'POST', '/api/promotions', { currentPosition: 'EMT', desiredPosition: 'Advanced EMT', message: 'Jsem tu už dlouho.' });
+  const ok = await call(env, withRoster, 'POST', '/api/promotions', { desiredPosition: 'Advanced EMT', message: 'Jsem tu už dlouho.' });
   assert.equal(ok.status, 200);
+  assert.equal(db.requests.get([...db.requests.keys()][0]).current_position, 'EMT', 'aktuální pozice se dopočítá z hodnosti v rosteru, ne z požadavku');
 
-  const dup = await call(env, withRoster, 'POST', '/api/promotions', { currentPosition: 'EMT', desiredPosition: 'Advanced EMT' });
+  const dup = await call(env, withRoster, 'POST', '/api/promotions', { desiredPosition: 'Advanced EMT' });
   assert.equal(dup.status, 400);
 });
 
-test('/api/promotions vrací pozice, dobu u EMS a vlastní žádost; admin navíc vidí čekající žádosti', async () => {
+test('/api/promotions vrací pozice, aktuální pozici, dobu u EMS a celou vlastní historii; admin navíc vidí čekající žádosti', async () => {
   const { env, db } = makeEnv();
   db.members.set('3', { discord_id: '3', tag: 'EMT', number: 2, full_name: 'Emily Nováková', assigned_at: '2024-01-01T00:00:00.000Z', active: 1 });
   const applicant = await loginCookie(env, READER_ROLES, { id: '3', nick: null });
-  await call(env, applicant, 'POST', '/api/promotions', { currentPosition: 'EMT', desiredPosition: 'Advanced EMT', message: 'Zasloužím si to.' });
+  await call(env, applicant, 'POST', '/api/promotions', { desiredPosition: 'Advanced EMT', message: 'Zasloužím si to.' });
 
   const mine = await (await call(env, applicant, 'GET', '/api/promotions')).json();
-  assert.equal(mine.positions.length, 2);
+  assert.equal(mine.positions.length, 4);
   assert.equal(mine.currentCallsign, 'EMT-2');
+  assert.equal(mine.currentPositionName, 'EMT', 'jednoznačná hodnost se dá přeložit na název pozice');
   assert.equal(mine.joinedAt, '2024-01-01T00:00:00.000Z');
-  assert.equal(mine.myRequest.status, 'pending');
-  assert.equal(mine.myRequest.desiredPosition, 'Advanced EMT');
+  assert.equal(mine.hasPendingRequest, true);
+  assert.equal(mine.myRequests.length, 1);
+  assert.equal(mine.myRequests[0].status, 'pending');
+  assert.equal(mine.myRequests[0].desiredPosition, 'Advanced EMT');
   assert.deepEqual(mine.pendingRequests, [], 'plain čtenář čekající žádosti ostatních nevidí');
 
   const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '4', nick: null });
@@ -151,11 +157,11 @@ test('/api/promotions vrací pozice, dobu u EMS a vlastní žádost; admin naví
   assert.equal(adminView.pendingRequests[0].applicantName, 'Emily Nováková');
 });
 
-test('jen admin smí žádost schválit nebo zamítnout, dvakrát vyřídit nejde', async () => {
+test('jen admin smí žádost schválit nebo zamítnout, dvakrát vyřídit nejde; po vyřízení jde poslat další žádost a vidí se v historii', async () => {
   const { env, db } = makeEnv();
   db.members.set('5', { discord_id: '5', tag: 'EMT', number: 3, full_name: 'Žadatel Pět', assigned_at: '2023-06-01T00:00:00.000Z', active: 1 });
   const applicant = await loginCookie(env, READER_ROLES, { id: '5', nick: null });
-  await call(env, applicant, 'POST', '/api/promotions', { currentPosition: 'EMT', desiredPosition: 'Advanced EMT' });
+  await call(env, applicant, 'POST', '/api/promotions', { desiredPosition: 'Advanced EMT' });
   const requestId = [...db.requests.values()][0].id;
 
   const reader = await loginCookie(env, READER_ROLES, { id: '6', nick: null });
@@ -170,7 +176,26 @@ test('jen admin smí žádost schválit nebo zamítnout, dvakrát vyřídit nejd
   const again = await call(env, admin, 'POST', '/api/promotions/decide', { id: requestId, approve: false });
   assert.equal(again.status, 400, 'jednou vyřízená žádost se znovu vyřídit nedá');
 
-  // Po vyřízení může žadatel poslat novou žádost.
-  const another = await call(env, applicant, 'POST', '/api/promotions', { currentPosition: 'Advanced EMT', desiredPosition: 'EMT' });
+  const afterDecision = await (await call(env, applicant, 'GET', '/api/promotions')).json();
+  assert.equal(afterDecision.hasPendingRequest, false, 'po schválení už nic nečeká na vyřízení');
+
+  // Po vyřízení může žadatel poslat novou žádost (roster jejich hodnost nezměnil, takže je pořád EMT).
+  const another = await call(env, applicant, 'POST', '/api/promotions', { desiredPosition: 'Advanced EMT', message: 'Zkusím to znovu.' });
   assert.equal(another.status, 200);
+
+  const historyView = await (await call(env, applicant, 'GET', '/api/promotions')).json();
+  assert.equal(historyView.myRequests.length, 2, 'obě žádosti (vyřízená i nová) se v historii vidí');
+  assert.equal(historyView.hasPendingRequest, true);
+});
+
+test('když volačka odpovídá víc pojmenovaným pozicím naráz, aktuální pozice se ukáže jako holá hodnost', async () => {
+  const { env, db } = makeEnv();
+  db.members.set('8', { discord_id: '8', tag: 'Director', number: 1, full_name: 'Nejednoznačný Ředitel', assigned_at: '2022-01-01T00:00:00.000Z', active: 1 });
+  const applicant = await loginCookie(env, READER_ROLES, { id: '8', nick: null });
+
+  const session = await (await call(env, applicant, 'GET', '/api/promotions')).json();
+  assert.equal(session.currentPositionName, 'Director', 'dvě pozice sdílí tag Director, takže se nedá vybrat jedna jednoznačně');
+
+  await call(env, applicant, 'POST', '/api/promotions', { desiredPosition: 'Hospital Director' });
+  assert.equal([...db.requests.values()][0].current_position, 'Director');
 });

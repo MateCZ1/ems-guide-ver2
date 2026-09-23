@@ -3697,29 +3697,48 @@ async function decideDepartmentAccreditation(request, env, session) {
 // still flows through the Discord-nickname → sync path (or a manual
 // "Volačka" admin fix), so auto-mutating the roster here could get
 // silently clobbered by the next login/nightly resync and look broken.
+// A person's current position name is resolved from their live roster tag,
+// never taken from client input — one tag can map to several named
+// positions (e.g. "Director" ← both "Hospital Director" and "Deputy
+// Director"), so this is a best-effort label, not a hard identity: exactly
+// one match resolves to that name, anything else (0 or 2+ matches) just
+// falls back to showing the tag itself. Either way it's never a field the
+// requester types or picks.
+function resolveCurrentPositionName(positions, tag) {
+  if (!tag) return null;
+  const matches = positions.filter((position) => position.tag === tag);
+  return matches.length === 1 ? matches[0].name : tag;
+}
+
 async function getPromotionRequests(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
-  const [positions, memberRow, myRequestRow, pendingRows] = await Promise.all([
+  const [positions, memberRow, myRequestRows, pendingRows] = await Promise.all([
     loadRosterPositions(env),
     env.DB.prepare('SELECT tag, number, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     env.DB.prepare(
-      "SELECT id, current_position, desired_position, message, status, created_at, decided_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 1"
-    ).bind(session.sub).first(),
+      'SELECT id, current_position, desired_position, message, status, created_at, decided_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 10'
+    ).bind(session.sub).all(),
     isAdmin(session)
       ? env.DB.prepare(
           "SELECT id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, created_at FROM promotion_requests WHERE status = 'pending' ORDER BY created_at ASC"
         ).all()
       : null,
   ]);
+  const myRequests = (myRequestRows.results || []).map((row) => ({
+    id: row.id, currentPosition: row.current_position, desiredPosition: row.desired_position,
+    message: row.message || '', status: row.status, createdAt: row.created_at, decidedAt: row.decided_at,
+  }));
   return json({
     ok: true,
     positions: positions.map((position) => ({ id: position.id, name: position.name })),
     currentCallsign: memberRow ? `${memberRow.tag}-${memberRow.number}` : null,
+    currentPositionName: memberRow ? resolveCurrentPositionName(positions, memberRow.tag) : null,
     joinedAt: memberRow ? memberRow.assigned_at : null,
-    myRequest: myRequestRow ? {
-      id: myRequestRow.id, currentPosition: myRequestRow.current_position, desiredPosition: myRequestRow.desired_position,
-      message: myRequestRow.message || '', status: myRequestRow.status, createdAt: myRequestRow.created_at, decidedAt: myRequestRow.decided_at,
-    } : null,
+    myRequests,
+    hasPendingRequest: myRequests.some((row) => row.status === 'pending'),
+    // Only an admin sees anyone else's requests, and only the still-pending
+    // ones (the review queue) — a plain member only ever sees myRequests,
+    // their own full history, above.
     pendingRequests: pendingRows ? (pendingRows.results || []).map((row) => ({
       id: row.id, discordId: row.discord_id, applicantName: row.applicant_name || '',
       currentPosition: row.current_position, desiredPosition: row.desired_position,
@@ -3736,14 +3755,16 @@ async function createPromotionRequest(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const currentPosition = String(body?.currentPosition || '').slice(0, 80).trim();
   const desiredPosition = String(body?.desiredPosition || '').slice(0, 80).trim();
   const message = String(body?.message || '').slice(0, 1500).trim();
-  if (!currentPosition || !desiredPosition) return json({ ok: false, error: 'Vyber aktuální i požadovanou pozici.' }, 400);
-  const member = await env.DB.prepare('SELECT discord_id, full_name, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  if (!desiredPosition) return json({ ok: false, error: 'Vyber požadovanou pozici.' }, 400);
+  const member = await env.DB.prepare('SELECT discord_id, full_name, tag, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
   if (!member) return json({ ok: false, error: 'Nejdřív se ti musí v systému objevit volačka — přihlas se znovu s přezdívkou ve tvaru „[Hodnost] Jméno“ na Discordu.' }, 400);
   const pending = await env.DB.prepare("SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first();
   if (pending) return json({ ok: false, error: 'Už máš žádost o povýšení, která čeká na vyřízení.' }, 400);
+
+  const positions = await loadRosterPositions(env);
+  const currentPosition = resolveCurrentPositionName(positions, member.tag) || member.tag;
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();

@@ -387,6 +387,8 @@ button { color: inherit; }
 .promo-request-main p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .promo-request-main small { display: block; margin-top: 4px; color: var(--subtle); font-size: 11px; }
 .promo-request-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+.promo-history { display: grid; gap: 12px; margin-bottom: 24px; }
+.promo-history > b { font-size: 13px; }
 .promo-my-request { max-width: 560px; padding: clamp(18px, 3vw, 26px); border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
 .promo-my-request-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .promo-my-request-head b { font-size: 15px; }
