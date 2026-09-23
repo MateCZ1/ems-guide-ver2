@@ -231,6 +231,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'POST') return saveRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'DELETE') return deleteRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/resync' && request.method === 'POST') return triggerRosterResync(env, session);
+  if (url.pathname === '/api/admin/bot-test' && request.method === 'POST') return testDiscordBot(request, env, session);
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
@@ -3208,6 +3209,47 @@ async function deleteRosterDepartment(request, env, session) {
   }
   if (row) await logActivity(env, session, 'roster.department_delete', row.name, null);
   return json({ ok: true });
+}
+
+// Superadmin diagnostic for the Discord bot: can it list the server members
+// (needed for promotion votes and the roster sync) and rename someone
+// (needed for promotions and the first-login form)? The rename is a round
+// trip — a temporary " (test)" nickname, immediately restored.
+async function testDiscordBot(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  if (!discordId) return json({ ok: false, error: 'Vyber, komu se má přezdívka na zkoušku změnit.' }, 400);
+  if (discordId === session.sub) return json({ ok: false, error: 'Vyber někoho jiného než sebe.' }, 400);
+
+  const steps = [];
+  const members = await fetchAllGuildMembers(env);
+  steps.push({ label: 'Načtení seznamu členů serveru', ok: members !== null, detail: members ? `${members.length} členů` : 'Bot nemá token nebo oprávnění „Server Members Intent“.' });
+
+  const live = await fetchLiveGuildMember(env, discordId);
+  if (live.status !== 'ok') {
+    steps.push({ label: 'Načtení vybraného člena', ok: false, detail: live.status === 'gone' ? 'Na serveru už není.' : 'Discord neodpověděl.' });
+    return json({ ok: false, steps });
+  }
+  const original = live.member.nick || null;
+  const base = original || live.member.user?.global_name || live.member.user?.username || 'Test';
+  const testNick = `${base.slice(0, DISCORD_NICK_MAX - 7)} (test)`;
+  steps.push({ label: 'Načtení vybraného člena', ok: true, detail: original ? `Přezdívka: ${original}` : 'Nemá přezdívku (zobrazuje se jménem účtu).' });
+
+  const changed = await setDiscordNickname(env, discordId, testNick);
+  steps.push({ label: 'Změna přezdívky', ok: changed.ok, detail: changed.ok ? `Nastaveno na „${testNick}“` : changed.error });
+  if (changed.ok) {
+    const restored = await setDiscordNickname(env, discordId, original);
+    steps.push({ label: 'Vrácení původní přezdívky', ok: restored.ok, detail: restored.ok ? (original ? `Zpět na „${original}“` : 'Přezdívka zase odebrána') : `${restored.error} Vrať ji prosím ručně na „${original || 'bez přezdívky'}“.` });
+  }
+  const ok = steps.every((step) => step.ok);
+  await logActivity(env, session, 'bot.test', ok ? 'v pořádku' : 'chyba', { discordId, steps: steps.map((step) => step.ok) });
+  return json({ ok, steps });
 }
 
 // ---------- first-login profile gate ----------

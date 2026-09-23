@@ -3522,6 +3522,7 @@
     { key: 'inactive', label: 'Neaktivní', desc: 'Kdo se na webu dlouho neukázal.' },
     { key: 'announcements', label: 'Oznámení', desc: 'Zprávy, které se zobrazí všem na hlavní stránce.' },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
+    { key: 'bot', label: 'Discord bot', desc: 'Ověř, že bot umí načíst členy serveru a měnit přezdívky.', superOnly: true },
     { key: 'guide', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
   ];
 
@@ -3632,7 +3633,58 @@
     else if (state.adminTab === 'activity') await loadActivityLog();
     else if (state.adminTab === 'inactive') await loadInactiveUsers();
     else if (state.adminTab === 'announcements') await renderAnnouncementsAdmin();
+    else if (state.adminTab === 'bot') await renderBotTest();
     else await loadAdminOverview();
+  }
+
+  async function renderBotTest() {
+    const list = $('#adminList');
+    let members = [];
+    try {
+      const response = await fetch('/api/roster', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst zaměstnance.');
+      members = result.members.filter((member) => !member.isYou);
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    list.innerHTML = `
+      <div class="bot-test-card">
+        <p>Test ověří, že bot umí načíst členy serveru (potřebné pro hlasování o povýšení a noční synchronizaci) a měnit přezdívky (potřebné pro provedení povýšení a formulář při prvním přihlášení). Vybranému člověku na okamžik nastaví přezdívku s „ (test)“ a hned ji vrátí zpátky.</p>
+        <label class="profile-gate-label" for="botTestMember">Na kom to vyzkoušet</label>
+        <select id="botTestMember" class="profile-gate-input">
+          <option value="">— vyber člověka —</option>
+          ${members.map((member) => `<option value="${escapeHtml(member.discordId)}">${escapeHtml(member.callsign)} · ${escapeHtml(member.fullName)}</option>`).join('')}
+        </select>
+        <button type="button" class="btn primary" id="botTestRun">Spustit test</button>
+        <ul class="bot-test-steps" id="botTestSteps" hidden></ul>
+      </div>`;
+    $('#botTestRun').onclick = async () => {
+      const discordId = $('#botTestMember').value;
+      const steps = $('#botTestSteps');
+      if (!discordId) { steps.hidden = false; steps.innerHTML = '<li class="fail"><b>Vyber člověka ze seznamu.</b></li>'; return; }
+      const button = $('#botTestRun');
+      button.disabled = true;
+      steps.hidden = false;
+      steps.innerHTML = '<li><b>Probíhá…</b></li>';
+      try {
+        const response = await fetch('/api/admin/bot-test', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ discordId }),
+        });
+        const result = await response.json();
+        if (!result.steps) throw new Error(result.error || 'Test se nepodařilo spustit.');
+        steps.innerHTML = result.steps.map((step) => `<li class="${step.ok ? 'ok' : 'fail'}"><b>${step.ok ? '✓' : '✗'} ${escapeHtml(step.label)}</b><small>${escapeHtml(step.detail || '')}</small></li>`).join('')
+          + `<li class="${result.ok ? 'ok' : 'fail'} summary"><b>${result.ok ? 'Bot funguje, jak má.' : 'Něco nefunguje — viz kroky výše.'}</b></li>`;
+      } catch (error) {
+        steps.innerHTML = `<li class="fail"><b>${escapeHtml(error.message)}</b></li>`;
+      } finally {
+        button.disabled = false;
+      }
+    };
   }
 
   const PERMISSION_GROUPS = [

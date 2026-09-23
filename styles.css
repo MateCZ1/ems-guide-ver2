@@ -1668,3 +1668,14 @@ body.profile-gate-open { overflow: hidden; }
 .profile-gate-preview small.over { color: var(--red); font-weight: 700; }
 .profile-gate-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
 .profile-gate-hint { margin: 0 !important; color: var(--subtle) !important; font-size: 12px !important; }
+
+/* Admin → Discord bot diagnostic */
+.bot-test-card { display: grid; gap: 10px; max-width: 620px; padding: clamp(18px, 3vw, 26px); border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
+.bot-test-card > p { margin: 0 0 4px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.bot-test-card .btn { justify-self: start; }
+.bot-test-steps { display: grid; gap: 8px; margin: 6px 0 0; padding: 0; list-style: none; }
+.bot-test-steps li { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--panel-soft); font-size: 13px; }
+.bot-test-steps li small { color: var(--muted); font-size: 12px; }
+.bot-test-steps li.ok b { color: var(--accent); }
+.bot-test-steps li.fail b { color: var(--red); }
+.bot-test-steps li.summary { background: transparent; padding-left: 0; }
