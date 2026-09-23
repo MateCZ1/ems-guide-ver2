@@ -206,6 +206,12 @@ async function route(request, env) {
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
+  if (url.pathname === '/api/department/sections/history' && request.method === 'GET') return getDepartmentSectionHistory(request, env, session);
+  if (url.pathname === '/api/department-board' && request.method === 'GET') return getDepartmentBoard(request, env, session);
+  if (url.pathname === '/api/department-board/postings' && request.method === 'POST') return createDepartmentPosting(request, env, session);
+  if (url.pathname === '/api/department-board/postings' && request.method === 'DELETE') return deleteDepartmentPosting(request, env, session);
+  if (url.pathname === '/api/department-board/requests' && request.method === 'POST') return requestDepartmentAccreditation(request, env, session);
+  if (url.pathname === '/api/department-board/requests/decide' && request.method === 'POST') return decideDepartmentAccreditation(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -3018,6 +3024,17 @@ async function assignRosterDepartment(request, env, session) {
   const department = await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
 
+  await upsertMemberDepartment(env, discordId, departmentId, isChief);
+
+  await logActivity(env, session, 'roster.department_assign',
+    `${member.full_name} → ${department.name}${isChief ? ' (Chief)' : ''}`, { discordId, departmentId });
+  return json({ ok: true, departmentId, departmentName: department.name, isChief });
+}
+
+// Shared by assignRosterDepartment and the accreditation-approval flow below —
+// both ultimately just want "make this person a (possibly chief) member of
+// this department", the only difference is who's allowed to call it and why.
+async function upsertMemberDepartment(env, discordId, departmentId, isChief) {
   const nowIso = new Date().toISOString();
   if (isChief) {
     await env.DB.prepare('UPDATE roster_member_departments SET is_chief = 0 WHERE department_id = ?1 AND discord_id != ?2')
@@ -3028,10 +3045,6 @@ async function assignRosterDepartment(request, env, session) {
      VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(discord_id, department_id) DO UPDATE SET is_chief = ?3`
   ).bind(discordId, departmentId, isChief ? 1 : 0, nowIso).run();
-
-  await logActivity(env, session, 'roster.department_assign',
-    `${member.full_name} → ${department.name}${isChief ? ' (Chief)' : ''}`, { discordId, departmentId });
-  return json({ ok: true, departmentId, departmentName: department.name, isChief });
 }
 
 async function removeRosterDepartment(request, env, session) {
@@ -3194,6 +3207,10 @@ async function triggerRosterResync(env, session) {
 // status is per (person, department), not a site-wide role, so these
 // checks always take a departmentId.
 
+// How many past versions of a section to keep in department_section_history —
+// mirrors CONTENT_HISTORY_KEEP's cap for material content-override history.
+const DEPARTMENT_SECTION_HISTORY_KEEP = 20;
+
 // Seeded once into every newly created department (and, one time, backfilled
 // into all pre-existing ones via migration 0015) so a department page never
 // starts completely blank. Deliberately just these two, and deliberately
@@ -3331,8 +3348,36 @@ async function saveDepartmentSection(request, env, session) {
       'INSERT INTO department_sections (id, department_id, title, content, sort_order, created_by_id, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
     ).bind(id, departmentId, title, content, order, session.sub, session.displayName || null, nowIso).run();
   }
+  await recordDepartmentSectionHistory(env, session, id, departmentId, title, content, nowIso);
   await logActivity(env, session, 'department.section_save', `${department.name} — ${title}`, { departmentId });
   return json({ ok: true, id });
+}
+
+async function recordDepartmentSectionHistory(env, session, sectionId, departmentId, title, content, nowIso) {
+  await env.DB.prepare(
+    'INSERT INTO department_section_history (section_id, department_id, title, content, updated_by_id, updated_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
+  ).bind(sectionId, departmentId, title, content, session.sub, session.displayName || null, nowIso).run();
+  await env.DB.prepare(
+    'DELETE FROM department_section_history WHERE section_id = ?1 AND id NOT IN (SELECT id FROM department_section_history WHERE section_id = ?1 ORDER BY id DESC LIMIT ?2)'
+  ).bind(sectionId, DEPARTMENT_SECTION_HISTORY_KEEP).run();
+}
+
+async function getDepartmentSectionHistory(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const url = new URL(request.url);
+  const departmentId = String(url.searchParams.get('departmentId') || '').trim();
+  const sectionId = String(url.searchParams.get('sectionId') || '').trim();
+  if (!departmentId || !sectionId) return json({ ok: false, error: 'Chybí sekce.' }, 400);
+  // Read-only for anyone who can see the department page — this is just an
+  // audit trail, not an editing surface, so it doesn't need canEditDepartment.
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const { results } = await env.DB.prepare(
+    'SELECT id, title, content, updated_by_name, updated_at FROM department_section_history WHERE section_id = ?1 AND department_id = ?2 ORDER BY id DESC LIMIT ?3'
+  ).bind(sectionId, departmentId, DEPARTMENT_SECTION_HISTORY_KEEP).all();
+  return json({
+    ok: true,
+    entries: (results || []).map((row) => ({ id: row.id, title: row.title, content: row.content, by: row.updated_by_name || '', at: row.updated_at })),
+  });
 }
 
 async function deleteDepartmentSection(request, env, session) {
@@ -3351,6 +3396,174 @@ async function deleteDepartmentSection(request, env, session) {
   if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
   await env.DB.prepare('DELETE FROM department_sections WHERE id = ?1').bind(id).run();
   await logActivity(env, session, 'department.section_delete', row.title, { departmentId });
+  return json({ ok: true });
+}
+
+// ---------- department recruitment board ----------
+// A site-wide "nástěnka": any Chief (or admin) can post a recruitment
+// notice for a department they manage, and any logged-in reader can send
+// an accreditation request from a posting. Requests are department-scoped,
+// not tied to one specific posting, and are approved/rejected by that
+// department's Chief or an admin — approving just calls the same
+// upsertMemberDepartment() an ordinary department assignment does (always
+// as a plain member, never as Chief; there is no "grant Chief" path here).
+async function getDepartmentBoard(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const [{ results: postingRows }, allDepartments, { results: myDeptRows }, { results: myPendingRows }, { results: reqRows }] = await Promise.all([
+    env.DB.prepare(
+      `SELECT dp.id, dp.department_id, rd.name AS department_name, dp.title, dp.content, dp.created_by_name, dp.created_at
+       FROM department_postings dp
+       JOIN roster_departments rd ON rd.id = dp.department_id
+       ORDER BY dp.created_at DESC`
+    ).all(),
+    loadRosterDepartments(env),
+    env.DB.prepare('SELECT department_id, is_chief FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    env.DB.prepare("SELECT department_id FROM department_accreditation_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).all(),
+    env.DB.prepare(
+      `SELECT dar.id, dar.department_id, rd.name AS department_name, dar.discord_id, dar.applicant_name, dar.message, dar.created_at
+       FROM department_accreditation_requests dar
+       JOIN roster_departments rd ON rd.id = dar.department_id
+       WHERE dar.status = 'pending'
+       ORDER BY dar.created_at ASC`
+    ).all(),
+  ]);
+
+  const myMemberDeptIds = new Set((myDeptRows || []).map((row) => row.department_id));
+  const myChiefDeptIds = new Set((myDeptRows || []).filter((row) => row.is_chief).map((row) => row.department_id));
+  const manageableDeptIds = isAdmin(session) ? new Set(allDepartments.map((d) => d.id)) : myChiefDeptIds;
+  const myPendingDeptIds = new Set((myPendingRows || []).map((row) => row.department_id));
+
+  const postings = (postingRows || []).map((row) => ({
+    id: row.id,
+    departmentId: row.department_id,
+    departmentName: row.department_name,
+    title: row.title,
+    content: row.content,
+    createdBy: row.created_by_name || '',
+    createdAt: row.created_at,
+    canManage: manageableDeptIds.has(row.department_id),
+    myStatus: myMemberDeptIds.has(row.department_id) ? 'member' : (myPendingDeptIds.has(row.department_id) ? 'pending' : 'none'),
+  }));
+
+  const pendingRequests = (reqRows || [])
+    .filter((row) => manageableDeptIds.has(row.department_id))
+    .map((row) => ({
+      id: row.id,
+      departmentId: row.department_id,
+      departmentName: row.department_name,
+      discordId: row.discord_id,
+      applicantName: row.applicant_name || '',
+      message: row.message || '',
+      createdAt: row.created_at,
+    }));
+
+  return json({
+    ok: true,
+    postings,
+    myManagedDepartments: allDepartments.filter((d) => manageableDeptIds.has(d.id)).map((d) => ({ id: d.id, name: d.name })),
+    pendingRequests,
+  });
+}
+
+async function createDepartmentPosting(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const departmentId = String(body?.departmentId || '').trim();
+  const title = String(body?.title || '').slice(0, 120).trim();
+  const content = String(body?.content || '').slice(0, 4000).trim();
+  if (!departmentId || !title || !content) return json({ ok: false, error: 'Vyplň oddělení, nadpis i text oznámení.' }, 400);
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
+
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO department_postings (id, department_id, title, content, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
+  ).bind(id, departmentId, title, content, session.sub, session.displayName || null, nowIso).run();
+  await logActivity(env, session, 'department.posting_create', `${department.name} — ${title}`, { departmentId });
+  return json({ ok: true, id });
+}
+
+async function deleteDepartmentPosting(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí oznámení.' }, 400);
+  const posting = await env.DB.prepare('SELECT department_id, title FROM department_postings WHERE id = ?1').bind(id).first();
+  if (!posting) return json({ ok: false, error: 'Oznámení nenalezeno.' }, 404);
+  if (!(await canEditDepartment(env, session, posting.department_id))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  await env.DB.prepare('DELETE FROM department_postings WHERE id = ?1').bind(id).run();
+  await logActivity(env, session, 'department.posting_delete', posting.title, { departmentId: posting.department_id });
+  return json({ ok: true });
+}
+
+async function requestDepartmentAccreditation(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const departmentId = String(body?.departmentId || '').trim();
+  const message = String(body?.message || '').slice(0, 500).trim();
+  if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
+  const member = await env.DB.prepare('SELECT discord_id, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  if (!member) return json({ ok: false, error: 'Nejdřív se ti musí v systému objevit volačka — přihlas se znovu s přezdívkou ve tvaru „[Hodnost] Jméno“ na Discordu.' }, 400);
+  const already = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(session.sub, departmentId).first();
+  if (already) return json({ ok: false, error: 'Do tohohle oddělení už patříš.' }, 400);
+  const pending = await env.DB.prepare("SELECT 1 AS x FROM department_accreditation_requests WHERE discord_id = ?1 AND department_id = ?2 AND status = 'pending'").bind(session.sub, departmentId).first();
+  if (pending) return json({ ok: false, error: 'Žádost na tohle oddělení už čeká na vyřízení.' }, 400);
+
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO department_accreditation_requests (id, department_id, discord_id, applicant_name, message, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)"
+  ).bind(id, departmentId, session.sub, member.full_name, message || null, nowIso).run();
+  await logActivity(env, session, 'department.accreditation_request', `${member.full_name} → ${department.name}`, { departmentId });
+  return json({ ok: true, id });
+}
+
+async function decideDepartmentAccreditation(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const approve = Boolean(body?.approve);
+  if (!id) return json({ ok: false, error: 'Chybí žádost.' }, 400);
+  const reqRow = await env.DB.prepare('SELECT department_id, discord_id, applicant_name, status FROM department_accreditation_requests WHERE id = ?1').bind(id).first();
+  if (!reqRow) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
+  if (!(await canEditDepartment(env, session, reqRow.department_id))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  if (reqRow.status !== 'pending') return json({ ok: false, error: 'Žádost už byla vyřízená.' }, 400);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(reqRow.department_id).first();
+
+  if (approve) {
+    const member = await env.DB.prepare('SELECT discord_id FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(reqRow.discord_id).first();
+    if (!member) return json({ ok: false, error: 'Žadatel zatím nemá volačku — schválit nejde.' }, 400);
+    await upsertMemberDepartment(env, reqRow.discord_id, reqRow.department_id, false);
+  }
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare('UPDATE department_accreditation_requests SET status = ?2, decided_at = ?3, decided_by_id = ?4, decided_by_name = ?5 WHERE id = ?1')
+    .bind(id, approve ? 'approved' : 'rejected', nowIso, session.sub, session.displayName || null).run();
+  await logActivity(env, session, approve ? 'department.accreditation_approve' : 'department.accreditation_reject',
+    `${reqRow.applicant_name || reqRow.discord_id} → ${department?.name || reqRow.department_id}`, { departmentId: reqRow.department_id });
   return json({ ok: true });
 }
 

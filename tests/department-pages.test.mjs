@@ -20,6 +20,8 @@ function makeEnv() {
   const members = new Map();
   const memberDepartments = new Map();
   const sections = new Map();
+  const sectionHistory = [];
+  let historyIdSeq = 1;
   const activity = [];
 
   const statement = (sql, args) => ({
@@ -56,6 +58,12 @@ function makeEnv() {
       }
       if (sql.includes('FROM department_sections')) {
         const rows = [...sections.values()].filter((s) => s.department_id === args[0]).sort((a, b) => a.sort_order - b.sort_order);
+        return { results: rows };
+      }
+      if (sql.includes('FROM department_section_history')) {
+        const rows = sectionHistory
+          .filter((h) => h.section_id === args[0] && h.department_id === args[1])
+          .sort((a, b) => b.id - a.id);
         return { results: rows };
       }
       return { results: [] };
@@ -103,6 +111,18 @@ function makeEnv() {
         if (s) { s.title = args[1]; s.content = args[2]; s.created_by_name = args[4]; s.updated_at = args[5]; }
       } else if (sql.startsWith('DELETE FROM department_sections')) {
         sections.delete(args[0]);
+      } else if (sql.startsWith('INSERT INTO department_section_history')) {
+        sectionHistory.push({
+          id: historyIdSeq++, section_id: args[0], department_id: args[1],
+          title: args[2], content: args[3], updated_by_name: args[5], updated_at: args[6],
+        });
+      } else if (sql.startsWith('DELETE FROM department_section_history')) {
+        const sectionId = args[0];
+        const keep = args[1];
+        const keepIds = new Set(sectionHistory.filter((h) => h.section_id === sectionId).sort((a, b) => b.id - a.id).slice(0, keep).map((h) => h.id));
+        for (let i = sectionHistory.length - 1; i >= 0; i--) {
+          if (sectionHistory[i].section_id === sectionId && !keepIds.has(sectionHistory[i].id)) sectionHistory.splice(i, 1);
+        }
       } else if (sql.startsWith('INSERT INTO activity_log')) {
         activity.push(args[3]);
       }
@@ -110,7 +130,7 @@ function makeEnv() {
     },
   });
   const db = {
-    positions, departments, members, memberDepartments, sections, activity,
+    positions, departments, members, memberDepartments, sections, sectionHistory, activity,
     prepare(sql) {
       return { ...statement(sql, []), bind: (...args) => statement(sql, args) };
     },
@@ -240,6 +260,33 @@ test('chief oddělení smí vytvořit, upravit a smazat sekci', async () => {
   assert.equal(deleted.status, 200);
   assert.equal(db.sections.has(id), false);
   assert.deepEqual(db.activity, ['department.section_save', 'department.section_save', 'department.section_delete']);
+});
+
+test('úpravy sekce se ukládají do historie, čtenář ji vidí, ale nemůže nic upravit', async () => {
+  const { env, db } = makeEnv();
+  db.members.set('9', { discord_id: '9', tag: 'EMT', number: 1, full_name: 'Chief Historik', active: 1 });
+  directAssign(db, '9', 'cardiology', true);
+  const chiefCookie = await loginCookie(env, READER_ROLES, { id: '9', nick: null });
+
+  const created = await call(env, chiefCookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'V1', content: 'První verze' });
+  const { id } = await created.json();
+  await call(env, chiefCookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', id, title: 'V2', content: 'Druhá verze' });
+
+  // Historii vidí i plain member (jen čtení, žádná editace).
+  db.members.set('10', { discord_id: '10', tag: 'EMT', number: 2, full_name: 'Plain Reader', active: 1 });
+  directAssign(db, '10', 'cardiology', false);
+  const readerCookie = await loginCookie(env, READER_ROLES, { id: '10', nick: null });
+
+  const history = await (await call(env, readerCookie, 'GET', `/api/department/sections/history?departmentId=cardiology&sectionId=${id}`)).json();
+  assert.equal(history.ok, true);
+  assert.deepEqual(history.entries.map((e) => e.title), ['V2', 'V1'], 'nejnovější verze první');
+  assert.equal(history.entries[0].content, 'Druhá verze');
+  assert.equal(history.entries[1].content, 'První verze');
+
+  // Někdo bez přístupu k oddělení historii nevidí.
+  const outsider = await loginCookie(env, READER_ROLES, { id: '11', nick: null });
+  const denied = await call(env, outsider, 'GET', `/api/department/sections/history?departmentId=cardiology&sectionId=${id}`);
+  assert.equal(denied.status, 403);
 });
 
 test('chief jednoho oddělení nesmí editovat sekce jiného oddělení', async () => {

@@ -111,6 +111,7 @@
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   ICON_PATHS.user = '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>';
   ICON_PATHS.layers = '<path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>';
+  ICON_PATHS.megaphone = '<path d="M3 10v4a1 1 0 0 0 1 1h2l4 4V5L6 9H4a1 1 0 0 0-1 1z"/><path d="M14 8a4 4 0 0 1 0 8"/><path d="M17 5a8 8 0 0 1 0 14"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -286,6 +287,7 @@
       ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
+      <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nástěnka</a>
       ${state.myDepartments.length ? departmentsNavHtml() : ''}
       ${myNavHtml()}
       ${trainingNavHtml()}
@@ -1600,6 +1602,7 @@
     else if (type === 'practice') renderPracticeMenu();
     else if (type === 'myactivity') renderMyActivity();
     else if (type === 'scenarios') renderScenariosList();
+    else if (type === 'board') renderDepartmentBoard();
     else if (type === 'help') renderHelp();
     else renderSources();
   }
@@ -3382,6 +3385,7 @@
 
     $$('[data-dept-section-edit]', container).forEach((button) => button.onclick = () => openDepartmentSectionEditor(button.dataset.deptSectionEdit));
     $$('[data-dept-section-delete]', container).forEach((button) => button.onclick = () => deleteDepartmentSectionFor(button.dataset.deptSectionDelete));
+    $$('[data-dept-section-history]', container).forEach((button) => button.onclick = () => toggleDepartmentSectionHistory(button.dataset.deptSectionHistory));
     if (canEdit) $('#departmentAddSectionBtn').onclick = () => openDepartmentSectionEditor(null);
   }
 
@@ -3389,13 +3393,37 @@
     return `<article class="dept-section" data-section-id="${escapeHtml(section.id)}">
       <div class="dept-section-head">
         <h2>${escapeHtml(section.title)}</h2>
-        ${canEdit ? `<div class="dept-section-actions">
+        <div class="dept-section-actions">
+          <button type="button" class="btn ghost small" data-dept-section-history="${escapeHtml(section.id)}">Historie</button>
+          ${canEdit ? `
           <button type="button" class="edit-btn" data-dept-section-edit="${escapeHtml(section.id)}">${icon('note')}Upravit</button>
-          <button type="button" class="btn ghost small danger" data-dept-section-delete="${escapeHtml(section.id)}">Smazat</button>
-        </div>` : ''}
+          <button type="button" class="btn ghost small danger" data-dept-section-delete="${escapeHtml(section.id)}">Smazat</button>` : ''}
+        </div>
       </div>
       <div class="dept-section-body">${markdownToHtml(section.content, `dept-${section.id}`)}</div>
+      <div class="dept-section-history" data-history-for="${escapeHtml(section.id)}" hidden></div>
     </article>`;
+  }
+
+  async function toggleDepartmentSectionHistory(sectionId) {
+    const box = $(`.dept-section-history[data-history-for="${sectionId}"]`);
+    if (!box) return;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = skeletonHtml(2);
+    try {
+      const response = await fetch(`/api/department/sections/history?departmentId=${encodeURIComponent(departmentPageCache.id)}&sectionId=${encodeURIComponent(sectionId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst historii.');
+      if (!result.entries.length) { box.innerHTML = '<p class="edit-note">Zatím žádná historie úprav.</p>'; return; }
+      box.innerHTML = `<ul class="dept-section-history-list">${result.entries.map((entry) => `
+        <li>
+          <div><b>${escapeHtml(entry.title)}</b><small>${escapeHtml(formatEditDate(entry.at))}${entry.by ? ` · ${escapeHtml(entry.by)}` : ''}</small></div>
+          <p>${escapeHtml(entry.content.slice(0, 200))}${entry.content.length > 200 ? '…' : ''}</p>
+        </li>`).join('')}</ul>`;
+    } catch (error) {
+      box.innerHTML = `<p class="content-editor-error">${escapeHtml(error.message || 'Nepodařilo se načíst historii.')}</p>`;
+    }
   }
 
   function openDepartmentSectionEditor(sectionId) {
@@ -3485,6 +3513,215 @@
       await renderDepartmentPage(departmentPageCache.id);
     } catch (error) {
       alert(error.message || 'Smazání se nepovedlo.');
+    }
+  }
+
+  // ---------- department recruitment board ----------
+  let departmentBoardCache = null;
+
+  async function renderDepartmentBoard() {
+    document.title = 'Nástěnka · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>NÁSTĚNKA</div><h1>Nástěnka náboru</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
+      <div id="departmentBoardBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const response = await fetch('/api/department-board', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst nástěnku.');
+      departmentBoardCache = result;
+      renderDepartmentBoardBody();
+    } catch (error) {
+      $('#departmentBoardBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst nástěnku.')}</div>`;
+    }
+  }
+
+  function departmentBoardStatusHtml(posting) {
+    if (posting.myStatus === 'member') return '<span class="board-status member">Už jsi členem</span>';
+    if (posting.myStatus === 'pending') return '<span class="board-status pending">Žádost čeká na vyřízení</span>';
+    return `<button type="button" class="btn primary small" data-board-request="${escapeHtml(posting.departmentId)}">Žádost o akreditaci</button>`;
+  }
+
+  function departmentPostingHtml(posting) {
+    return `<article class="board-posting" data-posting-id="${escapeHtml(posting.id)}">
+      <div class="board-posting-head">
+        <span class="board-posting-dept">${escapeHtml(posting.departmentName)}</span>
+        ${posting.canManage ? `<button type="button" class="btn ghost small danger" data-board-delete="${escapeHtml(posting.id)}">Smazat</button>` : ''}
+      </div>
+      <h2>${escapeHtml(posting.title)}</h2>
+      <div class="board-posting-body">${markdownToHtml(posting.content, `board-${posting.id}`)}</div>
+      <div class="board-posting-foot">
+        <small>${escapeHtml(posting.createdBy)} · ${escapeHtml(formatEditDate(posting.createdAt))}</small>
+        ${departmentBoardStatusHtml(posting)}
+      </div>
+    </article>`;
+  }
+
+  function departmentBoardRequestHtml(request) {
+    return `<div class="board-request" data-request-id="${escapeHtml(request.id)}">
+      <div class="board-request-main">
+        <b>${escapeHtml(request.applicantName || request.discordId)}</b> → ${escapeHtml(request.departmentName)}
+        ${request.message ? `<p>${escapeHtml(request.message)}</p>` : ''}
+        <small>${escapeHtml(formatEditDate(request.createdAt))}</small>
+      </div>
+      <div class="board-request-actions">
+        <button type="button" class="btn primary small" data-board-decide="${escapeHtml(request.id)}" data-approve="1">Schválit</button>
+        <button type="button" class="btn ghost small danger" data-board-decide="${escapeHtml(request.id)}" data-approve="0">Zamítnout</button>
+      </div>
+    </div>`;
+  }
+
+  function renderDepartmentBoardBody() {
+    const container = $('#departmentBoardBody');
+    if (!container || !departmentBoardCache) return;
+    const { postings, myManagedDepartments, pendingRequests } = departmentBoardCache;
+    const canPost = myManagedDepartments.length > 0;
+    container.innerHTML = `
+      ${pendingRequests.length ? `<div class="board-requests">
+        <b>Čekající žádosti o akreditaci</b>
+        ${pendingRequests.map(departmentBoardRequestHtml).join('')}
+      </div>` : ''}
+      ${canPost ? '<button type="button" class="btn ghost" id="boardAddPostingBtn">+ Nové oznámení o náboru</button>' : ''}
+      <div id="boardAddPostingPanel"></div>
+      <div class="board-postings">
+        ${postings.map(departmentPostingHtml).join('') || '<div class="empty-card">Zatím žádná oznámení o náboru.</div>'}
+      </div>`;
+
+    $$('[data-board-request]', container).forEach((button) => button.onclick = () => submitAccreditationRequest(button));
+    $$('[data-board-delete]', container).forEach((button) => button.onclick = () => deleteDepartmentPostingFor(button.dataset.boardDelete));
+    $$('[data-board-decide]', container).forEach((button) => button.onclick = () => decideAccreditationRequest(button));
+    if (canPost) $('#boardAddPostingBtn').onclick = () => openDepartmentPostingEditor();
+  }
+
+  function openDepartmentPostingEditor() {
+    if ($('.content-editor')) return;
+    const anchor = $('#boardAddPostingPanel');
+    if (!anchor || !departmentBoardCache) return;
+    const departments = departmentBoardCache.myManagedDepartments;
+
+    const editor = document.createElement('div');
+    editor.className = 'content-editor board-posting-editor';
+    editor.innerHTML = `
+      <div class="content-editor-head">
+        <b>Nové oznámení o náboru</b>
+        <span>Markdown: <code>## nadpis</code> <code>**tučně**</code> <code>- odrážka</code> <code>&gt; citace</code></span>
+      </div>
+      <select class="content-editor-title" aria-label="Oddělení">${departments.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`).join('')}</select>
+      <input type="text" class="content-editor-title" placeholder="Nadpis oznámení" maxlength="120">
+      <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text oznámení"></textarea>
+      <div class="content-editor-preview" hidden></div>
+      <p class="content-editor-error" role="alert" hidden></p>
+      <div class="content-editor-actions">
+        <button class="btn primary small" type="button" data-ce="save">Zveřejnit</button>
+        <button class="btn ghost small" type="button" data-ce="preview">Náhled</button>
+        <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
+      </div>`;
+    anchor.appendChild(editor);
+
+    const deptSelect = $('select.content-editor-title', editor);
+    const titleInput = $('input.content-editor-title', editor);
+    const textarea = $('.content-editor-text', editor);
+    const preview = $('.content-editor-preview', editor);
+    const errorBox = $('.content-editor-error', editor);
+    const buttons = $$('[data-ce]', editor);
+    const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`; };
+    autosize();
+    textarea.addEventListener('input', autosize);
+    titleInput.focus();
+
+    const setBusy = (busy) => buttons.forEach((button) => { button.disabled = busy; });
+    const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
+    const close = () => editor.remove();
+
+    $('[data-ce="save"]', editor).onclick = async () => {
+      showError('');
+      const departmentId = deptSelect.value;
+      const title = titleInput.value.trim();
+      const content = textarea.value.trim();
+      if (!departmentId || !title || !content) { showError('Vyplň oddělení, nadpis i text.'); return; }
+      setBusy(true);
+      try {
+        const response = await fetch('/api/department-board/postings', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ departmentId, title, content }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění se nepovedlo.');
+        close();
+        await renderDepartmentBoard();
+      } catch (error) {
+        showError(error.message);
+        setBusy(false);
+      }
+    };
+    $('[data-ce="cancel"]', editor).onclick = () => {
+      if ((titleInput.value.trim() || textarea.value.trim()) && !confirm('Zahodit neuložené oznámení?')) return;
+      close();
+    };
+    $('[data-ce="preview"]', editor).onclick = () => {
+      preview.hidden = !preview.hidden;
+      if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'board-preview');
+    };
+    textarea.addEventListener('input', () => { if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'board-preview'); });
+  }
+
+  async function submitAccreditationRequest(button) {
+    const departmentId = button.dataset.boardRequest;
+    if (!confirm('Odeslat žádost o akreditaci na tohle oddělení?')) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/department-board/requests', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ departmentId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se odeslat žádost.');
+      await renderDepartmentBoard();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se odeslat žádost.');
+      button.disabled = false;
+    }
+  }
+
+  async function deleteDepartmentPostingFor(id) {
+    if (!confirm('Smazat tohle oznámení? Nejde to vzít zpátky.')) return;
+    try {
+      const response = await fetch('/api/department-board/postings', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
+      await renderDepartmentBoard();
+    } catch (error) {
+      alert(error.message || 'Smazání se nepovedlo.');
+    }
+  }
+
+  async function decideAccreditationRequest(button) {
+    const id = button.dataset.boardDecide;
+    const approve = button.dataset.approve === '1';
+    if (!confirm(approve ? 'Schválit žádost a přidat člověka do oddělení?' : 'Zamítnout žádost?')) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/department-board/requests/decide', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, approve }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se vyřídit žádost.');
+      await renderDepartmentBoard();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se vyřídit žádost.');
+      button.disabled = false;
     }
   }
 
@@ -5792,7 +6029,7 @@
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
       routeHome();
     };
 
