@@ -3940,6 +3940,8 @@ async function deleteChangelogEntry(request, env, session) {
 // e.g. "EMT", "PM") — the same thing people see as their hodnost. Members only
 // ever receive uniforms tagged with their own current tag (filtered in SQL,
 // not just hidden in the UI); admins/superadmins see and manage all of them.
+// Every uniform has a women's and a men's side (FiveM clothing numbers differ
+// per ped model), each with its own markdown description and photos.
 // Images live in the same R2 bucket as department attachments, under "uniforms/".
 const UNIFORM_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const UNIFORM_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -3976,14 +3978,14 @@ async function getUniforms(env, session) {
 
   const [uniformResult, rankResult, imageResult, positions] = await Promise.all([
     admin
-      ? env.DB.prepare('SELECT id, title, variant, body, updated_by_name, updated_at FROM uniforms ORDER BY sort_order ASC, title ASC').all()
+      ? env.DB.prepare('SELECT id, title, variant, body_female, body_male, updated_by_name, updated_at FROM uniforms ORDER BY sort_order ASC, title ASC').all()
       : env.DB.prepare(
-          `SELECT u.id, u.title, u.variant, u.body, u.updated_by_name, u.updated_at
+          `SELECT u.id, u.title, u.variant, u.body_female, u.body_male, u.updated_by_name, u.updated_at
            FROM uniforms u JOIN uniform_ranks r ON r.uniform_id = u.id
            WHERE r.tag = ?1 ORDER BY u.sort_order ASC, u.title ASC`
         ).bind(myTag).all(),
     admin ? env.DB.prepare('SELECT uniform_id, tag FROM uniform_ranks').all() : null,
-    env.DB.prepare('SELECT id, uniform_id, filename, content_type FROM uniform_images ORDER BY uploaded_at ASC').all(),
+    env.DB.prepare('SELECT id, uniform_id, gender, filename, content_type FROM uniform_images ORDER BY uploaded_at ASC').all(),
     admin ? loadRosterPositions(env) : [],
   ]);
 
@@ -3997,8 +3999,9 @@ async function getUniforms(env, session) {
   const imagesByUniform = new Map();
   for (const row of (imageResult.results || [])) {
     if (!visibleIds.has(row.uniform_id)) continue;
-    if (!imagesByUniform.has(row.uniform_id)) imagesByUniform.set(row.uniform_id, []);
-    imagesByUniform.get(row.uniform_id).push({ id: row.id, filename: row.filename, contentType: row.content_type });
+    if (!imagesByUniform.has(row.uniform_id)) imagesByUniform.set(row.uniform_id, { female: [], male: [] });
+    const side = row.gender === 'female' ? 'female' : 'male';
+    imagesByUniform.get(row.uniform_id)[side].push({ id: row.id, filename: row.filename, contentType: row.content_type });
   }
 
   return json({
@@ -4010,11 +4013,11 @@ async function getUniforms(env, session) {
       id: row.id,
       title: row.title,
       variant: row.variant || '',
-      body: row.body || '',
+      female: { body: row.body_female || '', images: imagesByUniform.get(row.id)?.female || [] },
+      male: { body: row.body_male || '', images: imagesByUniform.get(row.id)?.male || [] },
       updatedBy: row.updated_by_name || '',
       updatedAt: row.updated_at,
       ...(admin ? { tags: tagsByUniform.get(row.id) || [] } : {}),
-      images: imagesByUniform.get(row.id) || [],
     })),
   });
 }
@@ -4030,7 +4033,8 @@ async function saveUniform(request, env, session) {
   }
   const title = String(body?.title || '').slice(0, 120).trim();
   const variant = String(body?.variant || '').slice(0, 60).trim();
-  const text = String(body?.body || '').slice(0, 8000).trim();
+  const bodyFemale = String(body?.bodyFemale || '').slice(0, 8000).trim();
+  const bodyMale = String(body?.bodyMale || '').slice(0, 8000).trim();
   const requestedTags = Array.isArray(body?.tags) ? [...new Set(body.tags.map((tag) => String(tag).trim()).filter(Boolean))] : [];
   if (!title) return json({ ok: false, error: 'Vyplň název oblečení.' }, 400);
   if (!requestedTags.length) return json({ ok: false, error: 'Vyber aspoň jednu hodnost, pro kterou oblečení platí.' }, 400);
@@ -4044,13 +4048,13 @@ async function saveUniform(request, env, session) {
   if (id) {
     const existing = await env.DB.prepare('SELECT id FROM uniforms WHERE id = ?1').bind(id).first();
     if (!existing) return json({ ok: false, error: 'Oblečení nenalezeno.' }, 404);
-    upsert = env.DB.prepare('UPDATE uniforms SET title = ?2, variant = ?3, body = ?4, updated_by_id = ?5, updated_by_name = ?6, updated_at = ?7 WHERE id = ?1')
-      .bind(id, title, variant, text, session.sub, session.displayName || null, nowIso);
+    upsert = env.DB.prepare('UPDATE uniforms SET title = ?2, variant = ?3, body_female = ?4, body_male = ?5, updated_by_id = ?6, updated_by_name = ?7, updated_at = ?8 WHERE id = ?1')
+      .bind(id, title, variant, bodyFemale, bodyMale, session.sub, session.displayName || null, nowIso);
   } else {
     id = crypto.randomUUID();
     const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM uniforms').first();
-    upsert = env.DB.prepare('INSERT INTO uniforms (id, title, variant, body, sort_order, updated_by_id, updated_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
-      .bind(id, title, variant, text, (max?.m || 0) + 10, session.sub, session.displayName || null, nowIso);
+    upsert = env.DB.prepare('INSERT INTO uniforms (id, title, variant, body_female, body_male, sort_order, updated_by_id, updated_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)')
+      .bind(id, title, variant, bodyFemale, bodyMale, (max?.m || 0) + 10, session.sub, session.displayName || null, nowIso);
   }
   await env.DB.batch([
     upsert,
@@ -4098,8 +4102,10 @@ async function uploadUniformImage(request, env, session) {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
   const uniformId = String(form.get('uniformId') || '').trim();
+  const gender = String(form.get('gender') || '');
   const file = form.get('file');
   if (!uniformId || !(file instanceof File)) return json({ ok: false, error: 'Chybí oblečení nebo obrázek.' }, 400);
+  if (gender !== 'female' && gender !== 'male') return json({ ok: false, error: 'Vyber, jestli je obrázek pro ženy, nebo pro muže.' }, 400);
   const uniform = await env.DB.prepare('SELECT title FROM uniforms WHERE id = ?1').bind(uniformId).first();
   if (!uniform) return json({ ok: false, error: 'Oblečení nenalezeno.' }, 404);
   if (!UNIFORM_IMAGE_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen obrázky (PNG/JPEG/WEBP/GIF).' }, 400);
@@ -4110,10 +4116,10 @@ async function uploadUniformImage(request, env, session) {
   const r2Key = `uniforms/${uniformId}/${id}-${filename}`;
   await env.DEPT_FILES.put(r2Key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
   await env.DB.prepare(
-    'INSERT INTO uniform_images (id, uniform_id, filename, content_type, size, r2_key, uploaded_by_id, uploaded_by_name, uploaded_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)'
-  ).bind(id, uniformId, filename, file.type, file.size, r2Key, session.sub, session.displayName || null, new Date().toISOString()).run();
-  await logActivity(env, session, 'uniform.image_upload', `${uniform.title} — ${filename}`, { uniformId });
-  return json({ ok: true, id, filename, contentType: file.type });
+    'INSERT INTO uniform_images (id, uniform_id, gender, filename, content_type, size, r2_key, uploaded_by_id, uploaded_by_name, uploaded_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)'
+  ).bind(id, uniformId, gender, filename, file.type, file.size, r2Key, session.sub, session.displayName || null, new Date().toISOString()).run();
+  await logActivity(env, session, 'uniform.image_upload', `${uniform.title} (${gender === 'female' ? 'ženy' : 'muži'}) — ${filename}`, { uniformId });
+  return json({ ok: true, id, gender, filename, contentType: file.type });
 }
 
 async function getUniformImage(request, env, session) {

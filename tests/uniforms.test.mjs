@@ -26,7 +26,7 @@ function makeEnv() {
   const statement = (sql, args) => ({
     async all() {
       if (sql.includes('FROM roster_positions')) return { results: [...SEED_POSITIONS].sort((a, b) => a.sort_order - b.sort_order) };
-      if (sql.startsWith('SELECT id, title, variant, body, updated_by_name, updated_at FROM uniforms')) {
+      if (sql.startsWith('SELECT id, title, variant, body_female, body_male, updated_by_name, updated_at FROM uniforms')) {
         return { results: [...uniforms.values()] };
       }
       if (sql.includes('FROM uniforms u JOIN uniform_ranks r')) {
@@ -35,7 +35,7 @@ function makeEnv() {
       if (sql.startsWith('SELECT uniform_id, tag FROM uniform_ranks')) {
         return { results: [...ranks].map((key) => { const [uniform_id, tag] = key.split('|'); return { uniform_id, tag }; }) };
       }
-      if (sql.startsWith('SELECT id, uniform_id, filename, content_type FROM uniform_images')) return { results: [...images.values()] };
+      if (sql.startsWith('SELECT id, uniform_id, gender, filename, content_type FROM uniform_images')) return { results: [...images.values()] };
       if (sql.startsWith('SELECT r2_key FROM uniform_images WHERE uniform_id')) return { results: [...images.values()].filter((i) => i.uniform_id === args[0]) };
       return { results: [] };
     },
@@ -54,9 +54,9 @@ function makeEnv() {
     },
     async run() {
       if (sql.startsWith('INSERT INTO uniforms')) {
-        uniforms.set(args[0], { id: args[0], title: args[1], variant: args[2], body: args[3], sort_order: args[4], updated_by_name: args[6], updated_at: args[7] });
+        uniforms.set(args[0], { id: args[0], title: args[1], variant: args[2], body_female: args[3], body_male: args[4], sort_order: args[5], updated_by_name: args[7], updated_at: args[8] });
       } else if (sql.startsWith('UPDATE uniforms SET')) {
-        Object.assign(uniforms.get(args[0]), { title: args[1], variant: args[2], body: args[3], updated_by_name: args[5], updated_at: args[6] });
+        Object.assign(uniforms.get(args[0]), { title: args[1], variant: args[2], body_female: args[3], body_male: args[4], updated_by_name: args[6], updated_at: args[7] });
       } else if (sql.startsWith('DELETE FROM uniforms WHERE id')) {
         uniforms.delete(args[0]);
       } else if (sql.startsWith('DELETE FROM uniform_ranks WHERE uniform_id')) {
@@ -64,7 +64,7 @@ function makeEnv() {
       } else if (sql.startsWith('INSERT INTO uniform_ranks')) {
         ranks.add(`${args[0]}|${args[1]}`);
       } else if (sql.startsWith('INSERT INTO uniform_images')) {
-        images.set(args[0], { id: args[0], uniform_id: args[1], filename: args[2], content_type: args[3], size: args[4], r2_key: args[5] });
+        images.set(args[0], { id: args[0], uniform_id: args[1], gender: args[2], filename: args[3], content_type: args[4], size: args[5], r2_key: args[6] });
       } else if (sql.startsWith('DELETE FROM uniform_images WHERE uniform_id')) {
         [...images.keys()].forEach((key) => { if (images.get(key).uniform_id === args[0]) images.delete(key); });
       } else if (sql.startsWith('DELETE FROM uniform_images WHERE id')) {
@@ -129,9 +129,10 @@ function call(env, cookie, method, path, body) {
   }), env);
 }
 
-function uploadImage(env, cookie, uniformId, { filename = 'foto.png', type = 'image/png' } = {}) {
+function uploadImage(env, cookie, uniformId, { filename = 'foto.png', type = 'image/png', gender = 'male' } = {}) {
   const form = new FormData();
   form.append('uniformId', uniformId);
+  if (gender !== null) form.append('gender', gender);
   form.append('file', new File([new Uint8Array([1, 2, 3])], filename, { type }));
   return worker.fetch(new Request('https://ems.test/api/uniforms/images', { method: 'POST', headers: { Cookie: cookie }, body: form }), env);
 }
@@ -142,8 +143,8 @@ function member(db, discordId, tag) {
 
 async function seedTwoUniforms(env) {
   const admin = await loginCookie(env, SUPER_ADMIN_ROLES, { id: 'admin' });
-  const emt = await (await call(env, admin, 'POST', '/api/uniforms', { title: 'EMT uniforma', variant: 'Letní', body: '- **Bunda:** 250', tags: ['EMT'] })).json();
-  const pm = await (await call(env, admin, 'POST', '/api/uniforms', { title: 'Paramedic uniforma', body: '- **Bunda:** 300', tags: ['PM', 'Director'] })).json();
+  const emt = await (await call(env, admin, 'POST', '/api/uniforms', { title: 'EMT uniforma', variant: 'Letní', bodyFemale: '- **Tričko:** 188', bodyMale: '- **Tričko:** 250', tags: ['EMT'] })).json();
+  const pm = await (await call(env, admin, 'POST', '/api/uniforms', { title: 'Paramedic uniforma', bodyMale: '- **Bunda:** 300', tags: ['PM', 'Director'] })).json();
   return { admin, emtId: emt.id, pmId: pm.id };
 }
 
@@ -159,7 +160,8 @@ test('člen vidí jen oblečení své hodnosti a nedozví se, pro jaké další 
   assert.equal(view.myTag, 'EMT');
   assert.equal(view.canManage, false);
   assert.deepEqual(view.uniforms.map((u) => u.title), ['EMT uniforma']);
-  assert.equal(view.uniforms[0].images.length, 1);
+  assert.equal(view.uniforms[0].male.images.length, 1);
+  assert.equal(view.uniforms[0].female.images.length, 0);
   assert.equal('tags' in view.uniforms[0], false, 'člen nevidí seznam hodností u oblečení');
   assert.deepEqual(view.ranks, []);
   assert.equal(JSON.stringify(view).includes('Paramedic'), false, 'o oblečení cizí hodnosti se člen nic nedozví');
@@ -248,4 +250,27 @@ test('smazání oblečení odstraní i jeho hodnosti, obrázky a soubory v R2', 
   assert.equal([...db.images.values()].filter((i) => i.uniform_id === emtId).length, 0);
   assert.equal(r2Objects.size, 1);
   assert.ok([...r2Objects.keys()][0].startsWith(`uniforms/${pmId}/`));
+});
+
+test('každé oblečení má zvlášť popis i obrázky pro ženy a pro muže', async () => {
+  const { env, db } = makeEnv();
+  const { admin, emtId } = await seedTwoUniforms(env);
+  assert.equal((await uploadImage(env, admin, emtId, { filename: 'zena.png', gender: 'female' })).status, 200);
+  assert.equal((await uploadImage(env, admin, emtId, { filename: 'muz-predek.png', gender: 'male' })).status, 200);
+  assert.equal((await uploadImage(env, admin, emtId, { filename: 'muz-zada.png', gender: 'male' })).status, 200);
+  assert.equal((await uploadImage(env, admin, emtId, { filename: 'bez.png', gender: null })).status, 400, 'bez určení ženy/muži se obrázek nenahraje');
+  assert.equal((await uploadImage(env, admin, emtId, { filename: 'jine.png', gender: 'other' })).status, 400);
+
+  member(db, '8', 'EMT');
+  const cookie = await loginCookie(env, READER_ROLES, { id: '8' });
+  const [uniform] = (await (await call(env, cookie, 'GET', '/api/uniforms')).json()).uniforms;
+  assert.equal(uniform.female.body, '- **Tričko:** 188');
+  assert.equal(uniform.male.body, '- **Tričko:** 250');
+  assert.deepEqual(uniform.female.images.map((i) => i.filename), ['zena.png']);
+  assert.deepEqual(uniform.male.images.map((i) => i.filename), ['muz-predek.png', 'muz-zada.png']);
+
+  const edited = await call(env, admin, 'POST', '/api/uniforms', { id: emtId, title: 'EMT uniforma', bodyFemale: 'jen ženy', bodyMale: '', tags: ['EMT'] });
+  assert.equal(edited.status, 200);
+  assert.equal(db.uniforms.get(emtId).body_female, 'jen ženy');
+  assert.equal(db.uniforms.get(emtId).body_male, '', 'jedna strana smí zůstat prázdná');
 });

@@ -1,0 +1,4 @@
+ALTER TABLE uniforms ADD COLUMN body_female TEXT NOT NULL DEFAULT '';
+ALTER TABLE uniforms ADD COLUMN body_male TEXT NOT NULL DEFAULT '';
+ALTER TABLE uniforms DROP COLUMN body;
+ALTER TABLE uniform_images ADD COLUMN gender TEXT NOT NULL DEFAULT 'male';

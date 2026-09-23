@@ -116,7 +116,9 @@
   ICON_PATHS.grid = '<rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="7.5" rx="1.5"/>';
   ICON_PATHS.pill = '<path d="M4.5 14.5 14.5 4.5a5 5 0 0 1 7 7l-10 10a5 5 0 0 1-7-7z"/><path d="m8.5 8.5 7 7"/>';
   ICON_PATHS.rankup = '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>';
-  ICON_PATHS.shirt = '<path d="M9 4 4.5 6.5 6 11l2-.8V20h8v-9.8l2 .8 1.5-4.5L15 4c-.4 1.4-1.6 2.3-3 2.3S9.4 5.4 9 4z"/>';
+  ICON_PATHS.female = '<circle cx="12" cy="9" r="5"/><path d="M12 14v7M9 18h6"/>';
+  ICON_PATHS.male = '<circle cx="10" cy="14" r="5"/><path d="m13.5 10.5 6-6M15 4.5h4.5V9"/>';
+  ICON_PATHS.shirt ='<path d="M9 4 4.5 6.5 6 11l2-.8V20h8v-9.8l2 .8 1.5-4.5L15 4c-.4 1.4-1.6 2.3-3 2.3S9.4 5.4 9 4z"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -2333,8 +2335,29 @@
     </div>`;
   }
 
+  const UNIFORM_SIDES = [
+    { key: 'female', label: 'Ženy', icon: 'female' },
+    { key: 'male', label: 'Muži', icon: 'male' },
+  ];
+
+  function uniformSideHtml(uniform, side, canManage) {
+    const { body, images } = uniform[side.key] || { body: '', images: [] };
+    const isEmpty = !body && !images.length;
+    return `<section class="uniform-side" aria-label="${side.label}">
+      <h3 class="uniform-side-head">${icon(side.icon)}${side.label}</h3>
+      ${(images.length || canManage) ? `<div class="uniform-gallery">
+        ${images.map((image) => uniformImageHtml(image, canManage)).join('')}
+        ${canManage ? `<label class="uniform-photo-add">
+          <input type="file" data-uniform-image-upload="${escapeHtml(uniform.id)}" data-gender="${side.key}" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <span>+ Obrázek</span>
+        </label>` : ''}
+      </div>` : ''}
+      ${body ? `<div class="uniform-body">${markdownToHtml(body, `uniform-${uniform.id}-${side.key}`)}</div>` : ''}
+      ${isEmpty && !canManage ? '<p class="uniform-side-empty">Zatím nezadáno.</p>' : ''}
+    </section>`;
+  }
+
   function uniformCardHtml(uniform, canManage) {
-    const images = uniform.images || [];
     return `<article class="uniform-card" data-uniform-id="${escapeHtml(uniform.id)}">
       <div class="uniform-card-head">
         <div>
@@ -2346,14 +2369,7 @@
           <button type="button" class="btn ghost small danger" data-uniform-delete="${escapeHtml(uniform.id)}">Smazat</button>
         </div>` : ''}
       </div>
-      ${(images.length || canManage) ? `<div class="uniform-gallery">
-        ${images.map((image) => uniformImageHtml(image, canManage)).join('')}
-        ${canManage ? `<label class="uniform-photo-add">
-          <input type="file" data-uniform-image-upload="${escapeHtml(uniform.id)}" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-          <span>+ Obrázek</span>
-        </label>` : ''}
-      </div>` : ''}
-      ${uniform.body ? `<div class="uniform-body">${markdownToHtml(uniform.body, `uniform-${uniform.id}`)}</div>` : ''}
+      <div class="uniform-sides">${UNIFORM_SIDES.map((side) => uniformSideHtml(uniform, side, canManage)).join('')}</div>
       ${canManage && uniform.updatedAt ? `<small class="uniform-meta">Upraveno ${escapeHtml(formatEditDate(uniform.updatedAt))}${uniform.updatedBy ? ` · ${escapeHtml(uniform.updatedBy)}` : ''}</small>` : ''}
     </article>`;
   }
@@ -2419,13 +2435,18 @@
         <span>Markdown: <code>**tučně**</code> <code>- odrážka</code> <code>## nadpis</code></span>
       </div>
       <input type="text" class="content-editor-title" id="uniformTitleInput" placeholder="Název, např. Služební uniforma" maxlength="120" value="${escapeHtml(uniform?.title || '')}">
-      <input type="text" class="content-editor-title uniform-variant-input" id="uniformVariantInput" placeholder="Varianta (nepovinné), např. Letní / Zimní / Muž / Žena" maxlength="60" value="${escapeHtml(uniform?.variant || '')}">
+      <input type="text" class="content-editor-title uniform-variant-input" id="uniformVariantInput" placeholder="Varianta (nepovinné), např. Letní / Zimní" maxlength="60" value="${escapeHtml(uniform?.variant || '')}">
       <fieldset class="uniform-rank-picker">
         <legend>Pro které hodnosti platí</legend>
         ${ranks.map((rank) => `<label><input type="checkbox" value="${escapeHtml(rank.tag)}"${selectedTags.has(rank.tag) ? ' checked' : ''}> <b>${escapeHtml(rank.tag)}</b> <small>${escapeHtml(rank.names.join(', '))}</small></label>`).join('')}
       </fieldset>
-      <textarea class="content-editor-text" id="uniformBodyInput" spellcheck="true" lang="cs" aria-label="Popis oblečení" placeholder="- **Bunda:** 250, textura 3&#10;- **Kalhoty:** 96, textura 0&#10;- **Boty:** 25, textura 0&#10;- **Doplňky:** reflexní vesta">${escapeHtml(uniform?.body || '')}</textarea>
-      <div class="content-editor-preview" hidden></div>
+      <div class="uniform-sides">
+        ${UNIFORM_SIDES.map((side) => `<div class="uniform-side">
+          <label class="uniform-side-head" for="uniformBody-${side.key}">${icon(side.icon)}${side.label}</label>
+          <textarea class="content-editor-text" id="uniformBody-${side.key}" data-side="${side.key}" spellcheck="true" lang="cs" placeholder="- **Tričko:** 250, textura 3&#10;- **Kalhoty:** 96, textura 0&#10;- **Boty:** 25, textura 0">${escapeHtml(uniform?.[side.key]?.body || '')}</textarea>
+          <div class="content-editor-preview" data-preview="${side.key}" hidden></div>
+        </div>`).join('')}
+      </div>
       <p class="content-editor-error" role="alert" hidden></p>
       <div class="content-editor-actions">
         <button class="btn primary small" type="button" data-ce="save">${uniform ? 'Uložit' : 'Přidat'}</button>
@@ -2435,8 +2456,11 @@
       ${uniform ? '' : '<p class="edit-note">Obrázky přidáš po uložení přímo na kartě oblečení.</p>'}`;
     if (card) { card.hidden = true; card.after(editor); } else { $('#uniformEditorPanel').appendChild(editor); }
 
-    const textarea = $('#uniformBodyInput', editor);
-    const preview = $('.content-editor-preview', editor);
+    const textareas = $$('textarea[data-side]', editor);
+    const previews = $$('[data-preview]', editor);
+    const refreshPreviews = () => previews.forEach((box) => {
+      box.innerHTML = markdownToHtml($(`#uniformBody-${box.dataset.preview}`, editor).value, `uniform-preview-${box.dataset.preview}`);
+    });
     const errorBox = $('.content-editor-error', editor);
     const buttons = $$('[data-ce]', editor);
     const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
@@ -2455,7 +2479,14 @@
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: uniform?.id, title, variant: $('#uniformVariantInput', editor).value.trim(), body: textarea.value.trim(), tags }),
+          body: JSON.stringify({
+            id: uniform?.id,
+            title,
+            variant: $('#uniformVariantInput', editor).value.trim(),
+            bodyFemale: $('#uniformBody-female', editor).value.trim(),
+            bodyMale: $('#uniformBody-male', editor).value.trim(),
+            tags,
+          }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
@@ -2468,10 +2499,11 @@
     };
     $('[data-ce="cancel"]', editor).onclick = close;
     $('[data-ce="preview"]', editor).onclick = () => {
-      preview.hidden = !preview.hidden;
-      if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'uniform-preview');
+      const show = previews[0].hidden;
+      previews.forEach((box) => { box.hidden = !show; });
+      if (show) refreshPreviews();
     };
-    textarea.addEventListener('input', () => { if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'uniform-preview'); });
+    textareas.forEach((area) => area.addEventListener('input', () => { if (!previews[0].hidden) refreshPreviews(); }));
   }
 
   async function deleteUniformFor(id) {
@@ -2497,6 +2529,7 @@
     if (file.size > 5 * 1024 * 1024) { alert('Obrázek je moc velký (max 5 MB).'); input.value = ''; return; }
     const formData = new FormData();
     formData.append('uniformId', input.dataset.uniformImageUpload);
+    formData.append('gender', input.dataset.gender);
     formData.append('file', file);
     input.disabled = true;
     try {
