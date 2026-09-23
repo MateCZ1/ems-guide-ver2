@@ -1886,7 +1886,8 @@
 
   // Reuses the dosing figures already published in the "acute/leky-rychla-reference"
   // topic, just reorganized by clinical indication instead of one flat table, and
-  // with per-kg entries computed live against an entered patient weight. Hypotension/
+  // with per-kg entries computed live against an entered patient weight and capped
+  // at the per-dose maximum common in US EMS protocols (`cap`). Hypotension/
   // hypertension deliberately have no drug where the site's own content doesn't
   // document a field-scope one — a guidance note instead of inventing a dose.
   const MEDICATION_CATEGORIES = [
@@ -1926,15 +1927,15 @@
       drugs: [
         { name: 'Morfin', dose: '2–5 mg IV titrací', indication: 'Silná bolest', caution: 'TK pod 90; útlum dýchání' },
         { name: 'Fentanyl (IV)', dose: '25–100 mcg IV', indication: 'Silná bolest; příprava před intubací', caution: 'Útlum dýchání — mít BVM připravený' },
-        { name: 'Fentanyl (nosem)', dose: '2 mcg/kg IN', weightBased: { min: 2, max: 2, unit: 'mcg' }, indication: 'Silná bolest bez žilního vstupu', caution: 'Útlum dýchání — mít BVM připravený' },
-        { name: 'Ketamin (analgetická dávka)', dose: '0,1–0,3 mg/kg IV', weightBased: { min: 0.1, max: 0.3, unit: 'mg' }, indication: 'Analgezie', caution: 'Výrazná hypertenze' },
+        { name: 'Fentanyl (nosem)', dose: '2 mcg/kg IN; max 100 mcg na dávku', weightBased: { min: 2, max: 2, unit: 'mcg', cap: 100 }, indication: 'Silná bolest bez žilního vstupu', caution: 'Útlum dýchání — mít BVM připravený' },
+        { name: 'Ketamin (analgetická dávka)', dose: '0,1–0,3 mg/kg IV; max 30 mg na dávku', weightBased: { min: 0.1, max: 0.3, unit: 'mg', cap: 30 }, indication: 'Analgezie', caution: 'Výrazná hypertenze' },
       ],
     },
     {
       key: 'sedation', icon: '😴', title: 'Sedace / uspání',
       drugs: [
         { name: 'Midazolam (Versed)', dose: '2–10 mg IV/IM; 10 mg nosem', indication: 'Sedace; záchvaty', caution: 'Těžká porucha dýchání' },
-        { name: 'Ketamin (sedační / intubační dávka)', dose: '1–2 mg/kg IV', weightBased: { min: 1, max: 2, unit: 'mg' }, indication: 'Sedace, intubace', caution: 'Výrazná hypertenze' },
+        { name: 'Ketamin (sedační / intubační dávka)', dose: '1–2 mg/kg IV; max 200 mg', weightBased: { min: 1, max: 2, unit: 'mg', cap: 200 }, indication: 'Sedace, intubace', caution: 'Výrazná hypertenze' },
       ],
     },
     {
@@ -1970,12 +1971,16 @@
       <div class="med-weight-card">
         <label for="medWeightInput">Váha pacienta (kg)</label>
         <input type="number" id="medWeightInput" min="1" max="300" inputmode="numeric" placeholder="např. 80" value="${state.medWeight || ''}">
+        <p class="med-weight-error" id="medWeightError" hidden>Zadej váhu mezi 1 a 300 kg.</p>
       </div>
       <div id="medCategories">${MEDICATION_CATEGORIES.map(medCategoryHtml).join('')}</div>
       <p class="disclaimer-note"><span aria-hidden="true">🎭</span> <b>Materiál pro roleplay</b> — ${escapeHtml(data.disclaimer)}</p>`;
     $('#medWeightInput').oninput = (event) => {
-      const value = Number(event.target.value);
-      state.medWeight = value > 0 ? value : null;
+      const raw = event.target.value;
+      const value = Number(raw);
+      const valid = value >= 1 && value <= 300;
+      state.medWeight = valid ? value : null;
+      $('#medWeightError').hidden = raw === '' || valid;
       $('#medCategories').innerHTML = MEDICATION_CATEGORIES.map(medCategoryHtml).join('');
     };
   }
@@ -1991,10 +1996,12 @@
   function medCardHtml(drug) {
     let computed = '';
     if (drug.weightBased && state.medWeight) {
-      const { min, max, unit } = drug.weightBased;
-      const lo = Math.round(min * state.medWeight * 10) / 10;
-      const hi = Math.round(max * state.medWeight * 10) / 10;
-      computed = `<span class="med-computed">pro ${state.medWeight} kg → <b>${lo === hi ? lo : `${lo}–${hi}`} ${unit}</b></span>`;
+      const { min, max, unit, cap } = drug.weightBased;
+      const limit = (dose) => (cap ? Math.min(dose, cap) : dose);
+      const lo = Math.round(limit(min * state.medWeight) * 10) / 10;
+      const hi = Math.round(limit(max * state.medWeight) * 10) / 10;
+      const capped = cap && max * state.medWeight > cap;
+      computed = `<span class="med-computed">pro ${state.medWeight} kg → <b>${lo === hi ? lo : `${lo}–${hi}`} ${unit}</b>${capped ? ` <span class="med-cap">(omezeno na max. ${cap} ${unit})</span>` : ''}</span>`;
     }
     return `<article class="med-card">
       <b class="med-name">${escapeHtml(drug.name)}</b>

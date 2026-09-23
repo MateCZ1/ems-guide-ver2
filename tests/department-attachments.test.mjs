@@ -25,6 +25,9 @@ function makeEnv() {
 
   const statement = (sql, args) => ({
     async all() {
+      if (sql.startsWith('SELECT r2_key FROM department_section_attachments WHERE department_id')) {
+        return { results: [...attachments.values()].filter((a) => a.department_id === args[0]) };
+      }
       if (sql.includes('FROM department_section_attachments')) {
         const rows = [...attachments.values()].filter((a) => a.section_id === args[0]);
         return { results: rows };
@@ -38,6 +41,10 @@ function makeEnv() {
       }
       if (sql.startsWith('SELECT 1 AS x FROM roster_member_departments')) {
         return memberDepartments.has(`${args[0]}|${args[1]}`) ? { x: 1 } : null;
+      }
+      if (sql.startsWith('SELECT name FROM roster_departments')) {
+        const d = departments.get(args[0]);
+        return d ? { name: d.name } : null;
       }
       if (sql.startsWith('SELECT id, name FROM roster_departments')) {
         const d = departments.get(args[0]);
@@ -63,8 +70,14 @@ function makeEnv() {
           id: args[0], section_id: args[1], department_id: args[2], filename: args[3],
           content_type: args[4], size: args[5], r2_key: args[6], uploaded_by_name: args[8], uploaded_at: args[9],
         });
+      } else if (sql.startsWith('DELETE FROM department_section_attachments WHERE department_id')) {
+        [...attachments.keys()].forEach((key) => { if (attachments.get(key).department_id === args[0]) attachments.delete(key); });
       } else if (sql.startsWith('DELETE FROM department_section_attachments')) {
         attachments.delete(args[0]);
+      } else if (sql.startsWith('DELETE FROM department_sections WHERE department_id')) {
+        [...sections.keys()].forEach((key) => { if (sections.get(key).department_id === args[0]) sections.delete(key); });
+      } else if (sql.startsWith('DELETE FROM roster_departments')) {
+        departments.delete(args[0]);
       } else if (sql.startsWith('INSERT INTO activity_log')) {
         activity.push(args[3]);
       }
@@ -75,6 +88,11 @@ function makeEnv() {
     departments, memberDepartments, sections, attachments, activity,
     prepare(sql) {
       return { ...statement(sql, []), bind: (...args) => statement(sql, args) };
+    },
+    async batch(statements) {
+      const results = [];
+      for (const s of statements) results.push(await s.run());
+      return results;
     },
   };
   const DEPT_FILES = {
@@ -200,4 +218,37 @@ test('jen chief nebo admin smí přílohu smazat; smazání odstraní i R2 objek
   assert.equal(okDelete.status, 200);
   assert.equal(db.attachments.size, 0);
   assert.equal(r2Objects.size, 0, 'smazání metadat smaže i soubor v R2');
+});
+
+test('smazání celého oddělení smaže i jeho sekce, metadata příloh a soubory v R2 — jiná oddělení nechá být', async () => {
+  const { env, db, r2Objects } = makeEnv();
+  directAssign(db, '8', 'cardiology', true);
+  directAssign(db, '9', 'surgery', true);
+  const cardioChief = await loginCookie(env, READER_ROLES, { id: '8', nick: null });
+  const surgeryChief = await loginCookie(env, READER_ROLES, { id: '9', nick: null });
+  await uploadCall(env, cardioChief, { departmentId: 'cardiology', sectionId: 'sec-1', filename: 'a.png', type: 'image/png', bytes: new Uint8Array([1]) });
+  await uploadCall(env, cardioChief, { departmentId: 'cardiology', sectionId: 'sec-1', filename: 'b.pdf', type: 'application/pdf', bytes: new Uint8Array([2]) });
+  await uploadCall(env, surgeryChief, { departmentId: 'surgery', sectionId: 'sec-2', filename: 'c.png', type: 'image/png', bytes: new Uint8Array([3]) });
+  assert.equal(r2Objects.size, 3);
+
+  const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '10', nick: null });
+  const deleted = await call(env, superAdmin, 'DELETE', '/api/admin/roster/departments', { id: 'cardiology' });
+  assert.equal(deleted.status, 200);
+  assert.equal(r2Objects.size, 1, 'soubory kardiologie z R2 zmizely, chirurgie zůstala');
+  assert.ok([...r2Objects.keys()][0].startsWith('dept/surgery/'));
+  assert.deepEqual([...db.attachments.values()].map((a) => a.department_id), ['surgery']);
+  assert.equal(db.sections.has('sec-1'), false);
+  assert.equal(db.sections.has('sec-2'), true);
+});
+
+test('příloha s diakritikou v názvu se stáhne pod správným jménem', async () => {
+  const { env, db } = makeEnv();
+  directAssign(db, '11', 'cardiology', true);
+  const chief = await loginCookie(env, READER_ROLES, { id: '11', nick: null });
+  const uploaded = await uploadCall(env, chief, { departmentId: 'cardiology', sectionId: 'sec-1', filename: 'Protokol – úraz "hlavy".pdf', type: 'application/pdf', bytes: new Uint8Array([1]) });
+  const { id } = await uploaded.json();
+
+  const response = await call(env, chief, 'GET', `/api/department/sections/attachments?id=${id}`);
+  const header = response.headers.get('Content-Disposition');
+  assert.equal(header, `inline; filename="Protokol _ uraz _hlavy_.pdf"; filename*=UTF-8''Protokol%20%E2%80%93%20%C3%BAraz%20%22hlavy%22.pdf`);
 });

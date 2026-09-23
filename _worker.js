@@ -39,8 +39,15 @@ export default {
     try {
       return await route(request, env);
     } catch (error) {
-      console.error('EMS auth error:', error?.message || error);
-      return messagePage('Přihlášení se nepodařilo', 'Nastala technická chyba. Zkus přihlášení znovu nebo kontaktuj správce.', 500);
+      const { pathname } = new URL(request.url);
+      console.error(`EMS error (${request.method} ${pathname}):`, error?.message || error);
+      if (pathname.startsWith('/api/')) {
+        return json({ ok: false, error: 'Na serveru nastala neočekávaná chyba. Zkus to prosím znovu, případně kontaktuj správce.' }, 500);
+      }
+      if (pathname.startsWith('/auth/')) {
+        return messagePage('Přihlášení se nepodařilo', 'Nastala technická chyba. Zkus přihlášení znovu nebo kontaktuj správce.', 500);
+      }
+      return messagePage('Nastala chyba', 'Stránku se nepodařilo načíst. Zkus ji obnovit nebo kontaktuj správce.', 500, false);
     }
   },
   async scheduled(event, env, ctx) {
@@ -49,6 +56,13 @@ export default {
     );
   },
 };
+
+// Only these routes behave differently while a test is in progress, so only
+// they pay for the D1 lookup (not every image, stylesheet and API call).
+const ACTIVE_TEST_PATHS = new Set([
+  '/api/session', '/api/test', '/api/test/submit', '/api/questions',
+  '/api/practice', '/api/practice/answer', '/api/scenarios', '/data.js',
+]);
 
 async function route(request, env) {
   const url = new URL(request.url);
@@ -69,7 +83,14 @@ async function route(request, env) {
   }
   if (url.pathname === '/auth/login' && request.method === 'GET') return beginLogin(request, env);
   if (url.pathname === '/auth/callback' && request.method === 'GET') return finishLogin(request, env);
-  if (url.pathname === '/auth/logout' && (request.method === 'POST' || request.method === 'GET')) return logout(request);
+  if (url.pathname === '/auth/logout') {
+    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405, headers: { ...securityHeaders('text/plain; charset=utf-8'), Allow: 'POST' } });
+    // A cross-site form could still POST here (the response just clears the
+    // cookie, it needs none), so only accept requests from this site itself.
+    const origin = request.headers.get('Origin');
+    if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403, headers: securityHeaders('text/plain; charset=utf-8') });
+    return logout(request);
+  }
 
   const session = await readSession(request, env);
   if (!session) {
@@ -88,7 +109,7 @@ async function route(request, env) {
     return json({ ok: false, error: 'Příliš mnoho požadavků za sebou, zkus to za chvíli.' }, 429);
   }
 
-  const activeTestId = await getActiveTestId(env, session.sub);
+  const activeTestId = ACTIVE_TEST_PATHS.has(url.pathname) ? await getActiveTestId(env, session.sub) : null;
 
   if (url.pathname === '/api/session') {
     let avatarUrl = null;
@@ -121,7 +142,7 @@ async function route(request, env) {
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
   if (url.pathname === '/api/questions' && request.method === 'GET') return getTopicQuestions(request, env, session, activeTestId);
   if (url.pathname === '/api/practice' && request.method === 'GET') return getPracticeQuestions(request, env, session, activeTestId);
-  if (url.pathname === '/api/practice/answer' && request.method === 'POST') return answerPracticeQuestion(request, env, session);
+  if (url.pathname === '/api/practice/answer' && request.method === 'POST') return answerPracticeQuestion(request, env, session, activeTestId);
   if (url.pathname === '/api/scenarios' && request.method === 'GET') {
     const scenarioId = url.searchParams.get('id');
     return scenarioId ? getScenarioPublic(env, session, scenarioId, activeTestId) : listScenariosPublic(env, session, activeTestId);
@@ -1085,7 +1106,8 @@ async function getPracticeQuestions(request, env, session, activeTestId) {
 
 // Grades one practice answer server-side by comparing the submitted option
 // text against the stored correct_answer — never persisted anywhere.
-async function answerPracticeQuestion(request, env, session) {
+async function answerPracticeQuestion(request, env, session, activeTestId) {
+  if (activeTestId) return json({ ok: false, error: 'Nejdřív dokonči přiřazený test.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště otázek zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -1097,8 +1119,11 @@ async function answerPracticeQuestion(request, env, session) {
   const selected = String(body?.selected || '');
   if (!id) return json({ ok: false, error: 'Chybí otázka.' }, 400);
 
-  const row = await env.DB.prepare('SELECT correct_answer FROM practice_choices WHERE id = ?1').bind(id).first();
+  const row = await env.DB.prepare('SELECT topic_id, correct_answer FROM practice_choices WHERE id = ?1').bind(id).first();
   if (!row) return json({ ok: false, error: 'Otázka nenalezena.' }, 404);
+  const realms = Array.isArray(session.realms) ? session.realms : [];
+  const questionRealm = CATEGORY_REALM[String(row.topic_id || '').split('/')[0]];
+  if (!realms.includes('all') && !realms.includes(questionRealm)) return json({ ok: false, error: 'K téhle otázce nemáš přístup.' }, 403);
 
   const correct = selected.trim() === String(row.correct_answer).trim();
   return json({ ok: true, correct, correctAnswer: row.correct_answer });
@@ -3149,8 +3174,23 @@ async function deleteRosterDepartment(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID oddělení.' }, 400);
   const row = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(id).first();
-  await env.DB.prepare('DELETE FROM roster_departments WHERE id = ?1').bind(id).run();
-  await env.DB.prepare('DELETE FROM roster_member_departments WHERE department_id = ?1').bind(id).run();
+  const { results: attachmentRows } = await env.DB.prepare('SELECT r2_key FROM department_section_attachments WHERE department_id = ?1').bind(id).all();
+  // Everything that only exists for this department goes with it — nothing
+  // else can reach these rows (or the R2 files) once the department is gone.
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM roster_departments WHERE id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM roster_member_departments WHERE department_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM department_sections WHERE department_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM department_section_history WHERE department_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM department_section_attachments WHERE department_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM department_postings WHERE department_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM department_accreditation_requests WHERE department_id = ?1').bind(id),
+  ]);
+  if (env.DEPT_FILES) {
+    for (const attachment of (attachmentRows || [])) {
+      await env.DEPT_FILES.delete(attachment.r2_key).catch(() => {});
+    }
+  }
   if (row) await logActivity(env, session, 'roster.department_delete', row.name, null);
   return json({ ok: true });
 }
@@ -3518,9 +3558,18 @@ async function getDepartmentSectionAttachment(request, env, session) {
   return new Response(object.body, {
     headers: {
       ...securityHeaders(row.content_type),
-      'Content-Disposition': `inline; filename="${encodeURIComponent(row.filename)}"`,
+      'Content-Disposition': contentDisposition(row.filename),
     },
   });
+}
+
+// RFC 6266: plain-ASCII fallback for old clients plus filename* carrying the
+// real UTF-8 name, so "Protokol – úraz.pdf" downloads under that exact name.
+function contentDisposition(filename) {
+  const name = String(filename || 'soubor');
+  const asciiFallback = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `inline; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
 async function deleteDepartmentSectionAttachment(request, env, session) {

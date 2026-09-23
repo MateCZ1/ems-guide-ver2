@@ -15,3 +15,5 @@ bun.lockb
 README.md
 NASAZENI-CLOUDFLARE.md
 .DS_Store
+migrations/
+.gitattributes

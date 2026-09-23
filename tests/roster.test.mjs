@@ -129,6 +129,8 @@ function makeEnv() {
         if (d) { d.name = args[1]; d.sort_order = args[2]; }
       } else if (sql.startsWith('DELETE FROM roster_departments')) {
         departments.delete(args[0]);
+      } else if (sql.startsWith('DELETE FROM department_sections WHERE department_id')) {
+        [...departmentSections.keys()].forEach((key) => { if (departmentSections.get(key).department_id === args[0]) departmentSections.delete(key); });
       } else if (sql.startsWith('INSERT INTO department_sections')) {
         departmentSections.set(args[0], { id: args[0], department_id: args[1], title: args[2], content: args[3], sort_order: args[4], created_by_id: args[5], created_by_name: args[6], updated_at: args[7] });
       } else if (sql.startsWith('UPDATE roster_member_departments SET is_chief = 0 WHERE department_id')) {
@@ -153,6 +155,11 @@ function makeEnv() {
     memberDeptsFor,
     prepare(sql) {
       return { ...statement(sql, []), bind: (...args) => statement(sql, args) };
+    },
+    async batch(statements) {
+      const results = [];
+      for (const s of statements) results.push(await s.run());
+      return results;
     },
   };
   return {
@@ -426,11 +433,15 @@ test('smazání oddělení z registru uvolní přiřazení všem, kdo ho měli',
   const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '121', nick: null });
   await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '120', departmentId: 'surgery', isChief: true });
   assert.equal(db.memberDeptsFor('120').length, 1);
+  db.departmentSections.set('sec-1', { id: 'sec-1', department_id: 'surgery', title: 'O oddělení', content: '' });
+  db.departmentSections.set('sec-2', { id: 'sec-2', department_id: 'cardiology', title: 'O oddělení', content: '' });
 
   const superAdmin = await loginCookie(env, ADMIN_ROLES, { id: '122', nick: null });
   const deleted = await call(env, superAdmin, 'DELETE', '/api/admin/roster/departments', { id: 'surgery' });
   assert.equal(deleted.status, 200);
   assert.equal(db.memberDeptsFor('120').length, 0);
+  assert.equal(db.departmentSections.has('sec-1'), false, 'sekce smazaného oddělení nezůstane viset v databázi');
+  assert.equal(db.departmentSections.has('sec-2'), true, 'sekce jiného oddělení zůstane');
 });
 
 test('správa oddělení (přidat/mazat) je jen pro super admina, přiřazení jde i běžnému adminovi', async () => {
