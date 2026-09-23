@@ -376,10 +376,10 @@
     $('#disclaimerText').textContent = data.disclaimer;
     loadSiteAnnouncement();
     renderHomeProgress();
-    renderRecent();
-    renderRecommendedPath();
     renderDailyQuestion();
     renderTopStreaks();
+    renderRecent();
+    renderRecommendedPath();
     renderSpecialists();
   }
 

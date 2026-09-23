@@ -581,7 +581,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; }
 .realm-ring-percent { position: relative; font: 800 11px/1 var(--display); }
 .realm-ring-label { position: absolute; bottom: -20px; font-size: 14px; }
 
-.engagement-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; max-width: 1080px; margin: 0 auto 24px; }
+.engagement-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; max-width: 1080px; margin: 0 auto 24px; padding-top: 44px; border-top: 1px solid var(--line); }
 .daily-question-section { flex: 2 1 380px; min-width: 0; }
 .top-streaks-section { flex: 1 1 300px; min-width: 0; }
 .top-streaks-title { margin: 0 0 12px; font-size: 17px; }
