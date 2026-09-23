@@ -109,6 +109,12 @@ async function route(request, env) {
     return json({ ok: false, error: 'Příliš mnoho požadavků za sebou, zkus to za chvíli.' }, 429);
   }
 
+  if (session.needsProfile && url.pathname.startsWith('/api/') && !PROFILE_GATE_ALLOWED_PATHS.has(url.pathname)) {
+    return json({ ok: false, needsProfile: true, error: 'Nejdřív si nastav IC jméno a volačku.' }, 403);
+  }
+  if (url.pathname === '/api/profile/options' && request.method === 'GET') return getProfileOptions(env, session);
+  if (url.pathname === '/api/profile/setup' && request.method === 'POST') return setupProfile(request, env, session);
+
   const activeTestId = ACTIVE_TEST_PATHS.has(url.pathname) ? await getActiveTestId(env, session.sub) : null;
 
   if (url.pathname === '/api/session') {
@@ -130,6 +136,7 @@ async function route(request, env) {
       activeTest: Boolean(activeTestId),
       expiresAt: new Date(session.exp * 1000).toISOString(),
       myDepartments: await getMyDepartments(env, session),
+      needsProfile: Boolean(session.needsProfile),
     });
   }
   if (url.pathname === '/api/session/refresh' && request.method === 'POST') return refreshSession(request, env, session);
@@ -240,6 +247,7 @@ async function route(request, env) {
   if (url.pathname === '/api/promotions' && request.method === 'GET') return getPromotionRequests(env, session);
   if (url.pathname === '/api/promotions' && request.method === 'POST') return createPromotionRequest(request, env, session);
   if (url.pathname === '/api/promotions/vote' && request.method === 'POST') return votePromotionRequest(request, env, session);
+  if (url.pathname === '/api/promotions/execute' && request.method === 'POST') return executePromotionRequest(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
   if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
@@ -3202,6 +3210,49 @@ async function deleteRosterDepartment(request, env, session) {
   return json({ ok: true });
 }
 
+// ---------- first-login profile gate ----------
+// Someone without an active roster row (no "[TAG] Name" nickname the system
+// recognises) is let in only as far as this form: they pick their rank from the
+// known tags and type their IC name, the bot sets their Discord nickname to
+// "[TAG] Name", and the roster picks it up exactly like a normal login would.
+const PROFILE_GATE_ALLOWED_PATHS = new Set(['/api/session', '/api/session/refresh', '/api/profile/options', '/api/profile/setup']);
+const PROFILE_NAME_PATTERN = /^[\p{L}][\p{L}\p{M} .'-]*$/u;
+
+async function getProfileOptions(env, session) {
+  const positions = await loadRosterPositions(env);
+  const suggestedName = String(session.displayName || '').replace(/^\[[^\]]*\]\s*/, '').trim();
+  return json({ ok: true, ranks: rankOptionsFromPositions(positions), suggestedName, maxNickLength: DISCORD_NICK_MAX });
+}
+
+async function setupProfile(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const fullName = String(body?.fullName || '').replace(/\s+/g, ' ').trim();
+  const tag = await canonicalRosterTag(env, String(body?.tag || '').trim());
+  if (!tag) return json({ ok: false, error: 'Vyber volačku ze seznamu.' }, 400);
+  if (fullName.length < 2 || !PROFILE_NAME_PATTERN.test(fullName)) return json({ ok: false, error: 'Zadej IC jméno — jen písmena, mezery, tečka, apostrof nebo pomlčka.' }, 400);
+  const nick = `[${tag}] ${fullName}`;
+  if (nick.length > DISCORD_NICK_MAX) return json({ ok: false, error: `Přezdívka „${nick}“ je delší než ${DISCORD_NICK_MAX} znaků, což Discord nedovolí. Zkrať jméno.` }, 400);
+
+  const renamed = await setDiscordNickname(env, session.sub, nick);
+  if (!renamed.ok) return json({ ok: false, error: `${renamed.error} Nastav si přezdívku „${nick}“ na Discordu ručně a přihlas se znovu.` }, 502);
+  await syncRosterMember(env, session.sub, nick, fullName, session.username);
+  if (!(await hasActiveRosterRow(env, session.sub))) return json({ ok: false, error: 'Volačku se nepodařilo uložit, zkus to prosím znovu.' }, 500);
+
+  const hours = sessionHours(env.SESSION_TTL_HOURS);
+  const payload = { ...session, displayName: nick, needsProfile: false, exp: now() + hours * 3600 };
+  const token = await sign(payload, env.SESSION_SECRET);
+  await logActivity(env, payload, 'profile.setup', nick, null);
+  const headers = new Headers(securityHeaders('application/json; charset=utf-8'));
+  headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, hours * 3600, request));
+  return new Response(JSON.stringify({ ok: true, nick }), { status: 200, headers });
+}
+
 // ---------- staff roster: full nightly resync via a Discord bot ----------
 // Unlike the OAuth login flow (which only ever sees the logged-in user's
 // own member object), a full resync needs every member's current
@@ -3933,21 +3984,27 @@ async function closePromotionVoteIfComplete(env, requestId) {
 async function getPromotionRequests(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const admin = isAdmin(session);
-  const [positions, memberRow, myRequestRows, pendingRows] = await Promise.all([
+  const [positions, memberRow, myRequestRows, pendingRows, toExecuteRows] = await Promise.all([
     loadRosterPositions(env),
     env.DB.prepare('SELECT tag, number, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     env.DB.prepare(
-      'SELECT id, current_position, desired_position, message, status, created_at, decided_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 10'
+      'SELECT id, current_position, desired_position, message, status, created_at, decided_at, executed_at, executed_callsign FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 10'
     ).bind(session.sub).all(),
     admin
       ? env.DB.prepare(
           "SELECT id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, created_at FROM promotion_requests WHERE status = 'pending' ORDER BY created_at ASC"
         ).all()
       : null,
+    admin
+      ? env.DB.prepare(
+          "SELECT id, discord_id, applicant_name, current_position, desired_position, decided_at FROM promotion_requests WHERE status = 'approved' AND executed_at IS NULL ORDER BY decided_at ASC"
+        ).all()
+      : null,
   ]);
   const myRows = myRequestRows.results || [];
   const openRows = pendingRows ? (pendingRows.results || []) : [];
-  const tallies = await promotionVoteTallies(env, [...new Set([...myRows, ...openRows].map((row) => row.id))]);
+  const executeRows = toExecuteRows ? (toExecuteRows.results || []) : [];
+  const tallies = await promotionVoteTallies(env, [...new Set([...myRows, ...openRows, ...executeRows].map((row) => row.id))]);
   const emptyTally = { total: 0, voted: 0, for: 0, against: 0, voters: [] };
 
   // The applicant only ever gets counts, never who voted how — and the
@@ -3958,6 +4015,7 @@ async function getPromotionRequests(env, session) {
     return {
       id: row.id, currentPosition: row.current_position, desiredPosition: row.desired_position,
       message: row.message || '', status: row.status, createdAt: row.created_at, decidedAt: row.decided_at,
+      executedAt: row.executed_at || null, executedCallsign: row.executed_callsign || null,
       voting: closed
         ? { total: tally.total, voted: tally.voted, for: tally.for, against: tally.against }
         : { total: tally.total, voted: tally.voted },
@@ -3985,10 +4043,19 @@ async function getPromotionRequests(env, session) {
     currentPositionName: memberRow ? resolveCurrentPositionName(positions, memberRow.tag) : null,
     joinedAt: memberRow ? memberRow.assigned_at : null,
     myRequests,
-    hasPendingRequest: myRequests.some((row) => row.status === 'pending'),
-    // Only admins see anyone else's requests: the open votes, with who voted how.
+    // An approved request still blocks a new one until it has been carried out.
+    hasPendingRequest: myRequests.some((row) => row.status === 'pending' || (row.status === 'approved' && !row.executedAt)),
+    // Only admins see anyone else's requests: the open votes, with who voted how,
+    // and the approved ones still waiting for someone to carry them out.
     pendingRequests,
     awaitingMyVote: pendingRequests.filter((row) => row.canVote && !row.myVote).length,
+    awaitingExecution: executeRows.map((row) => {
+      const tally = tallies.get(row.id) || emptyTally;
+      return {
+        id: row.id, applicantName: row.applicant_name || '', currentPosition: row.current_position, desiredPosition: row.desired_position,
+        decidedAt: row.decided_at, isOwn: row.discord_id === session.sub, voting: { for: tally.for, against: tally.against },
+      };
+    }),
   });
 }
 
@@ -4005,8 +4072,8 @@ async function createPromotionRequest(request, env, session) {
   if (!desiredPosition) return json({ ok: false, error: 'Vyber požadovanou pozici.' }, 400);
   const member = await env.DB.prepare('SELECT discord_id, full_name, tag, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
   if (!member) return json({ ok: false, error: 'Nejdřív se ti musí v systému objevit volačka — přihlas se znovu s přezdívkou ve tvaru „[Hodnost] Jméno“ na Discordu.' }, 400);
-  const pending = await env.DB.prepare("SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first();
-  if (pending) return json({ ok: false, error: 'Už máš žádost o povýšení, která čeká na vyřízení.' }, 400);
+  const pending = await env.DB.prepare("SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND (status = 'pending' OR (status = 'approved' AND executed_at IS NULL))").bind(session.sub).first();
+  if (pending) return json({ ok: false, error: 'Už máš žádost o povýšení, která čeká na vyřízení nebo na provedení.' }, 400);
 
   const guildMembers = await fetchAllGuildMembers(env);
   if (guildMembers === null) return json({ ok: false, error: 'Nepodařilo se načíst seznam správců z Discordu, zkus žádost odeslat za chvíli znovu.' }, 503);
@@ -4057,6 +4124,58 @@ async function votePromotionRequest(request, env, session) {
   await logActivity(env, session, 'promotion.vote', vote === 'for' ? 'pro' : 'proti', { requestId: id });
   const closedAs = await closePromotionVoteIfComplete(env, id);
   return json({ ok: true, closed: Boolean(closedAs), status: closedAs || 'pending' });
+}
+
+// An admin carries out an approved promotion: the roster gets the new tag and
+// its first free number, and the bot swaps just the "[TAG]" prefix of the
+// Discord nickname so the login/nightly sync keeps the new rank instead of
+// reverting it. If Discord refuses, nothing changes unless the admin chooses to
+// proceed without it (skipDiscord) and renames the member by hand.
+async function executePromotionRequest(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const skipDiscord = body?.skipDiscord === true;
+  if (!id) return json({ ok: false, error: 'Chybí žádost.' }, 400);
+  const reqRow = await env.DB.prepare('SELECT discord_id, applicant_name, desired_position, status, executed_at FROM promotion_requests WHERE id = ?1').bind(id).first();
+  if (!reqRow) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
+  if (reqRow.status !== 'approved') return json({ ok: false, error: 'Provést jde jen povýšení schválené hlasováním.' }, 400);
+  if (reqRow.executed_at) return json({ ok: false, error: 'Tohle povýšení už bylo provedeno.' }, 400);
+  if (reqRow.discord_id === session.sub) return json({ ok: false, error: 'Vlastní povýšení musí provést jiný správce.' }, 403);
+
+  const position = await env.DB.prepare('SELECT tag FROM roster_positions WHERE name = ?1 ORDER BY sort_order ASC LIMIT 1').bind(reqRow.desired_position).first();
+  if (!position) return json({ ok: false, error: `Pozice „${reqRow.desired_position}“ už v seznamu hodností není — přidej ji zpět, nebo žádost vyřeš ručně.` }, 400);
+  const member = await env.DB.prepare('SELECT full_name, tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(reqRow.discord_id).first();
+  if (!member) return json({ ok: false, error: 'Žadatel teď nemá aktivní volačku v seznamu zaměstnanců.' }, 400);
+
+  let nick = null;
+  if (!skipDiscord) {
+    const live = await fetchLiveGuildMember(env, reqRow.discord_id);
+    if (live.status === 'gone') return json({ ok: false, discordFailed: true, error: 'Žadatel už na Discord serveru není.' }, 400);
+    if (live.status !== 'ok') return json({ ok: false, discordFailed: true, error: 'Nepodařilo se načíst jeho přezdívku z Discordu, zkus to za chvíli znovu.' }, 502);
+    nick = nickWithTag(live.member.nick || live.member.user?.global_name || live.member.user?.username, member.full_name, position.tag);
+    if (nick.length > DISCORD_NICK_MAX) return json({ ok: false, discordFailed: true, error: `Nová přezdívka „${nick}“ by měla přes ${DISCORD_NICK_MAX} znaků, což Discord nedovolí.` }, 400);
+    const renamed = await setDiscordNickname(env, reqRow.discord_id, nick);
+    if (!renamed.ok) return json({ ok: false, discordFailed: true, error: renamed.error }, 502);
+  }
+
+  const number = await nextRosterNumber(env, position.tag, reqRow.discord_id);
+  const callsign = `${position.tag}-${number}`;
+  const nowIso = new Date().toISOString();
+  const marked = await env.DB.prepare('UPDATE promotion_requests SET executed_at = ?2, executed_by_id = ?3, executed_by_name = ?4, executed_callsign = ?5 WHERE id = ?1 AND executed_at IS NULL')
+    .bind(id, nowIso, session.sub, session.displayName || null, callsign).run();
+  if (!marked?.meta?.changes) return json({ ok: false, error: 'Tohle povýšení mezitím provedl někdo jiný.' }, 409);
+  await env.DB.prepare('UPDATE roster_members SET tag = ?2, number = ?3, updated_at = ?4 WHERE discord_id = ?1').bind(reqRow.discord_id, position.tag, number, nowIso).run();
+
+  await notify(env, reqRow.discord_id, 'promotion_executed', `Tvoje povýšení na ${reqRow.desired_position} bylo provedeno. Nová volačka: ${callsign}.`, 'promotions');
+  await logActivity(env, session, 'promotion.execute', `${reqRow.applicant_name || reqRow.discord_id}: ${member.tag} → ${callsign}`, { requestId: id, nick, skipDiscord });
+  return json({ ok: true, callsign, nick, discordUpdated: !skipDiscord });
 }
 
 // Called from the roster resync with the fresh guild member list: anyone on an
@@ -4370,7 +4489,7 @@ async function personalizedData(request, env, session, activeTestId) {
     return new Response(raw, { headers: { 'Content-Type': 'application/javascript; charset=utf-8' } });
   }
 
-  if (activeTestId) {
+  if (activeTestId || session.needsProfile) {
     const locked = { ...data, categories: [], stats: { categories: 0, topics: 0, searchableEntries: 0, images: 0 } };
     return new Response(`window.EMS_DATA = ${JSON.stringify(locked)};`, {
       headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
@@ -4501,9 +4620,10 @@ async function finishLogin(request, env) {
     exp: now() + hours * 3600,
   };
   const existedBefore = env.DB ? Boolean(await env.DB.prepare('SELECT 1 FROM users WHERE discord_id = ?1').bind(sessionPayload.sub).first()) : true;
-  const session = await sign(sessionPayload, env.SESSION_SECRET);
   await touchUserRecord(env, sessionPayload);
   await syncRosterMember(env, sessionPayload.sub, member.nick, sessionPayload.displayName, sessionPayload.username);
+  sessionPayload.needsProfile = !(await hasActiveRosterRow(env, sessionPayload.sub));
+  const session = await sign(sessionPayload, env.SESSION_SECRET);
 
   const returnTo = state.returnTo || '/';
   const separator = returnTo.includes('?') ? '&' : '?';
@@ -4543,6 +4663,47 @@ async function fetchLiveGuildMember(env, discordId) {
   }
 }
 
+// Discord caps nicknames at 32 characters.
+const DISCORD_NICK_MAX = 32;
+
+// Swaps only the "[TAG]" prefix of a nickname and keeps the rest exactly as it
+// was; a nickname without a prefix gets one in front of the fallback name.
+function nickWithTag(currentNick, fallbackName, tag) {
+  const nick = String(currentNick || '').trim();
+  const match = nick.match(/^\[[^\]]*\]\s*(.*)$/);
+  const rest = match ? match[1].trim() : (nick || String(fallbackName || '').trim());
+  return `[${tag}] ${rest}`.trim();
+}
+
+// Sets a member's server nickname via the bot. Needs the bot's "Manage
+// Nicknames" permission and a role above the member's highest role; Discord
+// never lets a bot rename the server owner.
+async function setDiscordNickname(env, discordId, nick) {
+  const token = String(env.DISCORD_BOT_TOKEN || '').trim();
+  if (!token) return { ok: false, error: 'Discord bot není na serveru nastavený.' };
+  try {
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID.trim())}/members/${encodeURIComponent(discordId)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json', 'X-Audit-Log-Reason': 'EMS Internal System' },
+      body: JSON.stringify({ nick }),
+    });
+    if (response.ok) return { ok: true };
+    if (response.status === 403) return { ok: false, error: 'Bot nemá oprávnění tuhle přezdívku změnit (potřebuje „Spravovat přezdívky“ a roli výš než dotyčný; majiteli serveru ji Discord změnit nedovolí).' };
+    if (response.status === 404) return { ok: false, error: 'Tenhle člověk už na Discord serveru není.' };
+    console.error('discord nickname update failed:', response.status);
+    return { ok: false, error: `Discord přezdívku nepřijal (chyba ${response.status}).` };
+  } catch (error) {
+    console.error('discord nickname update failed:', error?.message || error);
+    return { ok: false, error: 'Discord teď neodpovídá, zkus to za chvíli znovu.' };
+  }
+}
+
+async function hasActiveRosterRow(env, discordId) {
+  if (!env.DB) return true;
+  const row = await env.DB.prepare('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(discordId).first();
+  return Boolean(row);
+}
+
 function endSession(request, message) {
   const headers = new Headers(securityHeaders('application/json; charset=utf-8'));
   headers.append('Set-Cookie', cookie(SESSION_COOKIE, '', 0, request));
@@ -4576,6 +4737,7 @@ async function refreshSession(request, env, session) {
     }
     payload = { ...session, exp: now() + hours * 3600 };
   }
+  payload.needsProfile = !(await hasActiveRosterRow(env, session.sub));
   const token = await sign(payload, env.SESSION_SECRET);
   const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' });
   headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, hours * 3600, request));

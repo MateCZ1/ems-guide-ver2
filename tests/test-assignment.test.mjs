@@ -26,6 +26,8 @@ function makeEnv() {
       return { results: [] };
     },
     async first() {
+      // These tests are about other features: every logged-in user already has a roster profile (see tests/profile-gate.test.mjs).
+      if (sql.startsWith('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1')) return { x: 1 };
       if (sql.startsWith('SELECT id FROM tests WHERE discord_id = ?1 AND status = ?2')) {
         const t = [...tests.values()].find((row) => row.discord_id === args[0] && row.status === args[1]);
         return t ? { id: t.id } : null;

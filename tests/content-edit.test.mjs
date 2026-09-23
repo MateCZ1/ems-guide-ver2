@@ -37,7 +37,8 @@ function makeEnv() {
             }
             return { results: [] };
           },
-          async first() { return null; },
+          // These tests are about content editing: the user already has a roster profile (see tests/profile-gate.test.mjs).
+          async first() { return sql.startsWith('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1') ? { x: 1 } : null; },
           async run() {
             if (sql.startsWith('INSERT INTO content_overrides')) {
               overrides.set(`${args[0]}|${args[1]}`, { topic_id: args[0], target: args[1], value: args[2] });

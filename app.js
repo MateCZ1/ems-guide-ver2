@@ -2055,8 +2055,9 @@
     }
   }
 
-  function promotionStatusLabel(status) {
-    if (status === 'approved') return { text: 'Schváleno', cls: 'approved' };
+  function promotionStatusLabel(status, executedAt) {
+    if (status === 'approved' && executedAt) return { text: 'Provedeno', cls: 'approved' };
+    if (status === 'approved') return { text: 'Schváleno — čeká na provedení', cls: 'approved' };
     if (status === 'rejected') return { text: 'Zamítnuto', cls: 'rejected' };
     return { text: 'Probíhá hlasování', cls: 'pending' };
   }
@@ -2072,7 +2073,7 @@
   // The applicant sees only how many admins have voted; the for/against split
   // appears once the vote has closed — never who voted how.
   function promotionMyRequestHtml(request) {
-    const status = promotionStatusLabel(request.status);
+    const status = promotionStatusLabel(request.status, request.executedAt);
     const voting = request.voting || { total: 0, voted: 0 };
     const closed = request.status !== 'pending';
     return `<div class="promo-my-request">
@@ -2083,8 +2084,25 @@
         <p class="promo-vote-summary">${closed
           ? `Výsledek hlasování: <b>${voting.for} pro</b> · <b>${voting.against} proti</b>`
           : `Hlasovali ${voting.voted} z ${voting.total} správců`}</p>` : ''}
-      <small>Odesláno ${escapeHtml(formatEditDate(request.createdAt))}${request.decidedAt ? ` · Vyřízeno ${escapeHtml(formatEditDate(request.decidedAt))}` : ''}</small>
+      ${request.executedCallsign ? `<p class="promo-vote-summary">Nová volačka: <b>${escapeHtml(request.executedCallsign)}</b></p>` : ''}
+      <small>Odesláno ${escapeHtml(formatEditDate(request.createdAt))}${request.decidedAt ? ` · Vyřízeno ${escapeHtml(formatEditDate(request.decidedAt))}` : ''}${request.executedAt ? ` · Provedeno ${escapeHtml(formatEditDate(request.executedAt))}` : ''}</small>
     </div>`;
+  }
+
+  function promotionExecuteRowHtml(request) {
+    return `<article class="promo-vote-card promo-execute-card" data-request-id="${escapeHtml(request.id)}">
+      <div class="promo-vote-head">
+        <div><b>${escapeHtml(request.applicantName)}</b><small>schváleno ${request.voting.for} : ${request.voting.against}</small></div>
+        <small>${escapeHtml(formatEditDate(request.decidedAt))}</small>
+      </div>
+      <p class="promo-vote-change">${escapeHtml(request.currentPosition)} → <b>${escapeHtml(request.desiredPosition)}</b></p>
+      ${request.isOwn
+        ? '<p class="edit-note promo-vote-note">Tohle je tvoje povýšení — potvrdit ho musí jiný správce.</p>'
+        : `<div class="promo-vote-actions">
+            <button type="button" class="btn primary small" data-promo-execute="${escapeHtml(request.id)}">Potvrdit provedení</button>
+            <small>Změní hodnost a volačku v tabulce a prefix přezdívky na Discordu.</small>
+          </div>`}
+    </article>`;
   }
 
   function promotionVoterHtml(voter, isMe) {
@@ -2117,7 +2135,7 @@
   function renderPromotionsBody() {
     const container = $('#promotionsBody');
     if (!container || !promotionsCache) return;
-    const { positions, currentCallsign, currentPositionName, joinedAt, myRequests, hasPendingRequest, pendingRequests, awaitingMyVote } = promotionsCache;
+    const { positions, currentCallsign, currentPositionName, joinedAt, myRequests, hasPendingRequest, pendingRequests, awaitingMyVote, awaitingExecution = [] } = promotionsCache;
     const tenureText = formatTenure(joinedAt);
     const positionOptionsHtml = `<option value="">— vyber —</option>${positions.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('')}`;
     const canSubmit = currentCallsign && !hasPendingRequest;
@@ -2131,6 +2149,11 @@
         <p class="edit-note">Rozhodne většina, až hlasují všichni správci ze seznamu. Remíza znamená zamítnutí.</p>
         ${pendingRequests.map(promotionRequestRowHtml).join('')}
       </section>` : ''}
+      ${awaitingExecution.length ? `<section class="promo-votes">
+        <div class="promo-votes-head"><b>Čeká na provedení</b><span class="promo-status approved">${awaitingExecution.length}</span></div>
+        <p class="edit-note">Hlasování tyhle žádosti schválilo. Povýšení se projeví až po potvrzení správcem.</p>
+        ${awaitingExecution.map(promotionExecuteRowHtml).join('')}
+      </section>` : ''}
       ${canSubmit ? `
         <div class="promo-form-card">
           <h2>Nová žádost</h2>
@@ -2142,13 +2165,16 @@
           <button type="button" class="btn primary" id="promoSubmitBtn">Odeslat žádost</button>
         </div>` : ''}
       ${!currentCallsign ? '<div class="empty-card">Nejdřív potřebuješ mít v systému volačku.</div>' : ''}
-      ${hasPendingRequest ? '<p class="edit-note">Čekáš na vyřízení předchozí žádosti — novou budeš moct poslat, jakmile se tahle vyřídí.</p>' : ''}
+      ${hasPendingRequest ? `<p class="edit-note">${myRequests.some((r) => r.status === 'approved' && !r.executedAt)
+        ? 'Tvoje povýšení bylo schváleno a čeká, až ho správce provede — novou žádost pošleš potom.'
+        : 'Čekáš na vyřízení předchozí žádosti — novou budeš moct poslat, jakmile se tahle vyřídí.'}</p>` : ''}
       ${myRequests.length ? `<div class="promo-history">
         <b>Tvoje žádosti</b>
         ${myRequests.map(promotionMyRequestHtml).join('')}
       </div>` : ''}`;
 
     $$('[data-promo-vote]', container).forEach((button) => button.onclick = () => votePromotion(button));
+    $$('[data-promo-execute]', container).forEach((button) => button.onclick = () => executePromotion(button));
     if (canSubmit) $('#promoSubmitBtn').onclick = submitPromotionRequest;
   }
 
@@ -2178,6 +2204,37 @@
       errorBox.textContent = error.message || 'Odeslání se nepovedlo.';
       errorBox.hidden = false;
       btn.disabled = false;
+    }
+  }
+
+  async function executePromotion(button) {
+    const request = promotionsCache.awaitingExecution.find((item) => item.id === button.dataset.promoExecute);
+    if (!request || !confirm(`Provést povýšení: ${request.applicantName} → ${request.desiredPosition}?\n\nZmění se hodnost a volačka v tabulce zaměstnanců a bot přepíše prefix přezdívky na Discordu.`)) return;
+    const send = async (skipDiscord) => {
+      const response = await fetch('/api/promotions/execute', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: request.id, skipDiscord }),
+      });
+      return { response, result: await response.json() };
+    };
+    button.disabled = true;
+    try {
+      let { response, result } = await send(false);
+      if (!response.ok && result.discordFailed) {
+        const proceed = confirm(`Přezdívku na Discordu se nepodařilo změnit:\n${result.error}\n\nProvést povýšení i tak? Přezdívku pak musíš přepsat ručně, jinak ji noční synchronizace vrátí na původní hodnost.`);
+        if (!proceed) { button.disabled = false; return; }
+        ({ response, result } = await send(true));
+      }
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Povýšení se nepodařilo provést.');
+      alert(result.discordUpdated
+        ? `Hotovo. Nová volačka: ${result.callsign}, přezdívka na Discordu: ${result.nick}`
+        : `Hotovo. Nová volačka: ${result.callsign}. Nezapomeň přepsat přezdívku na Discordu.`);
+      await renderPromotions();
+    } catch (error) {
+      alert(error.message || 'Povýšení se nepodařilo provést.');
+      button.disabled = false;
     }
   }
 
@@ -7440,6 +7497,10 @@
       state.userId = session.user.id;
       state.displayName = name;
       renderUserPanelName();
+      if (session.needsProfile) {
+        renderProfileGate();
+        return;
+      }
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];
@@ -7457,6 +7518,96 @@
     } catch {
       // Lokální verze bez Cloudflare Workeru panel jednoduše nezobrazí.
     }
+  }
+
+  // First-login gate: without a recognised "[volačka] Jméno" nickname the site
+  // stays locked behind this form; the server sets the Discord nickname.
+  async function renderProfileGate() {
+    if ($('#profileGate')) return;
+    document.body.classList.add('profile-gate-open');
+    const gate = document.createElement('div');
+    gate.id = 'profileGate';
+    gate.className = 'profile-gate';
+    gate.setAttribute('role', 'dialog');
+    gate.setAttribute('aria-modal', 'true');
+    gate.setAttribute('aria-labelledby', 'profileGateTitle');
+    gate.innerHTML = `<div class="profile-gate-card">${skeletonHtml(3)}</div>`;
+    document.body.appendChild(gate);
+    const card = $('.profile-gate-card', gate);
+    let options;
+    try {
+      const response = await fetch('/api/profile/options', { credentials: 'same-origin', cache: 'no-store' });
+      options = await response.json();
+      if (!response.ok || !options.ok) throw new Error(options.error || 'Nepodařilo se načíst seznam volaček.');
+    } catch (error) {
+      card.innerHTML = `<p class="content-editor-error">${escapeHtml(error.message || 'Nepodařilo se načíst seznam volaček.')} Zkus stránku obnovit.</p>`;
+      return;
+    }
+    const maxLength = options.maxNickLength || 32;
+    card.innerHTML = `
+      <div class="eyebrow"><span></span>PRVNÍ PŘIHLÁŠENÍ</div>
+      <h2 id="profileGateTitle">Nastav si IC jméno a volačku</h2>
+      <p>Na webu i na Discordu vystupuješ pod přezdívkou ve tvaru <b>[volačka] Jméno</b>. Vyplň obojí a přezdívku ti na Discordu nastavíme sami.</p>
+      <label class="profile-gate-label" for="profileName">IC jméno</label>
+      <input type="text" id="profileName" class="profile-gate-input" maxlength="40" autocomplete="off" placeholder="Jan Novák">
+      <label class="profile-gate-label" for="profileTag">Volačka</label>
+      <select id="profileTag" class="profile-gate-input">
+        <option value="">— vyber volačku —</option>
+        ${options.ranks.map((rank) => `<option value="${escapeHtml(rank.tag)}">${escapeHtml(rank.tag)} — ${escapeHtml(rank.names.join(', '))}</option>`).join('')}
+      </select>
+      <p class="profile-gate-preview">Tvoje přezdívka bude: <b id="profilePreview">—</b> <small id="profileLength"></small></p>
+      <p class="content-editor-error" id="profileError" role="alert" hidden></p>
+      <div class="profile-gate-actions">
+        <button type="button" class="btn primary" id="profileSubmit">Uložit a pokračovat</button>
+        <button type="button" class="btn ghost small" id="profileLogout">Odhlásit se</button>
+      </div>`;
+
+    const nameInput = $('#profileName', card);
+    const tagSelect = $('#profileTag', card);
+    const errorBox = $('#profileError', card);
+    const nickFor = () => {
+      const name = nameInput.value.replace(/\s+/g, ' ').trim();
+      return tagSelect.value && name ? `[${tagSelect.value}] ${name}` : '';
+    };
+    const updatePreview = () => {
+      const nick = nickFor();
+      $('#profilePreview', card).textContent = nick || '—';
+      const length = $('#profileLength', card);
+      length.textContent = nick ? `${nick.length}/${maxLength}` : '';
+      length.classList.toggle('over', nick.length > maxLength);
+    };
+    nameInput.oninput = updatePreview;
+    tagSelect.onchange = updatePreview;
+    nameInput.focus();
+
+    $('#profileLogout', card).onclick = async () => {
+      try { await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }); } finally { location.assign('/'); }
+    };
+    $('#profileSubmit', card).onclick = async () => {
+      errorBox.hidden = true;
+      const fullName = nameInput.value.replace(/\s+/g, ' ').trim();
+      const nick = nickFor();
+      const fail = (text) => { errorBox.textContent = text; errorBox.hidden = false; };
+      if (fullName.length < 2) return fail('Zadej své IC jméno.');
+      if (!tagSelect.value) return fail('Vyber volačku ze seznamu.');
+      if (nick.length > maxLength) return fail(`Přezdívka může mít nejvýš ${maxLength} znaků — zkrať jméno.`);
+      const button = $('#profileSubmit', card);
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/profile/setup', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fullName, tag: tagSelect.value }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
+        location.reload();
+      } catch (error) {
+        fail(error.message || 'Uložení se nepovedlo.');
+        button.disabled = false;
+      }
+    };
   }
 
   let heartbeatTimer = null;

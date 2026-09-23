@@ -39,10 +39,16 @@ function makeEnv() {
       if (sql.includes('FROM roster_positions')) {
         return { results: [...positions.values()].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)) };
       }
+      if (sql.includes("WHERE status = 'approved' AND executed_at IS NULL")) {
+        return { results: [...requests.values()].filter((r) => r.status === 'approved' && !r.executed_at) };
+      }
+      if (sql.startsWith('SELECT discord_id, number FROM roster_members WHERE tag = ?1 AND active = 1')) {
+        return { results: [...members.values()].filter((m) => m.tag === args[0] && m.active) };
+      }
       if (sql.includes("FROM promotion_requests WHERE status = 'pending'")) {
         return { results: [...requests.values()].filter((r) => r.status === 'pending').sort((a, b) => a.created_at.localeCompare(b.created_at)) };
       }
-      if (sql.startsWith('SELECT id, current_position, desired_position, message, status, created_at, decided_at FROM promotion_requests WHERE discord_id')) {
+      if (sql.startsWith('SELECT id, current_position, desired_position, message, status, created_at, decided_at, executed_at, executed_callsign FROM promotion_requests WHERE discord_id')) {
         return { results: [...requests.values()].filter((r) => r.discord_id === args[0]).sort((a, b) => b.created_at.localeCompare(a.created_at)) };
       }
       if (sql.startsWith('SELECT request_id, voter_id, voter_name, vote FROM promotion_votes WHERE request_id IN')) {
@@ -55,6 +61,8 @@ function makeEnv() {
       return { results: [] };
     },
     async first() {
+      // These tests are about other features: every logged-in user already has a roster profile (see tests/profile-gate.test.mjs).
+      if (sql.startsWith('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1')) return { x: 1 };
       if (sql.startsWith('SELECT tag, number, assigned_at FROM roster_members')) {
         const m = members.get(args[0]);
         return m && m.active ? { tag: m.tag, number: m.number, assigned_at: m.assigned_at } : null;
@@ -63,8 +71,20 @@ function makeEnv() {
         const m = members.get(args[0]);
         return m && m.active ? { discord_id: m.discord_id, full_name: m.full_name, tag: m.tag, assigned_at: m.assigned_at } : null;
       }
-      if (sql.startsWith("SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND status = 'pending'")) {
-        return [...requests.values()].some((r) => r.discord_id === args[0] && r.status === 'pending') ? { x: 1 } : null;
+      if (sql.startsWith('SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND (status')) {
+        return [...requests.values()].some((r) => r.discord_id === args[0] && (r.status === 'pending' || (r.status === 'approved' && !r.executed_at))) ? { x: 1 } : null;
+      }
+      if (sql.startsWith('SELECT discord_id, applicant_name, desired_position, status, executed_at FROM promotion_requests WHERE id')) {
+        const r = requests.get(args[0]);
+        return r ? { ...r, executed_at: r.executed_at || null } : null;
+      }
+      if (sql.startsWith('SELECT tag FROM roster_positions WHERE name = ?1')) {
+        const position = [...positions.values()].sort((a, b) => a.sort_order - b.sort_order).find((pos) => pos.name === args[0]);
+        return position ? { tag: position.tag } : null;
+      }
+      if (sql.startsWith('SELECT full_name, tag FROM roster_members WHERE discord_id = ?1 AND active = 1')) {
+        const m = members.get(args[0]);
+        return m && m.active ? { full_name: m.full_name, tag: m.tag } : null;
       }
       if (sql.startsWith('SELECT status FROM promotion_requests WHERE id')) {
         const r = requests.get(args[0]);
@@ -96,6 +116,12 @@ function makeEnv() {
         const r = requests.get(args[0]);
         if (!r || r.status !== 'pending') return { meta: { changes: 0 } };
         r.status = args[1]; r.decided_at = args[2];
+      } else if (sql.startsWith('UPDATE promotion_requests SET executed_at')) {
+        const r = requests.get(args[0]);
+        if (!r || r.executed_at) return { meta: { changes: 0 } };
+        Object.assign(r, { executed_at: args[1], executed_by_id: args[2], executed_by_name: args[3], executed_callsign: args[4] });
+      } else if (sql.startsWith('UPDATE roster_members SET tag = ?2, number = ?3')) {
+        Object.assign(members.get(args[0]), { tag: args[1], number: args[2] });
       } else if (sql.startsWith('INSERT INTO notifications')) {
         notifications.push({ discordId: args[1], kind: args[2], message: args[3], link: args[4] });
       } else if (sql.startsWith('INSERT INTO activity_log')) {
@@ -148,11 +174,12 @@ async function loginCookie(env, roles, { id = '42', nick = null } = {}) {
 }
 
 // Every request runs with the bot's guild-member listing stubbed to `guild`.
-async function call(env, cookie, method, path, body, { guild = GUILD } = {}) {
+async function call(env, cookie, method, path, body, { guild = GUILD, discordMember = null } = {}) {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input, init) => {
     const url = String(input);
     if (url.includes('/guilds/999/members?')) return guild ? Response.json(guild) : new Response('down', { status: 503 });
+    if (discordMember && url.includes('/guilds/999/members/')) return discordMember(url, init);
     throw new Error(`Unexpected request: ${url}`);
   };
   try {
@@ -340,4 +367,110 @@ test('když volačka odpovídá víc pozicím naráz, aktuální pozice se uká�
   assert.equal((await (await call(env, cookie, 'GET', '/api/promotions')).json()).currentPositionName, 'Director');
   await call(env, cookie, 'POST', '/api/promotions', { desiredPosition: 'Hospital Director' });
   assert.equal([...db.requests.values()][0].current_position, 'Director');
+});
+
+// ---------- carrying out an approved promotion ----------
+
+async function approvedRequest(env, db) {
+  const { body, cookie } = await fileRequest(env, db);
+  for (const [id, roles] of [['100', PLAIN_ADMIN_ROLES], ['101', PLAIN_ADMIN_ROLES], ['102', SUPER_ADMIN_ROLES]]) {
+    await vote(env, await loginCookie(env, roles, { id }), body.id, 'for');
+  }
+  assert.equal(db.requests.get(body.id).status, 'approved');
+  return { id: body.id, applicantCookie: cookie };
+}
+
+// Fake Discord member endpoint: GET returns `nick`, PATCH records the new one (or fails with `patchStatus`).
+function discordStub(nick, { patchStatus = 200 } = {}) {
+  const calls = [];
+  const handler = async (url, init) => {
+    calls.push({ method: init?.method || 'GET', url, body: init?.body ? JSON.parse(init.body) : null });
+    if (init?.method === 'PATCH') return patchStatus === 200 ? Response.json({}) : new Response('{"code":50013}', { status: patchStatus });
+    return Response.json({ nick, roles: ['555'], user: { id: '2', username: 'diego' } });
+  };
+  return { handler, calls };
+}
+
+test('po schválení povýšení čeká na provedení: žadatel zatím nemůže podat další žádost, správci ho vidí ve frontě', async () => {
+  const { env, db } = makeEnv();
+  const { id, applicantCookie } = await approvedRequest(env, db);
+  const mine = await (await call(env, applicantCookie, 'GET', '/api/promotions')).json();
+  assert.equal(mine.hasPendingRequest, true);
+  assert.equal((await call(env, applicantCookie, 'POST', '/api/promotions', { desiredPosition: 'Advanced EMT' })).status, 400);
+
+  const adminView = await (await call(env, await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '100' }), 'GET', '/api/promotions')).json();
+  assert.deepEqual(adminView.awaitingExecution.map((r) => [r.id, r.desiredPosition, r.voting.for]), [[id, 'Advanced EMT', 3]]);
+});
+
+test('provedení přepíše hodnost a první volné číslo v tabulce a na Discordu změní jen prefix přezdívky', async () => {
+  const { env, db } = makeEnv();
+  db.members.set('50', { discord_id: '50', tag: 'AEMT', number: 1, full_name: 'Obsazené číslo', active: 1 });
+  const { id, applicantCookie } = await approvedRequest(env, db);
+  const discord = discordStub('[EMT] Diego "Doc" Ramirez');
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '100' });
+
+  const response = await call(env, admin, 'POST', '/api/promotions/execute', { id }, { discordMember: discord.handler });
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.callsign, 'AEMT-2', 'AEMT-1 je obsazené, dostane první volné');
+  const patch = discord.calls.find((c) => c.method === 'PATCH');
+  assert.deepEqual(patch.body, { nick: '[AEMT] Diego "Doc" Ramirez' }, 'zbytek přezdívky zůstane beze změny');
+  assert.deepEqual({ tag: db.members.get('2').tag, number: db.members.get('2').number }, { tag: 'AEMT', number: 2 });
+  assert.equal(db.requests.get(id).executed_callsign, 'AEMT-2');
+  assert.ok(db.notifications.some((n) => n.discordId === '2' && n.kind === 'promotion_executed' && n.message.includes('AEMT-2')));
+
+  assert.equal((await call(env, admin, 'POST', '/api/promotions/execute', { id }, { discordMember: discord.handler })).status, 400, 'podruhé už ne');
+  const mine = await (await call(env, applicantCookie, 'GET', '/api/promotions')).json();
+  assert.equal(mine.hasPendingRequest, false, 'po provedení jde podat další žádost');
+  assert.equal(mine.myRequests[0].executedCallsign, 'AEMT-2');
+});
+
+test('když Discord přezdívku změnit nedovolí, nic se nezmění; správce pak může provést povýšení bez Discordu', async () => {
+  const { env, db } = makeEnv();
+  const { id } = await approvedRequest(env, db);
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '100' });
+  const refused = discordStub('[EMT] Diego Ramirez', { patchStatus: 403 });
+
+  const failed = await call(env, admin, 'POST', '/api/promotions/execute', { id }, { discordMember: refused.handler });
+  const failedBody = await failed.json();
+  assert.equal(failed.status, 502);
+  assert.equal(failedBody.discordFailed, true);
+  assert.match(failedBody.error, /Spravovat přezdívky/);
+  assert.equal(db.members.get('2').tag, 'EMT');
+  assert.equal(db.requests.get(id).executed_at, undefined);
+
+  const skipped = await call(env, admin, 'POST', '/api/promotions/execute', { id, skipDiscord: true });
+  assert.equal(skipped.status, 200);
+  assert.equal((await skipped.json()).discordUpdated, false);
+  assert.equal(db.members.get('2').tag, 'AEMT');
+});
+
+test('přezdívka bez prefixu ho dostane na začátek; příliš dlouhou Discord nepřijme', async () => {
+  const { env, db } = makeEnv();
+  const { id } = await approvedRequest(env, db);
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '100' });
+
+  const tooLong = discordStub('Diego Alejandro Ramirez de la Vega');
+  const long = await call(env, admin, 'POST', '/api/promotions/execute', { id }, { discordMember: tooLong.handler });
+  assert.equal(long.status, 400);
+  assert.equal(tooLong.calls.some((c) => c.method === 'PATCH'), false);
+
+  const plain = discordStub('Diego');
+  assert.equal((await call(env, admin, 'POST', '/api/promotions/execute', { id }, { discordMember: plain.handler })).status, 200);
+  assert.deepEqual(plain.calls.find((c) => c.method === 'PATCH').body, { nick: '[AEMT] Diego' });
+});
+
+test('provést smí jen správce, ne vlastní povýšení, a jen schválenou žádost', async () => {
+  const { env, db } = makeEnv();
+  const { body } = await fileRequest(env, db);
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '100' });
+  assert.equal((await call(env, admin, 'POST', '/api/promotions/execute', { id: body.id })).status, 400, 'hlasování ještě běží');
+
+  const { env: env2, db: db2 } = makeEnv();
+  const { id } = await approvedRequest(env2, db2);
+  const reader = await loginCookie(env2, READER_ROLES, { id: '103' });
+  assert.equal((await call(env2, reader, 'POST', '/api/promotions/execute', { id })).status, 403);
+  db2.requests.get(id).discord_id = '100';
+  const self = await loginCookie(env2, PLAIN_ADMIN_ROLES, { id: '100' });
+  assert.equal((await call(env2, self, 'POST', '/api/promotions/execute', { id, skipDiscord: true })).status, 403, 'vlastní povýšení provede jiný správce');
 });

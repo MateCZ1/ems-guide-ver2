@@ -13,6 +13,8 @@ function makeEnv({ activeTestFor = null, throwOn = null } = {}) {
       return { results: [] };
     },
     async first() {
+      // These tests are about other features: every logged-in user already has a roster profile (see tests/profile-gate.test.mjs).
+      if (sql.startsWith('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1')) return { x: 1 };
       if (sql.startsWith('SELECT id FROM tests WHERE discord_id')) return args[0] === activeTestFor ? { id: 'test-1' } : null;
       if (sql.startsWith('SELECT topic_id, correct_answer FROM practice_choices')) return { topic_id: 'hospital/triage', correct_answer: 'Správně' };
       return null;
