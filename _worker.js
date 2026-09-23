@@ -212,6 +212,12 @@ async function route(request, env) {
   if (url.pathname === '/api/department-board/postings' && request.method === 'DELETE') return deleteDepartmentPosting(request, env, session);
   if (url.pathname === '/api/department-board/requests' && request.method === 'POST') return requestDepartmentAccreditation(request, env, session);
   if (url.pathname === '/api/department-board/requests/decide' && request.method === 'POST') return decideDepartmentAccreditation(request, env, session);
+  if (url.pathname === '/api/promotions' && request.method === 'GET') return getPromotionRequests(env, session);
+  if (url.pathname === '/api/promotions' && request.method === 'POST') return createPromotionRequest(request, env, session);
+  if (url.pathname === '/api/promotions/decide' && request.method === 'POST') return decidePromotionRequest(request, env, session);
+  if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
+  if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
+  if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -3569,6 +3575,155 @@ async function decideDepartmentAccreditation(request, env, session) {
     .bind(id, approve ? 'approved' : 'rejected', nowIso, session.sub, session.displayName || null).run();
   await logActivity(env, session, approve ? 'department.accreditation_approve' : 'department.accreditation_reject',
     `${reqRow.applicant_name || reqRow.discord_id} → ${department?.name || reqRow.department_id}`, { departmentId: reqRow.department_id });
+  return json({ ok: true });
+}
+
+// ---------- promotion requests (hospital-wide, not department-scoped) ----------
+// A formal "žádost o povýšení" — current/desired position are free-text
+// snapshots (not a live FK into roster_positions), so a request always
+// reads back exactly as it was submitted even if the position registry
+// changes later. Tenure ("doba u EMS") is read from roster_members.assigned_at,
+// which the sync/override upserts only ever set on first INSERT and never
+// touch again on later conflicts — the closest thing this schema has to a
+// real "joined EMS" timestamp. Approving a request is deliberately just a
+// status change here, not an automatic roster tag change: a real promotion
+// still flows through the Discord-nickname → sync path (or a manual
+// "Volačka" admin fix), so auto-mutating the roster here could get
+// silently clobbered by the next login/nightly resync and look broken.
+async function getPromotionRequests(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const [positions, memberRow, myRequestRow, pendingRows] = await Promise.all([
+    loadRosterPositions(env),
+    env.DB.prepare('SELECT tag, number, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
+    env.DB.prepare(
+      "SELECT id, current_position, desired_position, message, status, created_at, decided_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 1"
+    ).bind(session.sub).first(),
+    isAdmin(session)
+      ? env.DB.prepare(
+          "SELECT id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, created_at FROM promotion_requests WHERE status = 'pending' ORDER BY created_at ASC"
+        ).all()
+      : null,
+  ]);
+  return json({
+    ok: true,
+    positions: positions.map((position) => ({ id: position.id, name: position.name })),
+    currentCallsign: memberRow ? `${memberRow.tag}-${memberRow.number}` : null,
+    joinedAt: memberRow ? memberRow.assigned_at : null,
+    myRequest: myRequestRow ? {
+      id: myRequestRow.id, currentPosition: myRequestRow.current_position, desiredPosition: myRequestRow.desired_position,
+      message: myRequestRow.message || '', status: myRequestRow.status, createdAt: myRequestRow.created_at, decidedAt: myRequestRow.decided_at,
+    } : null,
+    pendingRequests: pendingRows ? (pendingRows.results || []).map((row) => ({
+      id: row.id, discordId: row.discord_id, applicantName: row.applicant_name || '',
+      currentPosition: row.current_position, desiredPosition: row.desired_position,
+      message: row.message || '', tenureSince: row.tenure_since, createdAt: row.created_at,
+    })) : [],
+  });
+}
+
+async function createPromotionRequest(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const currentPosition = String(body?.currentPosition || '').slice(0, 80).trim();
+  const desiredPosition = String(body?.desiredPosition || '').slice(0, 80).trim();
+  const message = String(body?.message || '').slice(0, 1500).trim();
+  if (!currentPosition || !desiredPosition) return json({ ok: false, error: 'Vyber aktuální i požadovanou pozici.' }, 400);
+  const member = await env.DB.prepare('SELECT discord_id, full_name, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  if (!member) return json({ ok: false, error: 'Nejdřív se ti musí v systému objevit volačka — přihlas se znovu s přezdívkou ve tvaru „[Hodnost] Jméno“ na Discordu.' }, 400);
+  const pending = await env.DB.prepare("SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first();
+  if (pending) return json({ ok: false, error: 'Už máš žádost o povýšení, která čeká na vyřízení.' }, 400);
+
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO promotion_requests (id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)"
+  ).bind(id, session.sub, member.full_name, currentPosition, desiredPosition, message || null, member.assigned_at || null, nowIso).run();
+  await logActivity(env, session, 'promotion.request', `${member.full_name}: ${currentPosition} → ${desiredPosition}`, {});
+  return json({ ok: true, id });
+}
+
+async function decidePromotionRequest(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const approve = Boolean(body?.approve);
+  if (!id) return json({ ok: false, error: 'Chybí žádost.' }, 400);
+  const reqRow = await env.DB.prepare('SELECT applicant_name, current_position, desired_position, status FROM promotion_requests WHERE id = ?1').bind(id).first();
+  if (!reqRow) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
+  if (reqRow.status !== 'pending') return json({ ok: false, error: 'Žádost už byla vyřízená.' }, 400);
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare('UPDATE promotion_requests SET status = ?2, decided_at = ?3, decided_by_id = ?4, decided_by_name = ?5 WHERE id = ?1')
+    .bind(id, approve ? 'approved' : 'rejected', nowIso, session.sub, session.displayName || null).run();
+  await logActivity(env, session, approve ? 'promotion.approve' : 'promotion.reject',
+    `${reqRow.applicant_name || id}: ${reqRow.current_position} → ${reqRow.desired_position}`, {});
+  return json({ ok: true });
+}
+
+// ---------- user-facing changelog ("Co je nového") ----------
+// Distinct from the admin activity_log: this is content someone deliberately
+// wrote for readers, not an automatic audit trail. Admin-gated like
+// announcements (not superadmin-only) since it's a broadcast, not an edit
+// to canonical material text.
+const CHANGELOG_LIMIT = 100;
+
+async function getChangelog(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const { results } = await env.DB.prepare(
+    'SELECT id, title, body, created_by_name, created_at FROM changelog_entries ORDER BY created_at DESC LIMIT ?1'
+  ).bind(CHANGELOG_LIMIT).all();
+  return json({
+    ok: true,
+    canManage: isAdmin(session),
+    entries: (results || []).map((row) => ({ id: row.id, title: row.title, body: row.body, by: row.created_by_name || '', at: row.created_at })),
+  });
+}
+
+async function createChangelogEntry(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const title = String(body?.title || '').slice(0, 140).trim();
+  const text = String(body?.body || '').slice(0, 4000).trim();
+  if (!title || !text) return json({ ok: false, error: 'Vyplň nadpis i text.' }, 400);
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO changelog_entries (id, title, body, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)'
+  ).bind(id, title, text, session.sub, session.displayName || null, nowIso).run();
+  await logActivity(env, session, 'changelog.create', title, {});
+  return json({ ok: true, id });
+}
+
+async function deleteChangelogEntry(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí záznam.' }, 400);
+  const row = await env.DB.prepare('SELECT title FROM changelog_entries WHERE id = ?1').bind(id).first();
+  await env.DB.prepare('DELETE FROM changelog_entries WHERE id = ?1').bind(id).run();
+  if (row) await logActivity(env, session, 'changelog.delete', row.title, {});
   return json({ ok: true });
 }
 

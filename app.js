@@ -29,6 +29,7 @@
   const categoryByKey = new Map(categories.map((category) => [category.key, category]));
   const state = {
     realm: localStorage.getItem('ems-realm') || 'all',
+    medWeight: null,
     bookmarks: new Set(),
     notes: {},
     recent: [],
@@ -113,6 +114,8 @@
   ICON_PATHS.layers = '<path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>';
   ICON_PATHS.megaphone = '<path d="M3 10v4a1 1 0 0 0 1 1h2l4 4V5L6 9H4a1 1 0 0 0-1 1z"/><path d="M14 8a4 4 0 0 1 0 8"/><path d="M17 5a8 8 0 0 1 0 14"/>';
   ICON_PATHS.grid = '<rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1.5"/><rect x="13" y="13" width="7.5" height="7.5" rx="1.5"/>';
+  ICON_PATHS.pill = '<path d="M4.5 14.5 14.5 4.5a5 5 0 0 1 7 7l-10 10a5 5 0 0 1-7-7z"/><path d="m8.5 8.5 7 7"/>';
+  ICON_PATHS.rankup = '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -286,10 +289,12 @@
     $('#mainNav').innerHTML = `
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Přehled</a>
       <a class="nav-link" href="#library" data-special="library"><span>${icon('grid')}</span>Materiály</a>
+      <a class="nav-link" href="#meds" data-special="meds"><span>${icon('pill')}</span>Dávkování</a>
       ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
       <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nástěnka</a>
+      <a class="nav-link" href="#promotions" data-special="promotions"><span>${icon('rankup')}</span>Povýšení</a>
       ${state.myDepartments.length ? departmentsNavHtml() : ''}
       ${myNavHtml()}
       ${trainingNavHtml()}
@@ -381,6 +386,90 @@
     renderRecent();
     renderRecommendedPath();
     renderSpecialists();
+    applyDashboardLayout();
+  }
+
+  // ---------- customizable dashboard (order + show/hide, per-browser via localStorage) ----------
+  const HOME_SECTIONS = [
+    { key: 'engagement', label: 'Otázka dne a žebříček', selector: '.engagement-row' },
+    { key: 'recent', label: 'Pokračovat ve čtení', selector: '#recentSection' },
+    { key: 'recommended', label: 'Doporučená trasa', selector: '#recommendedPathSection' },
+  ];
+
+  function loadDashboardPrefs() {
+    const fallback = { order: HOME_SECTIONS.map((section) => section.key), hidden: [] };
+    try {
+      const raw = localStorage.getItem('ems-dashboard-prefs');
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      const validKeys = new Set(HOME_SECTIONS.map((section) => section.key));
+      const order = Array.isArray(parsed.order) ? parsed.order.filter((key) => validKeys.has(key)) : [];
+      for (const section of HOME_SECTIONS) if (!order.includes(section.key)) order.push(section.key);
+      const hidden = Array.isArray(parsed.hidden) ? parsed.hidden.filter((key) => validKeys.has(key)) : [];
+      return { order, hidden };
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveDashboardPrefs(prefs) {
+    try { localStorage.setItem('ems-dashboard-prefs', JSON.stringify(prefs)); } catch { /* private mode etc. — just don't persist */ }
+  }
+
+  // Physically reorders the section elements in the DOM (not just a CSS
+  // order trick) so keyboard/reader navigation follows the same order as
+  // the visuals. Runs after each renderHome() so a saved preference stays
+  // applied across re-renders (realm switches, coming back from a topic…).
+  function applyDashboardLayout() {
+    const container = $('#homeView');
+    const anchor = $('.disclaimer-note', container);
+    if (!container || !anchor) return;
+    const prefs = loadDashboardPrefs();
+    prefs.order.forEach((key) => {
+      const section = HOME_SECTIONS.find((item) => item.key === key);
+      const el = section && $(section.selector, container);
+      if (!el) return;
+      el.classList.toggle('user-hidden', prefs.hidden.includes(key));
+      container.insertBefore(el, anchor);
+    });
+  }
+
+  function openDashboardSettings() {
+    const prefs = loadDashboardPrefs();
+    const list = $('#dashboardSettingsList');
+    const renderList = () => {
+      list.innerHTML = prefs.order.map((key, index) => {
+        const section = HOME_SECTIONS.find((item) => item.key === key);
+        if (!section) return '';
+        return `<div class="dashboard-settings-row">
+          <label><input type="checkbox" data-toggle-key="${key}"${prefs.hidden.includes(key) ? '' : ' checked'}> ${escapeHtml(section.label)}</label>
+          <div class="dashboard-settings-move">
+            <button type="button" data-move-key="${key}" data-dir="up" ${index === 0 ? 'disabled' : ''} aria-label="Posunout nahoru">↑</button>
+            <button type="button" data-move-key="${key}" data-dir="down" ${index === prefs.order.length - 1 ? 'disabled' : ''} aria-label="Posunout dolů">↓</button>
+          </div>
+        </div>`;
+      }).join('');
+      $$('[data-toggle-key]', list).forEach((checkbox) => checkbox.onchange = () => {
+        const key = checkbox.dataset.toggleKey;
+        prefs.hidden = checkbox.checked ? prefs.hidden.filter((item) => item !== key) : [...prefs.hidden, key];
+      });
+      $$('[data-move-key]', list).forEach((button) => button.onclick = () => {
+        const key = button.dataset.moveKey;
+        const index = prefs.order.indexOf(key);
+        const swapWith = button.dataset.dir === 'up' ? index - 1 : index + 1;
+        if (swapWith < 0 || swapWith >= prefs.order.length) return;
+        [prefs.order[index], prefs.order[swapWith]] = [prefs.order[swapWith], prefs.order[index]];
+        renderList();
+      });
+    };
+    renderList();
+    $('#dashboardSettingsDialog').showModal();
+    $('#dashboardSettingsSave').onclick = () => {
+      saveDashboardPrefs(prefs);
+      $('#dashboardSettingsDialog').close();
+      applyDashboardLayout();
+    };
+    $('#dashboardSettingsCancel').onclick = () => $('#dashboardSettingsDialog').close();
   }
 
   // "Pokračovat ve čtení" merges what used to be two separate sections: a
@@ -1620,6 +1709,9 @@
     else if (type === 'myactivity') renderMyActivity();
     else if (type === 'scenarios') renderScenariosList();
     else if (type === 'board') renderDepartmentBoard();
+    else if (type === 'meds') renderMedications();
+    else if (type === 'promotions') renderPromotions();
+    else if (type === 'changelog') renderChangelog();
     else if (type === 'help') renderHelp();
     else renderSources();
   }
@@ -1790,6 +1882,404 @@
       <div class="xabcde-grid">${steps.map(([icon, title, text, id]) => `
         <a class="xabcde-step" href="#topic/${id}"><strong>${icon}</strong><div><h2>${title}</h2><p>${text}</p></div></a>
       `).join('')}</div>`;
+  }
+
+  // Reuses the dosing figures already published in the "acute/leky-rychla-reference"
+  // topic, just reorganized by clinical indication instead of one flat table, and
+  // with per-kg entries computed live against an entered patient weight. Hypotension/
+  // hypertension deliberately have no drug where the site's own content doesn't
+  // document a field-scope one — a guidance note instead of inventing a dose.
+  const MEDICATION_CATEGORIES = [
+    {
+      key: 'arrest', icon: '💔', title: 'Zástava srdce',
+      drugs: [
+        { name: 'Adrenalin (ředěný 1:10 000)', dose: '1 mg IV/IO každé 3–5 min', indication: 'Zástava srdce (všechny rytmy)' },
+        { name: 'Amiodaron', dose: '300 mg IV bolus (+ záloha 150 mg)', indication: 'Fibrilace komor / bezpulzová KT po 3. výboji', caution: 'Prodloužené QT, bradykardie' },
+      ],
+    },
+    {
+      key: 'bradycardia', icon: '🐢', title: 'Pomalý tep (bradykardie)',
+      drugs: [
+        { name: 'Atropin', dose: '0,5 mg IV; maximum 3 mg', indication: 'Symptomatická bradykardie' },
+      ],
+    },
+    {
+      key: 'hypotension', icon: '📉', title: 'Nízký tlak / šok',
+      drugs: [
+        { name: 'Tekutinový bolus (krystaloidy)', dose: '250–500 ml IV, dle odpovědi', indication: 'Hypotenze, hypovolemický šok', caution: 'Opatrně u srdečního selhání a plicního edému' },
+      ],
+      note: 'Vazopresory (např. noradrenalin) patří do kompetencí ALS/nemocnice, ne do běžné terénní výbavy.',
+    },
+    {
+      key: 'hypertension', icon: '📈', title: 'Vysoký tlak',
+      drugs: [],
+      note: 'V terénu se hypertenze obvykle farmakologicky neřeší — sleduj, zajisti klid a transportuj. Léčba patří na urgentní příjem.',
+    },
+    {
+      key: 'anaphylaxis', icon: '🤧', title: 'Těžká alergická reakce',
+      drugs: [
+        { name: 'Adrenalin (silný 1:1 000)', dose: '0,3–0,5 mg IM na stehno', indication: 'Anafylaxe' },
+      ],
+    },
+    {
+      key: 'pain', icon: '🩹', title: 'Tlumení bolesti',
+      drugs: [
+        { name: 'Morfin', dose: '2–5 mg IV titrací', indication: 'Silná bolest', caution: 'TK pod 90; útlum dýchání' },
+        { name: 'Fentanyl (IV)', dose: '25–100 mcg IV', indication: 'Silná bolest; příprava před intubací', caution: 'Útlum dýchání — mít BVM připravený' },
+        { name: 'Fentanyl (nosem)', dose: '2 mcg/kg IN', weightBased: { min: 2, max: 2, unit: 'mcg' }, indication: 'Silná bolest bez žilního vstupu', caution: 'Útlum dýchání — mít BVM připravený' },
+        { name: 'Ketamin (analgetická dávka)', dose: '0,1–0,3 mg/kg IV', weightBased: { min: 0.1, max: 0.3, unit: 'mg' }, indication: 'Analgezie', caution: 'Výrazná hypertenze' },
+      ],
+    },
+    {
+      key: 'sedation', icon: '😴', title: 'Sedace / uspání',
+      drugs: [
+        { name: 'Midazolam (Versed)', dose: '2–10 mg IV/IM; 10 mg nosem', indication: 'Sedace; záchvaty', caution: 'Těžká porucha dýchání' },
+        { name: 'Ketamin (sedační / intubační dávka)', dose: '1–2 mg/kg IV', weightBased: { min: 1, max: 2, unit: 'mg' }, indication: 'Sedace, intubace', caution: 'Výrazná hypertenze' },
+      ],
+    },
+    {
+      key: 'seizure', icon: '⚡', title: 'Křeče',
+      drugs: [
+        { name: 'Midazolam (Versed)', dose: '2–10 mg IV/IM; 10 mg nosem', indication: 'Aktivní záchvat', caution: 'Těžká porucha dýchání' },
+      ],
+    },
+    {
+      key: 'opioid', icon: '🚫', title: 'Opioidní předávkování',
+      drugs: [
+        { name: 'Naloxon (Narcan)', dose: '0,4–2 mg IV/IM/IN; opakovat dle odpovědi', indication: 'Opioidní předávkování', caution: 'Opatrně u závislých — může vyvolat abstinenční syndrom' },
+      ],
+    },
+    {
+      key: 'hypoglycemia', icon: '🍬', title: 'Hypoglykémie',
+      drugs: [
+        { name: 'Dextróza 50 %', dose: '25 g IV (50 ml 50% roztoku)', indication: 'Glykémie pod 60 mg/dL, porucha vědomí', caution: 'Ověř funkční žilní vstup — mimo žílu poškozuje tkáň' },
+      ],
+    },
+    {
+      key: 'fever', icon: '🌡️', title: 'Horečka',
+      drugs: [
+        { name: 'Paracetamol', dose: '1 g IV nebo PO', indication: 'Horečka nad 38,5 °C', caution: 'Jaterní poškození' },
+      ],
+    },
+  ];
+
+  function renderMedications() {
+    document.title = 'Dávkování léků · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>RYCHLÁ REFERENCE</div><h1>Dávkování léků</h1><p>Základní dávkovací karty podle indikace. Zadej váhu pacienta a dávky počítané na kilogram se dopočítají samy.</p></header>
+      <div class="med-weight-card">
+        <label for="medWeightInput">Váha pacienta (kg)</label>
+        <input type="number" id="medWeightInput" min="1" max="300" inputmode="numeric" placeholder="např. 80" value="${state.medWeight || ''}">
+      </div>
+      <div id="medCategories">${MEDICATION_CATEGORIES.map(medCategoryHtml).join('')}</div>
+      <p class="disclaimer-note"><span aria-hidden="true">🎭</span> <b>Materiál pro roleplay</b> — ${escapeHtml(data.disclaimer)}</p>`;
+    $('#medWeightInput').oninput = (event) => {
+      const value = Number(event.target.value);
+      state.medWeight = value > 0 ? value : null;
+      $('#medCategories').innerHTML = MEDICATION_CATEGORIES.map(medCategoryHtml).join('');
+    };
+  }
+
+  function medCategoryHtml(category) {
+    return `<section class="med-category">
+      <h2>${category.icon} ${escapeHtml(category.title)}</h2>
+      ${category.note ? `<p class="med-category-note">${escapeHtml(category.note)}</p>` : ''}
+      ${category.drugs.length ? `<div class="med-card-grid">${category.drugs.map(medCardHtml).join('')}</div>` : ''}
+    </section>`;
+  }
+
+  function medCardHtml(drug) {
+    let computed = '';
+    if (drug.weightBased && state.medWeight) {
+      const { min, max, unit } = drug.weightBased;
+      const lo = Math.round(min * state.medWeight * 10) / 10;
+      const hi = Math.round(max * state.medWeight * 10) / 10;
+      computed = `<span class="med-computed">pro ${state.medWeight} kg → <b>${lo === hi ? lo : `${lo}–${hi}`} ${unit}</b></span>`;
+    }
+    return `<article class="med-card">
+      <b class="med-name">${escapeHtml(drug.name)}</b>
+      <p class="med-dose">${escapeHtml(drug.dose)}${computed}</p>
+      <p class="med-indication"><b>Indikace:</b> ${escapeHtml(drug.indication)}</p>
+      ${drug.caution ? `<p class="med-caution">⚠️ ${escapeHtml(drug.caution)}</p>` : ''}
+    </article>`;
+  }
+
+  // ---------- promotion requests (hospital-wide) ----------
+  let promotionsCache = null;
+
+  function formatTenure(iso) {
+    if (!iso) return null;
+    const start = new Date(iso);
+    if (Number.isNaN(start.getTime())) return null;
+    const now = new Date();
+    let months = (now.getFullYear() - start.getFullYear()) * 12 + (now.getMonth() - start.getMonth());
+    if (now.getDate() < start.getDate()) months -= 1;
+    months = Math.max(0, months);
+    const years = Math.floor(months / 12);
+    const remMonths = months % 12;
+    const yearWord = years === 1 ? 'rok' : (years >= 2 && years <= 4 ? 'roky' : 'let');
+    const monthWord = remMonths === 1 ? 'měsíc' : (remMonths >= 2 && remMonths <= 4 ? 'měsíce' : 'měsíců');
+    const parts = [];
+    if (years > 0) parts.push(`${years} ${yearWord}`);
+    if (remMonths > 0 || parts.length === 0) parts.push(`${remMonths} ${monthWord}`);
+    return parts.join(' a ');
+  }
+
+  async function renderPromotions() {
+    document.title = 'Žádost o povýšení · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>KARIÉRNÍ POSTUP</div><h1>Žádost o povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. Vyřizují ji lidé se správcovskou rolí.</p></header>
+      <div id="promotionsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const response = await fetch('/api/promotions', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst žádosti o povýšení.');
+      promotionsCache = result;
+      renderPromotionsBody();
+    } catch (error) {
+      $('#promotionsBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst žádosti o povýšení.')}</div>`;
+    }
+  }
+
+  function promotionStatusLabel(status) {
+    if (status === 'approved') return { text: 'Schváleno', cls: 'approved' };
+    if (status === 'rejected') return { text: 'Zamítnuto', cls: 'rejected' };
+    return { text: 'Čeká na vyřízení', cls: 'pending' };
+  }
+
+  function promotionMyRequestHtml(request) {
+    const status = promotionStatusLabel(request.status);
+    return `<div class="promo-my-request">
+      <div class="promo-my-request-head"><b>Tvoje žádost</b><span class="promo-status ${status.cls}">${status.text}</span></div>
+      <p>${escapeHtml(request.currentPosition)} → <b>${escapeHtml(request.desiredPosition)}</b></p>
+      ${request.message ? `<p class="promo-message">${escapeHtml(request.message)}</p>` : ''}
+      <small>Odesláno ${escapeHtml(formatEditDate(request.createdAt))}</small>
+    </div>`;
+  }
+
+  function promotionRequestRowHtml(request) {
+    const tenure = formatTenure(request.tenureSince);
+    return `<div class="promo-request" data-request-id="${escapeHtml(request.id)}">
+      <div class="promo-request-main">
+        <b>${escapeHtml(request.applicantName || request.discordId)}</b>
+        <span>${escapeHtml(request.currentPosition)} → ${escapeHtml(request.desiredPosition)}</span>
+        ${request.message ? `<p>${escapeHtml(request.message)}</p>` : ''}
+        <small>${tenure ? `Doba u EMS: ${escapeHtml(tenure)} · ` : ''}${escapeHtml(formatEditDate(request.createdAt))}</small>
+      </div>
+      <div class="promo-request-actions">
+        <button type="button" class="btn primary small" data-promo-decide="${escapeHtml(request.id)}" data-approve="1">Schválit</button>
+        <button type="button" class="btn ghost small danger" data-promo-decide="${escapeHtml(request.id)}" data-approve="0">Zamítnout</button>
+      </div>
+    </div>`;
+  }
+
+  function renderPromotionsBody() {
+    const container = $('#promotionsBody');
+    if (!container || !promotionsCache) return;
+    const { positions, currentCallsign, joinedAt, myRequest, pendingRequests } = promotionsCache;
+    const tenureText = formatTenure(joinedAt);
+    const positionOptionsHtml = `<option value="">— vyber —</option>${positions.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('')}`;
+
+    container.innerHTML = `
+      ${pendingRequests.length ? `<div class="promo-requests">
+        <b>Čekající žádosti o povýšení</b>
+        ${pendingRequests.map(promotionRequestRowHtml).join('')}
+      </div>` : ''}
+      ${myRequest ? promotionMyRequestHtml(myRequest) : (currentCallsign ? `
+        <div class="promo-form-card">
+          <h2>Nová žádost</h2>
+          <div class="promo-field"><label for="promoCurrentPosition">Aktuální pozice</label><select id="promoCurrentPosition">${positionOptionsHtml}</select></div>
+          <div class="promo-field"><label for="promoDesiredPosition">Požadovaná pozice</label><select id="promoDesiredPosition">${positionOptionsHtml}</select></div>
+          <div class="promo-field"><label>Doba u EMS</label><input type="text" value="${tenureText ? `${tenureText} (volačka ${escapeHtml(currentCallsign)})` : 'Neznámá'}" disabled></div>
+          <div class="promo-field"><label for="promoMessage">Zdůvodnění</label><textarea id="promoMessage" maxlength="1500" placeholder="Proč by sis povýšení zasloužil/a?"></textarea></div>
+          <p class="promo-error" id="promoError" hidden></p>
+          <button type="button" class="btn primary" id="promoSubmitBtn">Odeslat žádost</button>
+        </div>` : '<div class="empty-card">Nejdřív potřebuješ mít v systému volačku.</div>')}`;
+
+    $$('[data-promo-decide]', container).forEach((button) => button.onclick = () => decidePromotion(button));
+    if (!myRequest && currentCallsign) $('#promoSubmitBtn').onclick = submitPromotionRequest;
+  }
+
+  async function submitPromotionRequest() {
+    const errorBox = $('#promoError');
+    errorBox.hidden = true;
+    const currentPosition = $('#promoCurrentPosition').value;
+    const desiredPosition = $('#promoDesiredPosition').value;
+    const message = $('#promoMessage').value.trim();
+    if (!currentPosition || !desiredPosition) {
+      errorBox.textContent = 'Vyber aktuální i požadovanou pozici.';
+      errorBox.hidden = false;
+      return;
+    }
+    const btn = $('#promoSubmitBtn');
+    btn.disabled = true;
+    try {
+      const response = await fetch('/api/promotions', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPosition, desiredPosition, message }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Odeslání se nepovedlo.');
+      await renderPromotions();
+    } catch (error) {
+      errorBox.textContent = error.message || 'Odeslání se nepovedlo.';
+      errorBox.hidden = false;
+      btn.disabled = false;
+    }
+  }
+
+  async function decidePromotion(button) {
+    const id = button.dataset.promoDecide;
+    const approve = button.dataset.approve === '1';
+    if (!confirm(approve ? 'Schválit tuhle žádost o povýšení?' : 'Zamítnout tuhle žádost?')) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/promotions/decide', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, approve }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se vyřídit žádost.');
+      await renderPromotions();
+    } catch (error) {
+      alert(error.message || 'Nepodařilo se vyřídit žádost.');
+      button.disabled = false;
+    }
+  }
+
+  // ---------- changelog ("Co je nového") ----------
+  let changelogCache = null;
+
+  async function renderChangelog() {
+    document.title = 'Co je nového · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>NOVINKY</div><h1>Co je nového</h1><p>Přehled nových materiálů a funkcí na webu.</p></header>
+      <div id="changelogBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const response = await fetch('/api/changelog', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst novinky.');
+      changelogCache = result;
+      renderChangelogBody();
+    } catch (error) {
+      $('#changelogBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst novinky.')}</div>`;
+    }
+  }
+
+  function changelogEntryHtml(entry, canManage) {
+    return `<article class="changelog-entry" data-entry-id="${escapeHtml(entry.id)}">
+      <div class="changelog-entry-head">
+        <div><h2>${escapeHtml(entry.title)}</h2><small>${escapeHtml(formatEditDate(entry.at))}${entry.by ? ` · ${escapeHtml(entry.by)}` : ''}</small></div>
+        ${canManage ? `<button type="button" class="btn ghost small danger" data-changelog-delete="${escapeHtml(entry.id)}">Smazat</button>` : ''}
+      </div>
+      <div class="changelog-entry-body">${markdownToHtml(entry.body, `changelog-${entry.id}`)}</div>
+    </article>`;
+  }
+
+  function renderChangelogBody() {
+    const container = $('#changelogBody');
+    if (!container || !changelogCache) return;
+    const { entries, canManage } = changelogCache;
+    container.innerHTML = `
+      ${canManage ? '<button type="button" class="btn ghost" id="changelogAddBtn">+ Nový záznam</button>' : ''}
+      <div id="changelogAddPanel"></div>
+      <div class="changelog-list">
+        ${entries.map((entry) => changelogEntryHtml(entry, canManage)).join('') || '<div class="empty-card">Zatím tu nic není.</div>'}
+      </div>`;
+    $$('[data-changelog-delete]', container).forEach((button) => button.onclick = () => deleteChangelogEntryFor(button.dataset.changelogDelete));
+    if (canManage) $('#changelogAddBtn').onclick = openChangelogEditor;
+  }
+
+  function openChangelogEditor() {
+    if ($('.content-editor')) return;
+    const anchor = $('#changelogAddPanel');
+    if (!anchor) return;
+    const editor = document.createElement('div');
+    editor.className = 'content-editor changelog-editor';
+    editor.innerHTML = `
+      <div class="content-editor-head">
+        <b>Nový záznam</b>
+        <span>Markdown: <code>## nadpis</code> <code>**tučně**</code> <code>- odrážka</code></span>
+      </div>
+      <input type="text" class="content-editor-title" placeholder="Nadpis" maxlength="140">
+      <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text záznamu"></textarea>
+      <div class="content-editor-preview" hidden></div>
+      <p class="content-editor-error" role="alert" hidden></p>
+      <div class="content-editor-actions">
+        <button class="btn primary small" type="button" data-ce="save">Zveřejnit</button>
+        <button class="btn ghost small" type="button" data-ce="preview">Náhled</button>
+        <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
+      </div>`;
+    anchor.appendChild(editor);
+
+    const titleInput = $('.content-editor-title', editor);
+    const textarea = $('.content-editor-text', editor);
+    const preview = $('.content-editor-preview', editor);
+    const errorBox = $('.content-editor-error', editor);
+    const buttons = $$('[data-ce]', editor);
+    const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`; };
+    autosize();
+    textarea.addEventListener('input', autosize);
+    titleInput.focus();
+
+    const setBusy = (busy) => buttons.forEach((button) => { button.disabled = busy; });
+    const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
+    const close = () => editor.remove();
+
+    $('[data-ce="save"]', editor).onclick = async () => {
+      showError('');
+      const title = titleInput.value.trim();
+      const body = textarea.value.trim();
+      if (!title || !body) { showError('Vyplň nadpis i text.'); return; }
+      setBusy(true);
+      try {
+        const response = await fetch('/api/changelog', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, body }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění se nepovedlo.');
+        close();
+        await renderChangelog();
+      } catch (error) {
+        showError(error.message);
+        setBusy(false);
+      }
+    };
+    $('[data-ce="cancel"]', editor).onclick = () => {
+      if ((titleInput.value.trim() || textarea.value.trim()) && !confirm('Zahodit rozepsaný záznam?')) return;
+      close();
+    };
+    $('[data-ce="preview"]', editor).onclick = () => {
+      preview.hidden = !preview.hidden;
+      if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'changelog-preview');
+    };
+    textarea.addEventListener('input', () => { if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'changelog-preview'); });
+  }
+
+  async function deleteChangelogEntryFor(id) {
+    if (!confirm('Smazat tenhle záznam? Nejde to vzít zpátky.')) return;
+    try {
+      const response = await fetch('/api/changelog', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
+      await renderChangelog();
+    } catch (error) {
+      alert(error.message || 'Smazání se nepovedlo.');
+    }
   }
 
   async function renderScenariosList() {
@@ -2738,7 +3228,7 @@
   }
 
   function infoNavHtml() {
-    const onInfo = /^#\/?(sources|help)(\/|$)/.test(location.hash);
+    const onInfo = /^#\/?(sources|help|changelog)(\/|$)/.test(location.hash);
     const open = onInfo || Boolean(state.infoNavOpen);
     return `<div class="nav-group${open ? ' open' : ''}" id="infoNavGroup">
       <div class="nav-group-head">
@@ -2747,6 +3237,7 @@
       </div>
       <div class="nav-sub">
         <a class="nav-sublink${location.hash === '#sources' ? ' active' : ''}" href="#sources" data-special="sources">Zdroje</a>
+        <a class="nav-sublink${location.hash === '#changelog' ? ' active' : ''}" href="#changelog" data-special="changelog">Co je nového</a>
         <a class="nav-sublink${location.hash === '#help' ? ' active' : ''}" href="#help" data-special="help">Nápověda</a>
       </div>
     </div>`;
@@ -6050,7 +6541,7 @@
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
       routeHome();
     };
 
@@ -6098,6 +6589,7 @@
     $('#sidebarSearchTrigger').onclick = openSearch;
     $('#heroSearchBtn').onclick = openSearch;
     $('#browseBtn').onclick = () => { location.hash = 'library'; };
+    $('#dashboardSettingsBtn').onclick = openDashboardSettings;
     $('#quickBtn').onclick = () => { location.hash = 'xabcde'; };
     $$('[data-home]').forEach((link) => link.addEventListener('click', closeSidebar));
     $$('[data-back-home]').forEach((button) => button.onclick = () => { location.hash = 'library'; });

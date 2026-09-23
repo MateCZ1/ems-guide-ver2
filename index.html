@@ -140,6 +140,10 @@
           </div>
         </section>
 
+        <div class="dashboard-settings-trigger">
+          <button type="button" class="btn ghost small" id="dashboardSettingsBtn"><span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></span>Přizpůsobit stránku</button>
+        </div>
+
         <section class="engagement-row">
           <section class="daily-question-section" id="dailyQuestionSection" hidden>
             <div id="dailyQuestionCard"></div>
@@ -283,6 +287,18 @@
       </div>
       <small id="reportStatus" role="status"></small>
     </form>
+  </dialog>
+
+  <dialog class="report-dialog" id="dashboardSettingsDialog">
+    <div class="report-box">
+      <b>Přizpůsobit hlavní stránku</b>
+      <p>Vyber, které sekce se mají zobrazit a v jakém pořadí.</p>
+      <div id="dashboardSettingsList" class="dashboard-settings-list"></div>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" id="dashboardSettingsCancel">Zrušit</button>
+        <button type="button" class="btn primary" id="dashboardSettingsSave">Uložit</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog class="report-dialog ticket-dialog" id="flashcardDialog">
