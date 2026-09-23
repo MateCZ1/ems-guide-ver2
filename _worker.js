@@ -3016,14 +3016,27 @@ async function overrideRosterMember(request, env, session) {
   } else {
     number = await nextRosterNumber(env, canonicalTag, discordId);
   }
+
+  // The roster mirrors Discord nicknames (login + nightly sync), so a manual
+  // fix is pushed to Discord first — otherwise the next sync would undo it.
+  // If Discord refuses, nothing is saved unless the admin opts to save the
+  // roster only (skipDiscord) and rename the member by hand.
+  const skipDiscord = body?.skipDiscord === true;
+  const nick = `[${canonicalTag}] ${fullName}`;
+  if (!skipDiscord) {
+    if (nick.length > DISCORD_NICK_MAX) return json({ ok: false, discordFailed: true, error: `Přezdívka „${nick}“ by měla přes ${DISCORD_NICK_MAX} znaků, což Discord nedovolí.` }, 400);
+    const renamed = await setDiscordNickname(env, discordId, nick);
+    if (!renamed.ok) return json({ ok: false, discordFailed: true, error: renamed.error }, 502);
+  }
+
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
     `INSERT INTO roster_members (discord_id, tag, number, full_name, active, assigned_at, updated_at)
      VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
      ON CONFLICT(discord_id) DO UPDATE SET tag = ?2, number = ?3, full_name = ?4, active = 1, updated_at = ?5`
   ).bind(discordId, canonicalTag, number, fullName, nowIso).run();
-  await logActivity(env, session, 'roster.override', `${fullName} → ${canonicalTag}-${number}`, { discordId });
-  return json({ ok: true, callsign: `${canonicalTag}-${number}` });
+  await logActivity(env, session, 'roster.override', `${fullName} → ${canonicalTag}-${number}`, { discordId, nick: skipDiscord ? null : nick });
+  return json({ ok: true, callsign: `${canonicalTag}-${number}`, nick: skipDiscord ? null : nick, discordUpdated: !skipDiscord });
 }
 
 async function listRosterPositions(env, session) {

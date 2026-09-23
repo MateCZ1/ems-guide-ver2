@@ -333,7 +333,12 @@ test('přihlášení uloží i Discord uživatelské jméno, ne jen přezdívku'
 test('admin může ručně opravit volačku, i vytvořit nový záznam', async () => {
   const { env, db } = makeEnv();
   const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '70', nick: null });
-  const created = await call(env, admin, 'POST', '/api/admin/roster/override', { discordId: '999999', fullName: 'Nový Člověk', tag: 'emt' });
+  // Bez nastaveného bota se přezdívka na Discordu změnit nedá: nic se neuloží, dokud admin nezvolí „jen do tabulky“.
+  const refused = await call(env, admin, 'POST', '/api/admin/roster/override', { discordId: '999999', fullName: 'Nový Člověk', tag: 'emt' });
+  assert.equal(refused.status, 502);
+  assert.equal((await refused.json()).discordFailed, true);
+  assert.equal(db.members.has('999999'), false);
+  const created = await call(env, admin, 'POST', '/api/admin/roster/override', { discordId: '999999', fullName: 'Nový Člověk', tag: 'emt', skipDiscord: true });
   assert.equal(created.status, 200);
   assert.equal(db.members.get('999999').tag, 'EMT');
   assert.equal(db.members.get('999999').number, 1);
@@ -602,4 +607,32 @@ test('oddělení, kde je člověk chief, se v jeho seznamu ukáže první', asyn
   const roster = await (await call(env, admin, 'GET', '/api/roster')).json();
   const member = roster.members.find((m) => m.discordId === '180');
   assert.deepEqual(member.departments.map((d) => d.id), ['surgery', 'cardiology'], 'Surgery (kde je chief) je první, přestože abecedně je až druhé');
+});
+
+test('ruční oprava volačky rovnou přepíše přezdívku na Discordu přes bota', async () => {
+  const { env, db } = makeEnv();
+  env.DISCORD_BOT_TOKEN = 'bot-token';
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '71', nick: null });
+  await loginCookie(env, READER_ROLES, { id: '72', nick: '[EMT] Jan Novák' });
+  const patches = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).includes('/guilds/999/members/72') && init?.method === 'PATCH') { patches.push(JSON.parse(init.body)); return Response.json({}); }
+    throw new Error(`Unexpected request: ${input}`);
+  };
+  try {
+    const response = await call(env, admin, 'POST', '/api/admin/roster/override', { discordId: '72', fullName: 'Jan Novák', tag: 'AEMT' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.discordUpdated, true);
+    assert.equal(result.nick, '[AEMT] Jan Novák');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.deepEqual(patches, [{ nick: '[AEMT] Jan Novák' }]);
+  assert.deepEqual({ tag: db.members.get('72').tag, number: db.members.get('72').number }, { tag: 'AEMT', number: 1 });
+
+  // Po nočním/přihlašovacím syncu s novou přezdívkou zůstane AEMT.
+  await loginCookie(env, READER_ROLES, { id: '72', nick: '[AEMT] Jan Novák' });
+  assert.equal(db.members.get('72').tag, 'AEMT');
 });

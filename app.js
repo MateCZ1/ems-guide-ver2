@@ -4160,6 +4160,29 @@
     }
   }
 
+  // Manual callsign fix: the server renames the member on Discord first. If
+  // Discord refuses, offer to save the roster only (and rename by hand).
+  async function postRosterOverride(payload) {
+    const send = async (skipDiscord) => {
+      const response = await fetch('/api/admin/roster/override', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, skipDiscord }),
+      });
+      return { response, result: await response.json() };
+    };
+    let { response, result } = await send(false);
+    if (!response.ok && result.discordFailed) {
+      const proceed = confirm(`Přezdívku na Discordu se nepodařilo změnit:\n${result.error}\n\nUložit změnu jen do tabulky? Přezdívku pak musíš přepsat ručně, jinak ji noční synchronizace vrátí.`);
+      if (!proceed) return null;
+      ({ response, result } = await send(true));
+      if (response.ok && result.ok) alert(`Uloženo jako ${result.callsign}. Nezapomeň přepsat přezdívku na Discordu na „[${result.callsign.split('-')[0]}] ${payload.fullName}“.`);
+    }
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to uložit.');
+    return result;
+  }
+
   async function saveRosterOverride(button) {
     const row = button.closest('.roster-row');
     const tag = $('[data-f="tag"]', row).value;
@@ -4168,14 +4191,8 @@
     const member = rosterCache.members.find((item) => item.discordId === discordId);
     button.disabled = true;
     try {
-      const response = await fetch('/api/admin/roster/override', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ discordId, fullName: member.fullName, tag, number }),
-      });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to opravit.');
+      const result = await postRosterOverride({ discordId, fullName: member.fullName, tag, number });
+      if (!result) { button.disabled = false; return; }
       await loadStaffRoster();
     } catch (error) {
       alert(error.message || 'Nepodařilo se to opravit.');
@@ -4996,7 +5013,7 @@
             <div class="edit-field"><label>Hodnost</label><select id="rosterNewTag">${rosterCallsignOptionsHtml(null)}</select></div>
             <div class="edit-field"><label>Číslo (nepovinné)</label><input type="number" min="1" id="rosterNewNumber" placeholder="automaticky první volné"></div>
           </div>
-          <p class="edit-note">Použij pro někoho, kdo se ještě nikdy nepřihlásil. Jakmile se sám přihlásí s přezdívkou ve tvaru „[Hodnost] Jméno“, přebere si vlastní řádek podle svého Discordu.</p>
+          <p class="edit-note">Použij pro někoho, kdo se ještě nikdy nepřihlásil. Bot mu rovnou nastaví přezdívku „[Hodnost] Jméno“ na Discordu (musí už být na serveru).</p>
           <div class="edit-actions">
             <button type="button" class="btn-save" id="rosterNewSaveBtn">Přidat</button>
             <button type="button" class="btn-cancel" id="rosterNewCancelBtn">Zrušit</button>
@@ -5013,14 +5030,8 @@
       if (!discordId || !fullName) { alert('Vyplň Discord ID i jméno.'); return; }
       btn.disabled = true;
       try {
-        const response = await fetch('/api/admin/roster/override', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ discordId, fullName, tag, number }),
-        });
-        const result = await response.json();
-        if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se přidat.');
+        const result = await postRosterOverride({ discordId, fullName, tag, number });
+        if (!result) { btn.disabled = false; return; }
         panel.innerHTML = '';
         await loadStaffRoster();
       } catch (error) {
