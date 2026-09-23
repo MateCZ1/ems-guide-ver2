@@ -2087,10 +2087,6 @@
         <b>Čekající žádosti o povýšení</b>
         ${pendingRequests.map(promotionRequestRowHtml).join('')}
       </div>` : ''}
-      ${myRequests.length ? `<div class="promo-history">
-        <b>Tvoje žádosti</b>
-        ${myRequests.map(promotionMyRequestHtml).join('')}
-      </div>` : ''}
       ${canSubmit ? `
         <div class="promo-form-card">
           <h2>Nová žádost</h2>
@@ -2102,7 +2098,11 @@
           <button type="button" class="btn primary" id="promoSubmitBtn">Odeslat žádost</button>
         </div>` : ''}
       ${!currentCallsign ? '<div class="empty-card">Nejdřív potřebuješ mít v systému volačku.</div>' : ''}
-      ${hasPendingRequest ? '<p class="edit-note">Čekáš na vyřízení předchozí žádosti — novou budeš moct poslat, jakmile se tahle vyřídí.</p>' : ''}`;
+      ${hasPendingRequest ? '<p class="edit-note">Čekáš na vyřízení předchozí žádosti — novou budeš moct poslat, jakmile se tahle vyřídí.</p>' : ''}
+      ${myRequests.length ? `<div class="promo-history">
+        <b>Tvoje žádosti</b>
+        ${myRequests.map(promotionMyRequestHtml).join('')}
+      </div>` : ''}`;
 
     $$('[data-promo-decide]', container).forEach((button) => button.onclick = () => decidePromotion(button));
     if (canSubmit) $('#promoSubmitBtn').onclick = submitPromotionRequest;
