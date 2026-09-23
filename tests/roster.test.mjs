@@ -90,6 +90,13 @@ function makeEnv() {
         const d = departments.get(args[0]);
         return d ? { name: d.name } : null;
       }
+      if (sql.startsWith('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2 AND is_chief')) {
+        const row = memberDepartments.get(`${args[0]}|${args[1]}`);
+        return row && row.is_chief ? { x: 1 } : null;
+      }
+      if (sql.startsWith('SELECT 1 AS x FROM roster_member_departments')) {
+        return memberDepartments.has(`${args[0]}|${args[1]}`) ? { x: 1 } : null;
+      }
       return null;
     },
     async run() {
@@ -432,6 +439,50 @@ test('nově založené oddělení dostane rovnou 2 výchozí sekce, úprava exis
   assert.equal(renamed.status, 200);
   const afterRename = [...db.departmentSections.values()].filter((s) => s.department_id === id);
   assert.equal(afterRename.length, 2, 'úprava názvu nesmí přidat další sekce');
+});
+
+test('Chief oddělení smí přiřadit a odebrat členy jen svého oddělení, ne cizího ani chief status', async () => {
+  const { env, db } = makeEnv();
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '150', nick: null });
+  const chiefCookie = await loginCookie(env, READER_ROLES, { id: '151', nick: '[EMT] Chief Osoba' });
+  await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '151', departmentId: 'cardiology', isChief: true });
+  await loginCookie(env, READER_ROLES, { id: '152', nick: '[EMT] Nový Člen' });
+
+  // Chief smí přiřadit vlastní oddělení jako plain member.
+  const assign = await call(env, chiefCookie, 'POST', '/api/admin/roster/department', { discordId: '152', departmentId: 'cardiology', isChief: false });
+  assert.equal(assign.status, 200);
+  assert.deepEqual(db.memberDeptsFor('152').map((r) => [r.department_id, r.is_chief]), [['cardiology', 0]]);
+
+  // Chief nesmí nastavit nikomu chief status — jen správce.
+  const grantChief = await call(env, chiefCookie, 'POST', '/api/admin/roster/department', { discordId: '152', departmentId: 'cardiology', isChief: true });
+  assert.equal(grantChief.status, 403);
+  assert.equal(db.memberDeptsFor('152')[0].is_chief, 0, 'chief flag se nezměnil');
+
+  // Chief nesmí přiřadit oddělení, kde sám není chief.
+  const wrongDept = await call(env, chiefCookie, 'POST', '/api/admin/roster/department', { discordId: '152', departmentId: 'surgery', isChief: false });
+  assert.equal(wrongDept.status, 403);
+
+  // Chief smí odebrat člena ze svého oddělení.
+  const remove = await call(env, chiefCookie, 'DELETE', '/api/admin/roster/department', { discordId: '152', departmentId: 'cardiology' });
+  assert.equal(remove.status, 200);
+  assert.equal(db.memberDeptsFor('152').length, 0);
+
+  // Chief nesmí odebrat člena z cizího oddělení.
+  await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '152', departmentId: 'surgery', isChief: false });
+  const removeWrong = await call(env, chiefCookie, 'DELETE', '/api/admin/roster/department', { discordId: '152', departmentId: 'surgery' });
+  assert.equal(removeWrong.status, 403);
+  assert.equal(db.memberDeptsFor('152').length, 1, 'zůstává přiřazený k surgery');
+});
+
+test('plain člen (ne chief) nesmí přiřazovat ani odebírat oddělení', async () => {
+  const { env } = makeEnv();
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '160', nick: null });
+  const plainCookie = await loginCookie(env, READER_ROLES, { id: '161', nick: '[EMT] Plain Osoba' });
+  await call(env, admin, 'POST', '/api/admin/roster/department', { discordId: '161', departmentId: 'cardiology', isChief: false });
+  await loginCookie(env, READER_ROLES, { id: '162', nick: '[EMT] Cíl' });
+
+  const assign = await call(env, plainCookie, 'POST', '/api/admin/roster/department', { discordId: '162', departmentId: 'cardiology', isChief: false });
+  assert.equal(assign.status, 403);
 });
 
 test('čtenář bez admin role nesmí odebrat oddělení', async () => {

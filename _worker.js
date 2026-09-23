@@ -2997,7 +2997,6 @@ async function deleteRosterPosition(request, env, session) {
 }
 
 async function assignRosterDepartment(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -3008,12 +3007,17 @@ async function assignRosterDepartment(request, env, session) {
   const discordId = String(body?.discordId || '').trim();
   const departmentId = String(body?.departmentId || '').trim();
   if (!discordId || !departmentId) return json({ ok: false, error: 'Chybí Discord ID nebo oddělení.' }, 400);
+  // A department's own Chief may assign/unassign members of just that
+  // department (canEditDepartment already covers isAdmin too); granting
+  // or revoking Chief status itself stays admin-only, checked below.
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const isChief = Boolean(body?.isChief);
+  if (isChief && !isAdmin(session)) return json({ ok: false, error: 'Nastavit Chiefa smí jen správce.' }, 403);
   const member = await env.DB.prepare('SELECT discord_id, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(discordId).first();
   if (!member) return json({ ok: false, error: 'Tenhle člověk zatím nemá volačku — nejdřív mu ji přiřaď.' }, 404);
   const department = await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
 
-  const isChief = Boolean(body?.isChief);
   const nowIso = new Date().toISOString();
   if (isChief) {
     await env.DB.prepare('UPDATE roster_member_departments SET is_chief = 0 WHERE department_id = ?1 AND discord_id != ?2')
@@ -3031,7 +3035,6 @@ async function assignRosterDepartment(request, env, session) {
 }
 
 async function removeRosterDepartment(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -3042,6 +3045,7 @@ async function removeRosterDepartment(request, env, session) {
   const discordId = String(body?.discordId || '').trim();
   const departmentId = String(body?.departmentId || '').trim();
   if (!discordId || !departmentId) return json({ ok: false, error: 'Chybí Discord ID nebo oddělení.' }, 400);
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const [member, department] = await Promise.all([
     env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(discordId).first(),
     env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first(),

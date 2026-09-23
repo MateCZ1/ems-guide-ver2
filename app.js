@@ -3045,15 +3045,22 @@
     $$('[data-dept-add]', groupsEl).forEach((button) => button.onclick = () => addRosterDepartmentAssignment(button));
   }
 
-  function rosterAvailableDepartmentOptionsHtml(member) {
+  function rosterAvailableDepartmentOptionsHtml(member, restrictToIds) {
     const assignedIds = new Set(member.departments.map((department) => department.id));
-    const available = rosterCache.allDepartments.filter((department) => !assignedIds.has(department.id));
+    let available = rosterCache.allDepartments.filter((department) => !assignedIds.has(department.id));
+    if (restrictToIds) available = available.filter((department) => restrictToIds.has(department.id));
     if (!available.length) return '<option value="">— žádná další —</option>';
     return available.map((department) => `<option value="${escapeHtml(department.id)}">${escapeHtml(department.name)}</option>`).join('');
   }
 
+  function rosterMyChiefDepartmentIds() {
+    return new Set(state.myDepartments.filter((department) => department.isChief).map((department) => department.id));
+  }
+
   function rosterRowHtml(member) {
     const empty = (value) => (value ? escapeHtml(value) : '<span class="v empty">nevyplněno</span>');
+    const myChiefDeptIds = rosterMyChiefDepartmentIds();
+    const canManageDepts = state.isAdmin || myChiefDeptIds.size > 0;
     return `<div class="roster-row${member.isYou ? ' is-you' : ''}" data-discord-id="${escapeHtml(member.discordId)}">
       <div class="roster-row-main">
         <span class="callsign">${escapeHtml(member.callsign)}</span>
@@ -3073,7 +3080,7 @@
         <div class="roster-row-actions">
           ${member.isYou ? `<button type="button" class="edit-btn" data-roster-edit-self>${icon('note')}Upravit své údaje</button>` : ''}
           ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
-          ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
+          ${canManageDepts ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
         </div>
       </div>
       ${member.isYou ? `
@@ -3098,22 +3105,30 @@
           <button type="button" class="btn-save" data-roster-fix-save>Uložit</button>
           <button type="button" class="btn-cancel" data-roster-fix-cancel>Zrušit</button>
         </div>
-      </div>
+      </div>` : ''}
+      ${canManageDepts ? `
       <div class="roster-edit roster-dept-edit">
         <div class="dept-assign-list">
-          ${member.departments.length ? member.departments.map((department) => `
+          ${member.departments.length ? member.departments.map((department) => {
+            const canManageThis = state.isAdmin || myChiefDeptIds.has(department.id);
+            return `
             <div class="dept-assign-row" data-department-id="${escapeHtml(department.id)}">
               <span class="dept-assign-name">${escapeHtml(department.name)}</span>
-              <label class="dept-assign-chief"><input type="checkbox" data-dept-chief${department.isChief ? ' checked' : ''}> Chief</label>
-              <button type="button" class="btn ghost small danger" data-dept-remove>Odebrat</button>
-            </div>`).join('') : '<p class="edit-note">Zatím žádné oddělení.</p>'}
+              ${state.isAdmin
+                ? `<label class="dept-assign-chief"><input type="checkbox" data-dept-chief${department.isChief ? ' checked' : ''}> Chief</label>`
+                : (department.isChief ? '<span class="dept-assign-chief-label">👑 Chief</span>' : '')}
+              ${canManageThis ? '<button type="button" class="btn ghost small danger" data-dept-remove>Odebrat</button>' : ''}
+            </div>`;
+          }).join('') : '<p class="edit-note">Zatím žádné oddělení.</p>'}
         </div>
         <div class="dept-assign-add">
-          <select data-dept-new>${rosterAvailableDepartmentOptionsHtml(member)}</select>
-          <label class="dept-assign-chief"><input type="checkbox" data-dept-new-chief> Chief</label>
+          <select data-dept-new>${rosterAvailableDepartmentOptionsHtml(member, state.isAdmin ? null : myChiefDeptIds)}</select>
+          ${state.isAdmin ? `<label class="dept-assign-chief"><input type="checkbox" data-dept-new-chief> Chief</label>` : ''}
           <button type="button" class="btn primary small" data-dept-add>+ Přidat</button>
         </div>
-        <p class="edit-note">Jeden člověk může mít víc oddělení najednou. Chief může být na oddělení jen jeden — zaškrtnutím se odebere předchozímu.</p>
+        <p class="edit-note">${state.isAdmin
+          ? 'Jeden člověk může mít víc oddělení najednou. Chief může být na oddělení jen jeden — zaškrtnutím se odebere předchozímu.'
+          : 'Můžeš přiřazovat a odebírat jen oddělení, kde jsi Chief. Nastavit nového Chiefa může jen správce.'}</p>
       </div>` : ''}
     </div>`;
   }
@@ -3168,7 +3183,8 @@
     const memberRow = button.closest('.roster-row');
     const discordId = memberRow.dataset.discordId;
     const departmentId = $('[data-dept-new]', panel).value;
-    const isChief = $('[data-dept-new-chief]', panel).checked;
+    const chiefCheckbox = $('[data-dept-new-chief]', panel);
+    const isChief = chiefCheckbox ? chiefCheckbox.checked : false;
     if (!departmentId) { alert('Vyber oddělení.'); return; }
     button.disabled = true;
     try {

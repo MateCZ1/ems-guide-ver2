@@ -297,6 +297,7 @@ button { color: inherit; }
 .dept-assign-name { flex: 1 1 140px; font-size: 12.5px; font-weight: 700; }
 .dept-assign-chief { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .dept-assign-chief input { width: 16px; height: 16px; accent-color: var(--amber); }
+.dept-assign-chief-label { color: var(--amber); font-size: 12px; font-weight: 700; }
 .dept-assign-add select { min-height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 12.5px; flex: 1 1 160px; }
 .dept-assign-add select:focus { outline: 0; border-color: var(--accent); }
 .roster-add-row .roster-edit { display: grid; border-top: 0; padding: 16px; }
