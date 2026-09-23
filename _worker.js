@@ -206,7 +206,7 @@ async function route(request, env) {
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
-  if (url.pathname === '/api/department/sections/history' && request.method === 'GET') return getDepartmentSectionHistory(request, env, session);
+  if (url.pathname === '/api/department/logs' && request.method === 'GET') return getDepartmentLogs(request, env, session);
   if (url.pathname === '/api/department-board' && request.method === 'GET') return getDepartmentBoard(request, env, session);
   if (url.pathname === '/api/department-board/postings' && request.method === 'POST') return createDepartmentPosting(request, env, session);
   if (url.pathname === '/api/department-board/postings' && request.method === 'DELETE') return deleteDepartmentPosting(request, env, session);
@@ -3362,21 +3362,26 @@ async function recordDepartmentSectionHistory(env, session, sectionId, departmen
   ).bind(sectionId, DEPARTMENT_SECTION_HISTORY_KEEP).run();
 }
 
-async function getDepartmentSectionHistory(request, env, session) {
+// Aggregate log across every section of one department (not per-section) —
+// Chief/admin only, since this is their management tool, not something
+// ordinary members browse. DEPARTMENT_LOGS_LIMIT is the aggregate view's
+// own cap, separate from DEPARTMENT_SECTION_HISTORY_KEEP's per-section
+// retention cap (with several sections, the table can hold more rows than
+// one page of logs should show at once).
+const DEPARTMENT_LOGS_LIMIT = 50;
+
+async function getDepartmentLogs(request, env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const url = new URL(request.url);
   const departmentId = String(url.searchParams.get('departmentId') || '').trim();
-  const sectionId = String(url.searchParams.get('sectionId') || '').trim();
-  if (!departmentId || !sectionId) return json({ ok: false, error: 'Chybí sekce.' }, 400);
-  // Read-only for anyone who can see the department page — this is just an
-  // audit trail, not an editing surface, so it doesn't need canEditDepartment.
-  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const { results } = await env.DB.prepare(
-    'SELECT id, title, content, updated_by_name, updated_at FROM department_section_history WHERE section_id = ?1 AND department_id = ?2 ORDER BY id DESC LIMIT ?3'
-  ).bind(sectionId, departmentId, DEPARTMENT_SECTION_HISTORY_KEEP).all();
+    'SELECT id, section_id, title, content, updated_by_name, updated_at FROM department_section_history WHERE department_id = ?1 ORDER BY id DESC LIMIT ?2'
+  ).bind(departmentId, DEPARTMENT_LOGS_LIMIT).all();
   return json({
     ok: true,
-    entries: (results || []).map((row) => ({ id: row.id, title: row.title, content: row.content, by: row.updated_by_name || '', at: row.updated_at })),
+    entries: (results || []).map((row) => ({ id: row.id, sectionId: row.section_id, title: row.title, content: row.content, by: row.updated_by_name || '', at: row.updated_at })),
   });
 }
 

@@ -335,13 +335,14 @@ button { color: inherit; }
 .dept-section-body p { color: var(--body-text, var(--muted)); font-size: 13.5px; line-height: 1.7; }
 .dept-section-editor { margin-top: 10px; }
 .dept-section-editor.content-editor { margin-bottom: 16px; }
-.dept-section-history { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
-.dept-section-history-list { display: grid; margin: 0; padding: 0; list-style: none; }
-.dept-section-history-list li { padding: 9px 0; border-top: 1px solid var(--line); }
-.dept-section-history-list li:first-child { border-top: 0; padding-top: 0; }
-.dept-section-history-list li b { display: block; font-size: 12.5px; }
-.dept-section-history-list li small { display: block; margin-top: 2px; color: var(--subtle); font-size: 11px; }
-.dept-section-history-list li p { max-width: 60ch; margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.dept-page-logs { margin-bottom: 16px; }
+.dept-page-logs-panel:not([hidden]) { margin-top: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-soft); }
+.dept-page-logs-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.dept-page-logs-list li { padding: 9px 0; border-top: 1px solid var(--line); }
+.dept-page-logs-list li:first-child { border-top: 0; padding-top: 0; }
+.dept-page-logs-list li b { display: block; font-size: 12.5px; }
+.dept-page-logs-list li small { display: block; margin-top: 2px; color: var(--subtle); font-size: 11px; }
+.dept-page-logs-list li p { max-width: 60ch; margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 
 .board-requests { display: grid; gap: 10px; margin-bottom: 18px; padding: 16px; border: 1px solid var(--amber); border-radius: 14px; background: var(--amber-soft); }
 .board-requests > b { font-size: 13px; }

@@ -62,7 +62,7 @@ function makeEnv() {
       }
       if (sql.includes('FROM department_section_history')) {
         const rows = sectionHistory
-          .filter((h) => h.section_id === args[0] && h.department_id === args[1])
+          .filter((h) => h.department_id === args[0])
           .sort((a, b) => b.id - a.id);
         return { results: rows };
       }
@@ -262,7 +262,7 @@ test('chief oddělení smí vytvořit, upravit a smazat sekci', async () => {
   assert.deepEqual(db.activity, ['department.section_save', 'department.section_save', 'department.section_delete']);
 });
 
-test('úpravy sekce se ukládají do historie, čtenář ji vidí, ale nemůže nic upravit', async () => {
+test('úpravy sekcí se ukládají do souhrnných logů oddělení, vidí je jen chief a admin', async () => {
   const { env, db } = makeEnv();
   db.members.set('9', { discord_id: '9', tag: 'EMT', number: 1, full_name: 'Chief Historik', active: 1 });
   directAssign(db, '9', 'cardiology', true);
@@ -271,22 +271,33 @@ test('úpravy sekce se ukládají do historie, čtenář ji vidí, ale nemůže 
   const created = await call(env, chiefCookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'V1', content: 'První verze' });
   const { id } = await created.json();
   await call(env, chiefCookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', id, title: 'V2', content: 'Druhá verze' });
+  const created2 = await call(env, chiefCookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'Kontakty', content: 'Text kontaktů' });
+  await created2.json();
 
-  // Historii vidí i plain member (jen čtení, žádná editace).
+  const logs = await (await call(env, chiefCookie, 'GET', '/api/department/logs?departmentId=cardiology')).json();
+  assert.equal(logs.ok, true);
+  assert.deepEqual(logs.entries.map((e) => e.title), ['Kontakty', 'V2', 'V1'], 'nejnovější změna napříč všemi sekcemi první');
+  assert.equal(logs.entries[1].content, 'Druhá verze');
+  assert.equal(logs.entries[2].content, 'První verze');
+
+  // Plain member (jen člen, ne chief) logy nevidí — jen chief a admin.
   db.members.set('10', { discord_id: '10', tag: 'EMT', number: 2, full_name: 'Plain Reader', active: 1 });
   directAssign(db, '10', 'cardiology', false);
   const readerCookie = await loginCookie(env, READER_ROLES, { id: '10', nick: null });
+  const deniedReader = await call(env, readerCookie, 'GET', '/api/department/logs?departmentId=cardiology');
+  assert.equal(deniedReader.status, 403);
 
-  const history = await (await call(env, readerCookie, 'GET', `/api/department/sections/history?departmentId=cardiology&sectionId=${id}`)).json();
-  assert.equal(history.ok, true);
-  assert.deepEqual(history.entries.map((e) => e.title), ['V2', 'V1'], 'nejnovější verze první');
-  assert.equal(history.entries[0].content, 'Druhá verze');
-  assert.equal(history.entries[1].content, 'První verze');
+  // Admin bez osobního přiřazení logy vidí.
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '11', nick: null });
+  const adminLogs = await call(env, admin, 'GET', '/api/department/logs?departmentId=cardiology');
+  assert.equal(adminLogs.status, 200);
 
-  // Někdo bez přístupu k oddělení historii nevidí.
-  const outsider = await loginCookie(env, READER_ROLES, { id: '11', nick: null });
-  const denied = await call(env, outsider, 'GET', `/api/department/sections/history?departmentId=cardiology&sectionId=${id}`);
-  assert.equal(denied.status, 403);
+  // Chief jiného oddělení logy tohohle oddělení nevidí.
+  db.members.set('12', { discord_id: '12', tag: 'EMT', number: 3, full_name: 'Chief Surgery', active: 1 });
+  directAssign(db, '12', 'surgery', true);
+  const surgeryChief = await loginCookie(env, READER_ROLES, { id: '12', nick: null });
+  const deniedOtherChief = await call(env, surgeryChief, 'GET', '/api/department/logs?departmentId=cardiology');
+  assert.equal(deniedOtherChief.status, 403);
 });
 
 test('chief jednoho oddělení nesmí editovat sekce jiného oddělení', async () => {

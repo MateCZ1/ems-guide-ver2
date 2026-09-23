@@ -3373,6 +3373,10 @@
     if (!container || !departmentPageCache) return;
     const { members, sections, canEdit } = departmentPageCache;
     container.innerHTML = `
+      ${canEdit ? `<div class="dept-page-logs">
+        <button type="button" class="btn ghost small" id="departmentLogsBtn">${icon('clock')}Logy</button>
+        <div class="dept-page-logs-panel" id="departmentLogsPanel" hidden></div>
+      </div>` : ''}
       <div class="dept-page-members">
         <b>Tým oddělení</b>
         <div class="dept-page-member-list">${members.map((member) => `<span class="dept-page-member${member.isChief ? ' is-chief' : ''}">${member.isChief ? '👑 ' : ''}${escapeHtml(member.fullName)} <small>${escapeHtml(member.callsign)}</small></span>`).join('') || '<span class="dept-page-member empty">Zatím tu nikdo není.</span>'}</div>
@@ -3385,44 +3389,43 @@
 
     $$('[data-dept-section-edit]', container).forEach((button) => button.onclick = () => openDepartmentSectionEditor(button.dataset.deptSectionEdit));
     $$('[data-dept-section-delete]', container).forEach((button) => button.onclick = () => deleteDepartmentSectionFor(button.dataset.deptSectionDelete));
-    $$('[data-dept-section-history]', container).forEach((button) => button.onclick = () => toggleDepartmentSectionHistory(button.dataset.deptSectionHistory));
-    if (canEdit) $('#departmentAddSectionBtn').onclick = () => openDepartmentSectionEditor(null);
+    if (canEdit) {
+      $('#departmentAddSectionBtn').onclick = () => openDepartmentSectionEditor(null);
+      $('#departmentLogsBtn').onclick = toggleDepartmentLogs;
+    }
   }
 
   function departmentSectionHtml(section, canEdit) {
     return `<article class="dept-section" data-section-id="${escapeHtml(section.id)}">
       <div class="dept-section-head">
         <h2>${escapeHtml(section.title)}</h2>
-        <div class="dept-section-actions">
-          <button type="button" class="btn ghost small" data-dept-section-history="${escapeHtml(section.id)}">Historie</button>
-          ${canEdit ? `
+        ${canEdit ? `<div class="dept-section-actions">
           <button type="button" class="edit-btn" data-dept-section-edit="${escapeHtml(section.id)}">${icon('note')}Upravit</button>
-          <button type="button" class="btn ghost small danger" data-dept-section-delete="${escapeHtml(section.id)}">Smazat</button>` : ''}
-        </div>
+          <button type="button" class="btn ghost small danger" data-dept-section-delete="${escapeHtml(section.id)}">Smazat</button>
+        </div>` : ''}
       </div>
       <div class="dept-section-body">${markdownToHtml(section.content, `dept-${section.id}`)}</div>
-      <div class="dept-section-history" data-history-for="${escapeHtml(section.id)}" hidden></div>
     </article>`;
   }
 
-  async function toggleDepartmentSectionHistory(sectionId) {
-    const box = $(`.dept-section-history[data-history-for="${sectionId}"]`);
+  async function toggleDepartmentLogs() {
+    const box = $('#departmentLogsPanel');
     if (!box) return;
     if (!box.hidden) { box.hidden = true; return; }
     box.hidden = false;
     box.innerHTML = skeletonHtml(2);
     try {
-      const response = await fetch(`/api/department/sections/history?departmentId=${encodeURIComponent(departmentPageCache.id)}&sectionId=${encodeURIComponent(sectionId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch(`/api/department/logs?departmentId=${encodeURIComponent(departmentPageCache.id)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst historii.');
-      if (!result.entries.length) { box.innerHTML = '<p class="edit-note">Zatím žádná historie úprav.</p>'; return; }
-      box.innerHTML = `<ul class="dept-section-history-list">${result.entries.map((entry) => `
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst logy.');
+      if (!result.entries.length) { box.innerHTML = '<p class="edit-note">Zatím žádné úpravy sekcí.</p>'; return; }
+      box.innerHTML = `<ul class="dept-page-logs-list">${result.entries.map((entry) => `
         <li>
           <div><b>${escapeHtml(entry.title)}</b><small>${escapeHtml(formatEditDate(entry.at))}${entry.by ? ` · ${escapeHtml(entry.by)}` : ''}</small></div>
           <p>${escapeHtml(entry.content.slice(0, 200))}${entry.content.length > 200 ? '…' : ''}</p>
         </li>`).join('')}</ul>`;
     } catch (error) {
-      box.innerHTML = `<p class="content-editor-error">${escapeHtml(error.message || 'Nepodařilo se načíst historii.')}</p>`;
+      box.innerHTML = `<p class="content-editor-error">${escapeHtml(error.message || 'Nepodařilo se načíst logy.')}</p>`;
     }
   }
 
