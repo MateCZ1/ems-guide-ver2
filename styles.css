@@ -676,12 +676,21 @@ kbd { padding: 3px 7px; border: 1px solid var(--line-strong); border-radius: 6px
   transition: border-color var(--dur-fast) var(--ease-standard);
 }
 .quick-btn:hover { border-color: var(--line-strong); }
-.champion-banner { display: flex; align-items: center; gap: 7px; height: 43px; padding: 0 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 12px; font-weight: 800; text-decoration: none; white-space: nowrap; transition: border-color var(--dur-fast) var(--ease-standard); }
+/* The link only reserves the collapsed width (via the invisible sizer); the
+   visible pill is the absolutely positioned inner layer anchored to the right,
+   which grows leftwards over its neighbours when it unfolds. */
+.champion-banner { position: relative; display: flex; align-items: center; height: 43px; padding: 0 16px; border-radius: 12px; font-size: 12px; font-weight: 800; text-decoration: none; white-space: nowrap; }
 .champion-banner[hidden] { display: none; }
-.champion-banner:hover { border-color: var(--line-strong); }
-.champion-banner-label { display: none; color: var(--muted); font-weight: 700; }
-@media (min-width: 560px) {
-  .champion-banner-label { display: inline; }
+.champion-banner-sizer { display: flex; align-items: center; gap: 7px; visibility: hidden; }
+.champion-banner-inner { position: absolute; top: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 7px; min-width: 100%; padding: 0 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); transition: border-color var(--dur-fast) var(--ease-standard), box-shadow .2s ease; }
+.champion-banner:hover .champion-banner-inner, .champion-banner:focus-visible .champion-banner-inner { z-index: 30; border-color: var(--line-strong); background: var(--panel-solid); box-shadow: 0 10px 28px rgba(0, 0, 0, .35); }
+.champion-banner-label { color: var(--muted); font-weight: 700; }
+/* Holder name stays folded away until hover/keyboard focus; the negative
+   margin cancels the flex gap so the collapsed pill has no extra padding. */
+.champion-banner-reveal { display: inline-block; overflow: hidden; max-width: 0; margin-left: -7px; opacity: 0; text-overflow: ellipsis; transition: max-width .35s var(--ease-standard), margin-left .35s var(--ease-standard), opacity .2s ease; }
+.champion-banner:hover .champion-banner-reveal, .champion-banner:focus-visible .champion-banner-reveal { max-width: 260px; margin-left: 0; opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .champion-banner-reveal { transition: none; }
 }
 @media (max-width: 480px) {
   .champion-banner { display: none !important; }

@@ -7583,6 +7583,19 @@
     }
   };
 
+  // Collapsed by default: only the badge icon + title show; the holder name
+  // unfolds on hover or keyboard focus (and is always in the accessible name).
+  function setChampionBanner(el, emoji, title, nameClass, displayName) {
+    const name = displayName || 'Neznámý';
+    // The sizer keeps the pill's collapsed width in the topbar; the inner layer is
+    // absolutely positioned and grows leftwards over its neighbours on hover, so
+    // expanding never reflows the topbar or slides out from under the cursor.
+    el.innerHTML = `<span class="champion-banner-sizer" aria-hidden="true"><span>${emoji}</span><span class="champion-banner-label">${title}</span></span>
+      <span class="champion-banner-inner"><span aria-hidden="true">${emoji}</span><span class="champion-banner-label">${title}</span><span class="champion-banner-reveal"><span class="${nameClass}">${escapeHtml(name)}</span></span></span>`;
+    el.setAttribute('aria-label', `${title}: ${name}`);
+    el.title = `${title}: ${name}`;
+  }
+
   async function loadChampionBanner() {
     const el = $('#championBanner');
     if (!el) return;
@@ -7593,7 +7606,7 @@
       state.isChampion = Boolean(champion?.discordId && champion.discordId === state.userId);
       renderUserPanelName();
       if (!champion?.discordId) { el.hidden = true; return; }
-      el.innerHTML = `<span class="champion-banner-label">Šampion série:</span> 🏆 <span class="champion-name">${escapeHtml(champion.displayName || 'Neznámý')}</span>`;
+      setChampionBanner(el, '🏆', 'Šampion série', 'champion-name', champion.displayName);
       el.hidden = false;
     } catch {
       el.hidden = true;
@@ -7607,7 +7620,7 @@
       const response = await fetch('/api/test-champion', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok || !result.champion?.discordId) { el.hidden = true; return; }
-      el.innerHTML = `<span class="champion-banner-label">Šampion testů:</span> 🎯 <span class="test-champion-name">${escapeHtml(result.champion.displayName || 'Neznámý')}</span>`;
+      setChampionBanner(el, '🎯', 'Šampion testů', 'test-champion-name', result.champion.displayName);
       el.hidden = false;
     } catch {
       el.hidden = true;
@@ -7624,7 +7637,7 @@
       state.isLegendChampion = Boolean(champion?.discordId && champion.discordId === state.userId);
       renderUserPanelName();
       if (!champion?.discordId) { el.hidden = true; return; }
-      el.innerHTML = `<span class="champion-banner-label">Legenda série:</span> 💎 <span class="legend-champion-name">${escapeHtml(champion.displayName || 'Neznámý')}</span>`;
+      setChampionBanner(el, '💎', 'Legenda série', 'legend-champion-name', champion.displayName);
       el.hidden = false;
     } catch {
       el.hidden = true;
