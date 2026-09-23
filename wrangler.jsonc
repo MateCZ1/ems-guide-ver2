@@ -21,6 +21,9 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "ems-guide-db", "database_id": "c55642b1-9c59-4c12-97f5-420892d0ad7d" }
   ],
+  "r2_buckets": [
+    { "binding": "DEPT_FILES", "bucket_name": "ems-guide-department-files" }
+  ],
   "ratelimits": [
     { "name": "LOGIN_LIMITER", "namespace_id": "1", "simple": { "limit": 20, "period": 60 } },
     { "name": "WRITE_LIMITER", "namespace_id": "2", "simple": { "limit": 60, "period": 60 } }

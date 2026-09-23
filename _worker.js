@@ -206,6 +206,9 @@ async function route(request, env) {
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
+  if (url.pathname === '/api/department/sections/attachments' && request.method === 'POST') return uploadDepartmentSectionAttachment(request, env, session);
+  if (url.pathname === '/api/department/sections/attachments' && request.method === 'GET') return getDepartmentSectionAttachment(request, env, session);
+  if (url.pathname === '/api/department/sections/attachments' && request.method === 'DELETE') return deleteDepartmentSectionAttachment(request, env, session);
   if (url.pathname === '/api/department/logs' && request.method === 'GET') return getDepartmentLogs(request, env, session);
   if (url.pathname === '/api/department-board' && request.method === 'GET') return getDepartmentBoard(request, env, session);
   if (url.pathname === '/api/department-board/postings' && request.method === 'POST') return createDepartmentPosting(request, env, session);
@@ -3289,7 +3292,7 @@ async function getDepartmentPage(request, env, session) {
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
   const canEdit = await canEditDepartment(env, session, departmentId);
 
-  const [{ results: memberRows }, { results: sectionRows }] = await Promise.all([
+  const [{ results: memberRows }, { results: sectionRows }, { results: attachmentRows }] = await Promise.all([
     env.DB.prepare(
       `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rmd.is_chief
        FROM roster_member_departments rmd
@@ -3298,7 +3301,18 @@ async function getDepartmentPage(request, env, session) {
        ORDER BY rmd.is_chief DESC, rm.full_name ASC`
     ).bind(departmentId).all(),
     env.DB.prepare('SELECT id, title, content, sort_order, created_by_name, updated_at FROM department_sections WHERE department_id = ?1 ORDER BY sort_order ASC, updated_at ASC').bind(departmentId).all(),
+    env.DB.prepare('SELECT id, section_id, filename, content_type, size, uploaded_by_name, uploaded_at FROM department_section_attachments WHERE department_id = ?1 ORDER BY uploaded_at ASC').bind(departmentId).all(),
   ]);
+
+  const attachmentsBySection = new Map();
+  for (const row of (attachmentRows || [])) {
+    const list = attachmentsBySection.get(row.section_id) || [];
+    list.push({
+      id: row.id, filename: row.filename, contentType: row.content_type, size: row.size,
+      uploadedBy: row.uploaded_by_name || '', uploadedAt: row.uploaded_at,
+    });
+    attachmentsBySection.set(row.section_id, list);
+  }
 
   return json({
     ok: true,
@@ -3317,6 +3331,7 @@ async function getDepartmentPage(request, env, session) {
       order: row.sort_order,
       updatedBy: row.created_by_name || '',
       updatedAt: row.updated_at,
+      attachments: attachmentsBySection.get(row.id) || [],
     })),
   });
 }
@@ -3406,7 +3421,99 @@ async function deleteDepartmentSection(request, env, session) {
   const row = await env.DB.prepare('SELECT title FROM department_sections WHERE id = ?1 AND department_id = ?2').bind(id, departmentId).first();
   if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
   await env.DB.prepare('DELETE FROM department_sections WHERE id = ?1').bind(id).run();
+  await deleteAttachmentsForSection(env, id);
   await logActivity(env, session, 'department.section_delete', row.title, { departmentId });
+  return json({ ok: true });
+}
+
+// ---------- department section attachments (R2) ----------
+// Images/PDFs a Chief can attach to a section, alongside its markdown —
+// metadata lives in D1, bytes in R2 (DEPT_FILES binding). Deliberately
+// small and simple: no thumbnails/resizing, no per-file access log, just
+// upload/list/serve/delete gated the same way sections already are
+// (canEditDepartment to change, canViewDepartment to read/download).
+const DEPT_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024; // 5 MB — plenty for a photo or a short PDF, small enough to stay comfortably inside R2's free tier
+const DEPT_ATTACHMENT_ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf']);
+
+async function deleteAttachmentsForSection(env, sectionId) {
+  if (!env.DB) return;
+  const { results } = await env.DB.prepare('SELECT r2_key FROM department_section_attachments WHERE section_id = ?1').bind(sectionId).all();
+  await env.DB.prepare('DELETE FROM department_section_attachments WHERE section_id = ?1').bind(sectionId).run();
+  if (env.DEPT_FILES) {
+    for (const row of (results || [])) {
+      await env.DEPT_FILES.delete(row.r2_key).catch(() => {});
+    }
+  }
+}
+
+async function uploadDepartmentSectionAttachment(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const departmentId = String(form.get('departmentId') || '').trim();
+  const sectionId = String(form.get('sectionId') || '').trim();
+  const file = form.get('file');
+  if (!departmentId || !sectionId || !(file instanceof File)) return json({ ok: false, error: 'Chybí oddělení, sekce nebo soubor.' }, 400);
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const section = await env.DB.prepare('SELECT id FROM department_sections WHERE id = ?1 AND department_id = ?2').bind(sectionId, departmentId).first();
+  if (!section) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  if (!DEPT_ATTACHMENT_ALLOWED_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen obrázky (PNG/JPEG/WEBP/GIF) nebo PDF.' }, 400);
+  if (file.size > DEPT_ATTACHMENT_MAX_BYTES) return json({ ok: false, error: 'Soubor je moc velký (max 5 MB).' }, 400);
+
+  const id = crypto.randomUUID();
+  const filename = String(file.name || 'soubor').slice(0, 180);
+  const r2Key = `dept/${departmentId}/${sectionId}/${id}-${filename}`;
+  const buffer = await file.arrayBuffer();
+  await env.DEPT_FILES.put(r2Key, buffer, { httpMetadata: { contentType: file.type } });
+
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO department_section_attachments (id, section_id, department_id, filename, content_type, size, r2_key, uploaded_by_id, uploaded_by_name, uploaded_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)'
+  ).bind(id, sectionId, departmentId, filename, file.type, file.size, r2Key, session.sub, session.displayName || null, nowIso).run();
+  await logActivity(env, session, 'department.attachment_upload', filename, { departmentId });
+  return json({ ok: true, id, filename, contentType: file.type, size: file.size });
+}
+
+async function getDepartmentSectionAttachment(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  const url = new URL(request.url);
+  const id = String(url.searchParams.get('id') || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí příloha.' }, 400);
+  const row = await env.DB.prepare('SELECT department_id, filename, content_type, r2_key FROM department_section_attachments WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Příloha nenalezena.' }, 404);
+  if (!(await canViewDepartment(env, session, row.department_id))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const object = await env.DEPT_FILES.get(row.r2_key);
+  if (!object) return json({ ok: false, error: 'Soubor nenalezen v úložišti.' }, 404);
+  return new Response(object.body, {
+    headers: {
+      ...securityHeaders(row.content_type),
+      'Content-Disposition': `inline; filename="${encodeURIComponent(row.filename)}"`,
+    },
+  });
+}
+
+async function deleteDepartmentSectionAttachment(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí příloha.' }, 400);
+  const row = await env.DB.prepare('SELECT department_id, filename, r2_key FROM department_section_attachments WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Příloha nenalezena.' }, 404);
+  if (!(await canEditDepartment(env, session, row.department_id))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  await env.DB.prepare('DELETE FROM department_section_attachments WHERE id = ?1').bind(id).run();
+  if (env.DEPT_FILES) await env.DEPT_FILES.delete(row.r2_key).catch(() => {});
+  await logActivity(env, session, 'department.attachment_delete', row.filename, { departmentId: row.department_id });
   return json({ ok: true });
 }
 

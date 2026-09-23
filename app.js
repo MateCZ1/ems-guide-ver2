@@ -3897,6 +3897,8 @@
 
     $$('[data-dept-section-edit]', container).forEach((button) => button.onclick = () => openDepartmentSectionEditor(button.dataset.deptSectionEdit));
     $$('[data-dept-section-delete]', container).forEach((button) => button.onclick = () => deleteDepartmentSectionFor(button.dataset.deptSectionDelete));
+    $$('[data-dept-attachment-upload]', container).forEach((input) => input.onchange = () => uploadDepartmentAttachment(input));
+    $$('[data-dept-attachment-delete]', container).forEach((button) => button.onclick = () => deleteDepartmentAttachmentFor(button.dataset.deptAttachmentDelete));
     if (canEdit) {
       $('#departmentAddSectionBtn').onclick = () => openDepartmentSectionEditor(null);
       $('#departmentLogsBtn').onclick = toggleDepartmentLogs;
@@ -3904,6 +3906,7 @@
   }
 
   function departmentSectionHtml(section, canEdit) {
+    const attachments = section.attachments || [];
     return `<article class="dept-section" data-section-id="${escapeHtml(section.id)}">
       <div class="dept-section-head">
         <h2>${escapeHtml(section.title)}</h2>
@@ -3913,7 +3916,70 @@
         </div>` : ''}
       </div>
       <div class="dept-section-body">${markdownToHtml(section.content, `dept-${section.id}`)}</div>
+      ${(attachments.length || canEdit) ? `<div class="dept-section-attachments">
+        ${attachments.map((attachment) => departmentAttachmentHtml(attachment, canEdit)).join('')}
+        ${canEdit ? `<label class="dept-attachment-add">
+          <input type="file" class="dept-attachment-input" data-dept-attachment-upload="${escapeHtml(section.id)}" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" hidden>
+          <span>+ Příloha</span>
+        </label>` : ''}
+      </div>` : ''}
     </article>`;
+  }
+
+  function departmentAttachmentHtml(attachment, canEdit) {
+    const url = `/api/department/sections/attachments?id=${encodeURIComponent(attachment.id)}`;
+    const isImage = attachment.contentType.startsWith('image/');
+    return `<div class="dept-attachment" data-attachment-id="${escapeHtml(attachment.id)}">
+      <a class="dept-attachment-link" href="${url}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(attachment.filename)}">
+        ${isImage
+          ? `<img src="${url}" alt="${escapeHtml(attachment.filename)}" loading="lazy">`
+          : `<span class="dept-attachment-file">${icon('note')}<span>${escapeHtml(attachment.filename)}</span></span>`}
+      </a>
+      ${canEdit ? `<button type="button" class="dept-attachment-remove" data-dept-attachment-delete="${escapeHtml(attachment.id)}" aria-label="Smazat přílohu ${escapeHtml(attachment.filename)}">×</button>` : ''}
+    </div>`;
+  }
+
+  async function uploadDepartmentAttachment(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const sectionId = input.dataset.deptAttachmentUpload;
+    if (file.size > 5 * 1024 * 1024) { alert('Soubor je moc velký (max 5 MB).'); input.value = ''; return; }
+    const formData = new FormData();
+    formData.append('departmentId', departmentPageCache.id);
+    formData.append('sectionId', sectionId);
+    formData.append('file', file);
+    input.disabled = true;
+    try {
+      const response = await fetch('/api/department/sections/attachments', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: formData,
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nahrání se nepovedlo.');
+      await renderDepartmentPage(departmentPageCache.id);
+    } catch (error) {
+      alert(error.message || 'Nahrání se nepovedlo.');
+      input.disabled = false;
+      input.value = '';
+    }
+  }
+
+  async function deleteDepartmentAttachmentFor(id) {
+    if (!confirm('Smazat tuhle přílohu? Nejde to vzít zpátky.')) return;
+    try {
+      const response = await fetch('/api/department/sections/attachments', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
+      await renderDepartmentPage(departmentPageCache.id);
+    } catch (error) {
+      alert(error.message || 'Smazání se nepovedlo.');
+    }
   }
 
   async function toggleDepartmentLogs() {
