@@ -428,7 +428,7 @@ button { color: inherit; }
 .uniform-ranks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .uniform-rank-chip { padding: 3px 9px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .02em; }
 .uniform-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin-top: 18px; }
-.uniform-side { min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-soft); }
+.uniform-side { min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-soft); container: uniform-side / inline-size; }
 .uniform-side-head { display: flex; align-items: center; gap: 7px; margin: 0 0 12px; color: var(--text); font-size: 14px; font-weight: 800; }
 .uniform-side-head .ico { width: 17px; height: 17px; color: var(--accent); }
 .uniform-side-empty { margin: 0; color: var(--subtle); font-size: 12.5px; }
@@ -437,6 +437,13 @@ button { color: inherit; }
 .uniform-side .uniform-body > :first-child { margin-top: 0; }
 .uniform-side .content-editor-text { min-height: 150px; }
 .uniform-side .content-editor-preview { margin-top: 10px; }
+/* Portrait photos in a narrow strip with the parts list beside them, once the column is wide enough. */
+@container uniform-side (min-width: 400px) {
+  .uniform-side-content.has-gallery { display: grid; grid-template-columns: clamp(140px, 38%, 200px) minmax(0, 1fr); gap: 18px; align-items: start; }
+  .uniform-side-content.has-gallery .uniform-gallery { grid-template-columns: 1fr; }
+  .uniform-side-content.has-gallery .uniform-photo-add { aspect-ratio: auto; min-height: 52px; }
+  .uniform-side-content.has-gallery .uniform-body, .uniform-side-content.has-gallery .uniform-side-empty { margin-top: 0; }
+}
 .uniform-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin-top: 18px; }
 .uniform-photo { position: relative; }
 .uniform-photo a { display: block; overflow: hidden; aspect-ratio: 3 / 4; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-soft); }

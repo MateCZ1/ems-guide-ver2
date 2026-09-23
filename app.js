@@ -2343,9 +2343,11 @@
   function uniformSideHtml(uniform, side, canManage) {
     const { body, images } = uniform[side.key] || { body: '', images: [] };
     const isEmpty = !body && !images.length;
+    const hasGallery = images.length || canManage;
     return `<section class="uniform-side" aria-label="${side.label}">
       <h3 class="uniform-side-head">${icon(side.icon)}${side.label}</h3>
-      ${(images.length || canManage) ? `<div class="uniform-gallery">
+      <div class="uniform-side-content${hasGallery ? ' has-gallery' : ''}">
+      ${hasGallery ? `<div class="uniform-gallery">
         ${images.map((image) => uniformImageHtml(image, canManage)).join('')}
         ${canManage ? `<label class="uniform-photo-add">
           <input type="file" data-uniform-image-upload="${escapeHtml(uniform.id)}" data-gender="${side.key}" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
@@ -2354,6 +2356,7 @@
       </div>` : ''}
       ${body ? `<div class="uniform-body">${markdownToHtml(body, `uniform-${uniform.id}-${side.key}`)}</div>` : ''}
       ${isEmpty && !canManage ? '<p class="uniform-side-empty">Zatím nezadáno.</p>' : ''}
+      </div>
     </section>`;
   }
 
