@@ -2041,7 +2041,7 @@
   async function renderPromotions() {
     document.title = 'Žádost o povýšení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>KARIÉRNÍ POSTUP</div><h1>Žádost o povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. Vyřizují ji lidé se správcovskou rolí.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>KARIÉRNÍ POSTUP</div><h1>Žádost o povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. O každé žádosti hlasují všichni správci a rozhodne většina.</p></header>
       <div id="promotionsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -2058,48 +2058,79 @@
   function promotionStatusLabel(status) {
     if (status === 'approved') return { text: 'Schváleno', cls: 'approved' };
     if (status === 'rejected') return { text: 'Zamítnuto', cls: 'rejected' };
-    return { text: 'Čeká na vyřízení', cls: 'pending' };
+    return { text: 'Probíhá hlasování', cls: 'pending' };
   }
 
+  function promotionVoteBarHtml({ total, voted, for: forVotes, against }, showSplit) {
+    if (!total) return '';
+    const pct = (n) => `${Math.round((n / total) * 100)}%`;
+    return `<div class="promo-vote-bar" aria-hidden="true">${showSplit
+      ? `<span class="for" style="width:${pct(forVotes)}"></span><span class="against" style="width:${pct(against)}"></span>`
+      : `<span class="progress" style="width:${pct(voted)}"></span>`}</div>`;
+  }
+
+  // The applicant sees only how many admins have voted; the for/against split
+  // appears once the vote has closed — never who voted how.
   function promotionMyRequestHtml(request) {
     const status = promotionStatusLabel(request.status);
+    const voting = request.voting || { total: 0, voted: 0 };
+    const closed = request.status !== 'pending';
     return `<div class="promo-my-request">
       <div class="promo-my-request-head"><span class="promo-status ${status.cls}">${status.text}</span></div>
       <p>${escapeHtml(request.currentPosition)} → <b>${escapeHtml(request.desiredPosition)}</b></p>
       ${request.message ? `<p class="promo-message">${escapeHtml(request.message)}</p>` : ''}
+      ${voting.total ? `${promotionVoteBarHtml(voting, closed)}
+        <p class="promo-vote-summary">${closed
+          ? `Výsledek hlasování: <b>${voting.for} pro</b> · <b>${voting.against} proti</b>`
+          : `Hlasovali ${voting.voted} z ${voting.total} správců`}</p>` : ''}
       <small>Odesláno ${escapeHtml(formatEditDate(request.createdAt))}${request.decidedAt ? ` · Vyřízeno ${escapeHtml(formatEditDate(request.decidedAt))}` : ''}</small>
     </div>`;
   }
 
+  function promotionVoterHtml(voter, isMe) {
+    const state = voter.vote === 'for' ? { cls: 'for', label: 'pro' } : voter.vote === 'against' ? { cls: 'against', label: 'proti' } : { cls: 'waiting', label: 'čeká' };
+    return `<li class="promo-voter ${state.cls}"><span class="promo-voter-dot" aria-hidden="true"></span>${escapeHtml(voter.name)}${isMe ? ' <small>(ty)</small>' : ''}<span class="sr-only"> — ${state.label}</span></li>`;
+  }
+
   function promotionRequestRowHtml(request) {
     const tenure = formatTenure(request.tenureSince);
-    return `<div class="promo-request" data-request-id="${escapeHtml(request.id)}">
-      <div class="promo-request-main">
-        <b>${escapeHtml(request.applicantName || request.discordId)}</b>
-        <span>${escapeHtml(request.currentPosition)} → ${escapeHtml(request.desiredPosition)}</span>
-        ${request.message ? `<p>${escapeHtml(request.message)}</p>` : ''}
-        <small>${tenure ? `Doba u EMS: ${escapeHtml(tenure)} · ` : ''}${escapeHtml(formatEditDate(request.createdAt))}</small>
+    const voting = request.voting;
+    const me = state.userId;
+    return `<article class="promo-vote-card${request.canVote && !request.myVote ? ' awaiting' : ''}" data-request-id="${escapeHtml(request.id)}">
+      <div class="promo-vote-head">
+        <div><b>${escapeHtml(request.applicantName || request.discordId)}</b>${tenure ? `<small>u EMS ${escapeHtml(tenure)}</small>` : ''}</div>
+        <small>podáno ${escapeHtml(formatEditDate(request.createdAt))}</small>
       </div>
-      <div class="promo-request-actions">
-        <button type="button" class="btn primary small" data-promo-decide="${escapeHtml(request.id)}" data-approve="1">Schválit</button>
-        <button type="button" class="btn ghost small danger" data-promo-decide="${escapeHtml(request.id)}" data-approve="0">Zamítnout</button>
-      </div>
-    </div>`;
+      <p class="promo-vote-change">${escapeHtml(request.currentPosition)} → <b>${escapeHtml(request.desiredPosition)}</b></p>
+      ${request.message ? `<p class="promo-message">„${escapeHtml(request.message)}“</p>` : ''}
+      ${promotionVoteBarHtml(voting, true)}
+      <p class="promo-vote-summary">Hlasovali ${voting.voted} z ${voting.total} · ${voting.for} pro · ${voting.against} proti</p>
+      <ul class="promo-voters">${voting.voters.map((voter) => promotionVoterHtml(voter, voter.id === me)).join('')}</ul>
+      ${request.canVote ? `<div class="promo-vote-actions">
+        <button type="button" class="btn small promo-vote-btn for${request.myVote === 'for' ? ' chosen' : ''}" data-promo-vote="${escapeHtml(request.id)}" data-vote="for" aria-pressed="${request.myVote === 'for'}">Pro</button>
+        <button type="button" class="btn small promo-vote-btn against${request.myVote === 'against' ? ' chosen' : ''}" data-promo-vote="${escapeHtml(request.id)}" data-vote="against" aria-pressed="${request.myVote === 'against'}">Proti</button>
+        ${request.myVote ? '<small>Hlas můžeš změnit, dokud hlasování běží.</small>' : ''}
+      </div>` : `<p class="edit-note promo-vote-note">${request.isOwn ? 'Tohle je tvoje žádost — o ní nehlasuješ.' : 'Nejsi mezi hlasujícími — seznam se určil při podání žádosti.'}</p>`}
+    </article>`;
   }
 
   function renderPromotionsBody() {
     const container = $('#promotionsBody');
     if (!container || !promotionsCache) return;
-    const { positions, currentCallsign, currentPositionName, joinedAt, myRequests, hasPendingRequest, pendingRequests } = promotionsCache;
+    const { positions, currentCallsign, currentPositionName, joinedAt, myRequests, hasPendingRequest, pendingRequests, awaitingMyVote } = promotionsCache;
     const tenureText = formatTenure(joinedAt);
     const positionOptionsHtml = `<option value="">— vyber —</option>${positions.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('')}`;
     const canSubmit = currentCallsign && !hasPendingRequest;
 
     container.innerHTML = `
-      ${pendingRequests.length ? `<div class="promo-requests">
-        <b>Čekající žádosti o povýšení</b>
+      ${pendingRequests.length ? `<section class="promo-votes">
+        <div class="promo-votes-head">
+          <b>Probíhající hlasování</b>
+          ${awaitingMyVote ? `<span class="promo-status pending">Čeká na tvůj hlas: ${awaitingMyVote}</span>` : ''}
+        </div>
+        <p class="edit-note">Rozhodne většina, až hlasují všichni správci ze seznamu. Remíza znamená zamítnutí.</p>
         ${pendingRequests.map(promotionRequestRowHtml).join('')}
-      </div>` : ''}
+      </section>` : ''}
       ${canSubmit ? `
         <div class="promo-form-card">
           <h2>Nová žádost</h2>
@@ -2117,7 +2148,7 @@
         ${myRequests.map(promotionMyRequestHtml).join('')}
       </div>` : ''}`;
 
-    $$('[data-promo-decide]', container).forEach((button) => button.onclick = () => decidePromotion(button));
+    $$('[data-promo-vote]', container).forEach((button) => button.onclick = () => votePromotion(button));
     if (canSubmit) $('#promoSubmitBtn').onclick = submitPromotionRequest;
   }
 
@@ -2150,24 +2181,25 @@
     }
   }
 
-  async function decidePromotion(button) {
-    const id = button.dataset.promoDecide;
-    const approve = button.dataset.approve === '1';
-    if (!confirm(approve ? 'Schválit tuhle žádost o povýšení?' : 'Zamítnout tuhle žádost?')) return;
-    button.disabled = true;
+  async function votePromotion(button) {
+    const id = button.dataset.promoVote;
+    const vote = button.dataset.vote;
+    const card = button.closest('.promo-vote-card');
+    const buttons = $$('[data-promo-vote]', card);
+    buttons.forEach((b) => { b.disabled = true; });
     try {
-      const response = await fetch('/api/promotions/decide', {
+      const response = await fetch('/api/promotions/vote', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, approve }),
+        body: JSON.stringify({ id, vote }),
       });
       const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se vyřídit žádost.');
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Hlas se nepodařilo uložit.');
       await renderPromotions();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se vyřídit žádost.');
-      button.disabled = false;
+      alert(error.message || 'Hlas se nepodařilo uložit.');
+      buttons.forEach((b) => { b.disabled = false; });
     }
   }
 

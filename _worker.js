@@ -239,7 +239,7 @@ async function route(request, env) {
   if (url.pathname === '/api/department-board/requests/decide' && request.method === 'POST') return decideDepartmentAccreditation(request, env, session);
   if (url.pathname === '/api/promotions' && request.method === 'GET') return getPromotionRequests(env, session);
   if (url.pathname === '/api/promotions' && request.method === 'POST') return createPromotionRequest(request, env, session);
-  if (url.pathname === '/api/promotions/decide' && request.method === 'POST') return decidePromotionRequest(request, env, session);
+  if (url.pathname === '/api/promotions/vote' && request.method === 'POST') return votePromotionRequest(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
   if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
@@ -3270,7 +3270,8 @@ async function fullRosterResync(env) {
     await syncRosterMember(env, discordId, member.nick, member.user.global_name || member.user.username, member.user.username);
     updated += 1;
   }
-  return { ok: true, totalMembers: members.length, updated, freed };
+  const votersRemoved = await prunePromotionVoters(env, members);
+  return { ok: true, totalMembers: members.length, updated, freed, votersRemoved };
 }
 
 async function triggerRosterResync(env, session) {
@@ -3871,24 +3872,112 @@ function resolveCurrentPositionName(positions, tag) {
   return matches.length === 1 ? matches[0].name : tag;
 }
 
+// Promotion requests are decided by a vote of everyone holding the admin or
+// super admin Discord role. The electorate is snapshotted from Discord (bot)
+// when the request is filed — one row per person, so someone with both roles
+// still gets exactly one vote; the applicant never votes on their own request.
+// The vote closes once every remaining voter has voted; a strict majority of
+// "for" approves, anything else (including a tie) rejects. Voters may change
+// their vote while it's open. People who lose the role meanwhile are dropped by
+// the roster resync (prunePromotionVoters), which can also close a vote.
+function isPromotionVoterMember(member) {
+  const roles = Array.isArray(member?.roles) ? member.roles.map(String) : [];
+  return !member?.user?.bot && (roles.includes(ALL_ACCESS_ROLE) || roles.includes(SUPER_ADMIN_ROLE));
+}
+
+function guildMemberDisplayName(member) {
+  return String(member?.nick || member?.user?.global_name || member?.user?.username || 'Neznámý správce');
+}
+
+async function promotionVoteTallies(env, requestIds) {
+  const tallies = new Map();
+  if (!requestIds.length) return tallies;
+  const placeholders = requestIds.map((_, i) => `?${i + 1}`).join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT request_id, voter_id, voter_name, vote FROM promotion_votes WHERE request_id IN (${placeholders}) ORDER BY voter_name ASC`
+  ).bind(...requestIds).all();
+  for (const row of (results || [])) {
+    if (!tallies.has(row.request_id)) tallies.set(row.request_id, { total: 0, voted: 0, for: 0, against: 0, voters: [] });
+    const tally = tallies.get(row.request_id);
+    tally.total += 1;
+    if (row.vote) tally.voted += 1;
+    if (row.vote === 'for') tally.for += 1;
+    if (row.vote === 'against') tally.against += 1;
+    tally.voters.push({ id: row.voter_id, name: row.voter_name || '', vote: row.vote || null });
+  }
+  return tallies;
+}
+
+// Closes the vote once everyone has voted. The conditional UPDATE makes this
+// safe when the last two votes land at the same time — only one call closes it.
+async function closePromotionVoteIfComplete(env, requestId) {
+  const tally = (await promotionVoteTallies(env, [requestId])).get(requestId);
+  if (!tally || tally.total === 0 || tally.voted < tally.total) return null;
+  const status = tally.for > tally.against ? 'approved' : 'rejected';
+  const result = await env.DB.prepare("UPDATE promotion_requests SET status = ?2, decided_at = ?3 WHERE id = ?1 AND status = 'pending'")
+    .bind(requestId, status, new Date().toISOString()).run();
+  if (!result?.meta?.changes) return null;
+  const row = await env.DB.prepare('SELECT discord_id, applicant_name, current_position, desired_position FROM promotion_requests WHERE id = ?1').bind(requestId).first();
+  if (row) {
+    await notify(env, row.discord_id, status === 'approved' ? 'promotion_approved' : 'promotion_rejected',
+      status === 'approved'
+        ? `Tvoje žádost o povýšení na ${row.desired_position} byla schválena (${tally.for} pro, ${tally.against} proti).`
+        : `Tvoje žádost o povýšení na ${row.desired_position} nebyla schválena (${tally.for} pro, ${tally.against} proti).`,
+      'promotions');
+    await logActivity(env, { sub: 'system', displayName: 'Hlasování' }, status === 'approved' ? 'promotion.approve' : 'promotion.reject',
+      `${row.applicant_name || requestId}: ${row.current_position} → ${row.desired_position} (${tally.for}:${tally.against})`, { requestId });
+  }
+  return status;
+}
+
 async function getPromotionRequests(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const admin = isAdmin(session);
   const [positions, memberRow, myRequestRows, pendingRows] = await Promise.all([
     loadRosterPositions(env),
     env.DB.prepare('SELECT tag, number, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     env.DB.prepare(
       'SELECT id, current_position, desired_position, message, status, created_at, decided_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 10'
     ).bind(session.sub).all(),
-    isAdmin(session)
+    admin
       ? env.DB.prepare(
           "SELECT id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, created_at FROM promotion_requests WHERE status = 'pending' ORDER BY created_at ASC"
         ).all()
       : null,
   ]);
-  const myRequests = (myRequestRows.results || []).map((row) => ({
-    id: row.id, currentPosition: row.current_position, desiredPosition: row.desired_position,
-    message: row.message || '', status: row.status, createdAt: row.created_at, decidedAt: row.decided_at,
-  }));
+  const myRows = myRequestRows.results || [];
+  const openRows = pendingRows ? (pendingRows.results || []) : [];
+  const tallies = await promotionVoteTallies(env, [...new Set([...myRows, ...openRows].map((row) => row.id))]);
+  const emptyTally = { total: 0, voted: 0, for: 0, against: 0, voters: [] };
+
+  // The applicant only ever gets counts, never who voted how — and the
+  // for/against split only once the vote has closed.
+  const myRequests = myRows.map((row) => {
+    const tally = tallies.get(row.id) || emptyTally;
+    const closed = row.status !== 'pending';
+    return {
+      id: row.id, currentPosition: row.current_position, desiredPosition: row.desired_position,
+      message: row.message || '', status: row.status, createdAt: row.created_at, decidedAt: row.decided_at,
+      voting: closed
+        ? { total: tally.total, voted: tally.voted, for: tally.for, against: tally.against }
+        : { total: tally.total, voted: tally.voted },
+    };
+  });
+
+  const pendingRequests = openRows.map((row) => {
+    const tally = tallies.get(row.id) || emptyTally;
+    const mine = tally.voters.find((voter) => voter.id === session.sub);
+    return {
+      id: row.id, discordId: row.discord_id, applicantName: row.applicant_name || '',
+      currentPosition: row.current_position, desiredPosition: row.desired_position,
+      message: row.message || '', tenureSince: row.tenure_since, createdAt: row.created_at,
+      isOwn: row.discord_id === session.sub,
+      canVote: Boolean(mine),
+      myVote: mine ? mine.vote : null,
+      voting: { total: tally.total, voted: tally.voted, for: tally.for, against: tally.against, voters: tally.voters },
+    };
+  });
+
   return json({
     ok: true,
     positions: positions.map((position) => ({ id: position.id, name: position.name })),
@@ -3897,14 +3986,9 @@ async function getPromotionRequests(env, session) {
     joinedAt: memberRow ? memberRow.assigned_at : null,
     myRequests,
     hasPendingRequest: myRequests.some((row) => row.status === 'pending'),
-    // Only an admin sees anyone else's requests, and only the still-pending
-    // ones (the review queue) — a plain member only ever sees myRequests,
-    // their own full history, above.
-    pendingRequests: pendingRows ? (pendingRows.results || []).map((row) => ({
-      id: row.id, discordId: row.discord_id, applicantName: row.applicant_name || '',
-      currentPosition: row.current_position, desiredPosition: row.desired_position,
-      message: row.message || '', tenureSince: row.tenure_since, createdAt: row.created_at,
-    })) : [],
+    // Only admins see anyone else's requests: the open votes, with who voted how.
+    pendingRequests,
+    awaitingMyVote: pendingRequests.filter((row) => row.canVote && !row.myVote).length,
   });
 }
 
@@ -3924,19 +4008,35 @@ async function createPromotionRequest(request, env, session) {
   const pending = await env.DB.prepare("SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first();
   if (pending) return json({ ok: false, error: 'Už máš žádost o povýšení, která čeká na vyřízení.' }, 400);
 
+  const guildMembers = await fetchAllGuildMembers(env);
+  if (guildMembers === null) return json({ ok: false, error: 'Nepodařilo se načíst seznam správců z Discordu, zkus žádost odeslat za chvíli znovu.' }, 503);
+  const voters = new Map();
+  for (const guildMember of guildMembers) {
+    const voterId = String(guildMember?.user?.id || '');
+    if (!voterId || voterId === session.sub || !isPromotionVoterMember(guildMember)) continue;
+    voters.set(voterId, guildMemberDisplayName(guildMember));
+  }
+  if (!voters.size) return json({ ok: false, error: 'Není nikdo, kdo by o žádosti mohl hlasovat — žádný jiný správce na Discordu.' }, 400);
+
   const positions = await loadRosterPositions(env);
   const currentPosition = resolveCurrentPositionName(positions, member.tag) || member.tag;
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
-  await env.DB.prepare(
-    "INSERT INTO promotion_requests (id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)"
-  ).bind(id, session.sub, member.full_name, currentPosition, desiredPosition, message || null, member.assigned_at || null, nowIso).run();
-  await logActivity(env, session, 'promotion.request', `${member.full_name}: ${currentPosition} → ${desiredPosition}`, {});
-  return json({ ok: true, id });
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO promotion_requests (id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)"
+    ).bind(id, session.sub, member.full_name, currentPosition, desiredPosition, message || null, member.assigned_at || null, nowIso),
+    ...[...voters].map(([voterId, voterName]) => env.DB.prepare('INSERT INTO promotion_votes (request_id, voter_id, voter_name) VALUES (?1, ?2, ?3)').bind(id, voterId, voterName)),
+  ]);
+  for (const voterId of voters.keys()) {
+    await notify(env, voterId, 'promotion_vote', `Nové hlasování o povýšení: ${member.full_name} → ${desiredPosition}`, 'promotions');
+  }
+  await logActivity(env, session, 'promotion.request', `${member.full_name}: ${currentPosition} → ${desiredPosition}`, { voters: voters.size });
+  return json({ ok: true, id, voters: voters.size });
 }
 
-async function decidePromotionRequest(request, env, session) {
+async function votePromotionRequest(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
@@ -3946,17 +4046,37 @@ async function decidePromotionRequest(request, env, session) {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
   const id = String(body?.id || '').trim();
-  const approve = Boolean(body?.approve);
-  if (!id) return json({ ok: false, error: 'Chybí žádost.' }, 400);
-  const reqRow = await env.DB.prepare('SELECT applicant_name, current_position, desired_position, status FROM promotion_requests WHERE id = ?1').bind(id).first();
+  const vote = body?.vote === 'for' || body?.vote === 'against' ? body.vote : null;
+  if (!id || !vote) return json({ ok: false, error: 'Chybí žádost nebo hlas.' }, 400);
+  const reqRow = await env.DB.prepare('SELECT status FROM promotion_requests WHERE id = ?1').bind(id).first();
   if (!reqRow) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
-  if (reqRow.status !== 'pending') return json({ ok: false, error: 'Žádost už byla vyřízená.' }, 400);
-  const nowIso = new Date().toISOString();
-  await env.DB.prepare('UPDATE promotion_requests SET status = ?2, decided_at = ?3, decided_by_id = ?4, decided_by_name = ?5 WHERE id = ?1')
-    .bind(id, approve ? 'approved' : 'rejected', nowIso, session.sub, session.displayName || null).run();
-  await logActivity(env, session, approve ? 'promotion.approve' : 'promotion.reject',
-    `${reqRow.applicant_name || id}: ${reqRow.current_position} → ${reqRow.desired_position}`, {});
-  return json({ ok: true });
+  if (reqRow.status !== 'pending') return json({ ok: false, error: 'Hlasování už skončilo.' }, 400);
+  const updated = await env.DB.prepare('UPDATE promotion_votes SET vote = ?3, voted_at = ?4 WHERE request_id = ?1 AND voter_id = ?2')
+    .bind(id, session.sub, vote, new Date().toISOString()).run();
+  if (!updated?.meta?.changes) return json({ ok: false, error: 'O téhle žádosti nehlasuješ — seznam hlasujících se určil při jejím podání.' }, 403);
+  await logActivity(env, session, 'promotion.vote', vote === 'for' ? 'pro' : 'proti', { requestId: id });
+  const closedAs = await closePromotionVoteIfComplete(env, id);
+  return json({ ok: true, closed: Boolean(closedAs), status: closedAs || 'pending' });
+}
+
+// Called from the roster resync with the fresh guild member list: anyone on an
+// open vote who no longer holds an admin role (or left) is dropped, which may
+// complete — and therefore close — that vote.
+async function prunePromotionVoters(env, guildMembers) {
+  const stillEligible = new Set(guildMembers.filter(isPromotionVoterMember).map((member) => String(member.user.id)));
+  const { results } = await env.DB.prepare(
+    "SELECT v.request_id, v.voter_id FROM promotion_votes v JOIN promotion_requests r ON r.id = v.request_id WHERE r.status = 'pending'"
+  ).all();
+  const touched = new Set();
+  let removed = 0;
+  for (const row of (results || [])) {
+    if (stillEligible.has(row.voter_id)) continue;
+    await env.DB.prepare('DELETE FROM promotion_votes WHERE request_id = ?1 AND voter_id = ?2').bind(row.request_id, row.voter_id).run();
+    touched.add(row.request_id);
+    removed += 1;
+  }
+  for (const requestId of touched) await closePromotionVoteIfComplete(env, requestId);
+  return removed;
 }
 
 // ---------- user-facing changelog ("Co je nového") ----------

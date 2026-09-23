@@ -439,15 +439,43 @@ button { color: inherit; }
 .content-editor-title { width: 100%; min-height: 42px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: 700 14px/1 inherit; }
 .content-editor-title:focus { outline: 0; border-color: var(--accent); }
 
-.promo-requests { display: grid; gap: 10px; margin-bottom: 24px; padding: 16px; border: 1px solid var(--amber); border-radius: 14px; background: var(--amber-soft); }
-.promo-requests > b { font-size: 13px; }
-.promo-request { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
-.promo-request:first-of-type { border-top: 0; padding-top: 0; }
-.promo-request-main { font-size: 12.5px; }
-.promo-request-main span { display: block; margin-top: 2px; color: var(--text); font-size: 13px; font-weight: 700; }
-.promo-request-main p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
-.promo-request-main small { display: block; margin-top: 4px; color: var(--subtle); font-size: 11px; }
-.promo-request-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Promotion voting (admins) */
+.promo-votes { display: grid; gap: 12px; max-width: 720px; margin-bottom: 28px; }
+.promo-votes-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.promo-votes-head b { font-size: 15px; }
+.promo-votes > .edit-note { margin: -4px 0 0; color: var(--subtle); font-size: 12px; }
+.promo-vote-card { max-width: 720px; padding: clamp(16px, 3vw, 22px); border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.promo-vote-card.awaiting { border-color: color-mix(in srgb, var(--amber) 55%, var(--line)); }
+.promo-vote-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.promo-vote-head b { font-size: 15px; }
+.promo-vote-head small { margin-left: 8px; color: var(--subtle); font-size: 11.5px; }
+.promo-vote-head > small { margin-left: 0; }
+.promo-vote-change { margin: 8px 0 0; font-size: 14px; }
+.promo-vote-change b { color: var(--accent); }
+.promo-vote-card .promo-message { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.promo-vote-bar { display: flex; overflow: hidden; height: 7px; margin: 14px 0 6px; border-radius: 99px; background: var(--panel-soft); }
+.promo-vote-bar .for { background: var(--accent); }
+.promo-vote-bar .against { background: var(--red); }
+.promo-vote-bar .progress { background: var(--amber); }
+.promo-vote-summary { margin: 0; color: var(--muted); font-size: 12px; }
+.promo-vote-summary b { color: var(--text); }
+.promo-voters { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 14px; margin: 12px 0 0; padding: 0; list-style: none; }
+.promo-voter { display: flex; align-items: center; gap: 7px; overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.promo-voter small { color: var(--subtle); }
+.promo-voter-dot { flex: 0 0 auto; width: 9px; height: 9px; border: 2px solid var(--line-strong); border-radius: 50%; }
+.promo-voter.for .promo-voter-dot { border-color: var(--accent); background: var(--accent); }
+.promo-voter.against .promo-voter-dot { border-color: var(--red); background: var(--red); }
+.promo-voter.waiting { color: var(--muted); }
+.promo-vote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 14px; }
+.promo-vote-actions small { color: var(--subtle); font-size: 11.5px; }
+.btn.promo-vote-btn { min-width: 80px; border: 1px solid var(--line-strong); background: var(--panel-solid); color: var(--text); }
+.btn.promo-vote-btn.for:hover, .btn.promo-vote-btn.for.chosen { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.btn.promo-vote-btn.against:hover, .btn.promo-vote-btn.against.chosen { border-color: var(--red); background: var(--red-soft); color: var(--red); }
+.promo-vote-note { margin: 12px 0 0; color: var(--subtle); font-size: 12px; }
+.promo-my-request .promo-vote-bar { margin-top: 12px; }
+.promo-my-request .promo-vote-summary { margin-top: 0; font-size: 12.5px; }
 .promo-history { display: grid; gap: 12px; margin-bottom: 24px; }
 .promo-history > b { font-size: 13px; }
 .promo-my-request { max-width: 560px; padding: clamp(18px, 3vw, 26px); border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
