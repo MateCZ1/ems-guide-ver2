@@ -251,6 +251,23 @@ test('chief jednoho oddělení nesmí editovat sekce jiného oddělení', async 
   assert.equal(response.status, 403);
 });
 
+test('chief jednoho oddělení, který je zároveň jen plain členem druhého, nesmí editovat to druhé', async () => {
+  const { env, db } = makeEnv();
+  db.members.set('8', { discord_id: '8', tag: 'EMT', number: 1, full_name: 'Chief a Member', active: 1 });
+  directAssign(db, '8', 'cardiology', true); // chief tady
+  directAssign(db, '8', 'surgery', false); // plain member tady, ne chief
+  const cookie = await loginCookie(env, READER_ROLES, { id: '8', nick: null });
+
+  const ownEdit = await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'cardiology', title: 'Vlastní sekce' });
+  assert.equal(ownEdit.status, 200, 'na vlastním chiefovaném oddělení editovat smí');
+
+  const view = await (await call(env, cookie, 'GET', '/api/department?id=surgery')).json();
+  assert.equal(view.canEdit, false, 'na oddělení, kde je jen plain member, editovat nesmí');
+
+  const foreignEdit = await call(env, cookie, 'POST', '/api/department/sections', { departmentId: 'surgery', title: 'Cizí sekce' });
+  assert.equal(foreignEdit.status, 403, 'členství (bez chief) v jiném oddělení nedává edit práva na to oddělení');
+});
+
 test('admin a superadmin vidí a editují jakékoli oddělení bez přiřazení', async () => {
   const { env } = makeEnv();
   const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '6', nick: null });
