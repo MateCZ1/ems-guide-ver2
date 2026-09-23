@@ -796,10 +796,10 @@ async function submitActiveTest(request, env, session, activeTestId) {
       const path = Array.isArray(value?.path)
         ? value.path.map((step) => String(step || '').slice(0, 200)).slice(0, 20)
         : [];
-      statements.push(env.DB.prepare('UPDATE test_questions SET submitted_outcome = ?1, submitted_path = ?2 WHERE id = ?3').bind(outcome, JSON.stringify(path), questionId));
+      statements.push(env.DB.prepare('UPDATE test_questions SET submitted_outcome = ?1, submitted_path = ?2 WHERE id = ?3 AND test_id = ?4').bind(outcome, JSON.stringify(path), questionId, activeTestId));
     } else {
       const text = String(value || '').slice(0, 4000).trim();
-      statements.push(env.DB.prepare('UPDATE test_questions SET submitted_answer = ?1 WHERE id = ?2').bind(text, questionId));
+      statements.push(env.DB.prepare('UPDATE test_questions SET submitted_answer = ?1 WHERE id = ?2 AND test_id = ?3').bind(text, questionId, activeTestId));
     }
   }
 
@@ -1858,11 +1858,11 @@ function simpleHash(str) {
   return h;
 }
 
-async function getDailyQuestion(env, session, request) {
-  if (!env.USER_DATA || !env.DB) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
-
+// Today's question for this user (depends on their realms). Shared by the
+// read and answer endpoints so an answer can only ever target this exact one.
+async function pickDailyQuestion(env, session, request, todayKey) {
   const bank = await env.USER_DATA.get('dailyquiz:bank', 'json');
-  if (!Array.isArray(bank) || !bank.length) return json({ ok: true, question: null });
+  if (!Array.isArray(bank) || !bank.length) return null;
 
   const data = await fetchRawEmsData(env, request);
   const topicRealm = new Map();
@@ -1883,10 +1883,31 @@ async function getDailyQuestion(env, session, request) {
     })
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  if (!candidates.length) return json({ ok: true, question: null });
+  if (!candidates.length) return null;
+  return candidates[simpleHash(todayKey) % candidates.length];
+}
+
+function dailyAlreadyAnsweredResponse(stored, picked, todayKey) {
+  return json({
+    ok: true,
+    alreadyAnswered: true,
+    correct: stored.dailyBonusLastCorrect ?? null,
+    correctIndex: picked.correctIndex,
+    streak: stored.dailyBonusStreak || 0,
+    bestStreak: stored.dailyBonusBestStreak || 0,
+    totalAnswered: stored.dailyBonusCount || 0,
+    totalCorrect: stored.dailyBonusCorrectCount || 0,
+    bestCorrectStreak: stored.dailyBonusBestCorrectStreak || 0,
+    monthlyBestStreak: stored.dailyBonusMonthlyBestMonthKey === todayKey.slice(0, 7) ? (stored.dailyBonusMonthlyBestStreak || 0) : 0,
+  });
+}
+
+async function getDailyQuestion(env, session, request) {
+  if (!env.USER_DATA || !env.DB) return json({ ok: false, error: 'Systém denní otázky zatím není na serveru nastavený.' }, 503);
 
   const todayKey = new Date().toISOString().slice(0, 10);
-  const picked = candidates[simpleHash(todayKey) % candidates.length];
+  const picked = await pickDailyQuestion(env, session, request, todayKey);
+  if (!picked) return json({ ok: true, question: null });
 
   const row = await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(session.sub).first();
   const stored = parseUserRow(row);
@@ -1929,26 +1950,13 @@ async function answerDailyQuestion(request, env, session) {
   const selectedIndex = Number.isInteger(body?.selectedIndex) ? body.selectedIndex : -1;
   if (!questionId || selectedIndex < 0 || selectedIndex > 3) return json({ ok: false, error: 'Chybí platná odpověď.' }, 400);
 
-  const bank = await env.USER_DATA.get('dailyquiz:bank', 'json');
-  const picked = Array.isArray(bank) ? bank.find((q) => q.id === questionId) : null;
+  const picked = await pickDailyQuestion(env, session, request, todayKey);
   if (!picked) return json({ ok: false, error: 'Otázka nenalezena.' }, 404);
+  if (picked.id !== questionId) return json({ ok: false, error: 'Tohle není dnešní otázka — načti si stránku znovu.' }, 400);
 
   const existingRow = await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(session.sub).first();
   const stored = parseUserRow(existingRow) || {};
-  if (stored.dailyBonusLastDate === todayKey) {
-    return json({
-      ok: true,
-      alreadyAnswered: true,
-      correct: stored.dailyBonusLastCorrect ?? null,
-      correctIndex: picked.correctIndex,
-      streak: stored.dailyBonusStreak || 0,
-      bestStreak: stored.dailyBonusBestStreak || 0,
-      totalAnswered: stored.dailyBonusCount || 0,
-      totalCorrect: stored.dailyBonusCorrectCount || 0,
-      bestCorrectStreak: stored.dailyBonusBestCorrectStreak || 0,
-      monthlyBestStreak: stored.dailyBonusMonthlyBestMonthKey === todayKey.slice(0, 7) ? (stored.dailyBonusMonthlyBestStreak || 0) : 0,
-    });
-  }
+  if (stored.dailyBonusLastDate === todayKey) return dailyAlreadyAnsweredResponse(stored, picked, todayKey);
 
   const correct = selectedIndex === picked.correctIndex;
   const yesterdayKey = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
@@ -1972,7 +1980,10 @@ async function answerDailyQuestion(request, env, session) {
   const monthlyBaseline = stored.dailyBonusMonthlyBestMonthKey === monthKey ? (stored.dailyBonusMonthlyBestStreak || 0) : 0;
   const monthlyBestStreak = Math.max(monthlyBaseline, streak);
 
-  await env.DB.prepare(
+  // The trailing WHERE makes this a no-op if another request already recorded
+  // an answer for today in the meantime (parallel submits), so only the first
+  // answer of the day ever counts.
+  const writeResult = await env.DB.prepare(
     `INSERT INTO users (discord_id, username, display_name, daily_bonus_last_date, daily_bonus_streak, daily_bonus_best_streak,
        daily_bonus_correct_streak, daily_bonus_best_correct_streak, daily_bonus_monthly_best_streak, daily_bonus_monthly_best_month_key,
        daily_bonus_count, daily_bonus_correct_count, daily_bonus_last_correct, updated_at)
@@ -1984,12 +1995,18 @@ async function answerDailyQuestion(request, env, session) {
        daily_bonus_best_correct_streak = excluded.daily_bonus_best_correct_streak, daily_bonus_monthly_best_streak = excluded.daily_bonus_monthly_best_streak,
        daily_bonus_monthly_best_month_key = excluded.daily_bonus_monthly_best_month_key, daily_bonus_count = excluded.daily_bonus_count,
        daily_bonus_correct_count = excluded.daily_bonus_correct_count, daily_bonus_last_correct = excluded.daily_bonus_last_correct,
-       updated_at = excluded.updated_at`
+       updated_at = excluded.updated_at
+     WHERE users.daily_bonus_last_date IS NULL OR users.daily_bonus_last_date != excluded.daily_bonus_last_date`
   ).bind(
     session.sub, session.username, session.displayName, todayKey, streak, bestStreak,
     correctStreak, bestCorrectStreak, monthlyBestStreak, monthKey,
     totalAnswered, totalCorrect, correct ? 1 : 0, new Date().toISOString()
   ).run();
+
+  if (!writeResult?.meta?.changes) {
+    const latest = parseUserRow(await env.DB.prepare('SELECT * FROM users WHERE discord_id = ?1').bind(session.sub).first()) || {};
+    return dailyAlreadyAnsweredResponse(latest, picked, todayKey);
+  }
 
   return json({ ok: true, alreadyAnswered: false, correct, correctIndex: picked.correctIndex, streak, bestStreak, totalAnswered, totalCorrect, bestCorrectStreak, monthlyBestStreak });
 }
@@ -2213,7 +2230,9 @@ async function assignTestCore(env, session, discordId, userName, topicIds, scena
       missing.push(topicId);
       continue;
     }
-    for (const q of results) pool.push({ id: q.id, type: 'question', text: q.text, answer: q.answer || '', topicId });
+    // Fresh id per test row: test_questions.id is a PRIMARY KEY, so reusing the
+    // bank item's id would make any later test that draws the same question fail.
+    for (const q of results) pool.push({ id: crypto.randomUUID(), type: 'question', text: q.text, answer: q.answer || '', topicId });
   }
   if (missing.length) {
     return { ok: false, error: `Tato témata ještě nemají otázky (potřeba min. 2): ${missing.join(', ')}`, status: 400 };
@@ -2489,7 +2508,7 @@ async function markTestQuestion(request, env, session) {
   if (!question) return json({ ok: false, error: 'Otázka nenalezena.' }, 404);
 
   const markedCorrect = correct === true ? 1 : correct === false ? 0 : null;
-  await env.DB.prepare('UPDATE test_questions SET marked_correct = ?1 WHERE id = ?2').bind(markedCorrect, questionId).run();
+  await env.DB.prepare('UPDATE test_questions SET marked_correct = ?1 WHERE id = ?2 AND test_id = ?3').bind(markedCorrect, questionId, testId).run();
 
   const questionRows = await getTestQuestionRows(env, testId);
   return json({ ok: true, test: testRecordFromRows(testRow, questionRows) });
@@ -2856,8 +2875,14 @@ async function syncRosterMember(env, discordId, nick, fallbackName, discordUsern
   if (!canonicalTag) return;
   const nowIso = new Date().toISOString();
   const username = discordUsername || '';
-  const existing = await env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
-  if (existing && existing.tag === canonicalTag) {
+  const existing = await env.DB.prepare('SELECT tag, number, active FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
+  // Someone returning after being deactivated only gets their old number back
+  // if nobody else was given it in the meantime — freed numbers are reused.
+  const numberTakenByOther = existing && !existing.active && existing.tag === canonicalTag
+    ? await env.DB.prepare('SELECT discord_id FROM roster_members WHERE tag = ?1 AND number = ?2 AND active = 1 AND discord_id != ?3')
+      .bind(canonicalTag, existing.number, discordId).first()
+    : null;
+  if (existing && existing.tag === canonicalTag && !numberTakenByOther) {
     await env.DB.prepare('UPDATE roster_members SET full_name = ?2, discord_username = ?3, active = 1, updated_at = ?4 WHERE discord_id = ?1')
       .bind(discordId, parsed.name || fallbackName, username, nowIso).run();
     return;
@@ -3995,6 +4020,7 @@ async function finishLogin(request, env) {
     requiredRole,
     realms: resolveRealms(roles),
     superAdmin: roles.includes(SUPER_ADMIN_ROLE),
+    verifiedAt: now(),
     exp: now() + hours * 3600,
   };
   const existedBefore = env.DB ? Boolean(await env.DB.prepare('SELECT 1 FROM users WHERE discord_id = ?1').bind(sessionPayload.sub).first()) : true;
@@ -4018,9 +4044,61 @@ function logout(request) {
   });
 }
 
+// If Discord can't be reached, a session may keep refreshing on its old roles
+// only this long after they were last actually confirmed with Discord.
+const ROLE_RECHECK_GRACE_SECONDS = 24 * 3600;
+
+// Looks the member up with the bot token. 'gone' = definitely no longer in the
+// guild; 'unavailable' = couldn't tell (no token, Discord error/outage).
+async function fetchLiveGuildMember(env, discordId) {
+  const token = String(env.DISCORD_BOT_TOKEN || '').trim();
+  if (!token) return { status: 'unavailable' };
+  try {
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID.trim())}/members/${encodeURIComponent(discordId)}`, {
+      headers: { Authorization: `Bot ${token}` },
+    });
+    if (response.status === 404) return { status: 'gone' };
+    if (!response.ok) return { status: 'unavailable' };
+    return { status: 'ok', member: await response.json() };
+  } catch (error) {
+    console.error('live member check failed:', error?.message || error);
+    return { status: 'unavailable' };
+  }
+}
+
+function endSession(request, message) {
+  const headers = new Headers(securityHeaders('application/json; charset=utf-8'));
+  headers.append('Set-Cookie', cookie(SESSION_COOKIE, '', 0, request));
+  return new Response(JSON.stringify({ ok: false, sessionExpired: true, error: message }), { status: 401, headers });
+}
+
+// Refreshing re-reads the person's roles from Discord instead of just
+// re-signing the old ones — otherwise a revoked role (or someone who left the
+// server) would keep access for as long as a tab stays open.
 async function refreshSession(request, env, session) {
   const hours = sessionHours(env.SESSION_TTL_HOURS);
-  const payload = { ...session, exp: now() + hours * 3600 };
+  const live = await fetchLiveGuildMember(env, session.sub);
+  let payload;
+  if (live.status === 'gone') {
+    return endSession(request, 'Už nejsi členem Discord serveru.');
+  } else if (live.status === 'ok') {
+    const roles = Array.isArray(live.member.roles) ? live.member.roles.map(String) : [];
+    const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
+    if (requiredRole && !roles.includes(requiredRole)) return endSession(request, 'Na Discordu už nemáš roli potřebnou pro přístup.');
+    payload = {
+      ...session,
+      displayName: String(live.member.nick || live.member.user?.global_name || session.displayName),
+      realms: resolveRealms(roles),
+      superAdmin: roles.includes(SUPER_ADMIN_ROLE),
+      verifiedAt: now(),
+      exp: now() + hours * 3600,
+    };
+  } else {
+    if (!Number.isFinite(session.verifiedAt) || now() - session.verifiedAt > ROLE_RECHECK_GRACE_SECONDS) {
+      return endSession(request, 'Přihlášení vypršelo. Přihlas se prosím znovu.');
+    }
+    payload = { ...session, exp: now() + hours * 3600 };
+  }
   const token = await sign(payload, env.SESSION_SECRET);
   const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' });
   headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, hours * 3600, request));

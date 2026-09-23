@@ -50,9 +50,9 @@ function makeEnv() {
       return { results: [] };
     },
     async first() {
-      if (sql.startsWith('SELECT tag FROM roster_members WHERE discord_id')) {
+      if (/^SELECT tag(, number, active)? FROM roster_members WHERE discord_id/.test(sql)) {
         const m = members.get(args[0]);
-        return m ? { tag: m.tag } : null;
+        return m ? { tag: m.tag, number: m.number, active: m.active } : null;
       }
       if (sql.startsWith('SELECT discord_id FROM roster_members WHERE discord_id')) {
         const m = members.get(args[0]);
@@ -256,6 +256,32 @@ test('změna hodnosti uvolní staré číslo pro dalšího nového člověka', a
 
   await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '32', nick: '[EMT] Osoba C Nová' });
   assert.equal(db.members.get('32').number, 1, 'uvolněné EMT-1 dostane nový člověk');
+});
+
+test('kdo se vrátí po deaktivaci, nedostane zpět číslo, které mezitím připadlo někomu jinému', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '50', nick: '[EMT] Odešel A Vrátil Se' });
+  assert.equal(db.members.get('50').number, 1);
+  db.members.get('50').active = 0;
+
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '51', nick: '[EMT] Nováček' });
+  assert.equal(db.members.get('51').number, 1, 'uvolněné EMT-1 dostane nováček');
+
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '50', nick: '[EMT] Odešel A Vrátil Se' });
+  assert.equal(db.members.get('50').active, 1);
+  assert.equal(db.members.get('50').number, 2, 'vracející se člověk dostane nové volné číslo, ne duplicitní EMT-1');
+  assert.equal(db.members.get('51').number, 1);
+});
+
+test('kdo se vrátí a jeho číslo je pořád volné, dostane zpět to svoje', async () => {
+  const { env, db } = makeEnv();
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '52', nick: '[EMT] Osoba Jedna' });
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '53', nick: '[EMT] Osoba Dvě' });
+  db.members.get('53').active = 0;
+
+  await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '53', nick: '[EMT] Osoba Dvě' });
+  assert.equal(db.members.get('53').active, 1);
+  assert.equal(db.members.get('53').number, 2);
 });
 
 test('přezdívka bez závorky nebo s neznámou hodností roster nezmění', async () => {
