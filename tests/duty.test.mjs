@@ -507,3 +507,54 @@ test('oznámení může označit i konkrétní lidi (admin kohokoli, Chief jen s
   assert.deepEqual((await call(ctx, chief, 'GET', '/api/discord/ping-options?event=event_created')).body.people.map((p) => p.id).sort(), ['2', '3'], 'jen lidé z kardiologie');
   assert.equal((await call(ctx, chief, 'POST', '/api/calendar', { title: 'Porada', startsAt: new Date(Date.now() + 86400e3).toISOString(), departmentId: 'kardiotest', discordPing: { send: true, roles: [], users: ['4'] } })).status, 403, 'Olga do kardiologie nepatří');
 });
+
+test('oznámení s pingem role vidí na webu jen ti, koho se role týká (hodnost, oddělení, Chief, lidé); jinak všichni', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  const EMT = '1400000000000000001';
+  const CHIEF_CARDIO = '1400000000000000002';
+  const CHANNEL = '1200000000000000901';
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', {
+    settings: [{ key: 'announcement_created', enabled: true, target: CHANNEL }],
+    rankRoles: { EMT }, departmentChiefRoles: { kardiotest: CHIEF_CARDIO },
+  });
+  const options = (await call(ctx, superAdmin, 'GET', '/api/discord/ping-options?event=announcement_created')).body;
+  assert.equal(options.roleAudience[EMT], 'hodnost EMT');
+  assert.equal(options.roleAudience[CHIEF_CARDIO], 'Chief Cardiology');
+
+  const expiresAt = new Date(Date.now() + 3600e3).toISOString();
+  const post = (message, discordPing) => call(ctx, superAdmin, 'POST', '/api/admin/announcements', { message, expiresAt, discordPing });
+  await post('Pro EMT', { send: true, roles: [EMT] });
+  await post('Pro Chiefa kardiologie', { send: false, roles: [CHIEF_CARDIO] });
+  await post('Pro Olgu', { send: true, roles: [], users: ['4'] });
+  await post('Pro všechny', { send: true, roles: [] });
+
+  const seen = async (id, roles = READER) => (await call(ctx, await login(ctx, id, roles), 'GET', '/api/notifications')).body.entries
+    .filter((entry) => entry.kind === 'announcement').map((entry) => entry.message).sort();
+  assert.deepEqual(await seen('2'), ['Pro EMT', 'Pro všechny'], 'Diego je EMT');
+  assert.deepEqual(await seen('3'), ['Pro Chiefa kardiologie', 'Pro všechny'], 'Carla (PM) je Chief kardiologie — ne EMT');
+  assert.deepEqual(await seen('4'), ['Pro EMT', 'Pro Olgu', 'Pro všechny'], 'Olga je EMT a je vybraná osobně');
+  assert.deepEqual(await seen('100', ADMIN), ['Pro všechny'], 'ani admin nevidí oznámení, která nejsou pro něj');
+  assert.equal((await seen('101', SUPER)).length, 4, 'autor vidí svoje oznámení vždy');
+
+  const history = (await call(ctx, superAdmin, 'GET', '/api/admin/announcements')).body.announcements;
+  assert.equal(history.find((a) => a.message === 'Pro Olgu').audienceLabel, 'Olga Outsider');
+  assert.equal(history.find((a) => a.message === 'Pro všechny').audienceLabel, '');
+});
+
+test('role, která není na webu s ničím propojená, znamená „všichni“; „cenzura“ na Discord pošle jen upozornění', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  const UNLINKED = '1400000000000000002';
+  const CHANNEL = '1200000000000000901';
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { settings: [{ key: 'announcement_created', enabled: true, target: CHANNEL }] });
+  ctx.sent.length = 0;
+  await call(ctx, superAdmin, 'POST', '/api/admin/announcements', {
+    message: 'Tajná porada vedení v pátek.', expiresAt: new Date(Date.now() + 3600e3).toISOString(),
+    discordPing: { send: true, roles: [UNLINKED], hideText: true },
+  });
+  const entries = (await call(ctx, await login(ctx, '4', READER), 'GET', '/api/notifications')).body.entries;
+  assert.ok(entries.some((entry) => entry.message === 'Tajná porada vedení v pátek.'), 'nepropojená role → vidí všichni');
+  assert.match(ctx.sent[0].content, /^<@&1400000000000000002>\n📣 Na webu je nové oznámení/);
+  assert.equal(ctx.sent[0].content.includes('Tajná porada'), false, 'text oznámení na Discord nejde');
+});

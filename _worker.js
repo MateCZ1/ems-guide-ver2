@@ -595,18 +595,20 @@ const ANNOUNCEMENT_ID_PREFIX = 'announcement:';
 
 async function listNotifications(env, session) {
   if (!env.DB) return json({ ok: true, unreadCount: 0, entries: [] });
-  const [{ results }, unreadRow, { results: announcementRows }] = await Promise.all([
+  const [{ results }, unreadRow, { results: announcementRows }, viewer] = await Promise.all([
     env.DB.prepare('SELECT id, kind, message, link, read, created_at FROM notifications WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 30').bind(session.sub).all(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE discord_id = ?1 AND read = 0').bind(session.sub).first(),
     env.DB.prepare(
-      `SELECT a.id, a.message, a.created_by_name, a.created_at, a.expires_at,
+      `SELECT a.id, a.message, a.created_by_id, a.created_by_name, a.created_at, a.expires_at, a.audience, a.audience_label,
               EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.discord_id = ?1) AS is_read
-       FROM announcements a WHERE a.expires_at > ?2 ORDER BY a.created_at DESC LIMIT 10`
+       FROM announcements a WHERE a.expires_at > ?2 ORDER BY a.created_at DESC LIMIT 20`
     ).bind(session.sub, new Date().toISOString()).all(),
+    announcementViewer(env, session),
   ]);
-  const announcements = (announcementRows || []).map((row) => ({
+  const announcements = (announcementRows || []).filter((row) => announcementVisibleTo(row, viewer)).slice(0, 10).map((row) => ({
     id: `${ANNOUNCEMENT_ID_PREFIX}${row.id}`, kind: 'announcement', message: row.message, link: null,
     read: Boolean(row.is_read), createdAt: row.created_at, expiresAt: row.expires_at, author: row.created_by_name || '',
+    audienceLabel: row.audience ? (row.audience_label || '') : '',
   }));
   return json({
     ok: true,
@@ -651,7 +653,7 @@ async function listAnnouncements(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: true, announcements: [] });
   const { results } = await env.DB.prepare(
-    'SELECT id, message, created_by_name, created_at, expires_at FROM announcements ORDER BY created_at DESC LIMIT 30'
+    'SELECT id, message, created_by_name, created_at, expires_at, audience, audience_label FROM announcements ORDER BY created_at DESC LIMIT 30'
   ).all();
   const nowIso = new Date().toISOString();
   return json({
@@ -663,6 +665,7 @@ async function listAnnouncements(env, session) {
       createdAt: row.created_at,
       expiresAt: row.expires_at,
       active: row.expires_at > nowIso,
+      audienceLabel: row.audience ? (row.audience_label || '') : '',
     })),
   });
 }
@@ -687,14 +690,19 @@ async function createAnnouncement(request, env, session) {
   const ping = await resolveAuthorPing(env, session, body?.discordPing);
   if (ping?.error) return json({ ok: false, error: ping.error }, 403);
 
+  const target = await announcementAudience(env, ping);
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
-    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)'
-  ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString()).run();
+    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
+  ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString(), target ? JSON.stringify(target.audience) : null, target ? target.label : null).run();
 
-  await logActivity(env, session, 'announcement.create', message.slice(0, 80), { expiresAt: expiresAt.toISOString() });
-  await botNotify(env, 'announcement_created', [], `📣 **Oznámení:** ${message}\n— ${session.displayName || 'vedení'}`, null, ping);
+  await logActivity(env, session, 'announcement.create', message.slice(0, 80), { expiresAt: expiresAt.toISOString(), audience: target?.label || 'všichni' });
+  // "Cenzura": the Discord post only says there's something new on the web.
+  const discordText = ping?.hideText
+    ? `📣 Na webu je nové oznámení${target ? ' pro vás' : ''} — přečti si ho ve zvonečku: ${siteLink(env, 'home')}`
+    : `📣 **Oznámení:** ${message}\n— ${session.displayName || 'vedení'}`;
+  await botNotify(env, 'announcement_created', [], discordText, null, ping);
   return json({
     ok: true,
     announcement: { id, message, createdByName: session.displayName, createdAt: nowIso, expiresAt: expiresAt.toISOString(), active: true },
@@ -4323,7 +4331,9 @@ async function allowedPingPeople(env, session) {
 
 async function resolveAuthorPing(env, session, raw) {
   if (!raw || typeof raw !== 'object') return null;
-  if (raw.send === false) return { send: false, roles: [], users: [], everyone: null };
+  // The picks also decide who sees an announcement on the web, so they're
+  // validated even when nothing is posted to Discord (send: false).
+  const send = raw.send !== false;
   const people = [...new Set((Array.isArray(raw.users) ? raw.users : []).map(String))];
   if (people.length > MAX_PING_PEOPLE) return { error: `Najednou jde označit nejvýš ${MAX_PING_PEOPLE} lidí.` };
   if (people.length) {
@@ -4339,7 +4349,65 @@ async function resolveAuthorPing(env, session, raw) {
     const allowed = new Set(roles.map((role) => role.id));
     if (requested.some((roleId) => !allowed.has(roleId))) return { error: 'Tuhle roli na Discordu označit nemůžeš.' };
   }
-  return { send: true, roles: requested, users: people, everyone };
+  return { send, roles: requested, users: people, everyone, hideText: raw.hideText === true };
+}
+
+// Which web audience a Discord role stands for: a rank (rank_roles), a
+// department (discord_role_id) or a department's Chief (discord_chief_role_id).
+async function roleAudienceMap(env, config) {
+  const map = new Map();
+  for (const [tag, roleId] of Object.entries(config.rankRoles || {})) map.set(String(roleId), { kind: 'tag', ref: tag, label: `hodnost ${tag}` });
+  const { results } = await env.DB.prepare('SELECT id, name, discord_role_id, discord_chief_role_id FROM roster_departments').all();
+  for (const row of (results || [])) {
+    if (row.discord_role_id) map.set(String(row.discord_role_id), { kind: 'department', ref: row.id, label: `oddělení ${row.name}` });
+    if (row.discord_chief_role_id) map.set(String(row.discord_chief_role_id), { kind: 'chief', ref: row.id, label: `Chief ${row.name}` });
+  }
+  return map;
+}
+
+// Who sees an announcement on the web, from the roles/people picked to ping.
+// Nobody picked, @everyone/@here, or a role not linked to anything on the web
+// → everyone (null).
+async function announcementAudience(env, ping) {
+  if (!ping || ping.everyone || (!ping.roles.length && !ping.users.length)) return null;
+  const map = await roleAudienceMap(env, await loadBotConfig(env));
+  const audience = { tags: [], departments: [], chiefs: [], people: [...ping.users] };
+  const labels = [];
+  for (const roleId of ping.roles) {
+    const target = map.get(roleId);
+    if (!target) return null;
+    audience[{ tag: 'tags', department: 'departments', chief: 'chiefs' }[target.kind]].push(target.ref);
+    labels.push(target.label);
+  }
+  if (ping.users.length) {
+    const placeholders = ping.users.map((_, i) => `?${i + 1}`).join(',');
+    const { results } = await env.DB.prepare(`SELECT full_name FROM roster_members WHERE discord_id IN (${placeholders})`).bind(...ping.users).all();
+    labels.push(...(results || []).map((row) => row.full_name));
+  }
+  return { audience, label: labels.join(', ') };
+}
+
+async function announcementViewer(env, session) {
+  const [member, { results }] = await Promise.all([
+    env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
+    env.DB.prepare('SELECT department_id, is_chief FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+  ]);
+  return {
+    id: session.sub,
+    tag: member?.tag || null,
+    departments: new Set((results || []).map((row) => row.department_id)),
+    chiefOf: new Set((results || []).filter((row) => row.is_chief).map((row) => row.department_id)),
+  };
+}
+
+function announcementVisibleTo(row, viewer) {
+  if (!row.audience || row.created_by_id === viewer.id) return true;
+  let audience;
+  try { audience = JSON.parse(row.audience); } catch { return true; }
+  return (audience.people || []).includes(viewer.id)
+    || (viewer.tag && (audience.tags || []).includes(viewer.tag))
+    || (audience.departments || []).some((id) => viewer.departments.has(id))
+    || (audience.chiefs || []).some((id) => viewer.chiefOf.has(id));
 }
 
 async function getPingOptions(request, env, session) {
@@ -4349,14 +4417,23 @@ async function getPingOptions(request, env, session) {
   if (!canAuthor) return json({ ok: false, error: 'Oznámení na Discord posílají jen Chiefové a správci.' }, 403);
   const [settings, config] = await Promise.all([loadBotSettings(env), loadBotConfig(env)]);
   const setting = settings.get(key);
-  // Say why nothing will be posted instead of silently hiding the choice.
-  if (!botToken(env)) return json({ ok: true, available: false, reason: 'no_bot', canConfigure: isSuperAdmin(session) });
-  if (!setting.enabled || !/^\d{5,25}$/.test(setting.target)) return json({ ok: true, available: false, reason: 'disabled', eventLabel: BOT_EVENT_BY_KEY.get(key).label, canConfigure: isSuperAdmin(session) });
-  const [allowed, channels, people] = await Promise.all([allowedPingRoles(env, session, config), fetchGuildTextChannels(env, notifyGuildId(env, config)), allowedPingPeople(env, session)]);
+  const hasBot = Boolean(botToken(env));
+  const posting = hasBot && setting.enabled && /^\d{5,25}$/.test(setting.target);
+  const [allowed, channels, people, audienceMap] = await Promise.all([
+    hasBot ? allowedPingRoles(env, session, config) : { roles: [], departmentRoles: {} },
+    posting ? fetchGuildTextChannels(env, notifyGuildId(env, config)) : null,
+    allowedPingPeople(env, session),
+    roleAudienceMap(env, config),
+  ]);
   const channel = (channels || []).find((item) => item.id === setting.target);
   return json({
     ok: true,
-    available: true,
+    available: posting,
+    // Why nothing will be posted, so the form can say so instead of hiding the choice.
+    reason: posting ? null : (hasBot ? 'disabled' : 'no_bot'),
+    eventLabel: BOT_EVENT_BY_KEY.get(key).label,
+    canConfigure: isSuperAdmin(session),
+    roleAudience: Object.fromEntries(allowed.roles.map((role) => [role.id, audienceMap.get(role.id)?.label || null])),
     channelName: channel ? channel.name : null,
     roles: allowed.roles,
     departmentRoles: allowed.departmentRoles,
@@ -4372,7 +4449,7 @@ async function getBotSettings(env, session) {
   const guildId = notifyGuildId(env, config);
   const [settings, channels, roles, guilds, departments, positions] = await Promise.all([
     loadBotSettings(env), fetchGuildTextChannels(env, guildId), fetchGuildRoles(env, guildId), fetchBotGuilds(env),
-    env.DB.prepare('SELECT id, name, discord_role_id FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
+    env.DB.prepare('SELECT id, name, discord_role_id, discord_chief_role_id FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
     loadRosterPositions(env),
   ]);
   return json({
@@ -4385,7 +4462,7 @@ async function getBotSettings(env, session) {
     channelsError: channels === null ? 'Seznam kanálů se nepodařilo načíst z Discordu — je bot na oznamovacím serveru?' : null,
     roles: roles || [],
     pingableRoles: config.pingableRoles || (roles || []).map((role) => role.id),
-    departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name, discordRoleId: row.discord_role_id || '' })),
+    departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name, discordRoleId: row.discord_role_id || '', discordChiefRoleId: row.discord_chief_role_id || '' })),
     ranks: rankOptionsFromPositions(positions).map((rank) => ({ tag: rank.tag, names: rank.names.join(' / '), discordRoleId: config.rankRoles[rank.tag] || '' })),
     events: BOT_EVENTS.map((event) => ({ key: event.key, audience: event.audience, label: event.label, who: event.who, authorPicks: AUTHOR_PING_EVENTS.has(event.key), ...settings.get(event.key) })),
   });
@@ -4419,7 +4496,7 @@ async function saveBotSettings(request, env, session) {
       configUpsert('notify_guild_id', guildId),
       env.DB.prepare("DELETE FROM bot_config WHERE key IN ('pingable_roles', 'rank_roles')"),
       env.DB.prepare("UPDATE bot_settings SET enabled = CASE WHEN target = 'dm' THEN enabled ELSE 0 END, target = CASE WHEN target = 'dm' THEN 'dm' ELSE '' END, mention_role = ''"),
-      env.DB.prepare('UPDATE roster_departments SET discord_role_id = NULL'),
+      env.DB.prepare('UPDATE roster_departments SET discord_role_id = NULL, discord_chief_role_id = NULL'),
     ]);
     await logActivity(env, session, 'bot.notify_server', guilds?.find((guild) => guild.id === guildId)?.name || guildId, null);
     return json({ ok: true, changed: true });
@@ -4451,6 +4528,12 @@ async function saveBotSettings(request, env, session) {
       .map(([tag, roleId]) => [String(tag).slice(0, 40), String(roleId || '')])
       .filter(([, roleId]) => /^\d{5,25}$/.test(roleId)));
     statements.push(configUpsert('rank_roles', JSON.stringify(mapping)));
+  }
+  if (body?.departmentChiefRoles && typeof body.departmentChiefRoles === 'object') {
+    for (const [departmentId, roleId] of Object.entries(body.departmentChiefRoles)) {
+      const value = /^\d{5,25}$/.test(String(roleId || '')) ? String(roleId) : null;
+      statements.push(env.DB.prepare('UPDATE roster_departments SET discord_chief_role_id = ?2 WHERE id = ?1').bind(String(departmentId), value));
+    }
   }
   if (body?.departmentRoles && typeof body.departmentRoles === 'object') {
     for (const [departmentId, roleId] of Object.entries(body.departmentRoles)) {

@@ -2825,14 +2825,17 @@
   }
 
   // ---------- "Oznámit na Discordu" block (calendar, board, changelog, announcements) ----------
-  // Mounts into `host`, loads which roles this person may ping for `eventKey`
-  // and returns { value(), setDepartment(id) }. value() is the discordPing
-  // payload for the API, or undefined when Discord posting isn't set up.
-  function mountDiscordPing(host, eventKey, { isEdit = false, departmentId = null, preview = () => '' } = {}) {
+  // Mounts into `host`, loads which roles/people this person may ping for
+  // `eventKey` and returns { value(), setDepartment(id), refresh() }. value() is
+  // the discordPing payload for the API (undefined until options load).
+  // With `audience: true` (announcements) the picks also decide who sees it on
+  // the web, so they stay available even when nothing is posted to Discord.
+  function mountDiscordPing(host, eventKey, { isEdit = false, departmentId = null, preview = () => '', audience = false } = {}) {
     let options = null;
     let selected = new Set();
     let people = [];
     let everyone = null;
+    let hideText = false;
     host.className = 'ping-block';
     host.hidden = true;
 
@@ -2841,29 +2844,52 @@
       if (byDepartment) return new Set([byDepartment]);
       return options.defaultRoleId ? new Set([options.defaultRoleId]) : new Set();
     };
+    const offNote = () => (options.reason === 'no_bot'
+      ? 'Na Discord se teď nic neposílá — bot není na serveru nastavený.'
+      : `Posílání „${escapeHtml(options.eventLabel || '')}“ na Discord je vypnuté.${options.canConfigure ? ' <a href="#admin/notifications">Zapnout a vybrat kanál →</a>' : ' Zapnout ho může super admin v Administraci → Discord oznámení.'}`);
+    // Who will see an announcement on the web, as the server will decide it.
+    const audienceSummary = () => {
+      const pickedRoles = options.roles.filter((role) => selected.has(role.id));
+      if (everyone || (!pickedRoles.length && !people.length)) return { text: 'všichni', warn: '' };
+      const unlinked = pickedRoles.filter((role) => !options.roleAudience?.[role.id]);
+      if (unlinked.length) return { text: 'všichni', warn: `@${unlinked.map((role) => role.name).join(', @')} není propojená s webem (hodnost, oddělení ani Chief), proto to uvidí všichni.` };
+      const names = people.map((id) => options.people.find((person) => person.id === id)?.name).filter(Boolean);
+      return { text: [...pickedRoles.map((role) => options.roleAudience[role.id]), ...names].join(', '), warn: '' };
+    };
     const render = () => {
-      const send = $('[data-ping-send]', host)?.checked ?? !isEdit;
+      const posting = options.available;
+      const send = posting && ($('[data-ping-send]', host)?.checked ?? !isEdit);
+      const showPicks = audience || send;
       const chips = [
         ...options.roles.map((role) => `<button type="button" class="ping-chip${selected.has(role.id) ? ' on' : ''}" data-ping-role="${escapeHtml(role.id)}" aria-pressed="${selected.has(role.id)}">@${escapeHtml(role.name)}</button>`),
-        ...(options.canEveryone ? ['everyone', 'here'].map((kind) => `<button type="button" class="ping-chip warn${everyone === kind ? ' on' : ''}" data-ping-everyone="${kind}" aria-pressed="${everyone === kind}">@${kind}</button>`) : []),
+        ...(options.canEveryone && (send || audience) ? ['everyone', 'here'].map((kind) => `<button type="button" class="ping-chip warn${everyone === kind ? ' on' : ''}" data-ping-everyone="${kind}" aria-pressed="${everyone === kind}">@${kind}</button>`) : []),
       ];
       const pickedPeople = people.map((id) => options.people.find((person) => person.id === id)).filter(Boolean);
       const tags = [everyone ? `@${everyone}` : '', ...options.roles.filter((role) => selected.has(role.id)).map((role) => `@${role.name}`), ...pickedPeople.map((person) => `@${person.name}`)].filter(Boolean);
+      const summary = audience ? audienceSummary() : null;
+      host.classList.toggle('off', !posting && !audience);
       host.innerHTML = `
-        <label class="ping-send"><input type="checkbox" data-ping-send${send ? ' checked' : ''}> ${isEdit ? 'Poslat na Discord aktualizaci' : 'Oznámit na Discordu'}${options.channelName ? ` <span>→ #${escapeHtml(options.channelName)}</span>` : ''}</label>
-        <div class="ping-body"${send ? '' : ' hidden'}>
-          ${chips.length ? `<div class="ping-label">Označit role</div><div class="ping-chips">${chips.join('')}</div>` : '<p class="ping-empty">Nemáš žádnou roli, kterou bys mohl/a označit.</p>'}
-          ${options.people?.length ? `<div class="ping-label">Označit lidi</div>
+        ${posting
+          ? `<label class="ping-send"><input type="checkbox" data-ping-send${send ? ' checked' : ''}> ${isEdit ? 'Poslat na Discord aktualizaci' : 'Oznámit na Discordu'}${options.channelName ? ` <span>→ #${escapeHtml(options.channelName)}</span>` : ''}</label>`
+          : `<p class="ping-off">${icon('megaphone')}<span>${offNote()}</span></p>`}
+        ${showPicks ? `<div class="ping-body">
+          ${audience ? `<div class="ping-label">Pro koho</div><p class="ping-hint">Kdo je vybraný, ten oznámení uvidí ve zvonečku${posting ? ' a bot ho na Discordu označí' : ''}. Nikdo vybraný = všichni.</p>` : ''}
+          ${chips.length ? `<div class="ping-label">${audience ? 'Role' : 'Označit role'}</div><div class="ping-chips">${chips.join('')}</div>` : (audience ? '' : '<p class="ping-empty">Nemáš žádnou roli, kterou bys mohl/a označit.</p>')}
+          ${options.people?.length ? `<div class="ping-label">${audience ? 'Lidé' : 'Označit lidi'}</div>
           <div class="ping-chips">
             ${pickedPeople.map((person) => `<button type="button" class="ping-chip on person" data-ping-person-remove="${escapeHtml(person.id)}" aria-label="Odebrat ${escapeHtml(person.name)}">@${escapeHtml(person.name)} ×</button>`).join('')}
-            <select class="ping-person-select" data-ping-person-add aria-label="Přidat člověka k označení">
+            <select class="ping-person-select" data-ping-person-add aria-label="Přidat člověka">
               <option value="">+ přidat člověka…</option>
               ${options.people.filter((person) => !people.includes(person.id)).map((person) => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.callsign)} · ${escapeHtml(person.name)}</option>`).join('')}
             </select>
           </div>` : ''}
-          <div class="ping-preview">${tags.map((tag) => `<span class="ping-tag">${escapeHtml(tag)}</span>`).join(' ')} ${escapeHtml(preview() || '')}</div>
-        </div>`;
-      $('[data-ping-send]', host).onchange = render;
+          ${summary ? `<p class="ping-audience">${icon('users')}<span>Na webu uvidí: <b>${escapeHtml(summary.text)}</b>${summary.warn ? `<small>${escapeHtml(summary.warn)}</small>` : ''}</span></p>` : ''}
+          ${send && audience ? `<label class="ping-hide"><input type="checkbox" data-ping-hide${hideText ? ' checked' : ''}> Na Discordu nepsat text — jen upozornit, že je na webu nové oznámení</label>` : ''}
+          ${send ? `<div class="ping-preview">${tags.map((tag) => `<span class="ping-tag">${escapeHtml(tag)}</span>`).join(' ')} ${hideText && audience ? 'Na webu je nové oznámení — přečti si ho ve zvonečku.' : escapeHtml(preview() || '')}</div>` : ''}
+        </div>` : ''}`;
+      $('[data-ping-send]', host)?.addEventListener('change', render);
+      $('[data-ping-hide]', host)?.addEventListener('change', (event) => { hideText = event.target.checked; render(); });
+      $('a', host)?.addEventListener('click', () => $('#announceDialog')?.open && $('#announceDialog').close());
       $$('[data-ping-role]', host).forEach((chip) => chip.onclick = () => {
         const id = chip.dataset.pingRole;
         if (selected.has(id)) selected.delete(id); else selected.add(id);
@@ -2889,19 +2915,9 @@
       .then((response) => response.json())
       .then((result) => {
         if (!result.ok) return;
-        if (!result.available) {
-          // Show why nothing goes to Discord instead of hiding the option.
-          host.hidden = false;
-          host.classList.add('off');
-          host.innerHTML = `<p class="ping-off">${icon('megaphone')}<span>${result.reason === 'no_bot'
-            ? 'Na Discord se teď nic neposílá — bot není na serveru nastavený.'
-            : `Posílání „${escapeHtml(result.eventLabel || '')}“ na Discord je vypnuté, takže nejde vybrat, koho označit.`}
-            ${result.canConfigure && result.reason !== 'no_bot' ? ' <a href="#admin/notifications">Zapnout a vybrat kanál →</a>' : (result.reason !== 'no_bot' ? ' Zapnout ho může super admin v Administraci → Discord oznámení.' : '')}</span></p>`;
-          $('a', host)?.addEventListener('click', () => $('#announceDialog')?.open && $('#announceDialog').close());
-          return;
-        }
-        options = result;
-        selected = defaultSelection(departmentId);
+        options = { roles: [], people: [], departmentRoles: {}, roleAudience: {}, ...result };
+        // An announcement is for everyone unless someone is picked on purpose.
+        selected = audience ? new Set() : defaultSelection(departmentId);
         host.hidden = false;
         render();
       })
@@ -2910,11 +2926,12 @@
     return {
       value() {
         if (!options) return undefined;
-        const send = $('[data-ping-send]', host)?.checked;
-        return send ? { send: true, roles: [...selected], users: [...people], everyone } : { send: false };
+        const send = options.available && Boolean($('[data-ping-send]', host)?.checked);
+        if (!send && !audience) return { send: false };
+        return { send, roles: [...selected], users: [...people], everyone, hideText };
       },
       setDepartment(deptId) {
-        if (!options) return;
+        if (!options || audience) return;
         selected = defaultSelection(deptId);
         render();
       },
@@ -2998,11 +3015,13 @@
         </section>
         <section class="bot-settings-group">
           <h2>Role oddělení</h2>
-          <p class="bot-group-note">Kterou roli na oznamovacím serveru má které oddělení. Tuhle roli může Chief oddělení označit a ve formuláři je předvybraná. Používá se i u oznámení k vozidlům přiřazeným celému oddělení.</p>
+          <p class="bot-group-note">Kterou roli na oznamovacím serveru má které oddělení a jeho Chief. Roli oddělení může Chief označit a ve formuláři je předvybraná; používá se i u oznámení k vozidlům. Když v oznámení označíš roli oddělení nebo Chiefa, uvidí ho na webu jen oni.</p>
+          <div class="bot-dept-row bot-dept-head"><span></span><small>Role oddělení</small><small>Role Chiefa</small></div>
           ${departments.map((department) => `
             <div class="bot-dept-row" data-dept-role="${escapeHtml(department.id)}">
               <span>${escapeHtml(department.name)}</span>
-              <select class="bot-setting-target" aria-label="Role oddělení ${escapeHtml(department.name)}">${roleOptions(department.discordRoleId).replace('Bez pingu role', '— bez role —')}</select>
+              <select class="bot-setting-target" data-dept-member-role aria-label="Role oddělení ${escapeHtml(department.name)}">${roleOptions(department.discordRoleId).replace('Bez pingu role', '— bez role —')}</select>
+              <select class="bot-setting-target" data-dept-chief-role aria-label="Role Chiefa ${escapeHtml(department.name)}">${roleOptions(department.discordChiefRoleId).replace('Bez pingu role', '— bez role —')}</select>
             </div>`).join('')}
         </section>
         <section class="bot-settings-group">
@@ -3074,9 +3093,10 @@
       button.disabled = true;
       try {
         const pingable = $$('[data-pingable-role]', list).filter((box) => box.checked).map((box) => box.dataset.pingableRole);
-        const departmentRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('select', row).value]));
+        const departmentRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-member-role]', row).value]));
+        const departmentChiefRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-chief-role]', row).value]));
         const rankRoles = Object.fromEntries($$('[data-rank-role]', list).map((row) => [row.dataset.rankRole, $('select', row).value]));
-        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, rankRoles });
+        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles });
         status.textContent = 'Uloženo';
         showToast('Nastavení oznámení uloženo.');
       } catch (error) {
@@ -6704,6 +6724,7 @@
 
     $('#announcementExpiryInput').value = toDatetimeLocalValue(new Date(Date.now() + 24 * 3600000));
     const discordPing = mountDiscordPing($('#announcementPingHost'), 'announcement_created', {
+      audience: true,
       preview: () => `Oznámení: ${$('#announcementMessageInput').value.trim() || 'text oznámení'}`,
     });
 
@@ -6776,7 +6797,7 @@
       const active = result.announcements.filter((entry) => entry.active);
       currentWrap.innerHTML = active.length ? active.map((entry) => `
         <div class="empty-card announcement-current-card">
-          <div><b>📣 ${escapeHtml(entry.message)}</b><br><small>${escapeHtml(entry.createdByName || '?')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small></div>
+          <div><b>📣 ${escapeHtml(entry.message)}</b><br><small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small></div>
           <button type="button" class="btn ghost admin-delete" data-announcement-end="${escapeHtml(entry.id)}">Ukončit teď</button>
         </div>`).join('') : '<p class="announce-none">Teď žádné oznámení neplatí.</p>';
       $$('[data-announcement-end]', currentWrap).forEach((button) => button.onclick = () => endAnnouncementNow(button.dataset.announcementEnd));
@@ -6789,7 +6810,7 @@
         <div class="admin-row announcement-history-row${entry.active ? '' : ' expired'}">
           <div class="admin-row-info">
             <b>${escapeHtml(entry.message)}</b>
-            <small>${entry.active ? '🟢 Aktivní' : '⚪ Skončilo'} · ${escapeHtml(entry.createdByName || '?')} · zveřejněno ${new Date(entry.createdAt).toLocaleString('cs')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small>
+            <small>${entry.active ? '🟢 Aktivní' : '⚪ Skončilo'} · ${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · zveřejněno ${new Date(entry.createdAt).toLocaleString('cs')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small>
           </div>
         </div>`).join('');
     } catch (error) {
@@ -9206,7 +9227,7 @@
       <button type="button" class="notification-item${entry.kind === 'announcement' ? ' announcement' : ''}${entry.read ? '' : ' unread'}" data-notification-id="${escapeHtml(entry.id)}" data-link="${escapeHtml(entry.link || '')}">
         ${entry.kind === 'announcement' ? '<span class="notification-tag">📣 Oznámení</span>' : ''}
         <span>${escapeHtml(entry.message)}</span>
-        <small>${entry.kind === 'announcement' ? `${entry.author ? `${escapeHtml(entry.author)} · ` : ''}` : ''}${new Date(entry.createdAt).toLocaleString('cs')}</small>
+        <small>${entry.kind === 'announcement' ? `${entry.author ? `${escapeHtml(entry.author)} · ` : ''}${entry.audienceLabel ? `pro ${escapeHtml(entry.audienceLabel)} · ` : ''}` : ''}${new Date(entry.createdAt).toLocaleString('cs')}</small>
       </button>`).join('');
     $$('.notification-item', list).forEach((button) => button.onclick = () => openNotification(button.dataset.notificationId, button.dataset.link));
   }

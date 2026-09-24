@@ -74,17 +74,19 @@
       <a class="champion-banner" id="championBanner" href="#badges" title="Šampion série" hidden></a>
       <a class="champion-banner test-champion-banner" id="testChampionBanner" href="#badges" title="Šampion testů" hidden></a>
       <a class="champion-banner legend-champion-banner" id="legendChampionBanner" href="#badges" title="Legenda série" hidden></a>
-      <button class="icon-btn announce-btn" id="announceBtn" type="button" aria-label="Poslat oznámení všem" title="Poslat oznámení všem" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10v4a1 1 0 0 0 1 1h2l4 4V5L6 9H4a1 1 0 0 0-1 1z"/><path d="M14 8a4 4 0 0 1 0 8"/><path d="M17 5a8 8 0 0 1 0 14"/></svg></button>
-      <div class="notifications-wrap" id="notificationsWrap" hidden>
-        <button class="icon-btn notifications-btn" id="notificationsBtn" type="button" aria-label="Upozornění">
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="notifications-badge" id="notificationsBadge" hidden></span>
-        </button>
-        <div class="notifications-panel" id="notificationsPanel" hidden>
-          <div class="notifications-panel-head"><b>Upozornění</b><button type="button" id="notificationsMarkAllBtn" class="btn ghost small">Označit vše přečtené</button></div>
-          <div id="notificationsList" class="notifications-list"></div>
+      <div class="topbar-icons">
+        <button class="icon-btn announce-btn" id="announceBtn" type="button" aria-label="Poslat oznámení všem" title="Poslat oznámení všem" hidden><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10v4a1 1 0 0 0 1 1h2l4 4V5L6 9H4a1 1 0 0 0-1 1z"/><path d="M14 8a4 4 0 0 1 0 8"/><path d="M17 5a8 8 0 0 1 0 14"/></svg></button>
+        <div class="notifications-wrap" id="notificationsWrap" hidden>
+          <button class="icon-btn notifications-btn" id="notificationsBtn" type="button" aria-label="Upozornění">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="notifications-badge" id="notificationsBadge" hidden></span>
+          </button>
+          <div class="notifications-panel" id="notificationsPanel" hidden>
+            <div class="notifications-panel-head"><b>Upozornění</b><button type="button" id="notificationsMarkAllBtn" class="btn ghost small">Označit vše přečtené</button></div>
+            <div id="notificationsList" class="notifications-list"></div>
+          </div>
         </div>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Přepnout barevný motiv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/></svg></button>
       </div>
-      <button class="icon-btn" id="themeBtn" type="button" aria-label="Přepnout barevný motiv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor"/></svg></button>
       <div class="user-panel" id="userPanel" hidden>
         <span class="user-avatar" id="userAvatar" aria-hidden="true">E</span>
         <span class="user-copy"><small>Přihlášen přes Discord</small><b id="userName">Uživatel</b></span>
