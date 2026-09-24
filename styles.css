@@ -1360,7 +1360,7 @@ dialog[open]::backdrop { opacity: 1; }
 .report-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .report-actions .btn { min-height: 40px; padding: 0 16px; font-size: 12px; }
 #reportStatus { min-height: 14px; color: var(--muted); font-size: 11px; text-align: right; }
-.dashboard-settings-trigger { display: flex; justify-content: flex-end; margin-bottom: -6px; }
+.dashboard-settings-trigger { display: flex; justify-content: flex-end; max-width: 1080px; margin: 0 auto 14px; }
 .dashboard-settings-list { display: grid; gap: 4px; }
 .dashboard-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
 .dashboard-settings-row:last-child { border-bottom: 0; }
