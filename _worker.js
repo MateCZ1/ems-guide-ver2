@@ -277,6 +277,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'GET') return getBotSettings(env, session);
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'POST') return saveBotSettings(request, env, session);
   if (url.pathname === '/api/admin/bot-settings/test' && request.method === 'POST') return testBotSetting(request, env, session);
+  if (url.pathname === '/api/discord/ping-options' && request.method === 'GET') return getPingOptions(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -650,6 +651,8 @@ async function createAnnouncement(request, env, session) {
   if (!expiresAt || Number.isNaN(expiresAt.getTime())) return json({ ok: false, error: 'Neplatné datum konce platnosti.' }, 400);
   if (expiresAt.getTime() <= Date.now()) return json({ ok: false, error: 'Konec platnosti musí být v budoucnu.' }, 400);
   if (expiresAt.getTime() > Date.now() + 90 * 86400000) return json({ ok: false, error: 'Nejdéle 90 dní dopředu.' }, 400);
+  const ping = await resolveAuthorPing(env, session, body?.discordPing);
+  if (ping?.error) return json({ ok: false, error: ping.error }, 403);
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -658,7 +661,7 @@ async function createAnnouncement(request, env, session) {
   ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString()).run();
 
   await logActivity(env, session, 'announcement.create', message.slice(0, 80), { expiresAt: expiresAt.toISOString() });
-  await botNotify(env, 'announcement_created', [], `📣 **Oznámení:** ${message}\n${siteLink(env, 'home')}`);
+  await botNotify(env, 'announcement_created', [], `📣 **Oznámení:** ${message}\n${siteLink(env, 'home')}`, null, ping);
   return json({
     ok: true,
     announcement: { id, message, createdByName: session.displayName, createdAt: nowIso, expiresAt: expiresAt.toISOString(), active: true },
@@ -3899,6 +3902,8 @@ async function createDepartmentPosting(request, env, session) {
   if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
+  const ping = await resolveAuthorPing(env, session, body?.discordPing);
+  if (ping?.error) return json({ ok: false, error: ping.error }, 403);
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -3906,7 +3911,7 @@ async function createDepartmentPosting(request, env, session) {
     'INSERT INTO department_postings (id, department_id, title, content, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
   ).bind(id, departmentId, title, content, session.sub, session.displayName || null, nowIso).run();
   await logActivity(env, session, 'department.posting_create', `${department.name} — ${title}`, { departmentId });
-  await botNotify(env, 'posting_created', [], `📌 **${department.name}** hledá nové lidi: **${title}**\nŽádost o akreditaci pošleš na nástěnce: ${siteLink(env, 'board')}`);
+  await botNotify(env, 'posting_created', [], `📌 **${department.name}** hledá nové lidi: **${title}**\nŽádost o akreditaci pošleš na nástěnce: ${siteLink(env, 'board')}`, null, ping);
   return json({ ok: true, id });
 }
 
@@ -4088,14 +4093,17 @@ function discordErrorText(status, code) {
   return `Discord zprávu nepřijal (chyba ${status}).`;
 }
 
-async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds = [], mentionRoleIds = []) {
+async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds = [], mentionRoleIds = [], mentionEveryone = false) {
   const token = botToken(env);
   if (!token) return { ok: false, error: 'Discord bot není na serveru nastavený.' };
   try {
     const response = await fetch(`${API}/channels/${encodeURIComponent(channelId)}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: String(content).slice(0, 2000), allowed_mentions: { parse: [], users: mentionUserIds.slice(0, 100), roles: mentionRoleIds.slice(0, 100) } }),
+      body: JSON.stringify({
+        content: String(content).slice(0, 2000),
+        allowed_mentions: { parse: mentionEveryone ? ['everyone'] : [], users: mentionUserIds.slice(0, 100), roles: mentionRoleIds.slice(0, 100) },
+      }),
     });
     if (response.ok) return { ok: true };
     const body = await response.json().catch(() => ({}));
@@ -4117,7 +4125,7 @@ async function sendDiscordDm(env, discordId, content) {
     });
     if (!response.ok) return { ok: false, error: discordErrorText(response.status) };
     const channel = await response.json();
-    return sendDiscordChannelMessage(env, channel.id, content);
+    return sendDiscordChannelMessage(env, channel.id, content, [discordId]);
   } catch (error) {
     console.error('discord dm failed:', error?.message || error);
     return { ok: false, error: 'Discord teď neodpovídá.' };
@@ -4126,37 +4134,79 @@ async function sendDiscordDm(env, discordId, content) {
 
 // Sends one event according to the saved settings. Never throws — a Discord
 // hiccup must not break the action that triggered it (the bell still works).
-async function botNotify(env, key, recipients, text, preloadedSettings) {
+// `ping` is what the author picked in the form ({ send, roles, everyone });
+// without it the event's default role from the settings is used.
+async function botNotify(env, key, recipients, text, preloadedSettings, ping = null) {
   try {
     const event = BOT_EVENT_BY_KEY.get(key);
     if (!event || !botToken(env)) return;
+    if (ping && !ping.send) return;
     const setting = (preloadedSettings || await loadBotSettings(env)).get(key);
     if (!setting?.enabled) return;
     const ids = [...new Set((recipients || []).map(String).filter(Boolean))];
     if (event.audience === 'person') {
       if (!ids.length) return;
       if (setting.target === 'dm') {
-        await Promise.allSettled(ids.map((id) => sendDiscordDm(env, id, text)));
+        // Each DM starts by mentioning the person it concerns.
+        await Promise.allSettled(ids.map((id) => sendDiscordDm(env, id, `<@${id}> ${text}`)));
         return;
       }
     }
     if (!/^\d+$/.test(setting.target)) return;
     const mentioned = event.audience === 'person' ? ids.slice(0, 50) : [];
-    const roles = /^\d+$/.test(setting.mentionRole || '') ? [setting.mentionRole] : [];
-    const pings = [...roles.map((id) => `<@&${id}>`), ...mentioned.map((id) => `<@${id}>`)].join(' ');
+    const roles = ping ? ping.roles : (/^\d+$/.test(setting.mentionRole || '') ? [setting.mentionRole] : []);
+    const everyone = ping?.everyone ? `@${ping.everyone}` : '';
+    const pings = [everyone, ...roles.map((id) => `<@&${id}>`), ...mentioned.map((id) => `<@${id}>`)].filter(Boolean).join(' ');
     const content = pings ? `${pings}\n${text}` : text;
-    const sent = await sendDiscordChannelMessage(env, setting.target, content, mentioned, roles);
+    const sent = await sendDiscordChannelMessage(env, setting.target, content, mentioned, roles, Boolean(everyone));
     if (!sent.ok) console.error(`bot notify ${key} failed:`, sent.error);
   } catch (error) {
     console.error(`bot notify ${key} failed:`, error?.message || error);
   }
 }
 
-async function fetchGuildTextChannels(env) {
+// ---------- notification server (can differ from the web-access server) ----------
+// Events whose author picks the role to ping in the form itself.
+const AUTHOR_PING_EVENTS = new Set(['event_created', 'posting_created', 'changelog_created', 'announcement_created']);
+const MAX_PING_ROLES = 10;
+
+async function loadBotConfig(env) {
+  const config = { notifyGuildId: '', pingableRoles: null };
+  if (!env.DB) return config;
+  try {
+    const { results } = await env.DB.prepare('SELECT key, value FROM bot_config').all();
+    for (const row of (results || [])) {
+      if (row.key === 'notify_guild_id') config.notifyGuildId = String(row.value || '');
+      if (row.key === 'pingable_roles') config.pingableRoles = parseJsonList(row.value);
+    }
+  } catch (error) {
+    console.error('bot config load failed:', error?.message || error);
+  }
+  return config;
+}
+
+function notifyGuildId(env, config) {
+  return config?.notifyGuildId || env.DISCORD_GUILD_ID.trim();
+}
+
+async function fetchBotGuilds(env) {
   const token = botToken(env);
   if (!token) return null;
   try {
-    const response = await fetch(`${API}/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID.trim())}/channels`, { headers: { Authorization: `Bot ${token}` } });
+    const response = await fetch(`${API}/users/@me/guilds`, { headers: { Authorization: `Bot ${token}` } });
+    if (!response.ok) return null;
+    return (await response.json()).map((guild) => ({ id: String(guild.id), name: guild.name }));
+  } catch (error) {
+    console.error('bot guilds fetch failed:', error?.message || error);
+    return null;
+  }
+}
+
+async function fetchGuildTextChannels(env, guildId = env.DISCORD_GUILD_ID.trim()) {
+  const token = botToken(env);
+  if (!token) return null;
+  try {
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/channels`, { headers: { Authorization: `Bot ${token}` } });
     if (!response.ok) return null;
     const channels = await response.json();
     const categories = new Map(channels.filter((channel) => channel.type === 4).map((channel) => [channel.id, channel]));
@@ -4171,11 +4221,10 @@ async function fetchGuildTextChannels(env) {
 }
 
 // Server roles a message can ping: not @everyone, not roles managed by bots/integrations.
-async function fetchGuildRoles(env) {
+async function fetchGuildRoles(env, guildId = env.DISCORD_GUILD_ID.trim()) {
   const token = botToken(env);
   if (!token) return null;
   try {
-    const guildId = env.DISCORD_GUILD_ID.trim();
     const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/roles`, { headers: { Authorization: `Bot ${token}` } });
     if (!response.ok) return null;
     const roles = await response.json();
@@ -4189,16 +4238,84 @@ async function fetchGuildRoles(env) {
   }
 }
 
+// Roles this person may ping from a form: admins any role on the "may be
+// pinged" list, a Chief only the roles mapped to departments they lead.
+async function allowedPingRoles(env, session, config) {
+  const guildRoles = await fetchGuildRoles(env, notifyGuildId(env, config)) || [];
+  const pingable = config.pingableRoles ? guildRoles.filter((role) => config.pingableRoles.includes(role.id)) : guildRoles;
+  const { results } = await env.DB.prepare('SELECT id, discord_role_id FROM roster_departments WHERE discord_role_id IS NOT NULL').all();
+  const departmentRoles = new Map((results || []).map((row) => [row.id, String(row.discord_role_id)]));
+  let roles = pingable;
+  if (!isAdmin(session)) {
+    const managed = await managedDepartmentIds(env, session);
+    const own = new Set([...managed].map((departmentId) => departmentRoles.get(departmentId)).filter(Boolean));
+    roles = pingable.filter((role) => own.has(role.id));
+  }
+  const allowedIds = new Set(roles.map((role) => role.id));
+  return {
+    roles: roles.map((role) => ({ id: role.id, name: role.name })),
+    departmentRoles: Object.fromEntries([...departmentRoles].filter(([, roleId]) => allowedIds.has(roleId))),
+  };
+}
+
+// Validates the ping the author picked. null = no choice sent (use the
+// event's default); { error } = not allowed.
+async function resolveAuthorPing(env, session, raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.send === false) return { send: false, roles: [], everyone: null };
+  const everyone = raw.everyone === 'everyone' || raw.everyone === 'here' ? raw.everyone : null;
+  if (everyone && !isSuperAdmin(session)) return { error: '@everyone a @here může označit jen super admin.' };
+  const requested = [...new Set((Array.isArray(raw.roles) ? raw.roles : []).map(String))];
+  if (requested.length > MAX_PING_ROLES) return { error: `Najednou jde označit nejvýš ${MAX_PING_ROLES} rolí.` };
+  if (requested.length) {
+    const { roles } = await allowedPingRoles(env, session, await loadBotConfig(env));
+    const allowed = new Set(roles.map((role) => role.id));
+    if (requested.some((roleId) => !allowed.has(roleId))) return { error: 'Tuhle roli na Discordu označit nemůžeš.' };
+  }
+  return { send: true, roles: requested, everyone };
+}
+
+async function getPingOptions(request, env, session) {
+  const key = String(new URL(request.url).searchParams.get('event') || '');
+  if (!AUTHOR_PING_EVENTS.has(key)) return json({ ok: false, error: 'Neznámá událost.' }, 400);
+  const canAuthor = isAdmin(session) || (await managedDepartmentIds(env, session)).size > 0;
+  if (!canAuthor) return json({ ok: false, error: 'Oznámení na Discord posílají jen Chiefové a správci.' }, 403);
+  const [settings, config] = await Promise.all([loadBotSettings(env), loadBotConfig(env)]);
+  const setting = settings.get(key);
+  if (!botToken(env) || !setting.enabled || !/^\d{5,25}$/.test(setting.target)) return json({ ok: true, available: false });
+  const [allowed, channels] = await Promise.all([allowedPingRoles(env, session, config), fetchGuildTextChannels(env, notifyGuildId(env, config))]);
+  const channel = (channels || []).find((item) => item.id === setting.target);
+  return json({
+    ok: true,
+    available: true,
+    channelName: channel ? channel.name : null,
+    roles: allowed.roles,
+    departmentRoles: allowed.departmentRoles,
+    defaultRoleId: allowed.roles.some((role) => role.id === setting.mentionRole) ? setting.mentionRole : '',
+    canEveryone: isSuperAdmin(session),
+  });
+}
+
 async function getBotSettings(env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
-  const [settings, channels, roles] = await Promise.all([loadBotSettings(env), fetchGuildTextChannels(env), fetchGuildRoles(env)]);
+  const config = await loadBotConfig(env);
+  const guildId = notifyGuildId(env, config);
+  const [settings, channels, roles, guilds, departments] = await Promise.all([
+    loadBotSettings(env), fetchGuildTextChannels(env, guildId), fetchGuildRoles(env, guildId), fetchBotGuilds(env),
+    env.DB.prepare('SELECT id, name, discord_role_id FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
+  ]);
   return json({
     ok: true,
     botConfigured: Boolean(botToken(env)),
+    accessGuildId: env.DISCORD_GUILD_ID.trim(),
+    notifyGuildId: guildId,
+    guilds: guilds || [],
     channels: channels || [],
-    channelsError: channels === null ? 'Seznam kanálů se nepodařilo načíst z Discordu.' : null,
+    channelsError: channels === null ? 'Seznam kanálů se nepodařilo načíst z Discordu — je bot na oznamovacím serveru?' : null,
     roles: roles || [],
-    events: BOT_EVENTS.map((event) => ({ key: event.key, audience: event.audience, label: event.label, who: event.who, ...settings.get(event.key) })),
+    pingableRoles: config.pingableRoles || (roles || []).map((role) => role.id),
+    departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name, discordRoleId: row.discord_role_id || '' })),
+    events: BOT_EVENTS.map((event) => ({ key: event.key, audience: event.audience, label: event.label, who: event.who, authorPicks: AUTHOR_PING_EVENTS.has(event.key), ...settings.get(event.key) })),
   });
 }
 
@@ -4211,9 +4328,33 @@ async function saveBotSettings(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
+  const nowIso = new Date().toISOString();
+  const configUpsert = (key, value) => env.DB.prepare(
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3, updated_by_name = ?4`
+  ).bind(key, value, nowIso, session.displayName || null);
+
+  // Switching the notification server: channel and role ids belong to the old
+  // server, so channel targets, role pings and department roles are cleared.
+  if (body?.notifyGuildId !== undefined) {
+    const guildId = String(body.notifyGuildId || '').trim();
+    if (!/^\d{5,25}$/.test(guildId)) return json({ ok: false, error: 'Vyber server.' }, 400);
+    const guilds = await fetchBotGuilds(env);
+    if (guilds && !guilds.some((guild) => guild.id === guildId)) return json({ ok: false, error: 'Bot na tomhle serveru není — nejdřív ho tam pozvi.' }, 400);
+    const config = await loadBotConfig(env);
+    if (guildId === notifyGuildId(env, config)) return json({ ok: true, changed: false });
+    await env.DB.batch([
+      configUpsert('notify_guild_id', guildId),
+      env.DB.prepare("DELETE FROM bot_config WHERE key = 'pingable_roles'"),
+      env.DB.prepare("UPDATE bot_settings SET enabled = CASE WHEN target = 'dm' THEN enabled ELSE 0 END, target = CASE WHEN target = 'dm' THEN 'dm' ELSE '' END, mention_role = ''"),
+      env.DB.prepare('UPDATE roster_departments SET discord_role_id = NULL'),
+    ]);
+    await logActivity(env, session, 'bot.notify_server', guilds?.find((guild) => guild.id === guildId)?.name || guildId, null);
+    return json({ ok: true, changed: true });
+  }
+
   const rows = Array.isArray(body?.settings) ? body.settings : [];
   const statements = [];
-  const nowIso = new Date().toISOString();
   for (const row of rows) {
     const event = BOT_EVENT_BY_KEY.get(String(row?.key || ''));
     if (!event) continue;
@@ -4229,8 +4370,18 @@ async function saveBotSettings(request, env, session) {
        ON CONFLICT(event_key) DO UPDATE SET enabled = ?2, target = ?3, mention_role = ?4, updated_at = ?5, updated_by_name = ?6`
     ).bind(event.key, enabled ? 1 : 0, validTarget ? target : '', storedRole, nowIso, session.displayName || null));
   }
+  if (Array.isArray(body?.pingableRoles)) {
+    const ids = [...new Set(body.pingableRoles.map(String).filter((id) => /^\d{5,25}$/.test(id)))];
+    statements.push(configUpsert('pingable_roles', JSON.stringify(ids)));
+  }
+  if (body?.departmentRoles && typeof body.departmentRoles === 'object') {
+    for (const [departmentId, roleId] of Object.entries(body.departmentRoles)) {
+      const value = /^\d{5,25}$/.test(String(roleId || '')) ? String(roleId) : null;
+      statements.push(env.DB.prepare('UPDATE roster_departments SET discord_role_id = ?2 WHERE id = ?1').bind(String(departmentId), value));
+    }
+  }
   if (statements.length) await env.DB.batch(statements);
-  await logActivity(env, session, 'bot.settings', `${statements.length} událostí`, null);
+  await logActivity(env, session, 'bot.settings', `${rows.length} událostí`, null);
   return json({ ok: true });
 }
 
@@ -4247,7 +4398,7 @@ async function testBotSetting(request, env, session) {
   if (!event) return json({ ok: false, error: 'Neznámá událost.' }, 400);
   const text = `🔔 Zkušební zpráva z EMS Internal System: „${event.label}“. Takhle ti budou chodit tyhle oznámení.`;
   let sent;
-  if (target === 'dm' && event.audience === 'person') sent = await sendDiscordDm(env, session.sub, text);
+  if (target === 'dm' && event.audience === 'person') sent = await sendDiscordDm(env, session.sub, `<@${session.sub}> ${text}`);
   else if (/^\d{5,25}$/.test(target)) {
     const mentionRole = String(body?.mentionRole || '').trim();
     const roles = /^\d{5,25}$/.test(mentionRole) ? [mentionRole] : [];
@@ -4592,7 +4743,10 @@ async function saveCalendarEvent(request, env, session) {
     department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
     if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
   }
+  const ping = await resolveAuthorPing(env, session, body?.discordPing);
+  if (ping?.error) return json({ ok: false, error: ping.error }, 403);
   const nowIso = new Date().toISOString();
+  const eventLine = `**${title}** — ${czDateTime(startsAt.toISOString())}${location ? `, ${location}` : ''}${department ? ` (${department.name})` : ''}`;
 
   if (id) {
     const existing = await env.DB.prepare('SELECT * FROM calendar_events WHERE id = ?1').bind(id).first();
@@ -4604,6 +4758,8 @@ async function saveCalendarEvent(request, env, session) {
       `UPDATE calendar_events SET title = ?2, description = ?3, location = ?4, starts_at = ?5, ends_at = ?6, department_id = ?7, capacity = ?8${moved ? ', reminded_at = NULL' : ''} WHERE id = ?1`
     ).bind(id, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity).run();
     await logActivity(env, session, 'calendar.update', title, { id });
+    // Editing never pings again unless the author asked to announce the change.
+    if (ping?.send) await botNotify(env, 'event_created', [], `✏️ Změna akce: ${eventLine}\n${siteLink(env, `calendar/${id}`)}`, null, ping);
     return json({ ok: true, id });
   }
 
@@ -4613,7 +4769,7 @@ async function saveCalendarEvent(request, env, session) {
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
   ).bind(newId, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity, session.sub, session.displayName || null, nowIso).run();
   await logActivity(env, session, 'calendar.create', title, { id: newId, departmentId });
-  await botNotify(env, 'event_created', [], `📆 Nová akce: **${title}** — ${czDateTime(startsAt.toISOString())}${location ? `, ${location}` : ''}${department ? ` (${department.name})` : ''}\nPřihlásit se můžeš na webu: ${siteLink(env, 'calendar')}`);
+  await botNotify(env, 'event_created', [], `📆 Nová akce: ${eventLine}\nPřihlásit se můžeš na webu: ${siteLink(env, `calendar/${newId}`)}`, null, ping);
   return json({ ok: true, id: newId });
 }
 
@@ -5150,13 +5306,15 @@ async function createChangelogEntry(request, env, session) {
   const title = String(body?.title || '').slice(0, 140).trim();
   const text = String(body?.body || '').slice(0, 4000).trim();
   if (!title || !text) return json({ ok: false, error: 'Vyplň nadpis i text.' }, 400);
+  const ping = await resolveAuthorPing(env, session, body?.discordPing);
+  if (ping?.error) return json({ ok: false, error: ping.error }, 403);
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
     'INSERT INTO changelog_entries (id, title, body, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)'
   ).bind(id, title, text, session.sub, session.displayName || null, nowIso).run();
   await logActivity(env, session, 'changelog.create', title, {});
-  await botNotify(env, 'changelog_created', [], `✨ **Co je nového:** ${title}\n${siteLink(env, 'changelog')}`);
+  await botNotify(env, 'changelog_created', [], `✨ **Co je nového:** ${title}\n${siteLink(env, 'changelog')}`, null, ping);
   return json({ ok: true, id });
 }
 

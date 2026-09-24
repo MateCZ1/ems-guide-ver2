@@ -1869,3 +1869,33 @@ body.profile-gate-open { overflow: hidden; }
 @container (max-width: 520px) {
   .roster-row-main { grid-template-columns: 1fr; justify-items: start; }
 }
+
+/* ---------- "Oznámit na Discordu" block ---------- */
+.ping-block { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--blue) 40%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--blue-soft) 45%, transparent); }
+.ping-send { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.ping-send input { width: 16px; height: 16px; accent-color: var(--accent); }
+.ping-send span { color: var(--muted); font-weight: 600; }
+.ping-body { display: grid; gap: 8px; }
+.ping-label { color: var(--subtle); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.ping-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ping-chip { padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.ping-chip:hover, .ping-chip:focus-visible { border-color: var(--blue); color: var(--text); outline: 0; }
+.ping-chip.on { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
+.ping-chip.warn.on { border-color: var(--amber); background: var(--amber-soft); color: var(--amber); }
+.ping-empty { margin: 0; color: var(--muted); font-size: 12.5px; }
+.ping-preview { padding: 8px 10px; border-radius: 8px; background: var(--bg-deep); color: var(--body-text); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.ping-tag { padding: 0 4px; border-radius: 4px; background: var(--blue-soft); color: var(--blue); font-weight: 700; }
+.content-editor .ping-block { margin-top: 2px; }
+#announcementPingHost:not([hidden]) { margin-top: 10px; }
+.bot-server-row { display: grid; grid-template-columns: minmax(0, 280px) minmax(0, 1fr); align-items: center; gap: 12px; padding: 14px 18px; }
+.bot-server-row small, .bot-group-note { color: var(--subtle); font-size: 12px; line-height: 1.5; }
+.bot-group-note { margin: 0; padding: 12px 18px 0; }
+.bot-role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 14px; padding: 12px 18px 16px; }
+.bot-role-check { display: flex; align-items: center; gap: 8px; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.bot-role-check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.bot-dept-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 240px); align-items: center; gap: 12px; padding: 8px 18px; border-top: 1px solid var(--line); font-size: 13.5px; font-weight: 600; }
+.bot-settings-group > .bot-group-note + .bot-dept-row { margin-top: 10px; }
+.bot-dept-row:last-child { padding-bottom: 14px; }
+@media (max-width: 720px) {
+  .bot-server-row, .bot-dept-row { grid-template-columns: 1fr; }
+}

@@ -2757,6 +2757,7 @@
         </div>
         <div class="promo-field"><label for="calDeptInput">Pro koho</label><select id="calDeptInput">${deptOptions.map((dept) => `<option value="${escapeHtml(dept.id)}"${(event?.departmentId || '') === dept.id ? ' selected' : ''}>${escapeHtml(dept.name)}</option>`).join('')}</select></div>
         <div class="promo-field"><label for="calDescInput">Popis</label><textarea id="calDescInput" maxlength="3000" placeholder="Co si vzít, co se bude probírat…">${escapeHtml(event?.description || '')}</textarea></div>
+        <div data-ping-host></div>
         <p class="promo-error" id="calError" hidden></p>
         <div class="leave-form-actions">
           <button type="button" class="btn primary" id="calSaveBtn">${event ? 'Uložit změny' : 'Vytvořit akci'}</button>
@@ -2765,6 +2766,13 @@
       </div>`;
     panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('#calTitleInput').focus();
+    const discordPing = mountDiscordPing($('[data-ping-host]', panel), 'event_created', {
+      isEdit: Boolean(event),
+      departmentId: $('#calDeptInput').value || null,
+      preview: () => `${event ? 'Změna akce' : 'Nová akce'}: ${$('#calTitleInput').value.trim() || 'název akce'}`,
+    });
+    $('#calDeptInput').onchange = () => discordPing.setDepartment($('#calDeptInput').value || null);
+    $('#calTitleInput').addEventListener('input', () => discordPing.refresh());
     $('#calCancelBtn').onclick = () => { panel.innerHTML = ''; };
     $('#calSaveBtn').onclick = async () => {
       const errorBox = $('#calError');
@@ -2780,6 +2788,7 @@
         capacity: $('#calCapacityInput').value ? Number($('#calCapacityInput').value) : null,
         departmentId: $('#calDeptInput').value,
         description: $('#calDescInput').value.trim(),
+        discordPing: discordPing.value(),
       };
       const button = $('#calSaveBtn');
       button.disabled = true;
@@ -2824,6 +2833,73 @@
     }
   }
 
+  // ---------- "Oznámit na Discordu" block (calendar, board, changelog, announcements) ----------
+  // Mounts into `host`, loads which roles this person may ping for `eventKey`
+  // and returns { value(), setDepartment(id) }. value() is the discordPing
+  // payload for the API, or undefined when Discord posting isn't set up.
+  function mountDiscordPing(host, eventKey, { isEdit = false, departmentId = null, preview = () => '' } = {}) {
+    let options = null;
+    let selected = new Set();
+    let everyone = null;
+    host.className = 'ping-block';
+    host.hidden = true;
+
+    const defaultSelection = (deptId) => {
+      const byDepartment = deptId && options.departmentRoles[deptId];
+      if (byDepartment) return new Set([byDepartment]);
+      return options.defaultRoleId ? new Set([options.defaultRoleId]) : new Set();
+    };
+    const render = () => {
+      const send = $('[data-ping-send]', host)?.checked ?? !isEdit;
+      const chips = [
+        ...options.roles.map((role) => `<button type="button" class="ping-chip${selected.has(role.id) ? ' on' : ''}" data-ping-role="${escapeHtml(role.id)}" aria-pressed="${selected.has(role.id)}">@${escapeHtml(role.name)}</button>`),
+        ...(options.canEveryone ? ['everyone', 'here'].map((kind) => `<button type="button" class="ping-chip warn${everyone === kind ? ' on' : ''}" data-ping-everyone="${kind}" aria-pressed="${everyone === kind}">@${kind}</button>`) : []),
+      ];
+      const tags = [everyone ? `@${everyone}` : '', ...options.roles.filter((role) => selected.has(role.id)).map((role) => `@${role.name}`)].filter(Boolean);
+      host.innerHTML = `
+        <label class="ping-send"><input type="checkbox" data-ping-send${send ? ' checked' : ''}> ${isEdit ? 'Poslat na Discord aktualizaci' : 'Oznámit na Discordu'}${options.channelName ? ` <span>→ #${escapeHtml(options.channelName)}</span>` : ''}</label>
+        <div class="ping-body"${send ? '' : ' hidden'}>
+          ${chips.length ? `<div class="ping-label">Označit</div><div class="ping-chips">${chips.join('')}</div>` : '<p class="ping-empty">Nemáš žádnou roli, kterou bys mohl/a označit — zpráva odejde bez pingu.</p>'}
+          <div class="ping-preview">${tags.map((tag) => `<span class="ping-tag">${escapeHtml(tag)}</span>`).join(' ')} ${escapeHtml(preview() || '')}</div>
+        </div>`;
+      $('[data-ping-send]', host).onchange = render;
+      $$('[data-ping-role]', host).forEach((chip) => chip.onclick = () => {
+        const id = chip.dataset.pingRole;
+        if (selected.has(id)) selected.delete(id); else selected.add(id);
+        render();
+      });
+      $$('[data-ping-everyone]', host).forEach((chip) => chip.onclick = () => {
+        everyone = everyone === chip.dataset.pingEveryone ? null : chip.dataset.pingEveryone;
+        render();
+      });
+    };
+
+    fetch(`/api/discord/ping-options?event=${encodeURIComponent(eventKey)}`, { credentials: 'same-origin', cache: 'no-store' })
+      .then((response) => response.json())
+      .then((result) => {
+        if (!result.ok || !result.available) return;
+        options = result;
+        selected = defaultSelection(departmentId);
+        host.hidden = false;
+        render();
+      })
+      .catch(() => {});
+
+    return {
+      value() {
+        if (!options) return undefined;
+        const send = $('[data-ping-send]', host)?.checked;
+        return send ? { send: true, roles: [...selected], everyone } : { send: false };
+      },
+      setDepartment(deptId) {
+        if (!options) return;
+        selected = defaultSelection(deptId);
+        render();
+      },
+      refresh() { if (options) render(); },
+    };
+  }
+
   // ---------- Administrace → Discord oznámení ----------
   let botSettingsCache = null;
 
@@ -2838,7 +2914,7 @@
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { events, channels, channelsError, botConfigured, roles = [] } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [] } = botSettingsCache;
     const roleOptions = (selected) => `<option value="">Bez pingu role</option>${roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === selected ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}${selected && !roles.some((role) => role.id === selected) ? `<option value="${escapeHtml(selected)}" selected>@neznámá role (${escapeHtml(selected)})</option>` : ''}`;
     const channelOptions = (selected) => {
       const known = channels.some((channel) => channel.id === selected);
@@ -2859,7 +2935,7 @@
     const rowHtml = (event) => `
       <div class="bot-setting-row${event.enabled ? '' : ' off'}" data-bot-key="${escapeHtml(event.key)}">
         <label class="bot-setting-toggle"><input type="checkbox" data-bot-enabled${event.enabled ? ' checked' : ''}><span class="sr-only">Zapnuto</span></label>
-        <div class="bot-setting-text"><b>${escapeHtml(event.label)}</b><small>${escapeHtml(event.who)}</small></div>
+        <div class="bot-setting-text"><b>${escapeHtml(event.label)}</b><small>${escapeHtml(event.who)}${event.authorPicks ? ' Koho označit, vybírá autor ve formuláři — role tady je jen předvybraná.' : ''}</small></div>
         <select class="bot-setting-target" data-bot-target aria-label="Kam posílat: ${escapeHtml(event.label)}">
           ${event.audience === 'person' ? `<option value="dm"${event.target === 'dm' ? ' selected' : ''}>Soukromá zpráva (DM)</option>` : `<option value=""${event.target ? '' : ' selected'}>— vyber kanál —</option>`}
           ${channelOptions(event.target)}
@@ -2874,6 +2950,16 @@
         <p class="edit-note">Upozornění do zvonku na webu chodí vždycky. Tady nastavíš, co bot navíc pošle na Discord a kam. U zpráv konkrétním lidem můžeš místo DM vybrat kanál — bot je v něm označí. Do vybraného kanálu musí mít bot právo „Zobrazit kanál“ a „Odesílat zprávy“. Kdo má vypnuté soukromé zprávy od členů serveru, DM nedostane.</p>
         <p class="edit-note">U zpráv do kanálu můžeš navíc vybrat roli, kterou bot označí (ping). Bot ji označí, jen když má role zapnuté „Povolit komukoli @zmínit tuto roli“, nebo když má bot oprávnění „Zmínit @everyone, @here a všechny role“.</p>
         <section class="bot-settings-group">
+          <h2>Oznamovací server</h2>
+          <div class="bot-server-row">
+            <select id="botNotifyGuild" class="bot-setting-target" aria-label="Oznamovací server">
+              ${guilds.map((guild) => `<option value="${escapeHtml(guild.id)}"${guild.id === notifyGuildId ? ' selected' : ''}>${escapeHtml(guild.name)}${guild.id === accessGuildId ? ' (přístup na web)' : ''}</option>`).join('')}
+              ${guilds.some((guild) => guild.id === notifyGuildId) ? '' : `<option value="${escapeHtml(notifyGuildId)}" selected>neznámý server (${escapeHtml(notifyGuildId)})</option>`}
+            </select>
+            <small>Kanály a role níže jsou z tohohle serveru. Přístup na web, role a přezdívky dál běží přes tvůj server. Na seznamu jsou servery, kam je bot pozvaný.</small>
+          </div>
+        </section>
+        <section class="bot-settings-group">
           <h2>Zprávy konkrétním lidem</h2>
           ${events.filter((event) => event.audience === 'person').map(rowHtml).join('')}
         </section>
@@ -2881,12 +2967,47 @@
           <h2>Příspěvky do kanálu</h2>
           ${events.filter((event) => event.audience === 'channel').map(rowHtml).join('')}
         </section>
+        <section class="bot-settings-group">
+          <h2>Role, které se smí označit</h2>
+          <p class="bot-group-note">Jen tyhle role se nabídnou ve formulářích. Chief z nich uvidí jen roli svého oddělení, @everyone a @here může použít jen super admin.</p>
+          <div class="bot-role-grid">
+            ${roles.map((role) => `<label class="bot-role-check"><input type="checkbox" data-pingable-role="${escapeHtml(role.id)}"${pingableRoles.includes(role.id) ? ' checked' : ''}> @${escapeHtml(role.name)}</label>`).join('') || '<p class="bot-group-note">Na serveru nejsou žádné role.</p>'}
+          </div>
+        </section>
+        <section class="bot-settings-group">
+          <h2>Role oddělení</h2>
+          <p class="bot-group-note">Kterou roli na oznamovacím serveru má které oddělení. Tuhle roli může Chief oddělení označit a ve formuláři je předvybraná.</p>
+          ${departments.map((department) => `
+            <div class="bot-dept-row" data-dept-role="${escapeHtml(department.id)}">
+              <span>${escapeHtml(department.name)}</span>
+              <select class="bot-setting-target" aria-label="Role oddělení ${escapeHtml(department.name)}">${roleOptions(department.discordRoleId).replace('Bez pingu role', '— bez role —')}</select>
+            </div>`).join('')}
+        </section>
         <div class="bot-settings-save">
           <button type="button" class="btn primary" id="botSettingsSave">Uložit nastavení</button>
           <small id="botSettingsStatus" role="status"></small>
         </div>
       </div>`;
     const status = $('#botSettingsStatus');
+    $$('[data-pingable-role], [data-dept-role] select', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
+    $('#botNotifyGuild').onchange = async (changeEvent) => {
+      const select = changeEvent.currentTarget;
+      const name = select.selectedOptions[0]?.textContent || '';
+      if (!confirm(`Posílat oznámení na server „${name}“?\n\nKanály, role k označení a role oddělení patří ke konkrétnímu serveru, takže se vymažou a nastavíš je znovu. Soukromé zprávy (DM) zůstanou, jak jsou.`)) {
+        select.value = notifyGuildId;
+        return;
+      }
+      select.disabled = true;
+      try {
+        await postJson('/api/admin/bot-settings', { notifyGuildId: select.value });
+        showToast(`Oznámení teď půjdou na „${name}“. Nastav kanály a role.`);
+        await renderBotSettings();
+      } catch (error) {
+        alert(error.message);
+        select.value = notifyGuildId;
+        select.disabled = false;
+      }
+    };
     $$('.bot-setting-row', list).forEach((row) => {
       const toggle = $('[data-bot-enabled]', row);
       toggle.onchange = () => { row.classList.toggle('off', !toggle.checked); status.textContent = 'Neuložené změny'; };
@@ -2921,7 +3042,9 @@
       const button = $('#botSettingsSave');
       button.disabled = true;
       try {
-        await postJson('/api/admin/bot-settings', { settings });
+        const pingable = $$('[data-pingable-role]', list).filter((box) => box.checked).map((box) => box.dataset.pingableRole);
+        const departmentRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('select', row).value]));
+        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles });
         status.textContent = 'Uloženo';
         showToast('Nastavení oznámení uloženo.');
       } catch (error) {
@@ -3073,6 +3196,7 @@
       <input type="text" class="content-editor-title" placeholder="Nadpis" maxlength="140">
       <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text záznamu"></textarea>
       <div class="content-editor-preview" hidden></div>
+      <div data-ping-host></div>
       <p class="content-editor-error" role="alert" hidden></p>
       <div class="content-editor-actions">
         <button class="btn primary small" type="button" data-ce="save">Zveřejnit</button>
@@ -3083,6 +3207,10 @@
 
     const titleInput = $('.content-editor-title', editor);
     const textarea = $('.content-editor-text', editor);
+    const discordPing = mountDiscordPing($('[data-ping-host]', editor), 'changelog_created', {
+      preview: () => `Co je nového: ${titleInput.value.trim() || 'nadpis'}`,
+    });
+    titleInput.addEventListener('input', () => discordPing.refresh());
     const preview = $('.content-editor-preview', editor);
     const errorBox = $('.content-editor-error', editor);
     const buttons = $$('[data-ce]', editor);
@@ -3106,7 +3234,7 @@
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, body }),
+          body: JSON.stringify({ title, body, discordPing: discordPing.value() }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění se nepovedlo.');
@@ -5668,6 +5796,7 @@
       <input type="text" class="content-editor-title" placeholder="Nadpis oznámení" maxlength="120">
       <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text oznámení"></textarea>
       <div class="content-editor-preview" hidden></div>
+      <div data-ping-host></div>
       <p class="content-editor-error" role="alert" hidden></p>
       <div class="content-editor-actions">
         <button class="btn primary small" type="button" data-ce="save">Zveřejnit</button>
@@ -5679,6 +5808,12 @@
     const deptSelect = $('select.content-editor-title', editor);
     const titleInput = $('input.content-editor-title', editor);
     const textarea = $('.content-editor-text', editor);
+    const discordPing = mountDiscordPing($('[data-ping-host]', editor), 'posting_created', {
+      departmentId: deptSelect.value || null,
+      preview: () => `${deptSelect.selectedOptions[0]?.textContent || ''} hledá nové lidi: ${titleInput.value.trim() || 'nadpis'}`,
+    });
+    deptSelect.addEventListener('change', () => discordPing.setDepartment(deptSelect.value || null));
+    titleInput.addEventListener('input', () => discordPing.refresh());
     const preview = $('.content-editor-preview', editor);
     const errorBox = $('.content-editor-error', editor);
     const buttons = $$('[data-ce]', editor);
@@ -5703,7 +5838,7 @@
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ departmentId, title, content }),
+          body: JSON.stringify({ departmentId, title, content, discordPing: discordPing.value() }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění se nepovedlo.');
@@ -6060,6 +6195,7 @@
             <small id="announcementPreviewExpiry"></small>
           </div>
         </section>
+        <div id="announcementPingHost"></div>
         <div class="report-actions" style="margin-top:6px">
           <button type="button" class="btn primary" id="announcementPublishBtn">📣 Zveřejnit oznámení</button>
         </div>
@@ -6069,6 +6205,9 @@
       <div id="announcementHistory" class="admin-list"><div class="empty-card">${skeletonHtml()}</div></div>`;
 
     $('#announcementExpiryInput').value = toDatetimeLocalValue(new Date(Date.now() + 24 * 3600000));
+    const discordPing = mountDiscordPing($('#announcementPingHost'), 'announcement_created', {
+      preview: () => `Oznámení: ${$('#announcementMessageInput').value.trim() || 'text oznámení'}`,
+    });
 
     const updatePreview = () => {
       const text = $('#announcementMessageInput').value.trim();
@@ -6077,7 +6216,7 @@
       const expiryVal = $('#announcementExpiryInput').value;
       $('#announcementPreviewExpiry').textContent = expiryVal ? `Platí do ${new Date(expiryVal).toLocaleString('cs')}` : '';
     };
-    $('#announcementMessageInput').oninput = updatePreview;
+    $('#announcementMessageInput').oninput = () => { updatePreview(); discordPing.refresh(); };
     $('#announcementExpiryInput').oninput = () => {
       $$('.announcement-expiry-chips button', container).forEach((b) => b.classList.remove('active'));
       updatePreview();
@@ -6108,7 +6247,7 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ message, expiresAt: expiresAt.toISOString() }),
+          body: JSON.stringify({ message, expiresAt: expiresAt.toISOString(), discordPing: discordPing.value() }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění selhalo.');

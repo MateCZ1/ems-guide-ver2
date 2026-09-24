@@ -87,6 +87,14 @@ function discordFetch(sent, extra) {
       { id: '1200000000000000901', type: 0, name: 'oznameni', position: 1, parent_id: '1200000000000000900' },
       { id: '1200000000000000902', type: 2, name: 'voice', position: 2 },
     ]);
+    // A second server the bot was invited to: the main EMS Discord for notifications.
+    if (url.endsWith('/users/@me/guilds')) return Response.json([{ id: '999', name: 'Přístup na web' }, { id: '1600000000000000888', name: 'EMS hlavní' }]);
+    if (url.includes('/guilds/1600000000000000888/channels')) return Response.json([{ id: '1500000000000000010', type: 0, name: 'akce', position: 1 }]);
+    if (url.includes('/guilds/1600000000000000888/roles')) return Response.json([
+      { id: '1600000000000000888', name: '@everyone', position: 0, managed: false },
+      { id: '1500000000000000001', name: 'Cardiology', position: 3, managed: false },
+      { id: '1500000000000000002', name: 'Surgery', position: 2, managed: false },
+    ]);
     if (url.includes('/guilds/999/roles')) return Response.json([
       { id: '999', name: '@everyone', position: 0, managed: false, mentionable: false },
       { id: '1400000000000000001', name: 'EMS', position: 2, managed: false, mentionable: true },
@@ -102,7 +110,7 @@ function discordFetch(sent, extra) {
     const posted = url.match(/\/channels\/([^/]+)\/messages$/);
     if (posted) {
       const body = JSON.parse(init.body);
-      sent.push({ channel: posted[1], content: body.content, mentions: body.allowed_mentions?.users || [], roles: body.allowed_mentions?.roles || [] });
+      sent.push({ channel: posted[1], content: body.content, mentions: body.allowed_mentions?.users || [], roles: body.allowed_mentions?.roles || [], parse: body.allowed_mentions?.parse || [] });
       return Response.json({ id: 'm' });
     }
     throw new Error(`Unexpected request: ${url}`);
@@ -503,4 +511,117 @@ test('ping role: výběr z rolí serveru, jen u kanálu (ne DM), zpráva roli oz
   await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings/test', { key: 'event_created', target: '1200000000000000901', mentionRole: '1400000000000000002' });
   assert.deepEqual(ctx.sent[0].roles, ['1400000000000000002']);
   assert.match(ctx.sent[0].content, /^<@&1400000000000000002> /);
+});
+
+// ---------- oznamovací server + výběr role autorem ----------
+
+const CARDIO_ROLE = '1500000000000000001';
+const SURGERY_ROLE = '1500000000000000002';
+const EMS_EVENTS_CHANNEL = '1500000000000000010';
+
+async function notifyServerSetup(ctx) {
+  const superAdmin = await login(ctx, '101', SUPER);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { notifyGuildId: '1600000000000000888' })).status, 200);
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', {
+    settings: [{ key: 'event_created', enabled: true, target: EMS_EVENTS_CHANNEL, mentionRole: '' }],
+    departmentRoles: { kardiotest: CARDIO_ROLE, chirurgtest: SURGERY_ROLE },
+  });
+  return superAdmin;
+}
+
+test('oznamovací server jde přepnout na jiný server s botem; kanály a role se pak berou z něj a stará nastavení kanálů se vyčistí', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { settings: [{ key: 'event_created', enabled: true, target: '1200000000000000901', mentionRole: '1400000000000000001' }] });
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { notifyGuildId: '1600000000000000777' })).status, 400, 'bot na tom serveru není');
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { notifyGuildId: '1600000000000000888' })).status, 200);
+
+  const view = (await call(ctx, superAdmin, 'GET', '/api/admin/bot-settings')).body;
+  assert.equal(view.notifyGuildId, '1600000000000000888');
+  assert.equal(view.accessGuildId, '999');
+  assert.deepEqual(view.guilds.map((g) => g.name), ['Přístup na web', 'EMS hlavní']);
+  assert.deepEqual(view.channels.map((c) => c.name), ['akce']);
+  assert.deepEqual(view.roles.map((r) => r.name), ['Cardiology', 'Surgery']);
+  const event = view.events.find((e) => e.key === 'event_created');
+  assert.deepEqual([event.enabled, event.target, event.mentionRole], [false, '', ''], 'kanál ze starého serveru neplatí');
+  assert.equal(view.events.find((e) => e.key === 'promotion_vote').target, 'dm', 'DM zůstávají');
+});
+
+test('Chief může pingnout jen roli svého oddělení, správce kteroukoli povolenou, @everyone jen super admin', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await notifyServerSetup(ctx);
+  const chief = await login(ctx, '3', READER);
+  const options = (await call(ctx, chief, 'GET', '/api/discord/ping-options?event=event_created')).body;
+  assert.equal(options.available, true);
+  assert.equal(options.channelName, 'akce');
+  assert.deepEqual(options.roles.map((r) => r.name), ['Cardiology']);
+  assert.deepEqual(options.departmentRoles, { kardiotest: CARDIO_ROLE });
+  assert.equal(options.canEveryone, false);
+  assert.equal((await call(ctx, await login(ctx, '2', READER), 'GET', '/api/discord/ping-options?event=event_created')).status, 403, 'běžný člen oznámení neposílá');
+
+  const base = { title: 'Porada kardiologie', startsAt: inHours(24), departmentId: 'kardiotest' };
+  assert.equal((await call(ctx, chief, 'POST', '/api/calendar', { ...base, discordPing: { send: true, roles: [SURGERY_ROLE] } })).status, 403);
+  ctx.sent.length = 0;
+  assert.equal((await call(ctx, chief, 'POST', '/api/calendar', { ...base, discordPing: { send: true, roles: [CARDIO_ROLE] } })).status, 200);
+  assert.equal(ctx.sent.length, 1);
+  assert.equal(ctx.sent[0].channel, EMS_EVENTS_CHANNEL);
+  assert.match(ctx.sent[0].content, new RegExp(`^<@&${CARDIO_ROLE}>\\n📆 Nová akce: \\*\\*Porada kardiologie\\*\\*`));
+  assert.deepEqual(ctx.sent[0].roles, [CARDIO_ROLE]);
+
+  const admin = await login(ctx, '100', ADMIN);
+  assert.deepEqual((await call(ctx, admin, 'GET', '/api/discord/ping-options?event=event_created')).body.roles.map((r) => r.name), ['Cardiology', 'Surgery']);
+  assert.equal((await call(ctx, admin, 'POST', '/api/calendar', { title: 'Porada', startsAt: inHours(30), discordPing: { send: true, roles: [], everyone: 'everyone' } })).status, 403);
+
+  ctx.sent.length = 0;
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/calendar', { title: 'Celonemocniční porada', startsAt: inHours(30), discordPing: { send: true, roles: [SURGERY_ROLE], everyone: 'here' } })).status, 200);
+  assert.match(ctx.sent[0].content, new RegExp(`^@here <@&${SURGERY_ROLE}>\\n`));
+  assert.deepEqual(ctx.sent[0].parse, ['everyone']);
+
+  ctx.sent.length = 0;
+  assert.equal((await call(ctx, admin, 'POST', '/api/calendar', { title: 'Tichá akce', startsAt: inHours(40), discordPing: { send: false } })).status, 200);
+  assert.equal(ctx.sent.length, 0, 'bez oznámení na Discord');
+});
+
+test('seznam povolených rolí omezí i Chiefa; úprava akce pingne jen na vyžádání', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await notifyServerSetup(ctx);
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { pingableRoles: [SURGERY_ROLE] });
+  const chief = await login(ctx, '3', READER);
+  assert.deepEqual((await call(ctx, chief, 'GET', '/api/discord/ping-options?event=event_created')).body.roles, []);
+  assert.deepEqual((await call(ctx, superAdmin, 'GET', '/api/admin/bot-settings')).body.pingableRoles, [SURGERY_ROLE]);
+
+  const { body: { id } } = await call(ctx, chief, 'POST', '/api/calendar', { title: 'Porada', startsAt: inHours(24), departmentId: 'kardiotest', discordPing: { send: true, roles: [] } });
+  ctx.sent.length = 0;
+  await call(ctx, chief, 'POST', '/api/calendar', { id, title: 'Porada', startsAt: inHours(25), departmentId: 'kardiotest' });
+  assert.equal(ctx.sent.length, 0, 'úprava bez zaškrtnutí nic nepošle');
+  await call(ctx, chief, 'POST', '/api/calendar', { id, title: 'Porada', startsAt: inHours(26), departmentId: 'kardiotest', discordPing: { send: true, roles: [] } });
+  assert.match(ctx.sent[0].content, /^✏️ Změna akce: \*\*Porada\*\*/);
+});
+
+test('výběr role funguje i u náboru, novinek a oznámení', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await notifyServerSetup(ctx);
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { settings: [
+    { key: 'posting_created', enabled: true, target: EMS_EVENTS_CHANNEL },
+    { key: 'changelog_created', enabled: true, target: EMS_EVENTS_CHANNEL },
+    { key: 'announcement_created', enabled: true, target: EMS_EVENTS_CHANNEL },
+  ] });
+  const chief = await login(ctx, '3', READER);
+  ctx.sent.length = 0;
+  assert.equal((await call(ctx, chief, 'POST', '/api/department-board/postings', { departmentId: 'kardiotest', title: 'Hledáme', content: 'Text', discordPing: { send: true, roles: [SURGERY_ROLE] } })).status, 403);
+  assert.equal((await call(ctx, chief, 'POST', '/api/department-board/postings', { departmentId: 'kardiotest', title: 'Hledáme', content: 'Text', discordPing: { send: true, roles: [CARDIO_ROLE] } })).status, 200);
+  const admin = await login(ctx, '100', ADMIN);
+  await call(ctx, admin, 'POST', '/api/changelog', { title: 'Novinka', body: 'x', discordPing: { send: true, roles: [SURGERY_ROLE] } });
+  await call(ctx, admin, 'POST', '/api/admin/announcements', { message: 'Údržba', expiresAt: inHours(5), discordPing: { send: false } });
+  assert.deepEqual(ctx.sent.map((m) => m.roles), [[CARDIO_ROLE], [SURGERY_ROLE]]);
+});
+
+test('osobní zpráva v DM začíná označením toho, koho se týká', async () => {
+  const ctx = makeEnv();
+  const diego = await login(ctx, '2', READER);
+  const today = pragueToday();
+  const { body: { id } } = await call(ctx, diego, 'POST', '/api/leave', { startsOn: today, endsOn: today });
+  ctx.sent.length = 0;
+  await call(ctx, await login(ctx, '100', ADMIN), 'POST', '/api/leave/acknowledge', { id });
+  assert.match(ctx.sent.find((m) => m.channel === 'dm-2').content, /^<@2> ✅ Tvoje omluvenka/);
 });
