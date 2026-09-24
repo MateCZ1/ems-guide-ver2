@@ -470,6 +470,7 @@ button { color: inherit; }
 .promo-voter.waiting { color: var(--muted); }
 .promo-vote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 14px; }
 .promo-vote-actions small { color: var(--subtle); font-size: 11.5px; }
+.promo-admin-row { display: flex; justify-content: flex-end; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .btn.promo-vote-btn { min-width: 80px; border: 1px solid var(--line-strong); background: var(--panel-solid); color: var(--text); }
 .btn.promo-vote-btn.for:hover, .btn.promo-vote-btn.for.chosen { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .btn.promo-vote-btn.against:hover, .btn.promo-vote-btn.against.chosen { border-color: var(--red); background: var(--red-soft); color: var(--red); }

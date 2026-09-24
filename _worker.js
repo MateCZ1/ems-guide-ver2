@@ -249,6 +249,7 @@ async function route(request, env) {
   if (url.pathname === '/api/promotions' && request.method === 'POST') return createPromotionRequest(request, env, session);
   if (url.pathname === '/api/promotions/vote' && request.method === 'POST') return votePromotionRequest(request, env, session);
   if (url.pathname === '/api/promotions/execute' && request.method === 'POST') return executePromotionRequest(request, env, session);
+  if (url.pathname === '/api/promotions/delete' && request.method === 'POST') return deletePromotionRequest(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
   if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
@@ -4238,6 +4239,34 @@ async function executePromotionRequest(request, env, session) {
   await notify(env, reqRow.discord_id, 'promotion_executed', `Tvoje povýšení na ${reqRow.desired_position} bylo provedeno. Nová volačka: ${callsign}.`, 'promotions');
   await logActivity(env, session, 'promotion.execute', `${reqRow.applicant_name || reqRow.discord_id}: ${member.tag} → ${callsign}`, { requestId: id, nick, skipDiscord });
   return json({ ok: true, callsign, nick, discordUpdated: !skipDiscord });
+}
+
+// Super admin only: cancel a vote (or an approved promotion not yet carried
+// out) and delete the request with all its votes. An already executed
+// promotion stays — its roster change can't be undone from here.
+async function deletePromotionRequest(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  if (!id) return json({ ok: false, error: 'Chybí žádost.' }, 400);
+  const reqRow = await env.DB.prepare('SELECT discord_id, applicant_name, current_position, desired_position, status, executed_at FROM promotion_requests WHERE id = ?1').bind(id).first();
+  if (!reqRow) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
+  if (reqRow.executed_at) return json({ ok: false, error: 'Provedené povýšení už smazat nejde — volačku případně vrať ručně v Zaměstnancích.' }, 400);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM promotion_votes WHERE request_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM promotion_requests WHERE id = ?1 AND executed_at IS NULL').bind(id),
+  ]);
+  if (reqRow.discord_id !== session.sub) {
+    await notify(env, reqRow.discord_id, 'promotion_deleted', `Tvoje žádost o povýšení na ${reqRow.desired_position} byla zrušena správcem. Můžeš poslat novou.`, 'promotions');
+  }
+  await logActivity(env, session, 'promotion.delete', `${reqRow.applicant_name || reqRow.discord_id}: ${reqRow.current_position} → ${reqRow.desired_position} (${reqRow.status})`, { requestId: id });
+  return json({ ok: true });
 }
 
 // Called from the roster resync with the fresh guild member list: anyone on an

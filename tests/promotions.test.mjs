@@ -86,6 +86,10 @@ function makeEnv() {
         const m = members.get(args[0]);
         return m && m.active ? { full_name: m.full_name, tag: m.tag } : null;
       }
+      if (sql.startsWith('SELECT discord_id, applicant_name, current_position, desired_position, status, executed_at FROM promotion_requests WHERE id')) {
+        const r = requests.get(args[0]);
+        return r ? { ...r, executed_at: r.executed_at || null } : null;
+      }
       if (sql.startsWith('SELECT status FROM promotion_requests WHERE id')) {
         const r = requests.get(args[0]);
         return r ? { status: r.status } : null;
@@ -112,6 +116,12 @@ function makeEnv() {
         v.vote = args[2]; v.voted_at = args[3];
       } else if (sql.startsWith('DELETE FROM promotion_votes WHERE request_id = ?1 AND voter_id = ?2')) {
         votes.delete(`${args[0]}|${args[1]}`);
+      } else if (sql.startsWith('DELETE FROM promotion_votes WHERE request_id = ?1') && !sql.includes('voter_id')) {
+        for (const v of votesOf(args[0])) votes.delete(`${v.request_id}|${v.voter_id}`);
+      } else if (sql.startsWith('DELETE FROM promotion_requests WHERE id = ?1 AND executed_at IS NULL')) {
+        const r = requests.get(args[0]);
+        if (!r || r.executed_at) return { meta: { changes: 0 } };
+        requests.delete(args[0]);
       } else if (sql.startsWith('UPDATE promotion_requests SET status')) {
         const r = requests.get(args[0]);
         if (!r || r.status !== 'pending') return { meta: { changes: 0 } };
@@ -473,4 +483,51 @@ test('provést smí jen správce, ne vlastní povýšení, a jen schválenou ž�
   db2.requests.get(id).discord_id = '100';
   const self = await loginCookie(env2, PLAIN_ADMIN_ROLES, { id: '100' });
   assert.equal((await call(env2, self, 'POST', '/api/promotions/execute', { id, skipDiscord: true })).status, 403, 'vlastní povýšení provede jiný správce');
+});
+
+// ---------- super admin cancelling a request ----------
+
+const remove = (env, cookie, id) => call(env, cookie, 'POST', '/api/promotions/delete', { id });
+
+test('super admin zruší běžící hlasování: žádost i hlasy zmizí, žadatel dostane upozornění a může podat novou', async () => {
+  const { env, db } = makeEnv();
+  const { body, cookie } = await fileRequest(env, db);
+  const jane = await loginCookie(env, SUPER_ADMIN_ROLES, { id: '102' });
+  await vote(env, jane, body.id, 'for');
+
+  const response = await remove(env, jane, body.id);
+  assert.equal(response.status, 200);
+  assert.equal(db.requests.size, 0);
+  assert.equal(db.votes.size, 0);
+  assert.ok(db.notifications.some((n) => n.discordId === '2' && n.kind === 'promotion_deleted' && n.link === 'promotions'));
+  assert.ok(db.activity.includes('promotion.delete'));
+
+  const view = await (await call(env, cookie, 'GET', '/api/promotions')).json();
+  assert.equal(view.hasPendingRequest, false);
+  assert.equal((await call(env, cookie, 'POST', '/api/promotions', { desiredPosition: 'Advanced EMT' })).status, 200);
+});
+
+test('super admin smaže i schválenou, ale neprovedenou žádost; provedenou už ne', async () => {
+  const { env, db } = makeEnv();
+  const { id } = await approvedRequest(env, db);
+  const jane = await loginCookie(env, SUPER_ADMIN_ROLES, { id: '102' });
+  assert.equal((await remove(env, jane, id)).status, 200);
+  assert.equal(db.requests.has(id), false);
+
+  const { env: env2, db: db2 } = makeEnv();
+  const { id: done } = await approvedRequest(env2, db2);
+  const admin = await loginCookie(env2, PLAIN_ADMIN_ROLES, { id: '100' });
+  await call(env2, admin, 'POST', '/api/promotions/execute', { id: done, skipDiscord: true });
+  const superAdmin = await loginCookie(env2, SUPER_ADMIN_ROLES, { id: '102' });
+  assert.equal((await remove(env2, superAdmin, done)).status, 400);
+  assert.equal(db2.requests.has(done), true);
+});
+
+test('zrušit a smazat žádost smí jen super admin', async () => {
+  const { env, db } = makeEnv();
+  const { body, cookie } = await fileRequest(env, db);
+  assert.equal((await remove(env, cookie, body.id)).status, 403, 'žadatel ne');
+  assert.equal((await remove(env, await loginCookie(env, PLAIN_ADMIN_ROLES, { id: '100' }), body.id)).status, 403, 'běžný admin ne');
+  assert.equal(db.requests.has(body.id), true);
+  assert.equal((await remove(env, await loginCookie(env, SUPER_ADMIN_ROLES, { id: '102' }), 'neexistuje')).status, 404);
 });

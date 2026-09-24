@@ -2102,6 +2102,7 @@
             <button type="button" class="btn primary small" data-promo-execute="${escapeHtml(request.id)}">Potvrdit provedení</button>
             <small>Změní hodnost a volačku v tabulce a prefix přezdívky na Discordu.</small>
           </div>`}
+      ${state.isSuperAdmin ? `<div class="promo-admin-row"><button type="button" class="btn ghost small danger" data-promo-delete="${escapeHtml(request.id)}">Zrušit a smazat</button></div>` : ''}
     </article>`;
   }
 
@@ -2129,6 +2130,7 @@
         <button type="button" class="btn small promo-vote-btn against${request.myVote === 'against' ? ' chosen' : ''}" data-promo-vote="${escapeHtml(request.id)}" data-vote="against" aria-pressed="${request.myVote === 'against'}">Proti</button>
         ${request.myVote ? '<small>Hlas můžeš změnit, dokud hlasování běží.</small>' : ''}
       </div>` : `<p class="edit-note promo-vote-note">${request.isOwn ? 'Tohle je tvoje žádost — o ní nehlasuješ.' : 'Nejsi mezi hlasujícími — seznam se určil při podání žádosti.'}</p>`}
+      ${state.isSuperAdmin ? `<div class="promo-admin-row"><button type="button" class="btn ghost small danger" data-promo-delete="${escapeHtml(request.id)}">Zrušit a smazat</button></div>` : ''}
     </article>`;
   }
 
@@ -2175,6 +2177,7 @@
 
     $$('[data-promo-vote]', container).forEach((button) => button.onclick = () => votePromotion(button));
     $$('[data-promo-execute]', container).forEach((button) => button.onclick = () => executePromotion(button));
+    $$('[data-promo-delete]', container).forEach((button) => button.onclick = () => deletePromotion(button));
     if (canSubmit) $('#promoSubmitBtn').onclick = submitPromotionRequest;
   }
 
@@ -2234,6 +2237,29 @@
       await renderPromotions();
     } catch (error) {
       alert(error.message || 'Povýšení se nepodařilo provést.');
+      button.disabled = false;
+    }
+  }
+
+  async function deletePromotion(button) {
+    const id = button.dataset.promoDelete;
+    const request = [...promotionsCache.pendingRequests, ...(promotionsCache.awaitingExecution || [])].find((item) => item.id === id);
+    if (!request) return;
+    const what = promotionsCache.pendingRequests.some((item) => item.id === id) ? 'Zrušit hlasování a smazat žádost' : 'Smazat schválenou, ale neprovedenou žádost';
+    if (!confirm(`${what}: ${request.applicantName || request.discordId} → ${request.desiredPosition}?\n\nSmažou se i všechny hlasy a nejde to vrátit. Žadatel dostane upozornění a může poslat novou žádost.`)) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/promotions/delete', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Žádost se nepodařilo smazat.');
+      await renderPromotions();
+    } catch (error) {
+      alert(error.message || 'Žádost se nepodařilo smazat.');
       button.disabled = false;
     }
   }
