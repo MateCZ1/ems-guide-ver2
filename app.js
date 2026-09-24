@@ -5265,7 +5265,8 @@
       ['Ručně opravit volačku komukoli', 0, 1, 1, 'Pojistka pro případ, že se přezdívka nesynchronizuje správně.'],
       ['Přiřadit oddělení a nastavit Chiefa oddělení', 0, 1, 1, 'V oddělení může být Chief jen jeden — nastavením se odebere předchozímu.'],
       ['Přijímat omluvenky', 0, 1, 1, 'Omluvenka platí i bez toho — „Přijímám“ jen potvrdí, že o ní vedení ví.'],
-      ['Disciplinární záznamy (poznámka, napomenutí, varování)', 0, 1, 1, 'Dotyčný je nevidí; platí, dokud je správce ručně nezruší.'],
+      ['Záznamy a pochvaly (Zaměstnanci → Záznamy)', 0, 1, 1, 'Dotyčný je nevidí; platí, dokud je správce ručně nezruší. U hlasování o povýšení je vidíte v zeleném a červeném poli.'],
+      ['Hlasovat o povýšení a provést schválené', 0, 1, 1, 'Vlastní povýšení provést nejde. Provedení změní volačku v tabulce i na Discordu.'],
       ['Vytvářet akce v kalendáři pro celou nemocnici', 0, 1, 1, 'Chief oddělení může vytvářet akce svého oddělení.'],
       ['Spravovat vozidla a přiřazovat k nim lidi', 0, 1, 1, 'Jednotlivě, celé oddělení nebo hodnost; vidí i kdo žádné auto nemá.'],
     ] },
@@ -5294,6 +5295,10 @@
     ['progress', 'Kolik procent lidí s přístupem přečetlo které téma.', 'Rozbal oblast a kapitolu. Hodí se, když hledáš témata, která nikdo nečte.'],
     ['accuracy', 'Témata, ve kterých čtenáři nejvíc chybují v testech.', 'Seřazeno od nejnižší úspěšnosti. Slabé téma je kandidát na srozumitelnější text, podnět předej super adminovi.'],
     ['inactive', 'Lidé, kteří se na webu dlouho neukázali.', 'Seřazeno od nejdéle neaktivních. Použij to, když chceš někoho připomenout nebo zkontrolovat, že zaostává.'],
+    ['leaves', 'Aktuální a nadcházející omluvenky a ty, které skončily za posledních 14 dní.', 'Omluvenka platí hned; tlačítkem „Přijímám“ jen potvrdíš, že o ní vedení ví — dotyčnému přijde upozornění.'],
+    ['notifications', 'Co bot posílá na Discord a kam.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku.'],
+    ['backups', 'Noční zálohy databáze za posledních 14 dní.', 'Zkontroluj, že poslední záloha je „Kompletní“. Stažený soubor slouží k obnově — tu udělá správce webu.'],
+    ['bot', 'Test Discord bota.', 'Vyber člověka a spusť test — ověří, že bot vidí členy serveru a umí měnit přezdívky.'],
     ['activity', 'Záznam změn, které admini na webu udělali.', 'Slouží ke kontrole a dohledání, kdo co změnil, včetně úprav textu materiálů. Vidí ho jen super admin.'],
   ];
 
@@ -5324,6 +5329,8 @@
             <div><b>Super admin</b><span>Vše, co admin, a navíc úpravu textu materiálů, mazání a hromadné zásahy. Je to záměrně úzký okruh lidí.</span></div>
           </div>
           <p class="guide-note">Role se nastavují v Discordu, ne na webu. Web je čte při přihlášení, takže po změně role se dotyčný musí odhlásit a přihlásit znovu.</p>
+          <p class="guide-note"><b>Chief oddělení</b> je běžný uživatel, kterého admin v Zaměstnancích označí jako Chiefa. Spravuje stránku a nábory svého oddělení, schvaluje akreditace, přidává lidi do oddělení a vytváří akce oddělení v kalendáři.</p>
+          <p class="guide-note"><b>Oznámení všem</b> pošleš megafonem vedle zvonečku. Vybrané role a lidé určují, kdo ho uvidí ve zvonečku a koho bot označí na Discordu; bez výběru ho uvidí všichni.</p>
         </section>
 
         <section class="guide-section">
@@ -5357,6 +5364,7 @@
                 <li>Úprava otázek ke kapitolám a modelových situací</li>
                 <li>Oznámení ve zvonečku (tlačítko s megafonem vedle zvonečku)</li>
                 <li>Sledování postupu, přesnosti témat a neaktivních lidí</li>
+                <li>Omluvenky, záznamy a pochvaly, vozidla, hlasování a provedení povýšení</li>
               </ul>
             </div>
             <div>
@@ -8674,15 +8682,33 @@
   function renderHelp() {
     document.title = 'Nápověda · EMS Internal System';
     const groups = [
-      ['Hledání a orientace', [
-        ['🔎', 'Vyhledávání', 'Lupa nahoře (nebo Ctrl+K) prohledá názvy, obsah i zkratky napříč všemi materiály, ke kterým máš přístup — stačí napsat i jen rozepsanou zkratku.'],
+      ['Přehled a orientace', [
+        ['🏠', 'Přehled', 'Hlavní stránka: vlevo „Co na tebe čeká“ (hlasování, závada na tvém autě, test, tvoje nejbližší akce), vpravo monitor provozu — počet zaměstnanců, kdo dnes chybí a akce tento týden. Majáky sanitky zapneš malým přepínačem v rohu monitoru.'],
+        ['🟡', 'Žlutá tečka v menu', 'Pulzující tečka u položky znamená, že tam na tebe něco čeká — co přesně, ukáže popisek po najetí myší.'],
+        ['🔔', 'Zvoneček', 'Všechna upozornění na jednom místě: oznámení od vedení, výsledky, připomínky akcí, přijaté omluvenky… Podle nastavení ti část přijde i na Discord.'],
+        ['👤', 'Moje', 'Tvůj profil (volačka, oddělení, doba u EMS) a rozcestník na tvoje auta, omluvenky, akce, povýšení, testy, uložené a poznámky.'],
+        ['◐', 'Motiv a odhlášení', 'Klikni na svůj avatar vpravo nahoře — najdeš tam přepnutí světlého/tmavého vzhledu, profil a odhlášení.'],
+        ['📱', 'Na mobilu', 'Dole je lišta s Přehledem, hledáním, Kalendářem, Vozidly a Moje; celé menu otevřeš ikonou ☰ vlevo nahoře.'],
+        ['🔎', 'Vyhledávání', 'Lupa nahoře (nebo Ctrl+K) najde témata v materiálech i lidi (jméno nebo volačka, klidně bez diakritiky), tvoje vozidla, akce a stránky oddělení.'],
         ['⌕', 'Hledání na stránce', 'V pravém panelu na detailu tématu je pole „Najít na stránce" — projede přímo otevřený text a umožní skákat mezi jednotlivými výskyty.'],
         ['🧭', 'Oblasti a kapitoly', 'V levém menu si nejdřív vybereš oblast (terén, nemocnice, psychiatrie, školení) a pak konkrétní kapitolu; vidíš vždy jen to, na co máš přidělený přístup.'],
         ['🔗', 'Související témata', 'Na konci každého tématu najdeš odkazy na pár podobných témat ze stejné kapitoly, ať se snadno dostaneš k navazujícím postupům.'],
       ]],
+      ['Služba a tým', [
+        ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce, zhruba hodinu předem ti přijde připomínka.'],
+        ['🕒', 'Omluvenky', 'Moje → Omluvenky: vyplň od–do a případně důvod (vidí ho jen vedení). Platí hned; „Jsem zpět“ ji ukončí dřív.'],
+        ['🚑', 'Vozidla', 'Vidíš auta, ke kterým jsi přiřazený/á. Závadu nahlásíš tlačítkem „Nahlásit závadu“, kdo ji opraví, klikne na „Opraveno“. Kdo za vůz odpovídá, může všem přiřazeným poslat oznámení.'],
+        ['👕', 'Oblečení', 'Uniformy pro tvoji hodnost — zvlášť pro ženy a pro muže, s fotkami.'],
+        ['👥', 'Zaměstnanci', 'Seznam všech s volačkou a oddělením. Volačka a jméno se berou z přezdívky na Discordu, telefon si vyplníš sám/sama u svého řádku.'],
+        ['📌', 'Nábory', 'Oddělení tu vyvěšují nábory; o přijetí požádáš tlačítkem „Žádost o akreditaci“ a výsledek ti přijde do zvonečku.'],
+        ['🏥', 'Stránky oddělení', 'Každé oddělení, kam patříš, má v menu vlastní stránku s informacemi a postupy, kterou spravuje jeho Chief.'],
+        ['⬆', 'Povýšení', 'Vyber požadovanou pozici a napiš zdůvodnění. Hlasují všichni správci, nejdéle 4 dny; vidíš, kolik jich už hlasovalo, a po skončení výsledek. Schválené povýšení pak provede správce a změní ti volačku.'],
+        ['💊', 'Dávkování', 'Dávky léků podle indikace; po zadání váhy pacienta se dávky na kilogram dopočítají samy (s hlídáním maximálních dávek).'],
+        ['✨', 'Co je nového', 'Přehled nových funkcí a materiálů na webu.'],
+      ]],
       ['Tvůj postup', [
         ['✅', 'Označit jako přečtené', 'U každého tématu (kromě sekcí se zkratkami a cizími pojmy) můžeš potvrdit, že sis ho prošel/a — přehled si to pamatuje i po odhlášení.'],
-        ['📊', 'Postup v kapitole a celkově', 'Na hlavní stránce vidíš celkové procento přečteného; kapitola, kterou máš hotovou celou, dostane odznak 100 %.'],
+        ['📊', 'Postup', 'Kolik témat máš přečteno, vidíš na stránce Moje; kapitola, kterou máš hotovou celou, dostane odznak 100 %.'],
         ['↩', 'Pokračovat ve čtení', 'Dlaždice na hlavní stránce tě jedním klikem vrátí přesně tam, kde jsi minule skončil/a.'],
       ]],
       ['Uložené a poznámky', [
@@ -8700,7 +8726,6 @@
       ['Rychlé nástroje', [
         ['＋', 'XABCDE', 'Rychlá připomínka postupu prvotního vyšetření pacienta se stručným popisem každého kroku a odkazy na plné postupy.'],
         ['⚡', 'ALS tahák', 'Doplněk k XABCDE s odkazy na pokročilé zákroky — zajištění cest, žilní/kostní vstup, monitoraci, léky a kapnografii. XABCDE zůstává hlavním postupem.'],
-        ['◐', 'Barevný motiv', 'Přepínač světlého a tmavého vzhledu najdeš v horní liště vpravo.'],
       ]],
       ['Odznaky a žebříček', [
         ['🏅', 'Odznaky za kapitoly', 'Za každou kapitolu, kterou celou dočteš, dostaneš vlastní odznak — najdeš je v sekci Odznaky v levém menu.'],
@@ -8709,20 +8734,19 @@
         ['🎁', 'Tajné odznaky', 'Pár desítek skrytých odznaků za neobvyklé věci — dokud je neodemkneš, vidíš jen otazník. Zkoušej různé věci a objevuj je postupně.'],
         ['📮', 'Otázka dne', 'Na hlavní stránce každý den čeká jedna otázka s výběrem ze 4 možností, vlastní a oddělená od otázek do testů. Odpověď se vyhodnotí hned a buduješ si sérii dní v řadě.'],
         ['🔥', 'Nejdelší série', 'Na hlavní stránce vidíš i žebříček top 5 čtenářů s nejdelší sérií u otázky dne za tento měsíc — i po přerušení série ti tvůj nejlepší výsledek zůstane v žebříčku viset až do konce měsíce.'],
-        ['🏆', 'Šampion série', 'Nahoře v hlavičce svítí zlatá cedulka s tím, kdo má právě teď nejvyšší živou sérii u otázky dne — žádná sezóna, počítá se to pořád nanovo a titul může kdykoli přejít na někoho jiného.'],
-        ['🎯', 'Šampion testů', 'Druhá, červená cedulka v hlavičce patří tomu, kdo vyhrál žebříček přesnosti testů v poslední skončené sezóně — ten titul drží až do dalšího resetu sezóny.'],
+        ['🏆', 'Šampion série', 'Na Přehledu vedle pozdravu svítí zlatá cedulka s tím, kdo má právě teď nejvyšší živou sérii u otázky dne — žádná sezóna, počítá se to pořád nanovo a titul může kdykoli přejít na někoho jiného.'],
+        ['🎯', 'Šampion testů', 'Druhá, červená cedulka na Přehledu patří tomu, kdo vyhrál žebříček přesnosti testů v poslední skončené sezóně — ten titul drží až do dalšího resetu sezóny.'],
         ['💎', 'Legenda série', 'Třetí, fialová cedulka patří tomu, kdo má vůbec nejvyšší streak u otázky dne ze všech, co kdy byl dosažen — na rozdíl od zlatého titulu se neztrácí, ani když aktuální série spadne na nulu, a nedotkne se ho ani reset sezóny.'],
         ['📤', 'Sdílitelná vizitka', 'Na stránce Odznaky si můžeš stáhnout obrázek se svými odznaky a pochlubit se jím třeba na Discordu.'],
         ['🏆', 'Žebříček podle odznaků', 'Na stránce Odznaky vidíš i žebříček ostatních čtenářů podle počtu získaných odznaků — jméno a počet odznaků je viditelné všem přihlášeným.'],
         ['🎯', 'Žebříček podle úspěšnosti testů', 'Druhý žebříček tamtéž řadí čtenáře podle procenta správně zodpovězených otázek z testů, které jim admin ohodnotil — potřeba je alespoň 5 ohodnocených otázek.'],
         ['📅', 'Sezóny', 'Žebříčky se čas od času resetují do nové sezóny, aby měli šanci i noví čtenáři — staré výsledky zůstávají archivované.'],
         ['🏆', 'Sezónní trofeje', 'Skončí-li sezóna, kdo se umístí v top 3 žebříčku odznaků nebo top 3 žebříčku přesnosti testů, dostane trvalý sezónní odznak s medailí — najdeš ho na stránce Odznaky.'],
-        ['🩺', 'Specialisté oborů', 'Na hlavní stránce vidíš, kdo má aktuálně nejvyšší přesnost testů ve 4 oborech (terén, nemocnice, psychiatrie, školení) — počítá se živě ze všech tvých ohodnocených otázek, potřeba je alespoň 15 z daného oboru.'],
         ['🎖️', 'Odznaky za specializaci', 'Na stránce Odznaky navíc můžeš získat odznak za každou z 12 kategorií zvlášť, pokud v ní máš aspoň 80% úspěšnost z minimálně 10 ohodnocených otázek — na rozdíl od specialistů oborů je to o tvém vlastním výkonu, ne o soutěži s ostatními, takže ho může mít víc lidí zároveň.'],
       ]],
     ];
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>NÁVOD</div><h1>Jak EMS Internal System funguje</h1><p>Rychlý přehled všech funkcí, které máš jako čtenář k dispozici — od vyhledávání až po testy a modelové situace.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>NÁVOD</div><h1>Jak EMS Internal System funguje</h1><p>Rychlý přehled všeho, co na webu najdeš — od Přehledu a služby přes materiály až po testy a odznaky.</p></header>
       <div class="help-groups">${groups.map(([title, items]) => `
         <section class="help-group">
           <h2>${escapeHtml(title)}</h2>
