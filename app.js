@@ -398,12 +398,10 @@
     ].map(([value, label]) => `<div class="hero-stat"><b>${value}</b><span>${label}</span></div>`).join('');
     $('#disclaimerText').textContent = data.disclaimer;
     loadDutyStrip();
-    renderHomeProgress();
     renderDailyQuestion();
     renderTopStreaks();
     renderRecent();
     renderRecommendedPath();
-    renderSpecialists();
     applyDashboardLayout();
   }
 
@@ -974,6 +972,10 @@
     // chapter sub-nav to state.realm), so mark "Materiály" active only
     // after that rebuild — otherwise it gets wiped out immediately.
     renderLibrary();
+    // Reading progress and the field specialists live here, next to the
+    // material they're about.
+    renderHomeProgress();
+    renderSpecialists();
     setActiveNav('special', 'library');
   }
 
@@ -8708,7 +8710,8 @@
       ]],
       ['Tvůj postup', [
         ['✅', 'Označit jako přečtené', 'U každého tématu (kromě sekcí se zkratkami a cizími pojmy) můžeš potvrdit, že sis ho prošel/a — přehled si to pamatuje i po odhlášení.'],
-        ['📊', 'Postup', 'Kolik témat máš přečteno, vidíš na stránce Moje; kapitola, kterou máš hotovou celou, dostane odznak 100 %.'],
+        ['📊', 'Postup', 'Nahoře na stránce Materiály vidíš, kolik témat máš přečteno celkem i v každé oblasti; kapitola, kterou máš hotovou celou, dostane odznak 100 %.'],
+        ['🩺', 'Specialisté oborů', 'Na stránce Materiály vidíš, kdo má aktuálně nejvyšší přesnost testů ve 4 oborech (terén, nemocnice, psychiatrie, školení) — počítá se živě ze všech ohodnocených otázek, potřeba je alespoň 15 z daného oboru.'],
         ['↩', 'Pokračovat ve čtení', 'Dlaždice na hlavní stránce tě jedním klikem vrátí přesně tam, kde jsi minule skončil/a.'],
       ]],
       ['Uložené a poznámky', [

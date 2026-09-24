@@ -118,11 +118,6 @@
               <button class="btn ghost" id="heroSearchBtn" type="button">Vyhledat téma <span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></span></button>
             </div>
             <div class="hero-stats" id="heroStats"></div>
-            <div class="home-progress" id="homeProgress" hidden>
-              <div class="progress-bar"><span id="homeProgressBar"></span></div>
-              <small id="homeProgressLabel"></small>
-            </div>
-            <div class="realm-rings" id="homeRealmRings" hidden></div>
           </div>
 
           <div class="hero-visual">
@@ -140,10 +135,6 @@
               </div>
               <div class="monitor-status"><span>● SINUSOVÝ RYTMUS</span><span>12.5 mm/s</span></div>
             </div>
-
-            <section class="specialists-section" id="specialistsSection" hidden>
-              <div id="specialistsCard"></div>
-            </section>
           </div>
         </section>
 
@@ -186,6 +177,20 @@
       </section>
 
       <section class="library-view" id="libraryView" hidden>
+        <section class="library-progress" aria-label="Tvůj postup">
+          <div class="library-progress-main">
+            <span class="kicker">TVŮJ POSTUP</span>
+            <div class="home-progress" id="homeProgress" hidden>
+              <div class="progress-bar"><span id="homeProgressBar"></span></div>
+              <small id="homeProgressLabel"></small>
+            </div>
+            <div class="realm-rings" id="homeRealmRings" hidden></div>
+          </div>
+          <section class="specialists-section" id="specialistsSection" hidden>
+            <div id="specialistsCard"></div>
+          </section>
+        </section>
+
         <section class="role-switcher" aria-label="Výběr oblasti">
           <div class="section-intro compact">
             <div><span class="kicker">RYCHLÝ VÝBĚR</span><h2>Kterou oblast potřebuješ?</h2></div>
