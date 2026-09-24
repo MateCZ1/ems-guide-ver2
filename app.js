@@ -295,21 +295,30 @@
 
     $('#mainNav').innerHTML = `
       <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Přehled</a>
+      ${myNavHtml()}
+      <div class="nav-heading">Služba</div>
+      <a class="nav-link" href="#calendar" data-special="calendar"><span>${icon('calendar')}</span>Kalendář</a>
+      <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla<em class="nav-badge" data-nav-badge="vehicles" hidden></em></a>
+      <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
+      <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nábory</a>
+      <div class="nav-heading">Tým</div>
+      <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
+      <a class="nav-link" href="#promotions" data-special="promotions"><span>${icon('rankup')}</span>Povýšení<em class="nav-badge" data-nav-badge="promotions" hidden></em></a>
+      ${state.myDepartments.length ? departmentsNavHtml() : ''}
+      <div class="nav-heading">Znalosti a výcvik</div>
       <a class="nav-link" href="#library" data-special="library"><span>${icon('grid')}</span>Materiály</a>
       <a class="nav-link" href="#meds" data-special="meds"><span>${icon('pill')}</span>Dávkování</a>
       ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
+      <a class="nav-link" href="#practice" data-special="practice"><span>${icon('target')}</span>Procvičování</a>
+      <a class="nav-link" href="#scenarios" data-special="scenarios"><span>${icon('compass')}</span>Modelové situace</a>
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
-      <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
-      <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nástěnka</a>
-      <a class="nav-link" href="#promotions" data-special="promotions"><span>${icon('rankup')}</span>Povýšení</a>
-      <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
-      <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla</a>
-      ${state.myDepartments.length ? departmentsNavHtml() : ''}
-      ${myNavHtml()}
-      ${trainingNavHtml()}
-      ${infoNavHtml()}
+      <div class="nav-heading">Ostatní</div>
+      <a class="nav-link" href="#changelog" data-special="changelog"><span>${icon('star')}</span>Co je nového</a>
+      <a class="nav-link" href="#sources" data-special="sources"><span>${icon('book')}</span>Zdroje</a>
+      <a class="nav-link" href="#help" data-special="help"><span>${icon('help')}</span>Nápověda</a>
       ${state.isAdmin ? adminNavHtml() : ''}
     `;
+    loadNavBadges();
     $('#adminNavToggle')?.addEventListener('click', () => {
       const group = $('#adminNavGroup');
       const open = !group.classList.contains('open');
@@ -380,6 +389,7 @@
   }
 
   function renderHome() {
+    renderHomeToday();
     $('#heroStats').innerHTML = [
       [data.stats.categories, 'kapitol'],
       [data.stats.topics, 'témat'],
@@ -395,6 +405,108 @@
     renderRecommendedPath();
     renderSpecialists();
     applyDashboardLayout();
+  }
+
+  // Ambulance emergency lights on the home monitor: off by default, and the
+  // choice is remembered in this browser.
+  const AMBULANCE_LIGHTS_KEY = 'ems-ambulance-lights';
+  function ambulanceLightsOn() {
+    try { return localStorage.getItem(AMBULANCE_LIGHTS_KEY) === 'on'; } catch { return false; }
+  }
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-amb-toggle]');
+    if (!button) return;
+    const on = !ambulanceLightsOn();
+    try { localStorage.setItem(AMBULANCE_LIGHTS_KEY, on ? 'on' : 'off'); } catch { /* private mode: just this page view */ }
+    button.closest('.ambulance-stage').classList.toggle('lights-off', !on);
+    button.setAttribute('aria-pressed', String(on));
+    button.textContent = on ? 'Vypnout majáky' : 'Zapnout majáky';
+  });
+
+  async function renderHomeToday() {
+    const box = $('#homeTodayBody');
+    if (!box) return;
+    const hour = new Date().getHours();
+    const hello = hour < 10 ? 'Dobré ráno' : hour < 18 ? 'Dobré odpoledne' : 'Dobrý večer';
+    try {
+      const get = (path) => fetch(path, { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({}));
+      const [me, promotions, vehicles, calendar, leaves, roster] = await Promise.all([get('/api/me'), get('/api/promotions'), get('/api/vehicles'), get('/api/calendar'), state.isAdmin ? get('/api/leave') : {}, get('/api/roster')]);
+      const firstName = (me.profile?.fullName || state.displayName || '').split(' ')[0];
+      const todo = [];
+      for (const request of (promotions.pendingRequests || []).filter((item) => item.canVote && !item.myVote)) {
+        todo.push({ icon: 'rankup', text: `Hlasování o povýšení: ${request.applicantName} → ${request.desiredPosition}`, action: 'Hlasovat', href: '#promotions', urgent: true });
+      }
+      for (const request of (promotions.awaitingExecution || []).filter((item) => !item.isOwn)) {
+        todo.push({ icon: 'rankup', text: `Povýšení k provedení: ${request.applicantName} → ${request.desiredPosition}`, action: 'Provést', href: '#promotions' });
+      }
+      for (const vehicle of (vehicles.vehicles || []).filter((item) => item.myRole && item.openDefects?.length)) {
+        todo.push({ icon: 'car', text: `${vehicle.callsign} má nahlášenou závadu: ${vehicle.openDefects[0].description}`, action: 'Otevřít', href: '#vehicles', urgent: vehicle.myRole === 'lead' });
+      }
+      if (leaves?.overview?.unacknowledged) todo.push({ icon: 'clock', text: `Omluvenky čekající na přijetí: ${leaves.overview.unacknowledged}`, action: 'Přijmout', href: '#admin/leaves' });
+      if (state.activeTest) todo.push({ icon: 'clipboard', text: 'Máš rozpracovaný test', action: 'Pokračovat', href: '#mytests', urgent: true });
+      const nextEvent = (calendar.upcoming || []).find((event) => event.signedUp);
+      if (nextEvent) todo.push({ icon: 'calendar', text: `${nextEvent.title} · ${eventWhen(nextEvent.startsAt)}`, action: 'Kalendář', href: `#calendar/${nextEvent.id}` });
+      // Operations "monitor": the old patient-monitor look, with live EMS numbers.
+      const today = localYmd();
+      const weekAhead = Date.now() + 7 * 86400e3;
+      const staffCount = (roster.members || []).length;
+      const absentToday = leaves?.overview ? leaves.overview.current.filter((leave) => leave.state === 'active').length : null;
+      const eventsThisWeek = (calendar.upcoming || []).filter((event) => new Date(event.startsAt).getTime() <= weekAhead).length;
+      const monitorHtml = `<div class="pulse-card today-monitor" aria-label="Přehled provozu">
+          <div class="monitor-top"><span>EMS · PROVOZ LIVE</span><i></i></div>
+          <div class="today-ambulance" aria-hidden="true">
+            <div class="ambulance-stage code3${ambulanceLightsOn() ? '' : ' lights-off'}">
+              <button type="button" class="amb-toggle" data-amb-toggle aria-pressed="${ambulanceLightsOn()}">${ambulanceLightsOn() ? 'Vypnout majáky' : 'Zapnout majáky'}</button>
+              <span class="spill blue qa"></span><span class="spill red qb"></span>
+              <img src="assets/ambulance-off.webp" alt="" width="960" height="639">
+              <span class="lamp white w2" style="left:3.44%;top:27.86%;width:1.25%;height:2.19%"></span>
+              <span class="lamp white w1" style="left:48.65%;top:24.26%;width:1.35%;height:2.35%"></span>
+              <span class="lamp red qb" style="left:3.23%;top:20.50%;width:2.50%;height:5.63%"></span>
+              <span class="lamp blue qa" style="left:7.40%;top:19.56%;width:2.92%;height:5.48%"></span>
+              <span class="lamp white w1" style="left:18.85%;top:17.37%;width:2.50%;height:5.01%"></span>
+              <span class="lamp red qb" style="left:31.56%;top:14.08%;width:3.44%;height:6.89%"></span>
+              <span class="lamp white w2" style="left:32.40%;top:21.91%;width:1.88%;height:2.97%"></span>
+              <span class="lamp red qb" style="left:38.65%;top:13.62%;width:5.83%;height:6.10%"></span>
+              <span class="lamp blue qa" style="left:45.94%;top:14.40%;width:5.42%;height:5.95%"></span>
+              <span class="lamp white w1" style="left:52.19%;top:15.34%;width:3.23%;height:5.01%"></span>
+              <span class="lamp white w2" style="left:60.00%;top:16.12%;width:3.33%;height:5.32%"></span>
+              <span class="lamp blue qa2" style="left:63.96%;top:16.43%;width:5.10%;height:5.79%"></span>
+              <span class="lamp red qb2" style="left:70.31%;top:17.06%;width:5.21%;height:5.95%"></span>
+              <span class="lamp blue qa" style="left:50.00%;top:23.94%;width:5.10%;height:4.54%"></span>
+              <span class="lamp blue qa2" style="left:55.21%;top:23.94%;width:5.10%;height:4.69%"></span>
+              <span class="lamp white w1" style="left:60.42%;top:24.26%;width:3.02%;height:4.54%"></span>
+              <span class="lamp red qb" style="left:63.54%;top:24.57%;width:4.79%;height:4.38%"></span>
+              <span class="lamp red qb2" style="left:68.44%;top:24.73%;width:4.79%;height:4.38%"></span>
+              <span class="lamp blue fa" style="left:74.48%;top:64.01%;width:3.33%;height:1.56%"></span>
+              <span class="lamp red fb" style="left:90.62%;top:64.01%;width:2.08%;height:1.56%"></span>
+              <span class="lamp head h1" style="left:65.62%;top:54.77%;width:3.12%;height:4.69%"></span>
+              <span class="lamp head h2" style="left:95.52%;top:55.09%;width:1.56%;height:4.38%"></span>
+            </div>
+          </div>
+          <div class="vitals">
+            <a href="#staff"><small>ZAMĚSTNANCI</small><b>${staffCount}</b><span>celkem</span></a>
+            <a href="${state.isAdmin ? '#admin/leaves' : '#staff'}"><small>NEPŘÍTOMNÍ</small><b>${absentToday ?? '—'}</b><span>dnes</span></a>
+            <a href="#calendar"><small>AKCE</small><b>${eventsThisWeek}</b><span>tento týden</span></a>
+          </div>
+          <div class="monitor-status"><span>● EMS V PROVOZU</span><span>${new Date().toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>
+        </div>`;
+      // Faint ECG trace behind the greeting: a normal sinus beat repeated across the width.
+      const beat = (x) => [[x, 70], [x + 60, 70], [x + 72, 64], [x + 84, 70], [x + 104, 70], [x + 112, 76], [x + 122, 18], [x + 132, 96], [x + 140, 70], [x + 170, 70], [x + 186, 60], [x + 202, 70], [x + 240, 70]];
+      const ecgPoints = Array.from({ length: 6 }, (_, i) => beat(i * 240)).flat().map(([x, y]) => `${x},${y}`).join(' ');
+      box.innerHTML = `
+        <div class="today-ecg" aria-hidden="true"><svg viewBox="0 0 1440 120" preserveAspectRatio="none"><polyline class="today-ecg-base" points="${ecgPoints}"/><polyline class="today-ecg-trace" points="${ecgPoints}"/></svg></div>
+        <div class="today-hello">
+          <h1>${hello}${firstName ? `, ${escapeHtml(firstName)}` : ''}</h1>
+          <p>${[me.profile?.callsign, me.profile?.positionName, me.leave?.active ? `omluvenka do ${czDay(me.leave.active.endsOn)}` : 'k dispozici'].filter(Boolean).map(escapeHtml).join(' · ')}</p>
+        </div>
+        <div class="today-grid">
+        <div class="today-card">
+          <b>Co na tebe čeká</b>
+          ${todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo. 👌</p>'}
+        </div>
+        ${monitorHtml}
+        </div></div>`;
+    } catch { box.innerHTML = ''; }
   }
 
   // ---------- customizable dashboard (order + show/hide, per-browser via localStorage) ----------
@@ -2746,7 +2858,7 @@
           <div class="promo-field"><label for="calLocationInput">Místo</label><input type="text" id="calLocationInput" maxlength="120" value="${escapeHtml(event?.location || '')}" placeholder="Např. Pillbox, 2. patro"></div>
           <div class="promo-field"><label for="calCapacityInput">Kapacita <span class="optional">(nepovinné)</span></label><input type="number" id="calCapacityInput" min="1" max="500" value="${event?.capacity || ''}" placeholder="bez omezení"></div>
         </div>
-        <div class="promo-field"><label for="calDeptInput">Pro koho</label><select id="calDeptInput">${deptOptions.map((dept) => `<option value="${escapeHtml(dept.id)}"${(event?.departmentId || '') === dept.id ? ' selected' : ''}>${escapeHtml(dept.name)}</option>`).join('')}</select></div>
+        <div class="promo-field"><label for="calDeptInput">Čí je akce <span class="optional">(kdo se může přihlásit)</span></label><select id="calDeptInput">${deptOptions.map((dept) => `<option value="${escapeHtml(dept.id)}"${(event?.departmentId || '') === dept.id ? ' selected' : ''}>${escapeHtml(dept.name)}</option>`).join('')}</select></div>
         <div class="promo-field"><label for="calDescInput">Popis</label><textarea id="calDescInput" maxlength="3000" placeholder="Co si vzít, co se bude probírat…">${escapeHtml(event?.description || '')}</textarea></div>
         <div data-ping-host></div>
         <p class="promo-error" id="calError" hidden></p>
@@ -2874,7 +2986,7 @@
           : `<p class="ping-off">${icon('megaphone')}<span>${offNote()}</span></p>`}
         ${showPicks ? `<div class="ping-body">
           ${audience ? `<div class="ping-label">Pro koho</div><p class="ping-hint">Kdo je vybraný, ten oznámení uvidí ve zvonečku${posting ? ' a bot ho na Discordu označí' : ''}. Nikdo vybraný = všichni.</p>` : ''}
-          ${chips.length ? `<div class="ping-label">${audience ? 'Role' : 'Označit role'}</div><div class="ping-chips">${chips.join('')}</div>` : (audience ? '' : '<p class="ping-empty">Nemáš žádnou roli, kterou bys mohl/a označit.</p>')}
+          ${chips.length ? `<div class="ping-label">${audience ? 'Role' : 'Koho upozornit na Discordu'}</div><div class="ping-chips">${chips.join('')}</div>` : (audience ? '' : '<p class="ping-empty">Nemáš žádnou roli, kterou bys mohl/a označit.</p>')}
           ${options.people?.length ? `<div class="ping-label">${audience ? 'Lidé' : 'Označit lidi'}</div>
           <div class="ping-chips">
             ${pickedPeople.map((person) => `<button type="button" class="ping-chip on person" data-ping-person-remove="${escapeHtml(person.id)}" aria-label="Odebrat ${escapeHtml(person.name)}">@${escapeHtml(person.name)} ×</button>`).join('')}
@@ -4919,7 +5031,7 @@
   }
 
   const ADMIN_SECTIONS = [
-    { key: 'overview', label: 'Přehled', desc: 'Co právě čeká na vyřízení.' },
+    { key: 'overview', label: 'Co čeká na vyřízení', desc: 'Co právě čeká na vyřízení.' },
     { key: 'users', label: 'Uživatelská data', desc: 'Data uživatelů, zadávání testů a jejich správa.' },
     { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
     { key: 'questions', label: 'Otázky ke kapitolám', desc: 'Otázky, ze kterých se skládají testy.' },
@@ -4936,16 +5048,59 @@
     { key: 'guide', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
   ];
 
+  // Small counters next to menu items where something waits for you.
+  let navBadgesLoadedAt = 0;
+  let navBadgesCache = null;
+
+  async function loadNavBadges() {
+    // A pulsing yellow dot means "something here needs you"; the reason is in the tooltip.
+    const setBadge = (key, text) => {
+      $$(`[data-nav-badge="${key}"]`).forEach((badge) => {
+        badge.textContent = '';
+        badge.hidden = !text;
+        badge.title = text || '';
+        badge.setAttribute('aria-label', text || '');
+      });
+    };
+    try {
+      // The sidebar re-renders on every page change; don't refetch every time.
+      if (!navBadgesCache || Date.now() - navBadgesLoadedAt > 60e3) {
+        navBadgesLoadedAt = Date.now();
+        navBadgesCache = await Promise.all([
+          fetch('/api/promotions', { credentials: 'same-origin' }).then((r) => r.json()),
+          fetch('/api/vehicles', { credentials: 'same-origin' }).then((r) => r.json()),
+          state.isAdmin ? fetch('/api/leave', { credentials: 'same-origin' }).then((r) => r.json()) : null,
+        ]);
+      }
+      const [promotions, vehicles, leaves] = navBadgesCache;
+      const votes = promotions.awaitingMyVote || 0;
+      const toExecute = (promotions.awaitingExecution || []).filter((request) => !request.isOwn).length;
+      setBadge('promotions', votes ? 'Čeká na tvůj hlas' : toExecute ? 'Povýšení čeká na provedení' : '');
+      const defects = (vehicles.vehicles || []).filter((vehicle) => vehicle.myRole || vehicles.canManage).reduce((sum, vehicle) => sum + (vehicle.openDefects?.length || 0), 0);
+      setBadge('vehicles', defects ? 'Nahlášená závada na tvém vozidle' : '');
+      setBadge('leaves', leaves?.overview?.unacknowledged ? 'Omluvenky čekají na přijetí' : '');
+      setBadge('admin', leaves?.overview?.unacknowledged || toExecute ? 'V administraci něco čeká' : '');
+    } catch { /* badges are a nicety */ }
+  }
+
+  // Admin menu split into three blocks instead of 15 items in a row.
+  const ADMIN_NAV_BLOCKS = [
+    ['', ['overview']],
+    ['Lidé', ['users', 'inactive', 'leaves']],
+    ['Obsah a výuka', ['reports', 'questions', 'tests', 'scenarios', 'progress', 'accuracy']],
+    ['Systém', ['notifications', 'bot', 'backups', 'activity', 'guide']],
+  ];
+
   function adminNavHtml() {
     const onAdmin = /^#\/?admin(\/|$)/.test(location.hash);
     const open = onAdmin || Boolean(state.adminNavOpen);
     const items = ADMIN_SECTIONS.filter((section) => !section.superOnly || state.isSuperAdmin);
     return `<div class="nav-group${open ? ' open' : ''}" id="adminNavGroup">
       <div class="nav-group-head">
-        <a class="nav-link" href="#admin" data-special="admin"><span>${icon('sliders')}</span>Administrace</a>
+        <a class="nav-link" href="#admin" data-special="admin"><span>${icon('sliders')}</span>Administrace<em class="nav-badge" data-nav-badge="admin" hidden></em></a>
         <button class="nav-chevron" type="button" id="adminNavToggle" aria-label="Rozbalit nebo sbalit administraci" aria-expanded="${open}">${icon('chevron')}</button>
       </div>
-      <div class="nav-sub">${items.map((section) => `<a class="nav-sublink${onAdmin && state.adminTab === section.key ? ' active' : ''}" href="#admin/${section.key}" data-admin-link="${section.key}">${escapeHtml(section.label)}</a>`).join('')}</div>
+      <div class="nav-sub">${ADMIN_NAV_BLOCKS.map(([title, keys]) => { const inBlock = items.filter((section) => keys.includes(section.key)); return inBlock.length ? `${title ? `<small class="nav-sub-heading">${title}</small>` : ''}${inBlock.map((section) => `<a class="nav-sublink${onAdmin && state.adminTab === section.key ? ' active' : ''}" href="#admin/${section.key}" data-admin-link="${section.key}">${escapeHtml(section.label)}${section.key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : ''}</a>`).join('')}` : ''; }).join('')}</div>
     </div>`;
   }
 
@@ -5819,7 +5974,7 @@
       const postings = recruitment?.postings || [];
       const pending = recruitment?.pendingCount;
       return `${postings.length
-        ? `<ul class="dept-widget-list">${postings.map((posting) => `<li><a href="#board">${escapeHtml(posting.title)}</a><small>Nástěnka</small></li>`).join('')}</ul>`
+        ? `<ul class="dept-widget-list">${postings.map((posting) => `<li><a href="#board">${escapeHtml(posting.title)}</a><small>Nábory</small></li>`).join('')}</ul>`
         : '<p class="dept-widget-empty">Oddělení teď nenabírá.</p>'}
         ${pending !== null && pending !== undefined ? `<a class="dept-widget-pending" href="#board">Čekající žádosti o akreditaci <span class="dept-chip">${pending}</span></a>` : ''}`;
     }
@@ -6220,19 +6375,19 @@
   let departmentBoardCache = null;
 
   async function renderDepartmentBoard() {
-    document.title = 'Nástěnka · EMS Internal System';
+    document.title = 'Nábory · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>NÁSTĚNKA</div><h1>Nástěnka náboru</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>NÁBORY</div><h1>Nábory do oddělení</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
       <div id="departmentBoardBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
       const response = await fetch('/api/department-board', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst nástěnku.');
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst nábory.');
       departmentBoardCache = result;
       renderDepartmentBoardBody();
     } catch (error) {
-      $('#departmentBoardBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst nástěnku.')}</div>`;
+      $('#departmentBoardBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst nábory.')}</div>`;
     }
   }
 
@@ -8683,7 +8838,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -8839,6 +8994,7 @@
     $('#browseBtn').onclick = () => { location.hash = 'library'; };
     $('#dashboardSettingsBtn').onclick = openDashboardSettings;
     $('#quickBtn').onclick = () => { location.hash = 'xabcde'; };
+    $('#tabbarSearch')?.addEventListener('click', openSearch);
     $$('[data-home]').forEach((link) => link.addEventListener('click', closeSidebar));
     $$('[data-back-home]').forEach((button) => button.onclick = () => { location.hash = 'library'; });
 
@@ -8847,6 +9003,14 @@
       document.documentElement.dataset.theme = next;
       localStorage.setItem('ems-theme', next);
     };
+    $('#userPanel').addEventListener('click', (event) => {
+      if (event.target.closest('.user-menu')) return;
+      event.stopPropagation();
+      $('#userMenu').hidden = !$('#userMenu').hidden;
+    });
+    document.addEventListener('click', () => { if ($('#userMenu')) $('#userMenu').hidden = true; });
+    $('#userMenuTheme').onclick = () => $('#themeBtn').click();
+    $('#userMenuLogout').onclick = () => $('#logoutBtn').click();
     const savedTheme = localStorage.getItem('ems-theme');
     if (savedTheme) document.documentElement.dataset.theme = savedTheme;
 
