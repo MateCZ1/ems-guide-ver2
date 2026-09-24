@@ -387,7 +387,6 @@
       [4, 'oblasti'],
     ].map(([value, label]) => `<div class="hero-stat"><b>${value}</b><span>${label}</span></div>`).join('');
     $('#disclaimerText').textContent = data.disclaimer;
-    loadSiteAnnouncement();
     loadDutyStrip();
     renderHomeProgress();
     renderDailyQuestion();
@@ -665,22 +664,6 @@
     }).join('');
     container.innerHTML = ringsHtml;
     container.hidden = !ringsHtml;
-  }
-
-  async function loadSiteAnnouncement() {
-    const section = $('#siteAnnouncement');
-    if (!section) return;
-    try {
-      const response = await fetch('/api/announcement', { credentials: 'same-origin', cache: 'no-store' });
-      if (!response.ok) return;
-      const result = await response.json();
-      if (!result.ok || !result.announcement) { section.hidden = true; return; }
-      $('#siteAnnouncementText').textContent = result.announcement.message;
-      $('#siteAnnouncementExpiry').textContent = `Platí do ${new Date(result.announcement.expiresAt).toLocaleString('cs')}`;
-      section.hidden = false;
-    } catch {
-      // Best effort — appka to zkusí znovu při dalším renderu/tiku.
-    }
   }
 
   function renderRecommendedPath() {
@@ -4894,7 +4877,7 @@
     { key: 'progress', label: 'Postup', desc: 'Kolik lidí přečetlo které téma.' },
     { key: 'accuracy', label: 'Přesnost témat', desc: 'Ve kterých tématech čtenáři nejvíc chybují.' },
     { key: 'inactive', label: 'Neaktivní', desc: 'Kdo se na webu dlouho neukázal.' },
-    { key: 'announcements', label: 'Oznámení', desc: 'Zprávy, které se zobrazí všem na hlavní stránce.' },
+    { key: 'announcements', label: 'Oznámení', desc: 'Zprávy, které přijdou všem do zvonečku — a podle nastavení i na Discord.' },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
     { key: 'notifications', label: 'Discord oznámení', desc: 'Co bot posílá na Discord a kam — soukromou zprávou, nebo do kanálu.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
@@ -5075,7 +5058,7 @@
       ['Zadat test (i více lidem), zrušit ho a obodovat', 0, 1, 1, 'Zadaný test přepne uživatele do testovacího režimu.'],
       ['Upravit otázky ke kapitolám', 0, 1, 1],
       ['Vytvořit, upravit a smazat modelové situace', 0, 1, 1],
-      ['Zveřejnit oznámení na hlavní stránce', 0, 1, 1],
+      ['Poslat oznámení všem do zvonečku (a na Discord)', 0, 1, 1],
       ['Ručně opravit volačku komukoli', 0, 1, 1, 'Pojistka pro případ, že se přezdívka nesynchronizuje správně.'],
       ['Přiřadit oddělení a nastavit Chiefa oddělení', 0, 1, 1, 'V oddělení může být Chief jen jeden — nastavením se odebere předchozímu.'],
       ['Přijímat omluvenky', 0, 1, 1, 'Omluvenka platí i bez toho — „Přijímám“ jen potvrdí, že o ní vedení ví.'],
@@ -5108,7 +5091,7 @@
     ['progress', 'Kolik procent lidí s přístupem přečetlo které téma.', 'Rozbal oblast a kapitolu. Hodí se, když hledáš témata, která nikdo nečte.'],
     ['accuracy', 'Témata, ve kterých čtenáři nejvíc chybují v testech.', 'Seřazeno od nejnižší úspěšnosti. Slabé téma je kandidát na srozumitelnější text, podnět předej super adminovi.'],
     ['inactive', 'Lidé, kteří se na webu dlouho neukázali.', 'Seřazeno od nejdéle neaktivních. Použij to, když chceš někoho připomenout nebo zkontrolovat, že zaostává.'],
-    ['announcements', 'Zpráva, která se zobrazí všem na hlavní stránce.', 'Napiš text, nastav, do kdy platí, a zveřejni. Po vypršení samo zmizí, aktivní oznámení jde ukončit dřív.'],
+    ['announcements', 'Zpráva, která přijde všem do zvonečku.', 'Napiš text, nastav, do kdy platí, případně vyber, koho označit na Discordu, a zveřejni. Po vypršení ze zvonečku samo zmizí, aktivní oznámení jde ukončit dřív.'],
     ['activity', 'Záznam změn, které admini na webu udělali.', 'Slouží ke kontrole a dohledání, kdo co změnil, včetně úprav textu materiálů. Vidí ho jen super admin.'],
   ];
 
@@ -5170,7 +5153,7 @@
                 <li>Zadání a obodování testů</li>
                 <li>Vyřízení hlášení nepřesností (stav, přiřazení, poznámka)</li>
                 <li>Úprava otázek ke kapitolám a modelových situací</li>
-                <li>Oznámení na hlavní stránce</li>
+                <li>Oznámení ve zvonečku</li>
                 <li>Sledování postupu, přesnosti témat a neaktivních lidí</li>
               </ul>
             </div>
@@ -6659,10 +6642,10 @@
       <div id="announcementCurrentWrap"><div class="empty-card">${skeletonHtml(1)}</div></div>
       <h3 class="badge-section-title" style="font-size:15px;margin-top:20px">Nové oznámení</h3>
       <div class="announcement-composer">
-        <label for="announcementMessageInput">Text (zobrazí se jako banner na hlavní stránce)</label>
+        <label for="announcementMessageInput">Text (přijde všem do zvonečku)</label>
         <textarea id="announcementMessageInput" rows="3" maxlength="300" placeholder="Např. V sobotu 20:00 proběhne údržba serveru, appka nebude pár minut dostupná…"></textarea>
         <small class="announcement-char-count" id="announcementCharCount">0/300</small>
-        <label>Platí do</label>
+        <label>Ve zvonečku do</label>
         <div class="announcement-expiry-chips">
           <button type="button" class="btn ghost small" data-hours="6">6 hodin</button>
           <button type="button" class="btn ghost small active" data-hours="24">1 den</button>
@@ -6670,14 +6653,12 @@
           <button type="button" class="btn ghost small" data-hours="168">1 týden</button>
         </div>
         <input type="datetime-local" id="announcementExpiryInput">
-        <div class="announcement-preview-label">Náhled na hlavní stránce</div>
-        <section class="site-announcement" id="announcementPreview" style="margin:0">
-          <span class="site-announcement-icon" aria-hidden="true">📣</span>
-          <div class="site-announcement-body">
-            <p id="announcementPreviewText">Tady se objeví text oznámení…</p>
-            <small id="announcementPreviewExpiry"></small>
-          </div>
-        </section>
+        <div class="announcement-preview-label">Náhled ve zvonečku</div>
+        <div class="notification-item announcement unread announcement-preview" id="announcementPreview">
+          <span class="notification-tag">📣 Oznámení</span>
+          <span id="announcementPreviewText">Tady se objeví text oznámení…</span>
+          <small id="announcementPreviewExpiry"></small>
+        </div>
         <div id="announcementPingHost"></div>
         <div class="report-actions" style="margin-top:6px">
           <button type="button" class="btn primary" id="announcementPublishBtn">📣 Zveřejnit oznámení</button>
@@ -6697,7 +6678,7 @@
       $('#announcementCharCount').textContent = `${$('#announcementMessageInput').value.length}/300`;
       $('#announcementPreviewText').textContent = text || 'Tady se objeví text oznámení…';
       const expiryVal = $('#announcementExpiryInput').value;
-      $('#announcementPreviewExpiry').textContent = expiryVal ? `Platí do ${new Date(expiryVal).toLocaleString('cs')}` : '';
+      $('#announcementPreviewExpiry').textContent = [state.displayName, expiryVal ? `ve zvonečku do ${new Date(expiryVal).toLocaleString('cs')}` : ''].filter(Boolean).join(' · ');
     };
     $('#announcementMessageInput').oninput = () => { updatePreview(); discordPing.refresh(); };
     $('#announcementExpiryInput').oninput = () => {
@@ -6720,7 +6701,7 @@
       const expiryVal = $('#announcementExpiryInput').value;
       if (!expiryVal) return;
       const expiresAt = new Date(expiryVal);
-      if (!confirm(`Zveřejnit tohle oznámení na hlavní stránce do ${expiresAt.toLocaleString('cs')}?`)) return;
+      if (!confirm(`Poslat tohle oznámení všem do zvonečku (do ${expiresAt.toLocaleString('cs')})?`)) return;
       const btn = $('#announcementPublishBtn');
       btn.disabled = true;
       btn.textContent = 'Zveřejňuji…';
@@ -6784,7 +6765,7 @@
   }
 
   async function endAnnouncementNow(id) {
-    if (!confirm('Ukončit tohle oznámení hned teď? Zmizí z hlavní stránky.')) return;
+    if (!confirm('Ukončit tohle oznámení hned teď? Zmizí všem ze zvonečku.')) return;
     try {
       const response = await fetch('/api/admin/announcements', {
         method: 'DELETE',
@@ -6795,7 +6776,7 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Ukončení selhalo.');
       loadAnnouncementsAdminData();
-      if (location.hash === '#home' || !location.hash) loadSiteAnnouncement();
+      loadNotifications();
     } catch (error) {
       alert(error.message || 'Ukončení selhalo.');
     }
@@ -9153,7 +9134,6 @@
         if (expiresAt - Date.now() < 20 * 60 * 1000) await refreshSessionSilently();
       }
       loadNotifications();
-      if (location.hash === '#home' || !location.hash) loadSiteAnnouncement();
     } catch {
       // Best effort — appka to zkusí znovu při dalším tiku.
     }
@@ -9186,9 +9166,10 @@
       return;
     }
     list.innerHTML = state.notifications.map((entry) => `
-      <button type="button" class="notification-item${entry.read ? '' : ' unread'}" data-notification-id="${escapeHtml(entry.id)}" data-link="${escapeHtml(entry.link || '')}">
+      <button type="button" class="notification-item${entry.kind === 'announcement' ? ' announcement' : ''}${entry.read ? '' : ' unread'}" data-notification-id="${escapeHtml(entry.id)}" data-link="${escapeHtml(entry.link || '')}">
+        ${entry.kind === 'announcement' ? '<span class="notification-tag">📣 Oznámení</span>' : ''}
         <span>${escapeHtml(entry.message)}</span>
-        <small>${new Date(entry.createdAt).toLocaleString('cs')}</small>
+        <small>${entry.kind === 'announcement' ? `${entry.author ? `${escapeHtml(entry.author)} · ` : ''}` : ''}${new Date(entry.createdAt).toLocaleString('cs')}</small>
       </button>`).join('');
     $$('.notification-item', list).forEach((button) => button.onclick = () => openNotification(button.dataset.notificationId, button.dataset.link));
   }

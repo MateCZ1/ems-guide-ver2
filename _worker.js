@@ -179,7 +179,6 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/test/assign' && request.method === 'POST') return assignTest(request, env, session);
   if (url.pathname === '/api/admin/test/preview' && request.method === 'POST') return previewTestContent(request, env, session);
   if (url.pathname === '/api/admin/test/assign/bulk' && request.method === 'POST') return bulkAssignTest(request, env, session);
-  if (url.pathname === '/api/announcement' && request.method === 'GET') return getCurrentAnnouncement(env);
   if (url.pathname === '/api/admin/announcements' && request.method === 'GET') return listAnnouncements(env, session);
   if (url.pathname === '/api/admin/announcements' && request.method === 'POST') return createAnnouncement(request, env, session);
   if (url.pathname === '/api/admin/announcements' && request.method === 'DELETE') return deleteAnnouncement(request, env, session);
@@ -590,16 +589,32 @@ async function notify(env, discordId, kind, message, link) {
   }
 }
 
+// Site-wide announcements (Administrace → Oznámení) show at the top of
+// everyone's bell while they're valid; reads are tracked per person.
+const ANNOUNCEMENT_ID_PREFIX = 'announcement:';
+
 async function listNotifications(env, session) {
   if (!env.DB) return json({ ok: true, unreadCount: 0, entries: [] });
-  const { results } = await env.DB.prepare(
-    'SELECT id, kind, message, link, read, created_at FROM notifications WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 30'
-  ).bind(session.sub).all();
-  const unreadRow = await env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE discord_id = ?1 AND read = 0').bind(session.sub).first();
+  const [{ results }, unreadRow, { results: announcementRows }] = await Promise.all([
+    env.DB.prepare('SELECT id, kind, message, link, read, created_at FROM notifications WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 30').bind(session.sub).all(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE discord_id = ?1 AND read = 0').bind(session.sub).first(),
+    env.DB.prepare(
+      `SELECT a.id, a.message, a.created_by_name, a.created_at, a.expires_at,
+              EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.discord_id = ?1) AS is_read
+       FROM announcements a WHERE a.expires_at > ?2 ORDER BY a.created_at DESC LIMIT 10`
+    ).bind(session.sub, new Date().toISOString()).all(),
+  ]);
+  const announcements = (announcementRows || []).map((row) => ({
+    id: `${ANNOUNCEMENT_ID_PREFIX}${row.id}`, kind: 'announcement', message: row.message, link: null,
+    read: Boolean(row.is_read), createdAt: row.created_at, expiresAt: row.expires_at, author: row.created_by_name || '',
+  }));
   return json({
     ok: true,
-    unreadCount: unreadRow?.n || 0,
-    entries: results.map((row) => ({ id: row.id, kind: row.kind, message: row.message, link: row.link, read: Boolean(row.read), createdAt: row.created_at })),
+    unreadCount: (unreadRow?.n || 0) + announcements.filter((entry) => !entry.read).length,
+    entries: [
+      ...announcements,
+      ...results.map((row) => ({ id: row.id, kind: row.kind, message: row.message, link: row.link, read: Boolean(row.read), createdAt: row.created_at })),
+    ],
   });
 }
 
@@ -611,22 +626,25 @@ async function markNotificationsRead(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
+  const nowIso = new Date().toISOString();
   if (body?.all === true) {
-    await env.DB.prepare('UPDATE notifications SET read = 1 WHERE discord_id = ?1 AND read = 0').bind(session.sub).run();
+    await env.DB.batch([
+      env.DB.prepare('UPDATE notifications SET read = 1 WHERE discord_id = ?1 AND read = 0').bind(session.sub),
+      env.DB.prepare(
+        'INSERT INTO announcement_reads (announcement_id, discord_id, read_at) SELECT id, ?1, ?2 FROM announcements WHERE expires_at > ?2 ON CONFLICT(announcement_id, discord_id) DO NOTHING'
+      ).bind(session.sub, nowIso),
+    ]);
     return json({ ok: true });
   }
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID.' }, 400);
+  if (id.startsWith(ANNOUNCEMENT_ID_PREFIX)) {
+    await env.DB.prepare('INSERT INTO announcement_reads (announcement_id, discord_id, read_at) VALUES (?1, ?2, ?3) ON CONFLICT(announcement_id, discord_id) DO NOTHING')
+      .bind(id.slice(ANNOUNCEMENT_ID_PREFIX.length), session.sub, nowIso).run();
+    return json({ ok: true });
+  }
   await env.DB.prepare('UPDATE notifications SET read = 1 WHERE id = ?1 AND discord_id = ?2').bind(id, session.sub).run();
   return json({ ok: true });
-}
-
-async function getCurrentAnnouncement(env) {
-  if (!env.DB) return json({ ok: true, announcement: null });
-  const row = await env.DB.prepare(
-    'SELECT id, message, expires_at FROM announcements WHERE expires_at > ?1 ORDER BY created_at DESC LIMIT 1'
-  ).bind(new Date().toISOString()).first();
-  return json({ ok: true, announcement: row ? { id: row.id, message: row.message, expiresAt: row.expires_at } : null });
 }
 
 async function listAnnouncements(env, session) {
@@ -676,7 +694,7 @@ async function createAnnouncement(request, env, session) {
   ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString()).run();
 
   await logActivity(env, session, 'announcement.create', message.slice(0, 80), { expiresAt: expiresAt.toISOString() });
-  await botNotify(env, 'announcement_created', [], `📣 **Oznámení:** ${message}\n${siteLink(env, 'home')}`, null, ping);
+  await botNotify(env, 'announcement_created', [], `📣 **Oznámení:** ${message}\n— ${session.displayName || 'vedení'}`, null, ping);
   return json({
     ok: true,
     announcement: { id, message, createdByName: session.displayName, createdAt: nowIso, expiresAt: expiresAt.toISOString(), active: true },
@@ -4076,7 +4094,7 @@ const BOT_EVENTS = [
   { key: 'event_created', audience: 'channel', label: 'Nová akce v kalendáři', who: 'Když někdo vytvoří akci.' },
   { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor.' },
   { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
-  { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení na hlavní stránce', who: 'Když admin zveřejní oznámení.' },
+  { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku).' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));

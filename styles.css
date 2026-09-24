@@ -2024,3 +2024,10 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .backup-size { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .backup-row a.btn { text-decoration: none; }
 @media (max-width: 560px) { .backup-row { grid-template-columns: minmax(0, 1fr) auto; } }
+
+/* oznámení ve zvonečku */
+.notification-item.announcement { border-left: 3px solid var(--amber); background: color-mix(in srgb, var(--amber) 7%, transparent); }
+.notification-item.announcement.unread { background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.notification-item .notification-tag { display: block; margin-bottom: 3px; color: var(--amber); font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.notification-item.announcement > span:not(.notification-tag) { white-space: pre-line; }
+.announcement-preview { max-width: 420px; border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 12px; cursor: default; }

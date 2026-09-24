@@ -51,3 +51,30 @@ test('hledání najde lidi i bez diakritiky, jen svoje auta, akce a stránky jen
   assert.deepEqual((await search(admin, 'sterilni')).pages.map((p) => p.departmentName), ['Surgery']);
   assert.deepEqual((await search(diego, 'x')).people, [], 'aspoň dva znaky');
 });
+
+test('oznámení přijde všem do zvonečku (i těm, kdo se přihlásí později), přečtení je pro každého zvlášť, po vypršení zmizí', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const created = await call(ctx, admin, 'POST', '/api/admin/announcements', { message: 'V sobotu porada celé EMS.', expiresAt: new Date(Date.now() + 86400e3).toISOString() });
+  assert.equal(created.status, 200);
+
+  const diego = await login(ctx, '2', READER);
+  const bell = async (cookie) => (await call(ctx, cookie, 'GET', '/api/notifications')).body;
+  let mine = await bell(diego);
+  assert.equal(mine.unreadCount, 1);
+  assert.equal(mine.entries[0].kind, 'announcement');
+  assert.equal(mine.entries[0].message, 'V sobotu porada celé EMS.');
+  assert.equal(mine.entries[0].read, false);
+
+  await call(ctx, diego, 'POST', '/api/notifications/read', { id: mine.entries[0].id });
+  mine = await bell(diego);
+  assert.equal(mine.unreadCount, 0);
+  assert.equal(mine.entries[0].read, true);
+  assert.equal((await bell(await login(ctx, '4', READER))).unreadCount, 1, 'Olga ho má pořád nepřečtené');
+
+  await call(ctx, admin, 'POST', '/api/notifications/read', { all: true });
+  assert.equal((await bell(admin)).unreadCount, 0, '„označit vše“ zahrne i oznámení');
+
+  ctx.db.prepare('UPDATE announcements SET expires_at = ?').run(new Date(Date.now() - 1000).toISOString());
+  assert.equal((await bell(await login(ctx, '4', READER))).entries.length, 0, 'po vypršení zmizí');
+});
