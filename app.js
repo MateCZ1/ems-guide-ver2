@@ -120,6 +120,8 @@
   ICON_PATHS.female = '<circle cx="12" cy="9" r="5"/><path d="M12 14v7M9 18h6"/>';
   ICON_PATHS.male = '<circle cx="10" cy="14" r="5"/><path d="m13.5 10.5 6-6M15 4.5h4.5V9"/>';
   ICON_PATHS.shirt ='<path d="M9 4 4.5 6.5 6 11l2-.8V20h8v-9.8l2 .8 1.5-4.5L15 4c-.4 1.4-1.6 2.3-3 2.3S9.4 5.4 9 4z"/>';
+  ICON_PATHS.calendar = '<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>';
+  ICON_PATHS.shield = '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -385,6 +387,7 @@
     ].map(([value, label]) => `<div class="hero-stat"><b>${value}</b><span>${label}</span></div>`).join('');
     $('#disclaimerText').textContent = data.disclaimer;
     loadSiteAnnouncement();
+    loadDutyStrip();
     renderHomeProgress();
     renderDailyQuestion();
     renderTopStreaks();
@@ -1693,7 +1696,7 @@
     }
   }
 
-  function renderSpecial(type) {
+  function renderSpecial(type, arg = null) {
     state.realm = (type === 'xabcde' || type === 'als') ? 'field' : 'all';
     localStorage.setItem('ems-realm', state.realm);
     renderSidebarNavigation();
@@ -1718,6 +1721,8 @@
     else if (type === 'promotions') renderPromotions();
     else if (type === 'changelog') renderChangelog();
     else if (type === 'uniforms') renderUniforms();
+    else if (type === 'leave') renderLeave();
+    else if (type === 'calendar') renderCalendar(arg);
     else if (type === 'help') renderHelp();
     else renderSources();
   }
@@ -2084,6 +2089,7 @@
         <p class="promo-vote-summary">${closed
           ? `Výsledek hlasování: <b>${voting.for} pro</b> · <b>${voting.against} proti</b>`
           : `Hlasovali ${voting.voted} z ${voting.total} správců`}</p>` : ''}
+      ${!closed && request.deadlineAt ? `<p class="promo-deadline">${icon('clock')}Hlasování skončí nejpozději ${escapeHtml(timeLeftText(request.deadlineAt))}</p>` : ''}
       ${request.executedCallsign ? `<p class="promo-vote-summary">Nová volačka: <b>${escapeHtml(request.executedCallsign)}</b></p>` : ''}
       <small>Odesláno ${escapeHtml(formatEditDate(request.createdAt))}${request.decidedAt ? ` · Vyřízeno ${escapeHtml(formatEditDate(request.decidedAt))}` : ''}${request.executedAt ? ` · Provedeno ${escapeHtml(formatEditDate(request.executedAt))}` : ''}</small>
     </div>`;
@@ -2122,8 +2128,10 @@
       </div>
       <p class="promo-vote-change">${escapeHtml(request.currentPosition)} → <b>${escapeHtml(request.desiredPosition)}</b></p>
       ${request.message ? `<p class="promo-message">„${escapeHtml(request.message)}“</p>` : ''}
+      ${request.discipline && disciplineSummary(request.discipline) ? `<p class="promo-discipline${request.discipline.warning ? ' warning' : ''}">${icon('shield')}Aktivní záznamy: ${escapeHtml(disciplineSummary(request.discipline))}</p>` : ''}
       ${promotionVoteBarHtml(voting, true)}
       <p class="promo-vote-summary">Hlasovali ${voting.voted} z ${voting.total} · ${voting.for} pro · ${voting.against} proti</p>
+      ${request.deadlineAt ? `<p class="promo-deadline">${icon('clock')}Končí ${escapeHtml(timeLeftText(request.deadlineAt))} <small>(${escapeHtml(eventWhen(request.deadlineAt, false))})</small></p>` : ''}
       <ul class="promo-voters">${voting.voters.map((voter) => promotionVoterHtml(voter, voter.id === me)).join('')}</ul>
       ${request.canVote ? `<div class="promo-vote-actions">
         <button type="button" class="btn small promo-vote-btn for${request.myVote === 'for' ? ' chosen' : ''}" data-promo-vote="${escapeHtml(request.id)}" data-vote="for" aria-pressed="${request.myVote === 'for'}">Pro</button>
@@ -2148,7 +2156,7 @@
           <b>Probíhající hlasování</b>
           ${awaitingMyVote ? `<span class="promo-status pending">Čeká na tvůj hlas: ${awaitingMyVote}</span>` : ''}
         </div>
-        <p class="edit-note">Rozhodne většina, až hlasují všichni správci ze seznamu. Remíza znamená zamítnutí.</p>
+        <p class="edit-note">Rozhodne většina, až hlasují všichni správci ze seznamu — nejpozději ale po 4 dnech, pak rozhodnou odevzdané hlasy. Remíza znamená zamítnutí. Kdo nehlasoval, dostane po 2 dnech a 12 hodin před koncem připomínku.</p>
         ${pendingRequests.map(promotionRequestRowHtml).join('')}
       </section>` : ''}
       ${awaitingExecution.length ? `<section class="promo-votes">
@@ -2283,6 +2291,713 @@
     } catch (error) {
       alert(error.message || 'Hlas se nepodařilo uložit.');
       buttons.forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  function showToast(message) {
+    const stack = $('#badgeToastStack');
+    if (!stack) return;
+    const toast = document.createElement('div');
+    toast.className = 'badge-toast info-toast';
+    toast.innerHTML = `<span class="badge-toast-copy"><span class="badge-toast-title">${escapeHtml(message)}</span></span>`;
+    stack.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add('show'));
+    setTimeout(() => {
+      toast.classList.remove('show');
+      setTimeout(() => toast.remove(), 300);
+    }, 3200);
+  }
+
+  // ---------- shared date helpers (omluvenky + kalendář) ----------
+  function localYmd(date = new Date()) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+
+  function shiftYmd(ymd, days) {
+    const date = new Date(`${ymd}T12:00:00`);
+    date.setDate(date.getDate() + days);
+    return localYmd(date);
+  }
+
+  function czDay(ymd) {
+    const [, month, day] = String(ymd).split('-').map(Number);
+    return `${day}. ${month}.`;
+  }
+
+  function leaveRangeText(leave) {
+    return leave.startsOn === leave.endsOn ? czDay(leave.startsOn) : `${czDay(leave.startsOn)} – ${czDay(leave.endsOn)}`;
+  }
+
+  function leaveDays(leave) {
+    const days = Math.round((new Date(`${leave.endsOn}T12:00:00`) - new Date(`${leave.startsOn}T12:00:00`)) / 86400000) + 1;
+    return czechCount(days, 'den', 'dny', 'dní');
+  }
+
+  function eventWhen(iso, withWeekday = true) {
+    return new Date(iso).toLocaleString('cs-CZ', { ...(withWeekday ? { weekday: 'short' } : {}), day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function eventClock(iso) {
+    return new Date(iso).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function timeLeftText(iso) {
+    const ms = new Date(iso) - Date.now();
+    if (ms <= 0) return 'čas vypršel';
+    const minutes = Math.floor(ms / 60000);
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    if (days) return `za ${days} d ${hours} h`;
+    if (hours) return `za ${hours} h ${minutes % 60} min`;
+    return `za ${Math.max(1, minutes)} min`;
+  }
+
+  async function postJson(path, payload, method = 'POST') {
+    const response = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Něco se nepovedlo.');
+    return result;
+  }
+
+  // ---------- omluvenky ----------
+  const LEAVE_STATES = {
+    active: { label: 'Probíhá', cls: 'pending' },
+    upcoming: { label: 'Naplánovaná', cls: 'upcoming' },
+    ended: { label: 'Skončila', cls: 'muted' },
+    cancelled: { label: 'Zrušená', cls: 'muted' },
+  };
+  let leaveCache = null;
+
+  async function fetchLeaves() {
+    const response = await fetch('/api/leave', { credentials: 'same-origin', cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst omluvenky.');
+    leaveCache = result;
+    return result;
+  }
+
+  async function renderLeave() {
+    document.title = 'Omluvenky · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Omluvenky</h1><p>Když nebudeš nějakou dobu k dispozici, dej vedení vědět. Omluvenka platí hned po odeslání — správce ji jen vezme na vědomí. Důvod vidí jen vedení, ostatní v Zaměstnancích uvidí jen „nepřítomen do“.</p></header>
+      <div id="leaveBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    try {
+      await fetchLeaves();
+      renderLeaveBody();
+    } catch (error) {
+      $('#leaveBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function leaveItemHtml(leave, { admin = false } = {}) {
+    const stateInfo = LEAVE_STATES[leave.state] || LEAVE_STATES.ended;
+    const open = leave.state === 'active' || leave.state === 'upcoming';
+    return `<article class="leave-item ${leave.state}" data-leave-id="${escapeHtml(leave.id)}">
+      <div class="leave-item-head">
+        <div>
+          ${admin ? `<b class="leave-who">${leave.callsign ? `<span class="callsign">${escapeHtml(leave.callsign)}</span>` : ''}${escapeHtml(leave.memberName)}</b>` : ''}
+          <b class="leave-range">${escapeHtml(leaveRangeText(leave))}</b><small>${escapeHtml(leaveDays(leave))}</small>
+        </div>
+        <span class="promo-status ${stateInfo.cls}">${stateInfo.label}</span>
+      </div>
+      ${leave.reason ? `<p class="leave-reason">${escapeHtml(leave.reason)}</p>` : ''}
+      <div class="leave-item-foot">
+        ${leave.acknowledgedAt
+          ? `<small class="leave-ack">✓ Přijal/a ${escapeHtml(leave.acknowledgedByName || 'správce')}</small>`
+          : (open ? '<small class="leave-ack waiting">Čeká, až ji správce přijme</small>' : '<small class="leave-ack waiting">Nikdo ji nepřijal</small>')}
+        ${admin && open && !leave.acknowledgedAt ? `<button type="button" class="btn primary small" data-leave-ack="${escapeHtml(leave.id)}">Přijímám</button>` : ''}
+        ${!admin && leave.state === 'active' ? `<button type="button" class="btn ghost small" data-leave-end="${escapeHtml(leave.id)}">Jsem zpět</button>` : ''}
+        ${!admin && leave.state === 'upcoming' ? `<button type="button" class="btn ghost small danger" data-leave-end="${escapeHtml(leave.id)}">Zrušit</button>` : ''}
+      </div>
+    </article>`;
+  }
+
+  function renderLeaveBody() {
+    const container = $('#leaveBody');
+    if (!container || !leaveCache) return;
+    const { today, myLeaves, activeLeave, maxDays } = leaveCache;
+    container.innerHTML = `
+      ${activeLeave ? `<div class="leave-banner"><b>Teď máš omluvenku do ${escapeHtml(czDay(activeLeave.endsOn))}</b><span>Až se vrátíš dřív, klikni u ní na „Jsem zpět“.</span></div>` : ''}
+      <div class="promo-form-card leave-form">
+        <h2>Nahlásit nepřítomnost</h2>
+        <div class="leave-dates">
+          <div class="promo-field"><label for="leaveStart">Od</label><input type="date" id="leaveStart" value="${today}" min="${shiftYmd(today, -7)}"></div>
+          <div class="promo-field"><label for="leaveEnd">Do (včetně)</label><input type="date" id="leaveEnd" value="${shiftYmd(today, 2)}" min="${today}"></div>
+        </div>
+        <div class="leave-presets" role="group" aria-label="Rychlá délka">
+          ${[[1, '1 den'], [3, '3 dny'], [7, 'Týden'], [14, '2 týdny']].map(([days, label]) => `<button type="button" class="chip-btn" data-leave-days="${days}">${label}</button>`).join('')}
+        </div>
+        <div class="promo-field"><label for="leaveReason">Důvod <span class="optional">(nepovinné, vidí jen vedení)</span></label><textarea id="leaveReason" maxlength="500" placeholder="Např. dovolená, škola, osobní důvody…"></textarea></div>
+        <p class="promo-error" id="leaveError" hidden></p>
+        <div class="leave-form-actions"><button type="button" class="btn primary" id="leaveSubmitBtn">Odeslat omluvenku</button><small>Nejdéle ${maxDays} dní, zpětně nejvýš týden.</small></div>
+      </div>
+      <div class="promo-history leave-history">
+        <b>Tvoje omluvenky</b>
+        ${myLeaves.length ? myLeaves.map((leave) => leaveItemHtml(leave)).join('') : '<p class="edit-note">Zatím žádné.</p>'}
+      </div>`;
+
+    $$('[data-leave-days]', container).forEach((button) => button.onclick = () => {
+      const start = $('#leaveStart').value || today;
+      $('#leaveEnd').value = shiftYmd(start, Number(button.dataset.leaveDays) - 1);
+    });
+    $('#leaveStart').onchange = () => {
+      if ($('#leaveEnd').value < $('#leaveStart').value) $('#leaveEnd').value = $('#leaveStart').value;
+    };
+    $('#leaveSubmitBtn').onclick = submitLeave;
+    $$('[data-leave-end]', container).forEach((button) => button.onclick = () => endLeave(button));
+  }
+
+  async function submitLeave() {
+    const errorBox = $('#leaveError');
+    errorBox.hidden = true;
+    const button = $('#leaveSubmitBtn');
+    button.disabled = true;
+    try {
+      await postJson('/api/leave', { startsOn: $('#leaveStart').value, endsOn: $('#leaveEnd').value, reason: $('#leaveReason').value.trim() });
+      await fetchLeaves();
+      renderLeaveBody();
+      showToast('Omluvenka odeslaná. Vedení dostalo upozornění.');
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
+      button.disabled = false;
+    }
+  }
+
+  async function endLeave(button) {
+    const leave = leaveCache?.myLeaves.find((item) => item.id === button.dataset.leaveEnd);
+    if (!leave) return;
+    const question = leave.state === 'upcoming' ? `Zrušit omluvenku ${leaveRangeText(leave)}?` : 'Ukončit omluvenku? Od dneška budeš veden/a jako přítomný/á.';
+    if (!confirm(question)) return;
+    button.disabled = true;
+    try {
+      await postJson('/api/leave/end', { id: leave.id });
+      await fetchLeaves();
+      if ($('#leaveBody')) renderLeaveBody();
+      if ($('#dutyStrip')) loadDutyStrip();
+    } catch (error) {
+      alert(error.message);
+      button.disabled = false;
+    }
+  }
+
+  async function renderLeavesAdmin() {
+    const list = $('#adminList');
+    try {
+      await fetchLeaves();
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const { current, recent, unacknowledged } = leaveCache.overview;
+    list.innerHTML = `
+      <div class="promo-votes leave-admin">
+        <div class="promo-votes-head"><b>Aktuální a nadcházející</b>${unacknowledged ? `<span class="promo-status pending">Čeká na přijetí: ${unacknowledged}</span>` : ''}</div>
+        <p class="edit-note">Omluvenky platí hned. „Přijímám“ jen potvrdí, že o nich vedení ví — dotyčný dostane upozornění.</p>
+        ${current.length ? current.map((leave) => leaveItemHtml(leave, { admin: true })).join('') : '<div class="empty-card">Nikdo teď není omluvený.</div>'}
+      </div>
+      ${recent.length ? `<div class="promo-votes leave-admin">
+        <div class="promo-votes-head"><b>Skončené za posledních 14 dní</b></div>
+        ${recent.map((leave) => leaveItemHtml(leave, { admin: true })).join('')}
+      </div>` : ''}`;
+    $$('[data-leave-ack]', list).forEach((button) => button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await postJson('/api/leave/acknowledge', { id: button.dataset.leaveAck });
+        await renderLeavesAdmin();
+      } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+      }
+    });
+  }
+
+  // ---------- přehled: omluvenka + nejbližší akce ----------
+  async function loadDutyStrip() {
+    const strip = $('#dutyStrip');
+    if (!strip) return;
+    let leaves = null;
+    let calendar = null;
+    try {
+      [leaves, calendar] = await Promise.all([
+        fetchLeaves(),
+        fetch('/api/calendar', { credentials: 'same-origin', cache: 'no-store' }).then((response) => response.json()),
+      ]);
+    } catch {
+      strip.hidden = true;
+      return;
+    }
+    const upcoming = (calendar?.ok ? calendar.upcoming : []).slice(0, 3);
+    const leaveHtml = leaves.activeLeave
+      ? `<div class="duty-card away">
+          <span class="duty-label">${icon('clock')}Omluvenka</span>
+          <b>Máš omluvenku do ${escapeHtml(czDay(leaves.activeLeave.endsOn))}</b>
+          <div class="duty-actions"><button type="button" class="btn ghost small" data-leave-end="${escapeHtml(leaves.activeLeave.id)}">Jsem zpět</button><a class="text-link" href="#leave">Omluvenky →</a></div>
+        </div>`
+      : `<div class="duty-card">
+          <span class="duty-label">${icon('clock')}Docházka</span>
+          <b>${leaves.nextLeave ? `Omluvenka ${escapeHtml(leaveRangeText(leaves.nextLeave))}` : 'Jsi k dispozici'}</b>
+          <div class="duty-actions"><a class="btn ghost small" href="#leave">${leaves.nextLeave ? 'Upravit omluvenky' : 'Nahlásit nepřítomnost'}</a></div>
+        </div>`;
+    const eventsHtml = `<div class="duty-card duty-events">
+        <span class="duty-label">${icon('calendar')}Nejbližší akce</span>
+        ${upcoming.length ? `<ul>${upcoming.map((event) => `<li><a href="#calendar/${escapeHtml(event.id)}"><time>${escapeHtml(eventWhen(event.startsAt))}</time><span>${escapeHtml(event.title)}</span>${event.signedUp ? '<em>přihlášen/a</em>' : ''}</a></li>`).join('')}</ul>` : '<p>Žádné naplánované akce.</p>'}
+        <a class="text-link" href="#calendar">Kalendář →</a>
+      </div>`;
+    strip.innerHTML = leaveHtml + eventsHtml;
+    strip.hidden = false;
+    $$('[data-leave-end]', strip).forEach((button) => button.onclick = () => endLeave(button));
+  }
+
+  // ---------- kalendář akcí ----------
+  const CZ_MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
+  const CZ_WEEKDAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+  let calendarMonth = null; // Date: first day of the shown month (local time)
+  let calendarCache = null;
+  let calendarFocusId = null;
+
+  function calendarGridStart(month) {
+    const start = new Date(month);
+    start.setDate(1 - ((start.getDay() + 6) % 7));
+    start.setHours(0, 0, 0, 0);
+    return start;
+  }
+
+  async function renderCalendar(focusId = null) {
+    document.title = 'Kalendář · EMS Internal System';
+    calendarFocusId = focusId;
+    if (!calendarMonth) {
+      const now = new Date();
+      calendarMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    }
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>AKCE A ŠKOLENÍ</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení. Přihlas se a bot ti zhruba hodinu před začátkem pošle připomínku.</p></header>
+      <div id="calendarBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    await loadCalendar();
+  }
+
+  async function loadCalendar() {
+    const body = $('#calendarBody');
+    const from = calendarGridStart(calendarMonth);
+    const to = new Date(from);
+    to.setDate(to.getDate() + 42);
+    try {
+      const response = await fetch(`/api/calendar?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst kalendář.');
+      calendarCache = result;
+      if (calendarFocusId && !result.events.some((event) => event.id === calendarFocusId)) {
+        const focused = result.upcoming.find((event) => event.id === calendarFocusId);
+        if (focused) {
+          const start = new Date(focused.startsAt);
+          const target = new Date(start.getFullYear(), start.getMonth(), 1);
+          if (target.getTime() !== calendarMonth.getTime()) {
+            calendarMonth = target;
+            await loadCalendar();
+            return;
+          }
+        }
+      }
+      renderCalendarBody();
+    } catch (error) {
+      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function calendarEventCardHtml(event) {
+    const start = new Date(event.startsAt);
+    const count = event.capacity ? `${event.signups.length} / ${event.capacity}` : `${event.signups.length}`;
+    return `<article class="cal-event${event.past ? ' past' : ''}${event.id === calendarFocusId ? ' focused' : ''}" id="cal-ev-${escapeHtml(event.id)}">
+      <div class="cal-event-date" aria-hidden="true"><b>${start.getDate()}</b><span>${CZ_WEEKDAYS[(start.getDay() + 6) % 7]}</span><small>${CZ_MONTHS[start.getMonth()].slice(0, 3)}</small></div>
+      <div class="cal-event-main">
+        <div class="cal-event-head">
+          <h3>${escapeHtml(event.title)}</h3>
+          <span class="cal-scope${event.departmentId ? '' : ' hospital'}">${escapeHtml(event.departmentName || 'Celá nemocnice')}</span>
+        </div>
+        <p class="cal-event-meta">${icon('clock')}<span>${escapeHtml(eventWhen(event.startsAt))}${event.endsAt ? ` – ${escapeHtml(new Date(event.endsAt).toDateString() === start.toDateString() ? eventClock(event.endsAt) : eventWhen(event.endsAt))}` : ''}</span>${event.location ? `<span class="cal-dot">·</span><span>${escapeHtml(event.location)}</span>` : ''}</p>
+        ${event.description ? `<p class="cal-event-desc">${escapeHtml(event.description).replace(/\n/g, '<br>')}</p>` : ''}
+        <div class="cal-event-foot">
+          <span class="cal-count${event.capacity && event.signups.length >= event.capacity ? ' full' : ''}">${icon('users')}Přihlášeno ${count}</span>
+          ${event.signups.length ? `<span class="cal-names">${event.signups.map((signup) => escapeHtml(signup.name)).join(', ')}</span>` : ''}
+        </div>
+        <div class="cal-event-actions">
+          ${event.signedUp && !event.past ? `<button type="button" class="btn ghost small" data-cal-signup="${escapeHtml(event.id)}" data-join="0">Odhlásit se</button>` : ''}
+          ${!event.signedUp && event.canSignUp ? `<button type="button" class="btn primary small" data-cal-signup="${escapeHtml(event.id)}" data-join="1">Přihlásit se</button>` : ''}
+          ${!event.signedUp && !event.canSignUp && !event.past ? `<small class="cal-closed">${event.capacity && event.signups.length >= event.capacity ? 'Akce je plná.' : 'Jen pro členy oddělení.'}</small>` : ''}
+          ${event.canEdit ? `<button type="button" class="btn ghost small" data-cal-edit="${escapeHtml(event.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-cal-delete="${escapeHtml(event.id)}">Smazat</button>` : ''}
+        </div>
+      </div>
+    </article>`;
+  }
+
+  function renderCalendarBody() {
+    const body = $('#calendarBody');
+    if (!body || !calendarCache) return;
+    const { events, canCreate } = calendarCache;
+    const gridStart = calendarGridStart(calendarMonth);
+    const todayYmd = localYmd();
+    const byDay = new Map();
+    for (const event of events) {
+      const key = localYmd(new Date(event.startsAt));
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key).push(event);
+    }
+    const daysInMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).getDate();
+    const cellCount = Math.ceil((((calendarMonth.getDay() + 6) % 7) + daysInMonth) / 7) * 7;
+    const cells = [];
+    for (let i = 0; i < cellCount; i += 1) {
+      const day = new Date(gridStart);
+      day.setDate(gridStart.getDate() + i);
+      const key = localYmd(day);
+      const dayEvents = byDay.get(key) || [];
+      const inMonth = day.getMonth() === calendarMonth.getMonth();
+      cells.push(`<div class="cal-cell${inMonth ? '' : ' outside'}${key === todayYmd ? ' today' : ''}${dayEvents.length ? ' has-events' : ''}">
+        <span class="cal-daynum">${day.getDate()}</span>
+        ${dayEvents.slice(0, 3).map((event) => `<button type="button" class="cal-chip${event.departmentId ? '' : ' hospital'}${event.signedUp ? ' mine' : ''}" data-cal-jump="${escapeHtml(event.id)}" title="${escapeHtml(event.title)}"><span class="cal-chip-time">${escapeHtml(eventClock(event.startsAt))}</span> ${escapeHtml(event.title)}</button>`).join('')}
+        ${dayEvents.length > 3 ? `<button type="button" class="cal-more" data-cal-jump="${escapeHtml(dayEvents[3].id)}">+${dayEvents.length - 3} další</button>` : ''}
+      </div>`);
+    }
+    const monthEvents = events.filter((event) => new Date(event.startsAt).getMonth() === calendarMonth.getMonth());
+    body.innerHTML = `
+      <div class="cal-toolbar">
+        <div class="cal-nav">
+          <button type="button" class="btn ghost small" id="calPrev" aria-label="Předchozí měsíc">‹</button>
+          <h2 id="calTitle">${CZ_MONTHS[calendarMonth.getMonth()]} ${calendarMonth.getFullYear()}</h2>
+          <button type="button" class="btn ghost small" id="calNext" aria-label="Další měsíc">›</button>
+          <button type="button" class="btn ghost small" id="calToday">Dnes</button>
+        </div>
+        ${canCreate ? '<button type="button" class="btn primary" id="calAddBtn">+ Nová akce</button>' : ''}
+      </div>
+      <div id="calEditorPanel"></div>
+      <div class="cal-grid" role="grid" aria-labelledby="calTitle">
+        ${CZ_WEEKDAYS.map((name) => `<div class="cal-weekday" role="columnheader">${name}</div>`).join('')}
+        ${cells.join('')}
+      </div>
+      <div class="cal-legend"><span class="cal-chip hospital">Celá nemocnice</span><span class="cal-chip">Oddělení</span><span class="cal-chip mine">Přihlášen/a</span></div>
+      <section class="cal-list">
+        <h2>Akce v měsíci ${CZ_MONTHS[calendarMonth.getMonth()]}</h2>
+        ${monthEvents.length ? monthEvents.map(calendarEventCardHtml).join('') : '<p class="edit-note">V tomhle měsíci zatím nic není.</p>'}
+      </section>`;
+
+    const shiftMonth = (delta) => {
+      calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + delta, 1);
+      calendarFocusId = null;
+      loadCalendar();
+    };
+    $('#calPrev').onclick = () => shiftMonth(-1);
+    $('#calNext').onclick = () => shiftMonth(1);
+    $('#calToday').onclick = () => {
+      const now = new Date();
+      calendarMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+      loadCalendar();
+    };
+    if (canCreate) $('#calAddBtn').onclick = () => openCalendarEditor(null);
+    $$('[data-cal-jump]', body).forEach((button) => button.onclick = () => focusCalendarEvent(button.dataset.calJump));
+    $$('[data-cal-signup]', body).forEach((button) => button.onclick = () => calendarSignup(button));
+    $$('[data-cal-edit]', body).forEach((button) => button.onclick = () => openCalendarEditor(calendarCache.events.find((event) => event.id === button.dataset.calEdit)));
+    $$('[data-cal-delete]', body).forEach((button) => button.onclick = () => deleteCalendarEvent(button));
+    if (calendarFocusId) focusCalendarEvent(calendarFocusId);
+  }
+
+  function focusCalendarEvent(id) {
+    calendarFocusId = id;
+    $$('.cal-event.focused').forEach((el) => el.classList.remove('focused'));
+    const card = document.getElementById(`cal-ev-${id}`);
+    if (!card) {
+      // A chip from the neighbouring month shown in the grid: switch to that month.
+      const event = calendarCache?.events.find((item) => item.id === id);
+      if (event) {
+        const start = new Date(event.startsAt);
+        calendarMonth = new Date(start.getFullYear(), start.getMonth(), 1);
+        loadCalendar();
+      }
+      return;
+    }
+    card.classList.add('focused');
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function toLocalInput(iso) {
+    if (!iso) return '';
+    const date = new Date(iso);
+    return `${localYmd(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function openCalendarEditor(event) {
+    const panel = $('#calEditorPanel');
+    const { createDepartments, canCreateHospitalWide } = calendarCache;
+    const defaultStart = new Date();
+    defaultStart.setDate(defaultStart.getDate() + 1);
+    defaultStart.setHours(19, 0, 0, 0);
+    const deptOptions = [
+      ...(canCreateHospitalWide ? [{ id: '', name: 'Celá nemocnice' }] : []),
+      ...createDepartments,
+    ];
+    if (event?.departmentId && !deptOptions.some((dept) => dept.id === event.departmentId)) deptOptions.push({ id: event.departmentId, name: event.departmentName });
+    panel.innerHTML = `
+      <div class="promo-form-card cal-editor">
+        <h2>${event ? 'Upravit akci' : 'Nová akce'}</h2>
+        <div class="promo-field"><label for="calTitleInput">Název</label><input type="text" id="calTitleInput" maxlength="120" value="${escapeHtml(event?.title || '')}" placeholder="Např. Školení KPR"></div>
+        <div class="leave-dates">
+          <div class="promo-field"><label for="calStartInput">Začátek</label><input type="datetime-local" id="calStartInput" value="${toLocalInput(event?.startsAt || defaultStart.toISOString())}"></div>
+          <div class="promo-field"><label for="calEndInput">Konec <span class="optional">(nepovinné)</span></label><input type="datetime-local" id="calEndInput" value="${toLocalInput(event?.endsAt)}"></div>
+        </div>
+        <div class="leave-dates">
+          <div class="promo-field"><label for="calLocationInput">Místo</label><input type="text" id="calLocationInput" maxlength="120" value="${escapeHtml(event?.location || '')}" placeholder="Např. Pillbox, 2. patro"></div>
+          <div class="promo-field"><label for="calCapacityInput">Kapacita <span class="optional">(nepovinné)</span></label><input type="number" id="calCapacityInput" min="1" max="500" value="${event?.capacity || ''}" placeholder="bez omezení"></div>
+        </div>
+        <div class="promo-field"><label for="calDeptInput">Pro koho</label><select id="calDeptInput">${deptOptions.map((dept) => `<option value="${escapeHtml(dept.id)}"${(event?.departmentId || '') === dept.id ? ' selected' : ''}>${escapeHtml(dept.name)}</option>`).join('')}</select></div>
+        <div class="promo-field"><label for="calDescInput">Popis</label><textarea id="calDescInput" maxlength="3000" placeholder="Co si vzít, co se bude probírat…">${escapeHtml(event?.description || '')}</textarea></div>
+        <p class="promo-error" id="calError" hidden></p>
+        <div class="leave-form-actions">
+          <button type="button" class="btn primary" id="calSaveBtn">${event ? 'Uložit změny' : 'Vytvořit akci'}</button>
+          <button type="button" class="btn ghost" id="calCancelBtn">Zrušit</button>
+        </div>
+      </div>`;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#calTitleInput').focus();
+    $('#calCancelBtn').onclick = () => { panel.innerHTML = ''; };
+    $('#calSaveBtn').onclick = async () => {
+      const errorBox = $('#calError');
+      errorBox.hidden = true;
+      const startValue = $('#calStartInput').value;
+      const endValue = $('#calEndInput').value;
+      const payload = {
+        id: event?.id || undefined,
+        title: $('#calTitleInput').value.trim(),
+        startsAt: startValue ? new Date(startValue).toISOString() : '',
+        endsAt: endValue ? new Date(endValue).toISOString() : null,
+        location: $('#calLocationInput').value.trim(),
+        capacity: $('#calCapacityInput').value ? Number($('#calCapacityInput').value) : null,
+        departmentId: $('#calDeptInput').value,
+        description: $('#calDescInput').value.trim(),
+      };
+      const button = $('#calSaveBtn');
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/calendar', payload);
+        const start = new Date(payload.startsAt);
+        calendarMonth = new Date(start.getFullYear(), start.getMonth(), 1);
+        calendarFocusId = result.id;
+        await loadCalendar();
+        showToast(event ? 'Akce upravená.' : 'Akce vytvořená.');
+      } catch (error) {
+        errorBox.textContent = error.message;
+        errorBox.hidden = false;
+        button.disabled = false;
+      }
+    };
+  }
+
+  async function calendarSignup(button) {
+    button.disabled = true;
+    try {
+      await postJson('/api/calendar/signup', { id: button.dataset.calSignup, join: button.dataset.join === '1' });
+      calendarFocusId = button.dataset.calSignup;
+      await loadCalendar();
+    } catch (error) {
+      alert(error.message);
+      button.disabled = false;
+    }
+  }
+
+  async function deleteCalendarEvent(button) {
+    const event = calendarCache.events.find((item) => item.id === button.dataset.calDelete);
+    if (!event || !confirm(`Smazat akci „${event.title}“?${event.signups.length ? `\n\nPřihlášeným (${event.signups.length}) přijde upozornění, že se ruší.` : ''}`)) return;
+    button.disabled = true;
+    try {
+      await postJson('/api/calendar', { id: event.id }, 'DELETE');
+      calendarFocusId = null;
+      await loadCalendar();
+    } catch (error) {
+      alert(error.message);
+      button.disabled = false;
+    }
+  }
+
+  // ---------- Administrace → Discord oznámení ----------
+  let botSettingsCache = null;
+
+  async function renderBotSettings() {
+    const list = $('#adminList');
+    try {
+      const response = await fetch('/api/admin/bot-settings', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst nastavení.');
+      botSettingsCache = result;
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const { events, channels, channelsError, botConfigured } = botSettingsCache;
+    const channelOptions = (selected) => {
+      const known = channels.some((channel) => channel.id === selected);
+      let lastCategory = null;
+      let html = '';
+      for (const channel of channels) {
+        if (channel.category !== lastCategory) {
+          if (lastCategory !== null) html += '</optgroup>';
+          html += `<optgroup label="${escapeHtml(channel.category || 'Bez kategorie')}">`;
+          lastCategory = channel.category;
+        }
+        html += `<option value="${escapeHtml(channel.id)}"${channel.id === selected ? ' selected' : ''}>#${escapeHtml(channel.name)}</option>`;
+      }
+      if (lastCategory !== null) html += '</optgroup>';
+      if (selected && selected !== 'dm' && !known) html += `<option value="${escapeHtml(selected)}" selected>#neznámý kanál (${escapeHtml(selected)})</option>`;
+      return html;
+    };
+    const rowHtml = (event) => `
+      <div class="bot-setting-row${event.enabled ? '' : ' off'}" data-bot-key="${escapeHtml(event.key)}">
+        <label class="bot-setting-toggle"><input type="checkbox" data-bot-enabled${event.enabled ? ' checked' : ''}><span class="sr-only">Zapnuto</span></label>
+        <div class="bot-setting-text"><b>${escapeHtml(event.label)}</b><small>${escapeHtml(event.who)}</small></div>
+        <select class="bot-setting-target" data-bot-target aria-label="Kam posílat: ${escapeHtml(event.label)}">
+          ${event.audience === 'person' ? `<option value="dm"${event.target === 'dm' ? ' selected' : ''}>Soukromá zpráva (DM)</option>` : `<option value=""${event.target ? '' : ' selected'}>— vyber kanál —</option>`}
+          ${channelOptions(event.target)}
+        </select>
+        <button type="button" class="btn ghost small" data-bot-test>Vyzkoušet</button>
+      </div>`;
+    list.innerHTML = `
+      <div class="bot-settings">
+        ${!botConfigured ? '<div class="leave-banner warn"><b>Discord bot není na serveru nastavený.</b><span>Bez tokenu bota chodí upozornění jen do zvonku na webu.</span></div>' : ''}
+        ${channelsError ? `<div class="leave-banner warn"><b>${escapeHtml(channelsError)}</b><span>Zkontroluj, že bot je na serveru a vidí kanály.</span></div>` : ''}
+        <p class="edit-note">Upozornění do zvonku na webu chodí vždycky. Tady nastavíš, co bot navíc pošle na Discord a kam. U zpráv konkrétním lidem můžeš místo DM vybrat kanál — bot je v něm označí. Do vybraného kanálu musí mít bot právo „Zobrazit kanál“ a „Odesílat zprávy“. Kdo má vypnuté soukromé zprávy od členů serveru, DM nedostane.</p>
+        <section class="bot-settings-group">
+          <h2>Zprávy konkrétním lidem</h2>
+          ${events.filter((event) => event.audience === 'person').map(rowHtml).join('')}
+        </section>
+        <section class="bot-settings-group">
+          <h2>Příspěvky do kanálu</h2>
+          ${events.filter((event) => event.audience === 'channel').map(rowHtml).join('')}
+        </section>
+        <div class="bot-settings-save">
+          <button type="button" class="btn primary" id="botSettingsSave">Uložit nastavení</button>
+          <small id="botSettingsStatus" role="status"></small>
+        </div>
+      </div>`;
+    const status = $('#botSettingsStatus');
+    $$('.bot-setting-row', list).forEach((row) => {
+      const toggle = $('[data-bot-enabled]', row);
+      toggle.onchange = () => { row.classList.toggle('off', !toggle.checked); status.textContent = 'Neuložené změny'; };
+      $('[data-bot-target]', row).onchange = () => { status.textContent = 'Neuložené změny'; };
+      $('[data-bot-test]', row).onclick = async (clickEvent) => {
+        const button = clickEvent.currentTarget;
+        const target = $('[data-bot-target]', row).value;
+        button.disabled = true;
+        try {
+          const result = await postJson('/api/admin/bot-settings/test', { key: row.dataset.botKey, target });
+          showToast(result.where === 'dm' ? 'Zkušební zpráva ti přišla do DM.' : 'Zkušební zpráva odeslaná do kanálu.');
+        } catch (error) {
+          alert(error.message);
+        } finally {
+          button.disabled = false;
+        }
+      };
+    });
+    $('#botSettingsSave').onclick = async () => {
+      const settings = $$('.bot-setting-row', list).map((row) => ({
+        key: row.dataset.botKey,
+        enabled: $('[data-bot-enabled]', row).checked,
+        target: $('[data-bot-target]', row).value,
+      }));
+      const button = $('#botSettingsSave');
+      button.disabled = true;
+      try {
+        await postJson('/api/admin/bot-settings', { settings });
+        status.textContent = 'Uloženo';
+        showToast('Nastavení oznámení uloženo.');
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
+
+  // ---------- disciplinární záznamy (Zaměstnanci, jen správci) ----------
+  const DISCIPLINE_LABELS = { note: 'Poznámka', reprimand: 'Napomenutí', warning: 'Písemné varování' };
+
+  function disciplineSummary(counts) {
+    if (!counts) return '';
+    return [
+      counts.warning ? czechCount(counts.warning, 'varování', 'varování', 'varování') : '',
+      counts.reprimand ? czechCount(counts.reprimand, 'napomenutí', 'napomenutí', 'napomenutí') : '',
+      counts.note ? czechCount(counts.note, 'poznámka', 'poznámky', 'poznámek') : '',
+    ].filter(Boolean).join(' · ');
+  }
+
+  async function loadDisciplinePanel(row) {
+    const panel = $('.roster-discipline-edit', row);
+    const discordId = row.dataset.discordId;
+    panel.innerHTML = `<div class="edit-note">${skeletonHtml(2)}</div>`;
+    try {
+      const response = await fetch(`/api/admin/discipline?discordId=${encodeURIComponent(discordId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst záznamy.');
+      panel.innerHTML = `
+        <div class="discipline-list">
+          ${result.records.length ? result.records.map((record) => `
+            <div class="discipline-item ${record.kind}${record.revokedAt ? ' revoked' : ''}">
+              <span class="discipline-kind">${escapeHtml(record.kindLabel)}</span>
+              <p>${escapeHtml(record.reason)}</p>
+              <small>Zapsal/a ${escapeHtml(record.createdByName || 'správce')} · ${escapeHtml(formatEditDate(record.createdAt))}${record.revokedAt ? ` · <b>neplatí</b> od ${escapeHtml(formatEditDate(record.revokedAt))} (${escapeHtml(record.revokedByName || 'správce')})` : ''}</small>
+              ${record.revokedAt ? '' : `<button type="button" class="btn ghost small" data-discipline-revoke="${escapeHtml(record.id)}">Zrušit platnost</button>`}
+            </div>`).join('') : '<p class="edit-note">Žádné záznamy.</p>'}
+        </div>
+        <div class="discipline-form">
+          <select data-discipline-kind aria-label="Typ záznamu">${Object.entries(DISCIPLINE_LABELS).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select>
+          <textarea data-discipline-reason maxlength="1500" placeholder="Co se stalo…" aria-label="Důvod"></textarea>
+          <button type="button" class="btn-save" data-discipline-add>Přidat záznam</button>
+        </div>
+        <p class="edit-note">Záznamy vidí jen správci. Dotyčný je nevidí a nedostane o nich upozornění. Platí, dokud je správce ručně nezruší.</p>`;
+      $$('[data-discipline-revoke]', panel).forEach((button) => button.onclick = async () => {
+        if (!confirm('Zrušit platnost záznamu? V historii zůstane jako neplatný.')) return;
+        button.disabled = true;
+        try {
+          await postJson('/api/admin/discipline/revoke', { id: button.dataset.disciplineRevoke });
+          await refreshDisciplineRow(row);
+        } catch (error) {
+          alert(error.message);
+          button.disabled = false;
+        }
+      });
+      $('[data-discipline-add]', panel).onclick = async (event) => {
+        const button = event.currentTarget;
+        const reason = $('[data-discipline-reason]', panel).value.trim();
+        if (!reason) { $('[data-discipline-reason]', panel).focus(); return; }
+        button.disabled = true;
+        try {
+          await postJson('/api/admin/discipline', { discordId, kind: $('[data-discipline-kind]', panel).value, reason });
+          await refreshDisciplineRow(row);
+        } catch (error) {
+          alert(error.message);
+          button.disabled = false;
+        }
+      };
+    } catch (error) {
+      panel.innerHTML = `<p class="edit-note">${escapeHtml(error.message)}</p>`;
+    }
+  }
+
+  // Re-reads the roster counts so the badge on the row stays right, then reopens the panel.
+  async function refreshDisciplineRow(row) {
+    const discordId = row.dataset.discordId;
+    try {
+      const response = await fetch('/api/roster', { credentials: 'same-origin', cache: 'no-store' });
+      const roster = await response.json();
+      const fresh = roster.ok && roster.members.find((member) => member.discordId === discordId);
+      const cached = rosterCache.members.find((member) => member.discordId === discordId);
+      if (fresh && cached) cached.discipline = fresh.discipline;
+    } catch { /* keep the old badge */ }
+    renderRosterGroups();
+    const newRow = $(`#rosterGroups .roster-row[data-discord-id="${CSS.escape(discordId)}"]`);
+    if (newRow) {
+      newRow.classList.add('discipline-open');
+      await loadDisciplinePanel(newRow);
     }
   }
 
@@ -3547,6 +4262,8 @@
     { key: 'accuracy', label: 'Přesnost témat', desc: 'Ve kterých tématech čtenáři nejvíc chybují.' },
     { key: 'inactive', label: 'Neaktivní', desc: 'Kdo se na webu dlouho neukázal.' },
     { key: 'announcements', label: 'Oznámení', desc: 'Zprávy, které se zobrazí všem na hlavní stránce.' },
+    { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
+    { key: 'notifications', label: 'Discord oznámení', desc: 'Co bot posílá na Discord a kam — soukromou zprávou, nebo do kanálu.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
     { key: 'bot', label: 'Discord bot', desc: 'Ověř, že bot umí načíst členy serveru a měnit přezdívky.', superOnly: true },
     { key: 'guide', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
@@ -3582,10 +4299,11 @@
     { key: 'notes', label: 'Poznámky' },
     { key: 'mytests', label: 'Moje testy' },
     { key: 'myactivity', label: 'Moje historie' },
+    { key: 'leave', label: 'Omluvenky' },
   ];
 
   function myNavHtml() {
-    const onMy = /^#\/?(bookmarks|notes|mytests|myactivity)(\/|$)/.test(location.hash);
+    const onMy = /^#\/?(bookmarks|notes|mytests|myactivity|leave)(\/|$)/.test(location.hash);
     const open = onMy || Boolean(state.myNavOpen);
     return `<div class="nav-group${open ? ' open' : ''}" id="myNavGroup">
       <div class="nav-group-head">
@@ -3627,7 +4345,7 @@
   }
 
   function infoNavHtml() {
-    const onInfo = /^#\/?(sources|help|changelog)(\/|$)/.test(location.hash);
+    const onInfo = /^#\/?(sources|help|changelog|calendar)(\/|$)/.test(location.hash);
     const open = onInfo || Boolean(state.infoNavOpen);
     return `<div class="nav-group${open ? ' open' : ''}" id="infoNavGroup">
       <div class="nav-group-head">
@@ -3635,6 +4353,7 @@
         <button class="nav-chevron" type="button" id="infoNavChevron" aria-label="Rozbalit nebo sbalit informace" aria-expanded="${open}">${icon('chevron')}</button>
       </div>
       <div class="nav-sub">
+        <a class="nav-sublink${location.hash.startsWith('#calendar') ? ' active' : ''}" href="#calendar" data-special="calendar">Kalendář</a>
         <a class="nav-sublink${location.hash === '#sources' ? ' active' : ''}" href="#sources" data-special="sources">Zdroje</a>
         <a class="nav-sublink${location.hash === '#changelog' ? ' active' : ''}" href="#changelog" data-special="changelog">Co je nového</a>
         <a class="nav-sublink${location.hash === '#help' ? ' active' : ''}" href="#help" data-special="help">Nápověda</a>
@@ -3660,6 +4379,8 @@
     else if (state.adminTab === 'inactive') await loadInactiveUsers();
     else if (state.adminTab === 'announcements') await renderAnnouncementsAdmin();
     else if (state.adminTab === 'bot') await renderBotTest();
+    else if (state.adminTab === 'leaves') await renderLeavesAdmin();
+    else if (state.adminTab === 'notifications') await renderBotSettings();
     else await loadAdminOverview();
   }
 
@@ -3722,6 +4443,8 @@
       ['Absolvovat test, který mu někdo zadal', 1, 1, 1],
       ['Nahlásit nepřesnost v materiálu', 1, 1, 1],
       ['Vidět seznam zaměstnanců a upravit svůj vlastní řádek', 1, 1, 1, 'Volačka, jméno a e-mail (Discord) se doplní samy; telefon si vyplňuje každý sám.'],
+      ['Podat omluvenku (Moje → Omluvenky)', 1, 1, 1, 'Platí hned; ostatní vidí jen „nepřítomen do“, důvod jen vedení.'],
+      ['Přihlásit se na akci v kalendáři', 1, 1, 1, 'Na akci oddělení jen jeho členové.'],
     ] },
     { title: 'Správa webu', rows: [
       ['Vidět sekci Administrace', 0, 1, 1],
@@ -3734,6 +4457,9 @@
       ['Zveřejnit oznámení na hlavní stránce', 0, 1, 1],
       ['Ručně opravit volačku komukoli', 0, 1, 1, 'Pojistka pro případ, že se přezdívka nesynchronizuje správně.'],
       ['Přiřadit oddělení a nastavit Chiefa oddělení', 0, 1, 1, 'V oddělení může být Chief jen jeden — nastavením se odebere předchozímu.'],
+      ['Přijímat omluvenky', 0, 1, 1, 'Omluvenka platí i bez toho — „Přijímám“ jen potvrdí, že o ní vedení ví.'],
+      ['Disciplinární záznamy (poznámka, napomenutí, varování)', 0, 1, 1, 'Dotyčný je nevidí; platí, dokud je správce ručně nezruší.'],
+      ['Vytvářet akce v kalendáři pro celou nemocnici', 0, 1, 1, 'Chief oddělení může vytvářet akce svého oddělení.'],
     ] },
     { title: 'Jen super admin', rows: [
       ['Upravit text materiálů přímo na webu', 0, 0, 1, 'Tužka u každého bloku textu, s historií a návratem na původní znění.'],
@@ -3744,6 +4470,8 @@
       ['Přidávat, upravovat a mazat hodnosti/volačky v seznamu zaměstnanců', 0, 0, 1, 'Nová hodnost se tím propíše i do filtru bez zásahu do kódu.'],
       ['Přidávat, upravovat a mazat oddělení v seznamu zaměstnanců', 0, 0, 1],
       ['Ručně spustit synchronizaci seznamu zaměstnanců s Discordem', 0, 0, 1, 'Jinak běží sama každou noc. Vyžaduje nastaveného Discord bota.'],
+      ['Nastavit, co Discord bot posílá a kam', 0, 0, 1, 'Administrace → Discord oznámení: DM, nebo vybraný kanál.'],
+      ['Zrušit a smazat hlasování o povýšení', 0, 0, 1],
     ] },
   ];
 
@@ -3842,6 +4570,7 @@
   let rosterCache = null;
   let rosterFilterTag = '';
   let rosterFilterDept = '';
+  let rosterFilterAbsent = false;
 
   async function renderStaffRoster() {
     document.title = 'Zaměstnanci · EMS Internal System';
@@ -3865,6 +4594,7 @@
       rosterCache.allDepartments = roster.departments || [];
       rosterFilterTag = '';
       rosterFilterDept = '';
+      rosterFilterAbsent = false;
       renderRosterBody();
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst seznam zaměstnanců.')}</div>`;
@@ -3887,6 +4617,7 @@
           <option value="__none__"${rosterFilterDept === '__none__' ? ' selected' : ''}>Bez oddělení</option>
           ${rosterCache.allDepartments.map((department) => `<option value="${escapeHtml(department.id)}"${rosterFilterDept === department.id ? ' selected' : ''}>${escapeHtml(department.name)}</option>`).join('')}
         </select>
+        ${state.isAdmin ? `<label class="roster-absent-filter"><input type="checkbox" id="rosterAbsentFilter"${rosterFilterAbsent ? ' checked' : ''}> Jen nepřítomní (${members.filter((member) => member.absentUntil).length})</label>` : ''}
         ${state.isAdmin ? '<button type="button" class="btn ghost" id="rosterAddManualBtn">+ Přidat ručně</button>' : ''}
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManagePositionsBtn">⚙️ Spravovat hodnosti</button>' : ''}
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManageDepartmentsBtn">🏥 Spravovat oddělení</button>' : ''}
@@ -3901,6 +4632,7 @@
     $('#rosterTagFilter').onchange = (event) => { rosterFilterTag = event.target.value; renderRosterGroups(); };
     $('#rosterDeptFilter').onchange = (event) => { rosterFilterDept = event.target.value; renderRosterGroups(); };
     $('#rosterSearchInput').oninput = renderRosterGroups;
+    if (state.isAdmin) $('#rosterAbsentFilter').onchange = (event) => { rosterFilterAbsent = event.target.checked; renderRosterGroups(); };
     if (state.isAdmin) $('#rosterAddManualBtn').onclick = () => toggleRosterAddPanel();
     if (state.isSuperAdmin) $('#rosterManagePositionsBtn').onclick = () => toggleRosterManagePanel();
     if (state.isSuperAdmin) $('#rosterManageDepartmentsBtn').onclick = () => toggleRosterDepartmentsPanel();
@@ -3953,7 +4685,8 @@
       if (rosterFilterDept === '__none__') return member.departments.length === 0;
       return member.departments.some((department) => department.id === rosterFilterDept);
     };
-    const matchesQuery = (member) => !query || `${member.callsign} ${member.fullName}`.toLocaleLowerCase('cs').includes(query);
+    const matchesText = (member) => !query || `${member.callsign} ${member.fullName}`.toLocaleLowerCase('cs').includes(query);
+    const matchesQuery = (member) => matchesText(member) && (!rosterFilterAbsent || Boolean(member.absentUntil));
     const isSpecificDept = Boolean(rosterFilterDept) && rosterFilterDept !== '__none__';
 
     if (isSpecificDept) {
@@ -4004,6 +4737,12 @@
     $$('[data-dept-remove]', groupsEl).forEach((button) => button.onclick = () => removeRosterDepartmentAssignment(button));
     $$('[data-dept-chief]', groupsEl).forEach((checkbox) => checkbox.onchange = () => toggleRosterDepartmentChief(checkbox));
     $$('[data-dept-add]', groupsEl).forEach((button) => button.onclick = () => addRosterDepartmentAssignment(button));
+    $$('[data-roster-discipline]', groupsEl).forEach((button) => button.onclick = () => {
+      const row = button.closest('.roster-row');
+      const open = !row.classList.contains('discipline-open');
+      row.classList.toggle('discipline-open', open);
+      if (open) loadDisciplinePanel(row);
+    });
   }
 
   function rosterAvailableDepartmentOptionsHtml(member, restrictToIds) {
@@ -4029,6 +4768,7 @@
           <div class="roster-name-row">
             <b>${escapeHtml(member.fullName)}</b>
             ${member.isYou ? '<span class="you-pill">Ty</span>' : ''}
+            ${member.absentUntil ? `<span class="absent-pill">Nepřítomen/á do ${escapeHtml(czDay(member.absentUntil))}</span>` : ''}
           </div>
           ${member.departments.length ? `<div class="dept-tags">${member.departments.map((department) => `<span class="dept-tag${department.isChief ? ' is-chief' : ''}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</span>`).join('')}</div>` : ''}
         </div>
@@ -4042,8 +4782,10 @@
           ${member.isYou ? `<button type="button" class="edit-btn" data-roster-edit-self>${icon('note')}Upravit své údaje</button>` : ''}
           ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
           ${canManageDepts ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
+          ${state.isAdmin && !member.isYou ? (() => { const total = member.discipline ? member.discipline.note + member.discipline.reprimand + member.discipline.warning : 0; return `<button type="button" class="edit-btn${member.discipline?.warning ? ' has-warning' : ''}" data-roster-discipline title="${escapeHtml(disciplineSummary(member.discipline) || 'Disciplinární záznamy')}">${icon('shield')}Záznamy${total ? `<span class="count-badge">${total}</span>` : ''}</button>`; })() : ''}
         </div>
       </div>
+      ${state.isAdmin && !member.isYou ? '<div class="roster-edit roster-discipline-edit"></div>' : ''}
       ${member.isYou ? `
       <div class="roster-edit roster-self-edit">
         <div class="edit-fields">
@@ -7324,12 +8066,13 @@
         const [departmentId, nodeId] = hash.slice('department/'.length).split('/').map((part) => decodeURIComponent(part));
         return renderDepartmentPage(departmentId, nodeId || null);
       }
+      if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/')) {
         const key = hash.split('/')[1] || 'overview';
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave') return renderSpecial(hash);
       routeHome();
     };
 

@@ -51,9 +51,13 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(
-      fullRosterResync(env).catch((error) => console.error('nightly roster resync failed:', error?.message || error))
-    );
+    if (event.cron === '0 23 * * *') {
+      ctx.waitUntil(
+        fullRosterResync(env).catch((error) => console.error('nightly roster resync failed:', error?.message || error))
+      );
+      return;
+    }
+    ctx.waitUntil(hourlyJobs(env, new Date(event.scheduledTime || Date.now())));
   },
 };
 
@@ -259,6 +263,20 @@ async function route(request, env) {
   if (url.pathname === '/api/uniforms/images' && request.method === 'GET') return getUniformImage(request, env, session);
   if (url.pathname === '/api/uniforms/images' && request.method === 'POST') return uploadUniformImage(request, env, session);
   if (url.pathname === '/api/uniforms/images' && request.method === 'DELETE') return deleteUniformImage(request, env, session);
+  if (url.pathname === '/api/leave' && request.method === 'GET') return getLeaves(env, session);
+  if (url.pathname === '/api/leave' && request.method === 'POST') return createLeave(request, env, session);
+  if (url.pathname === '/api/leave/end' && request.method === 'POST') return endLeave(request, env, session);
+  if (url.pathname === '/api/leave/acknowledge' && request.method === 'POST') return acknowledgeLeave(request, env, session);
+  if (url.pathname === '/api/admin/discipline' && request.method === 'GET') return getDisciplineRecords(request, env, session);
+  if (url.pathname === '/api/admin/discipline' && request.method === 'POST') return createDisciplineRecord(request, env, session);
+  if (url.pathname === '/api/admin/discipline/revoke' && request.method === 'POST') return revokeDisciplineRecord(request, env, session);
+  if (url.pathname === '/api/calendar' && request.method === 'GET') return getCalendar(request, env, session);
+  if (url.pathname === '/api/calendar' && request.method === 'POST') return saveCalendarEvent(request, env, session);
+  if (url.pathname === '/api/calendar' && request.method === 'DELETE') return deleteCalendarEvent(request, env, session);
+  if (url.pathname === '/api/calendar/signup' && request.method === 'POST') return signUpCalendarEvent(request, env, session);
+  if (url.pathname === '/api/admin/bot-settings' && request.method === 'GET') return getBotSettings(env, session);
+  if (url.pathname === '/api/admin/bot-settings' && request.method === 'POST') return saveBotSettings(request, env, session);
+  if (url.pathname === '/api/admin/bot-settings/test' && request.method === 'POST') return testBotSetting(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -458,6 +476,7 @@ async function updateReport(request, env, session) {
   await logActivity(env, session, 'report.update', ticket.topicTitle || id, { status: ticket.status, claim: body.claim === true, release: body.release === true });
   if (row.status !== 'done' && ticket.status === 'done' && ticket.reporterId && ticket.reporterId !== session.sub) {
     await notify(env, ticket.reporterId, 'report_resolved', `Tvoje nahlášení „${ticket.topicTitle || 'téma'}“ bylo vyřešeno.`, ticket.topicId ? `topic/${ticket.topicId}` : null);
+    await botNotify(env, 'report_resolved', [ticket.reporterId], `✅ Tvoje nahlášení chyby v „${ticket.topicTitle || 'téma'}“ bylo vyřešeno. Díky!`);
   }
   return json({ ok: true, report: ticket });
 }
@@ -639,6 +658,7 @@ async function createAnnouncement(request, env, session) {
   ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString()).run();
 
   await logActivity(env, session, 'announcement.create', message.slice(0, 80), { expiresAt: expiresAt.toISOString() });
+  await botNotify(env, 'announcement_created', [], `📣 **Oznámení:** ${message}\n${siteLink(env, 'home')}`);
   return json({
     ok: true,
     announcement: { id, message, createdByName: session.displayName, createdAt: nowIso, expiresAt: expiresAt.toISOString(), active: true },
@@ -2306,6 +2326,7 @@ async function assignTestCore(env, session, discordId, userName, topicIds, scena
   await env.DB.batch(statements);
   await logActivity(env, session, 'test.assign', userName || discordId, { topicIds, scenarioId });
   await notify(env, discordId, 'test_assigned', `${session.displayName || 'Správce'} ti zadal/a nový test.`, null);
+  await botNotify(env, 'test_assigned', [discordId], `📝 ${session.displayName || 'Správce'} ti zadal/a nový test. Najdeš ho na webu: ${siteLink(env, 'mytests')}`);
 
   const record = {
     id: testId,
@@ -2953,6 +2974,8 @@ async function getRoster(env, session) {
     list.push({ id: row.department_id, name: departmentById.get(row.department_id) || row.department_id, isChief: Boolean(row.is_chief) });
     departmentsByMember.set(row.discord_id, list);
   }
+  const absentUntil = await activeLeaveMap(env);
+  const discipline = isAdmin(session) ? await disciplineCounts(env) : null;
   const tagOrder = new Map();
   positions.forEach((position) => { if (!tagOrder.has(position.tag)) tagOrder.set(position.tag, position.sort_order); });
   const tags = [...tagOrder.entries()].sort((a, b) => a[1] - b[1]).map(([tag]) => tag);
@@ -2967,6 +2990,8 @@ async function getRoster(env, session) {
     departments: (departmentsByMember.get(row.discord_id) || []).sort((a, b) => (b.isChief - a.isChief) || a.name.localeCompare(b.name, 'cs')),
     isYou: row.discord_id === session.sub,
     updatedAt: row.updated_at,
+    absentUntil: absentUntil.get(row.discord_id) || null,
+    ...(discipline ? { discipline: discipline.get(row.discord_id) || { note: 0, reprimand: 0, warning: 0 } } : {}),
   }));
   return json({
     ok: true,
@@ -3881,6 +3906,7 @@ async function createDepartmentPosting(request, env, session) {
     'INSERT INTO department_postings (id, department_id, title, content, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
   ).bind(id, departmentId, title, content, session.sub, session.displayName || null, nowIso).run();
   await logActivity(env, session, 'department.posting_create', `${department.name} — ${title}`, { departmentId });
+  await botNotify(env, 'posting_created', [], `📌 **${department.name}** hledá nové lidi: **${title}**\nŽádost o akreditaci pošleš na nástěnce: ${siteLink(env, 'board')}`);
   return json({ ok: true, id });
 }
 
@@ -3928,6 +3954,9 @@ async function requestDepartmentAccreditation(request, env, session) {
     "INSERT INTO department_accreditation_requests (id, department_id, discord_id, applicant_name, message, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)"
   ).bind(id, departmentId, session.sub, member.full_name, message || null, nowIso).run();
   await logActivity(env, session, 'department.accreditation_request', `${member.full_name} → ${department.name}`, { departmentId });
+  const chiefs = (await departmentChiefIds(env, [departmentId])).filter((discordId) => discordId !== session.sub);
+  for (const discordId of chiefs) await notify(env, discordId, 'accreditation_request', `Nová žádost o akreditaci: ${member.full_name} → ${department.name}.`, 'board');
+  await botNotify(env, 'accreditation_request', chiefs, `🏥 Nová žádost o akreditaci: **${member.full_name}** → ${department.name}.${message ? `\n„${message}“` : ''}\n${siteLink(env, 'board')}`);
   return json({ ok: true, id });
 }
 
@@ -3958,7 +3987,746 @@ async function decideDepartmentAccreditation(request, env, session) {
     .bind(id, approve ? 'approved' : 'rejected', nowIso, session.sub, session.displayName || null).run();
   await logActivity(env, session, approve ? 'department.accreditation_approve' : 'department.accreditation_reject',
     `${reqRow.applicant_name || reqRow.discord_id} → ${department?.name || reqRow.department_id}`, { departmentId: reqRow.department_id });
+  const decisionText = approve
+    ? `Tvoje žádost o akreditaci na ${department?.name || 'oddělení'} byla schválena. Vítej!`
+    : `Tvoje žádost o akreditaci na ${department?.name || 'oddělení'} nebyla schválena.`;
+  await notify(env, reqRow.discord_id, approve ? 'accreditation_approved' : 'accreditation_rejected', decisionText, approve ? `department/${reqRow.department_id}` : 'board');
+  await botNotify(env, 'accreditation_decided', [reqRow.discord_id], `${approve ? '✅' : '❌'} ${decisionText}`);
   return json({ ok: true });
+}
+
+// ---------- time helpers (Prague calendar days) ----------
+const PRAGUE_TZ = 'Europe/Prague';
+
+function pragueDate(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: PRAGUE_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+function pragueHour(date = new Date()) {
+  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: PRAGUE_TZ, hour: '2-digit', hourCycle: 'h23' }).format(date));
+}
+
+function addDaysYmd(ymd, days) {
+  const date = new Date(`${ymd}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function isYmd(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T12:00:00Z`).getTime()) && new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+function czDay(ymd) {
+  const [, month, day] = String(ymd).split('-').map(Number);
+  return `${day}. ${month}.`;
+}
+
+function czDateTime(iso) {
+  return new Intl.DateTimeFormat('cs-CZ', { timeZone: PRAGUE_TZ, day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+}
+
+function siteLink(env, hash) {
+  const base = String(env.SITE_URL || '').trim().replace(/\/+$/, '');
+  return base ? `${base}/#${hash}` : '';
+}
+
+// ---------- Discord bot notifications ----------
+// Every event keeps its bell notification on the web; this adds a Discord
+// message on top. What gets sent and where (a DM to the people concerned, or a
+// channel) is configured by a super admin in Administrace → Discord oznámení.
+// "person" events have concrete recipients (DM them, or mention them in a
+// channel); "channel" events are general posts and can only go to a channel.
+const BOT_EVENTS = [
+  { key: 'promotion_vote', audience: 'person', label: 'Nové hlasování o povýšení', who: 'Správcům, kteří o žádosti hlasují.' },
+  { key: 'promotion_reminder', audience: 'person', label: 'Připomínka hlasování', who: 'Kdo ještě nehlasoval — po 2 dnech a 12 hodin před koncem.' },
+  { key: 'promotion_result', audience: 'person', label: 'Výsledek hlasování', who: 'Žadateli o povýšení.' },
+  { key: 'promotion_to_execute', audience: 'person', label: 'Povýšení čeká na provedení', who: 'Správcům, kteří hlasovali.' },
+  { key: 'promotion_executed', audience: 'person', label: 'Povýšení provedeno', who: 'Povýšenému (s novou volačkou).' },
+  { key: 'accreditation_request', audience: 'person', label: 'Nová žádost o akreditaci', who: 'Chiefům daného oddělení.' },
+  { key: 'accreditation_decided', audience: 'person', label: 'Vyřízená akreditace', who: 'Žadateli.' },
+  { key: 'leave_created', audience: 'person', label: 'Nová omluvenka', who: 'Správcům a Chiefům oddělení, kam člověk patří.' },
+  { key: 'leave_acknowledged', audience: 'person', label: 'Omluvenka přijata', who: 'Omluvenému.' },
+  { key: 'leave_ending', audience: 'person', label: 'Omluvenka zítra končí', who: 'Omluvenému, ráno v 8:00.' },
+  { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Přihlášeným, zhruba hodinu před začátkem.' },
+  { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
+  { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
+  { key: 'promotion_congrats', audience: 'channel', label: 'Gratulace k povýšení', who: 'Po provedení povýšení.' },
+  { key: 'event_created', audience: 'channel', label: 'Nová akce v kalendáři', who: 'Když někdo vytvoří akci.' },
+  { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor.' },
+  { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
+  { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení na hlavní stránce', who: 'Když admin zveřejní oznámení.' },
+  { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
+];
+const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
+
+function botToken(env) {
+  return String(env.DISCORD_BOT_TOKEN || '').trim();
+}
+
+function defaultBotSetting(event) {
+  return event.audience === 'person' ? { enabled: true, target: 'dm' } : { enabled: false, target: '' };
+}
+
+async function loadBotSettings(env) {
+  const settings = new Map(BOT_EVENTS.map((event) => [event.key, defaultBotSetting(event)]));
+  if (!env.DB) return settings;
+  try {
+    const { results } = await env.DB.prepare('SELECT event_key, enabled, target FROM bot_settings').all();
+    for (const row of (results || [])) {
+      if (settings.has(row.event_key)) settings.set(row.event_key, { enabled: Boolean(row.enabled), target: String(row.target || '') });
+    }
+  } catch (error) {
+    console.error('bot settings load failed:', error?.message || error);
+  }
+  return settings;
+}
+
+function discordErrorText(status, code) {
+  if (code === 50007) return 'Tenhle člověk má na Discordu vypnuté soukromé zprávy od členů serveru.';
+  if (status === 403 || code === 50001 || code === 50013) return 'Bot do tohohle kanálu nesmí psát — dej jeho roli v kanálu „Zobrazit kanál“ a „Odesílat zprávy“.';
+  if (status === 404) return 'Kanál nebo uživatel na Discordu neexistuje.';
+  return `Discord zprávu nepřijal (chyba ${status}).`;
+}
+
+async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds = []) {
+  const token = botToken(env);
+  if (!token) return { ok: false, error: 'Discord bot není na serveru nastavený.' };
+  try {
+    const response = await fetch(`${API}/channels/${encodeURIComponent(channelId)}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: String(content).slice(0, 2000), allowed_mentions: { parse: [], users: mentionUserIds.slice(0, 100) } }),
+    });
+    if (response.ok) return { ok: true };
+    const body = await response.json().catch(() => ({}));
+    return { ok: false, error: discordErrorText(response.status, body?.code) };
+  } catch (error) {
+    console.error('discord message failed:', error?.message || error);
+    return { ok: false, error: 'Discord teď neodpovídá.' };
+  }
+}
+
+async function sendDiscordDm(env, discordId, content) {
+  const token = botToken(env);
+  if (!token) return { ok: false, error: 'Discord bot není na serveru nastavený.' };
+  try {
+    const response = await fetch(`${API}/users/@me/channels`, {
+      method: 'POST',
+      headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipient_id: discordId }),
+    });
+    if (!response.ok) return { ok: false, error: discordErrorText(response.status) };
+    const channel = await response.json();
+    return sendDiscordChannelMessage(env, channel.id, content);
+  } catch (error) {
+    console.error('discord dm failed:', error?.message || error);
+    return { ok: false, error: 'Discord teď neodpovídá.' };
+  }
+}
+
+// Sends one event according to the saved settings. Never throws — a Discord
+// hiccup must not break the action that triggered it (the bell still works).
+async function botNotify(env, key, recipients, text, preloadedSettings) {
+  try {
+    const event = BOT_EVENT_BY_KEY.get(key);
+    if (!event || !botToken(env)) return;
+    const setting = (preloadedSettings || await loadBotSettings(env)).get(key);
+    if (!setting?.enabled) return;
+    const ids = [...new Set((recipients || []).map(String).filter(Boolean))];
+    if (event.audience === 'person') {
+      if (!ids.length) return;
+      if (setting.target === 'dm') {
+        await Promise.allSettled(ids.map((id) => sendDiscordDm(env, id, text)));
+        return;
+      }
+    }
+    if (!/^\d+$/.test(setting.target)) return;
+    const mentioned = event.audience === 'person' ? ids.slice(0, 50) : [];
+    const content = mentioned.length ? `${mentioned.map((id) => `<@${id}>`).join(' ')}\n${text}` : text;
+    const sent = await sendDiscordChannelMessage(env, setting.target, content, mentioned);
+    if (!sent.ok) console.error(`bot notify ${key} failed:`, sent.error);
+  } catch (error) {
+    console.error(`bot notify ${key} failed:`, error?.message || error);
+  }
+}
+
+async function fetchGuildTextChannels(env) {
+  const token = botToken(env);
+  if (!token) return null;
+  try {
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID.trim())}/channels`, { headers: { Authorization: `Bot ${token}` } });
+    if (!response.ok) return null;
+    const channels = await response.json();
+    const categories = new Map(channels.filter((channel) => channel.type === 4).map((channel) => [channel.id, channel]));
+    return channels
+      .filter((channel) => channel.type === 0 || channel.type === 5)
+      .sort((a, b) => ((categories.get(a.parent_id)?.position ?? -1) - (categories.get(b.parent_id)?.position ?? -1)) || (a.position - b.position))
+      .map((channel) => ({ id: String(channel.id), name: channel.name, category: categories.get(channel.parent_id)?.name || '' }));
+  } catch (error) {
+    console.error('guild channels fetch failed:', error?.message || error);
+    return null;
+  }
+}
+
+async function getBotSettings(env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  const [settings, channels] = await Promise.all([loadBotSettings(env), fetchGuildTextChannels(env)]);
+  return json({
+    ok: true,
+    botConfigured: Boolean(botToken(env)),
+    channels: channels || [],
+    channelsError: channels === null ? 'Seznam kanálů se nepodařilo načíst z Discordu.' : null,
+    events: BOT_EVENTS.map((event) => ({ key: event.key, audience: event.audience, label: event.label, who: event.who, ...settings.get(event.key) })),
+  });
+}
+
+async function saveBotSettings(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const rows = Array.isArray(body?.settings) ? body.settings : [];
+  const statements = [];
+  const nowIso = new Date().toISOString();
+  for (const row of rows) {
+    const event = BOT_EVENT_BY_KEY.get(String(row?.key || ''));
+    if (!event) continue;
+    const target = String(row?.target || '').trim();
+    const validTarget = /^\d{5,25}$/.test(target) || (event.audience === 'person' && target === 'dm');
+    const enabled = Boolean(row?.enabled);
+    if (enabled && !validTarget) return json({ ok: false, error: `U „${event.label}“ vyber, kam se to má posílat.` }, 400);
+    statements.push(env.DB.prepare(
+      `INSERT INTO bot_settings (event_key, enabled, target, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(event_key) DO UPDATE SET enabled = ?2, target = ?3, updated_at = ?4, updated_by_name = ?5`
+    ).bind(event.key, enabled ? 1 : 0, validTarget ? target : '', nowIso, session.displayName || null));
+  }
+  if (statements.length) await env.DB.batch(statements);
+  await logActivity(env, session, 'bot.settings', `${statements.length} událostí`, null);
+  return json({ ok: true });
+}
+
+async function testBotSetting(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const event = BOT_EVENT_BY_KEY.get(String(body?.key || ''));
+  const target = String(body?.target || '').trim();
+  if (!event) return json({ ok: false, error: 'Neznámá událost.' }, 400);
+  const text = `🔔 Zkušební zpráva z EMS Internal System: „${event.label}“. Takhle ti budou chodit tyhle oznámení.`;
+  let sent;
+  if (target === 'dm' && event.audience === 'person') sent = await sendDiscordDm(env, session.sub, text);
+  else if (/^\d{5,25}$/.test(target)) sent = await sendDiscordChannelMessage(env, target, text);
+  else return json({ ok: false, error: 'Nejdřív vyber, kam se to má posílat.' }, 400);
+  if (!sent.ok) return json({ ok: false, error: sent.error }, 502);
+  return json({ ok: true, where: target === 'dm' ? 'dm' : 'channel' });
+}
+
+// Everyone holding the admin or super admin role, from the bot's member list.
+async function adminDiscordIds(env) {
+  const members = await fetchAllGuildMembers(env);
+  if (!members) return [];
+  return members.filter(isPromotionVoterMember).map((member) => String(member.user.id));
+}
+
+async function departmentChiefIds(env, departmentIds) {
+  if (!env.DB || !departmentIds.length) return [];
+  const placeholders = departmentIds.map((_, i) => `?${i + 1}`).join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT discord_id FROM roster_member_departments WHERE is_chief = 1 AND department_id IN (${placeholders})`
+  ).bind(...departmentIds).all();
+  return (results || []).map((row) => row.discord_id);
+}
+
+// ---------- omluvenky (leave notices) ----------
+const LEAVE_MAX_DAYS = 90;
+
+function leaveState(row, today) {
+  if (row.cancelled_at) return 'cancelled';
+  if (row.ends_on < today) return 'ended';
+  if (row.starts_on > today) return 'upcoming';
+  return 'active';
+}
+
+function leaveJson(row, today, { withReason = true } = {}) {
+  return {
+    id: row.id, discordId: row.discord_id, memberName: row.member_name || '',
+    callsign: row.tag ? `${row.tag}-${row.number}` : null,
+    startsOn: row.starts_on, endsOn: row.ends_on, reason: withReason ? (row.reason || '') : '',
+    createdAt: row.created_at, acknowledgedAt: row.acknowledged_at || null, acknowledgedByName: row.acknowledged_by_name || null,
+    state: leaveState(row, today),
+  };
+}
+
+async function getLeaves(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const today = pragueDate();
+  const { results: mine } = await env.DB.prepare(
+    'SELECT * FROM leave_notices WHERE discord_id = ?1 ORDER BY starts_on DESC LIMIT 20'
+  ).bind(session.sub).all();
+  const myLeaves = (mine || []).map((row) => leaveJson(row, today));
+  const activeLeave = myLeaves.find((leave) => leave.state === 'active') || null;
+  const nextLeave = myLeaves.filter((leave) => leave.state === 'upcoming').sort((a, b) => a.startsOn.localeCompare(b.startsOn))[0] || null;
+  let overview = null;
+  if (isAdmin(session)) {
+    const { results } = await env.DB.prepare(
+      `SELECT l.*, m.tag, m.number FROM leave_notices l LEFT JOIN roster_members m ON m.discord_id = l.discord_id
+       WHERE l.ends_on >= ?1 ORDER BY l.starts_on ASC, l.created_at ASC`
+    ).bind(addDaysYmd(today, -14)).all();
+    const rows = (results || []).map((row) => leaveJson(row, today));
+    overview = {
+      current: rows.filter((leave) => leave.state === 'active' || leave.state === 'upcoming'),
+      recent: rows.filter((leave) => leave.state === 'ended' || leave.state === 'cancelled').reverse(),
+      unacknowledged: rows.filter((leave) => (leave.state === 'active' || leave.state === 'upcoming') && !leave.acknowledgedAt).length,
+    };
+  }
+  return json({ ok: true, today, maxDays: LEAVE_MAX_DAYS, myLeaves, activeLeave, nextLeave, overview });
+}
+
+async function createLeave(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const startsOn = String(body?.startsOn || '').trim();
+  const endsOn = String(body?.endsOn || '').trim();
+  const reason = String(body?.reason || '').slice(0, 500).trim();
+  if (!isYmd(startsOn) || !isYmd(endsOn)) return json({ ok: false, error: 'Vyplň datum od i do.' }, 400);
+  const today = pragueDate();
+  if (endsOn < startsOn) return json({ ok: false, error: 'Konec nemůže být dřív než začátek.' }, 400);
+  if (startsOn < addDaysYmd(today, -7)) return json({ ok: false, error: 'Zpětně jde omluvenku zadat nejvýš týden.' }, 400);
+  if (endsOn < today) return json({ ok: false, error: 'Omluvenka musí trvat aspoň do dneška.' }, 400);
+  if (endsOn > addDaysYmd(startsOn, LEAVE_MAX_DAYS - 1)) return json({ ok: false, error: `Jedna omluvenka může trvat nejvýš ${LEAVE_MAX_DAYS} dní.` }, 400);
+  const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  if (!member) return json({ ok: false, error: 'Nemáš v seznamu zaměstnanců volačku.' }, 400);
+  const overlap = await env.DB.prepare(
+    'SELECT starts_on, ends_on FROM leave_notices WHERE discord_id = ?1 AND cancelled_at IS NULL AND starts_on <= ?3 AND ends_on >= ?2'
+  ).bind(session.sub, startsOn, endsOn).first();
+  if (overlap) return json({ ok: false, error: `V tomhle termínu už máš omluvenku (${czDay(overlap.starts_on)} – ${czDay(overlap.ends_on)}).` }, 400);
+
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    'INSERT INTO leave_notices (id, discord_id, member_name, starts_on, ends_on, reason, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
+  ).bind(id, session.sub, member.full_name, startsOn, endsOn, reason || null, new Date().toISOString()).run();
+  await logActivity(env, session, 'leave.create', `${member.full_name}: ${startsOn} – ${endsOn}`, null);
+
+  const { results: deptRows } = await env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all();
+  const chiefs = await departmentChiefIds(env, (deptRows || []).map((row) => row.department_id));
+  const admins = await adminDiscordIds(env);
+  const recipients = [...new Set([...chiefs, ...admins])].filter((discordId) => discordId !== session.sub);
+  const range = `${czDay(startsOn)} – ${czDay(endsOn)}`;
+  for (const discordId of recipients) {
+    await notify(env, discordId, 'leave_created', `Nová omluvenka: ${member.full_name} (${member.tag}-${member.number}), ${range}`, admins.includes(discordId) ? 'admin/leaves' : 'staff');
+  }
+  await botNotify(env, 'leave_created', recipients, `📅 Nová omluvenka: **${member.full_name}** (${member.tag}-${member.number}), ${range}${reason ? `\nDůvod: ${reason}` : ''}\n${siteLink(env, 'admin/leaves')}`);
+  return json({ ok: true, id });
+}
+
+// The owner ends a leave early ("Jsem zpět") or cancels one that hasn't started.
+async function endLeave(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const row = id ? await env.DB.prepare('SELECT * FROM leave_notices WHERE id = ?1').bind(id).first() : null;
+  if (!row) return json({ ok: false, error: 'Omluvenka nenalezena.' }, 404);
+  if (row.discord_id !== session.sub) return json({ ok: false, error: 'Tohle není tvoje omluvenka.' }, 403);
+  const today = pragueDate();
+  const current = leaveState(row, today);
+  if (current === 'cancelled' || current === 'ended') return json({ ok: false, error: 'Tahle omluvenka už neplatí.' }, 400);
+  const nowIso = new Date().toISOString();
+  if (current === 'upcoming' || row.starts_on === today) {
+    await env.DB.prepare('UPDATE leave_notices SET cancelled_at = ?2 WHERE id = ?1').bind(id, nowIso).run();
+  } else {
+    await env.DB.prepare('UPDATE leave_notices SET ends_on = ?2 WHERE id = ?1').bind(id, addDaysYmd(today, -1)).run();
+  }
+  await logActivity(env, session, current === 'upcoming' ? 'leave.cancel' : 'leave.end', `${row.member_name || session.sub}: ${row.starts_on} – ${row.ends_on}`, null);
+  return json({ ok: true });
+}
+
+async function acknowledgeLeave(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const row = id ? await env.DB.prepare('SELECT * FROM leave_notices WHERE id = ?1').bind(id).first() : null;
+  if (!row) return json({ ok: false, error: 'Omluvenka nenalezena.' }, 404);
+  const updated = await env.DB.prepare('UPDATE leave_notices SET acknowledged_at = ?2, acknowledged_by_id = ?3, acknowledged_by_name = ?4 WHERE id = ?1 AND acknowledged_at IS NULL')
+    .bind(id, new Date().toISOString(), session.sub, session.displayName || null).run();
+  if (!updated?.meta?.changes) return json({ ok: false, error: 'Tuhle omluvenku už někdo přijal.' }, 409);
+  const range = `${czDay(row.starts_on)} – ${czDay(row.ends_on)}`;
+  await notify(env, row.discord_id, 'leave_acknowledged', `Tvoje omluvenka ${range} byla přijata (${session.displayName || 'správce'}).`, 'leave');
+  await botNotify(env, 'leave_acknowledged', [row.discord_id], `✅ Tvoje omluvenka ${range} byla přijata (${session.displayName || 'správce'}).`);
+  await logActivity(env, session, 'leave.acknowledge', `${row.member_name || row.discord_id}: ${row.starts_on} – ${row.ends_on}`, null);
+  return json({ ok: true });
+}
+
+// discord_id → last day of their leave running today.
+async function activeLeaveMap(env, today = pragueDate()) {
+  const { results } = await env.DB.prepare(
+    'SELECT discord_id, MAX(ends_on) AS ends_on FROM leave_notices WHERE cancelled_at IS NULL AND starts_on <= ?1 AND ends_on >= ?1 GROUP BY discord_id'
+  ).bind(today).all();
+  return new Map((results || []).map((row) => [row.discord_id, row.ends_on]));
+}
+
+// ---------- disciplinární záznamy (admin-only) ----------
+const DISCIPLINE_KINDS = { note: 'Poznámka', reprimand: 'Napomenutí', warning: 'Písemné varování' };
+
+async function disciplineCounts(env, discordIds = null) {
+  const { results } = await env.DB.prepare(
+    'SELECT discord_id, kind, COUNT(*) AS n FROM discipline_records WHERE revoked_at IS NULL GROUP BY discord_id, kind'
+  ).all();
+  const counts = new Map();
+  for (const row of (results || [])) {
+    if (discordIds && !discordIds.has(row.discord_id)) continue;
+    if (!counts.has(row.discord_id)) counts.set(row.discord_id, { note: 0, reprimand: 0, warning: 0 });
+    counts.get(row.discord_id)[row.kind] = row.n;
+  }
+  return counts;
+}
+
+async function getDisciplineRecords(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const discordId = String(new URL(request.url).searchParams.get('discordId') || '').trim();
+  if (!discordId) return json({ ok: false, error: 'Chybí člověk.' }, 400);
+  const { results } = await env.DB.prepare('SELECT * FROM discipline_records WHERE discord_id = ?1 ORDER BY created_at DESC').bind(discordId).all();
+  return json({
+    ok: true,
+    kinds: DISCIPLINE_KINDS,
+    records: (results || []).map((row) => ({
+      id: row.id, kind: row.kind, kindLabel: DISCIPLINE_KINDS[row.kind] || row.kind, reason: row.reason,
+      createdByName: row.created_by_name || '', createdAt: row.created_at,
+      revokedAt: row.revoked_at || null, revokedByName: row.revoked_by_name || null,
+    })),
+  });
+}
+
+async function createDisciplineRecord(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const kind = String(body?.kind || '').trim();
+  const reason = String(body?.reason || '').slice(0, 1500).trim();
+  if (!discordId || !DISCIPLINE_KINDS[kind] || !reason) return json({ ok: false, error: 'Vyber typ záznamu a napiš důvod.' }, 400);
+  if (discordId === session.sub) return json({ ok: false, error: 'Sám sobě záznam dát nemůžeš.' }, 400);
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
+  if (!member) return json({ ok: false, error: 'Tenhle člověk není v seznamu zaměstnanců.' }, 404);
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    'INSERT INTO discipline_records (id, discord_id, member_name, kind, reason, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
+  ).bind(id, discordId, member.full_name, kind, reason, session.sub, session.displayName || null, new Date().toISOString()).run();
+  await logActivity(env, session, 'discipline.create', `${member.full_name}: ${DISCIPLINE_KINDS[kind]}`, null);
+  return json({ ok: true, id });
+}
+
+async function revokeDisciplineRecord(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const row = id ? await env.DB.prepare('SELECT member_name, kind FROM discipline_records WHERE id = ?1').bind(id).first() : null;
+  if (!row) return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
+  const updated = await env.DB.prepare('UPDATE discipline_records SET revoked_at = ?2, revoked_by_id = ?3, revoked_by_name = ?4 WHERE id = ?1 AND revoked_at IS NULL')
+    .bind(id, new Date().toISOString(), session.sub, session.displayName || null).run();
+  if (!updated?.meta?.changes) return json({ ok: false, error: 'Tenhle záznam už neplatí.' }, 400);
+  await logActivity(env, session, 'discipline.revoke', `${row.member_name || ''}: ${DISCIPLINE_KINDS[row.kind] || row.kind}`, null);
+  return json({ ok: true });
+}
+
+// ---------- kalendář akcí ----------
+async function managedDepartmentIds(env, session) {
+  const { results } = await env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1 AND is_chief = 1').bind(session.sub).all();
+  return new Set((results || []).map((row) => row.department_id));
+}
+
+function parseEventTime(value) {
+  const date = new Date(String(value || ''));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+async function getCalendar(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const url = new URL(request.url);
+  const nowIso = new Date().toISOString();
+  const from = parseEventTime(url.searchParams.get('from'));
+  const to = parseEventTime(url.searchParams.get('to'));
+  const [departments, myDeptRows, managed] = await Promise.all([
+    loadRosterDepartments(env),
+    env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    managedDepartmentIds(env, session),
+  ]);
+  const myDepts = new Set((myDeptRows.results || []).map((row) => row.department_id));
+  const deptName = new Map(departments.map((department) => [department.id, department.name]));
+  const admin = isAdmin(session);
+
+  const [rangeRows, upcomingRows] = await Promise.all([
+    from && to
+      ? env.DB.prepare('SELECT * FROM calendar_events WHERE starts_at >= ?1 AND starts_at < ?2 ORDER BY starts_at ASC').bind(from.toISOString(), to.toISOString()).all()
+      : { results: [] },
+    env.DB.prepare('SELECT * FROM calendar_events WHERE COALESCE(ends_at, starts_at) >= ?1 ORDER BY starts_at ASC LIMIT 5').bind(nowIso).all(),
+  ]);
+  const rows = new Map([...(rangeRows.results || []), ...(upcomingRows.results || [])].map((row) => [row.id, row]));
+  const ids = [...rows.keys()];
+  const signups = new Map(ids.map((id) => [id, []]));
+  if (ids.length) {
+    const placeholders = ids.map((_, i) => `?${i + 1}`).join(',');
+    const { results } = await env.DB.prepare(`SELECT event_id, discord_id, member_name FROM calendar_signups WHERE event_id IN (${placeholders}) ORDER BY created_at ASC`).bind(...ids).all();
+    for (const row of (results || [])) signups.get(row.event_id)?.push({ id: row.discord_id, name: row.member_name || '' });
+  }
+  const shape = (row) => {
+    const list = signups.get(row.id) || [];
+    const past = (row.ends_at || row.starts_at) < nowIso;
+    const allowed = !row.department_id || admin || myDepts.has(row.department_id);
+    return {
+      id: row.id, title: row.title, description: row.description || '', location: row.location || '',
+      startsAt: row.starts_at, endsAt: row.ends_at || null,
+      departmentId: row.department_id || null, departmentName: row.department_id ? (deptName.get(row.department_id) || row.department_id) : null,
+      capacity: row.capacity || null, createdByName: row.created_by_name || '',
+      signups: list, signedUp: list.some((item) => item.id === session.sub),
+      canSignUp: allowed && !past && (!row.capacity || list.length < row.capacity),
+      canEdit: admin || row.created_by_id === session.sub || (row.department_id && managed.has(row.department_id)),
+      past,
+    };
+  };
+  return json({
+    ok: true,
+    events: (rangeRows.results || []).map((row) => shape(row)),
+    upcoming: (upcomingRows.results || []).map((row) => shape(row)),
+    canCreate: admin || managed.size > 0,
+    createDepartments: admin
+      ? departments.map((department) => ({ id: department.id, name: department.name }))
+      : departments.filter((department) => managed.has(department.id)).map((department) => ({ id: department.id, name: department.name })),
+    canCreateHospitalWide: admin,
+  });
+}
+
+async function saveCalendarEvent(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const title = String(body?.title || '').slice(0, 120).trim();
+  const description = String(body?.description || '').slice(0, 3000).trim();
+  const location = String(body?.location || '').slice(0, 120).trim();
+  const departmentId = String(body?.departmentId || '').trim() || null;
+  const startsAt = parseEventTime(body?.startsAt);
+  const endsAt = body?.endsAt ? parseEventTime(body.endsAt) : null;
+  const capacity = body?.capacity ? Number(body.capacity) : null;
+  if (!title || !startsAt) return json({ ok: false, error: 'Vyplň název a začátek akce.' }, 400);
+  if (body?.endsAt && !endsAt) return json({ ok: false, error: 'Neplatný konec akce.' }, 400);
+  if (endsAt && endsAt <= startsAt) return json({ ok: false, error: 'Konec musí být až po začátku.' }, 400);
+  if (capacity !== null && (!Number.isInteger(capacity) || capacity < 1 || capacity > 500)) return json({ ok: false, error: 'Kapacita musí být celé číslo 1–500.' }, 400);
+
+  const admin = isAdmin(session);
+  const managed = await managedDepartmentIds(env, session);
+  const canUseDepartment = (deptId) => admin || (deptId && managed.has(deptId));
+  if (!canUseDepartment(departmentId)) {
+    return json({ ok: false, error: departmentId ? 'Akce můžeš vytvářet jen pro oddělení, kde jsi Chief.' : 'Akci pro celou nemocnici může vytvořit jen správce.' }, 403);
+  }
+  let department = null;
+  if (departmentId) {
+    department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+    if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
+  }
+  const nowIso = new Date().toISOString();
+
+  if (id) {
+    const existing = await env.DB.prepare('SELECT * FROM calendar_events WHERE id = ?1').bind(id).first();
+    if (!existing) return json({ ok: false, error: 'Akce nenalezena.' }, 404);
+    const canEdit = admin || existing.created_by_id === session.sub || (existing.department_id && managed.has(existing.department_id));
+    if (!canEdit) return json({ ok: false, error: 'Tuhle akci upravit nemůžeš.' }, 403);
+    const moved = existing.starts_at !== startsAt.toISOString();
+    await env.DB.prepare(
+      `UPDATE calendar_events SET title = ?2, description = ?3, location = ?4, starts_at = ?5, ends_at = ?6, department_id = ?7, capacity = ?8${moved ? ', reminded_at = NULL' : ''} WHERE id = ?1`
+    ).bind(id, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity).run();
+    await logActivity(env, session, 'calendar.update', title, { id });
+    return json({ ok: true, id });
+  }
+
+  const newId = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO calendar_events (id, title, description, location, starts_at, ends_at, department_id, capacity, created_by_id, created_by_name, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
+  ).bind(newId, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity, session.sub, session.displayName || null, nowIso).run();
+  await logActivity(env, session, 'calendar.create', title, { id: newId, departmentId });
+  await botNotify(env, 'event_created', [], `📆 Nová akce: **${title}** — ${czDateTime(startsAt.toISOString())}${location ? `, ${location}` : ''}${department ? ` (${department.name})` : ''}\nPřihlásit se můžeš na webu: ${siteLink(env, 'calendar')}`);
+  return json({ ok: true, id: newId });
+}
+
+async function deleteCalendarEvent(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const existing = id ? await env.DB.prepare('SELECT * FROM calendar_events WHERE id = ?1').bind(id).first() : null;
+  if (!existing) return json({ ok: false, error: 'Akce nenalezena.' }, 404);
+  const managed = await managedDepartmentIds(env, session);
+  const canEdit = isAdmin(session) || existing.created_by_id === session.sub || (existing.department_id && managed.has(existing.department_id));
+  if (!canEdit) return json({ ok: false, error: 'Tuhle akci smazat nemůžeš.' }, 403);
+  const { results: signed } = await env.DB.prepare('SELECT discord_id FROM calendar_signups WHERE event_id = ?1').bind(id).all();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM calendar_signups WHERE event_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM calendar_events WHERE id = ?1').bind(id),
+  ]);
+  if (existing.starts_at > new Date().toISOString()) {
+    for (const row of (signed || [])) {
+      if (row.discord_id !== session.sub) await notify(env, row.discord_id, 'event_cancelled', `Akce „${existing.title}“ (${czDateTime(existing.starts_at)}) byla zrušena.`, 'calendar');
+    }
+  }
+  await logActivity(env, session, 'calendar.delete', existing.title, { id });
+  return json({ ok: true });
+}
+
+async function signUpCalendarEvent(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const join = body?.join !== false;
+  const event = id ? await env.DB.prepare('SELECT * FROM calendar_events WHERE id = ?1').bind(id).first() : null;
+  if (!event) return json({ ok: false, error: 'Akce nenalezena.' }, 404);
+  if ((event.ends_at || event.starts_at) < new Date().toISOString()) return json({ ok: false, error: 'Akce už proběhla.' }, 400);
+  if (!join) {
+    await env.DB.prepare('DELETE FROM calendar_signups WHERE event_id = ?1 AND discord_id = ?2').bind(id, session.sub).run();
+    return json({ ok: true });
+  }
+  if (event.department_id && !(await canViewDepartment(env, session, event.department_id))) {
+    return json({ ok: false, error: 'Na tuhle akci se můžou přihlásit jen lidé z jejího oddělení.' }, 403);
+  }
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  if (!member) return json({ ok: false, error: 'Nemáš v seznamu zaměstnanců volačku.' }, 400);
+  if (event.capacity) {
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM calendar_signups WHERE event_id = ?1 AND discord_id != ?2').bind(id, session.sub).first();
+    if ((count?.n || 0) >= event.capacity) return json({ ok: false, error: 'Akce je už plná.' }, 400);
+  }
+  await env.DB.prepare('INSERT INTO calendar_signups (event_id, discord_id, member_name, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(event_id, discord_id) DO NOTHING')
+    .bind(id, session.sub, member.full_name, new Date().toISOString()).run();
+  return json({ ok: true });
+}
+
+// ---------- hourly jobs (cron "0 * * * *") ----------
+const PROMOTION_VOTE_DAYS = 4;
+const PROMOTION_FIRST_REMINDER_HOURS = 48;
+const PROMOTION_LAST_REMINDER_HOURS = 12;
+const EVENT_REMINDER_MINUTES = 75;
+
+async function remindPromotionVoters(env, now = new Date()) {
+  const { results } = await env.DB.prepare(
+    "SELECT id, applicant_name, desired_position, created_at, deadline_at, reminder_stage FROM promotion_requests WHERE deadline_at IS NOT NULL AND status = 'pending' AND reminder_stage < 2"
+  ).all();
+  let sent = 0;
+  for (const row of (results || [])) {
+    const deadline = new Date(row.deadline_at).getTime();
+    const created = new Date(row.created_at).getTime();
+    const stage = now.getTime() >= deadline - PROMOTION_LAST_REMINDER_HOURS * 3600e3 ? 2
+      : now.getTime() >= created + PROMOTION_FIRST_REMINDER_HOURS * 3600e3 ? 1 : 0;
+    if (stage <= row.reminder_stage) continue;
+    const claimed = await env.DB.prepare('UPDATE promotion_requests SET reminder_stage = ?2 WHERE id = ?1 AND reminder_stage < ?2').bind(row.id, stage).run();
+    if (!claimed?.meta?.changes) continue;
+    const { results: waiting } = await env.DB.prepare('SELECT voter_id FROM promotion_votes WHERE request_id = ?1 AND vote IS NULL').bind(row.id).all();
+    const ids = (waiting || []).map((vote) => vote.voter_id);
+    if (!ids.length) continue;
+    const when = czDateTime(row.deadline_at);
+    for (const discordId of ids) {
+      await notify(env, discordId, 'promotion_reminder', `Ještě jsi nehlasoval/a o povýšení: ${row.applicant_name} → ${row.desired_position}. Hlasování končí ${when}.`, 'promotions');
+    }
+    await botNotify(env, 'promotion_reminder', ids, `⏰ Ještě jsi nehlasoval/a o povýšení **${row.applicant_name}** → ${row.desired_position}. Hlasování končí ${when}.\n${siteLink(env, 'promotions')}`);
+    sent += ids.length;
+  }
+  return sent;
+}
+
+async function remindCalendarEvents(env, now = new Date()) {
+  const { results } = await env.DB.prepare(
+    'SELECT id, title, starts_at, location FROM calendar_events WHERE reminded_at IS NULL AND starts_at > ?1 AND starts_at <= ?2'
+  ).bind(now.toISOString(), new Date(now.getTime() + EVENT_REMINDER_MINUTES * 60e3).toISOString()).all();
+  for (const event of (results || [])) {
+    const claimed = await env.DB.prepare('UPDATE calendar_events SET reminded_at = ?2 WHERE id = ?1 AND reminded_at IS NULL').bind(event.id, now.toISOString()).run();
+    if (!claimed?.meta?.changes) continue;
+    const { results: signed } = await env.DB.prepare('SELECT discord_id FROM calendar_signups WHERE event_id = ?1').bind(event.id).all();
+    const ids = (signed || []).map((row) => row.discord_id);
+    if (!ids.length) continue;
+    const text = `Připomínka: „${event.title}“ začíná ${czDateTime(event.starts_at)}${event.location ? `, ${event.location}` : ''}.`;
+    for (const discordId of ids) await notify(env, discordId, 'event_reminder', text, 'calendar');
+    await botNotify(env, 'event_reminder', ids, `⏰ ${text}`);
+  }
+}
+
+// 8:00 Prague: "your leave ends tomorrow" + the absence digest for leadership.
+async function morningLeaveJobs(env, now = new Date()) {
+  const today = pragueDate(now);
+  const tomorrow = addDaysYmd(today, 1);
+  const { results: ending } = await env.DB.prepare(
+    'SELECT id, discord_id, ends_on FROM leave_notices WHERE ends_on = ?1 AND cancelled_at IS NULL AND ending_reminded_at IS NULL AND starts_on <= ?2'
+  ).bind(tomorrow, today).all();
+  for (const row of (ending || [])) {
+    const claimed = await env.DB.prepare('UPDATE leave_notices SET ending_reminded_at = ?2 WHERE id = ?1 AND ending_reminded_at IS NULL').bind(row.id, now.toISOString()).run();
+    if (!claimed?.meta?.changes) continue;
+    await notify(env, row.discord_id, 'leave_ending', `Zítra (${czDay(row.ends_on)}) ti končí omluvenka. Když ji potřebuješ prodloužit, podej novou.`, 'leave');
+    await botNotify(env, 'leave_ending', [row.discord_id], `📅 Zítra (${czDay(row.ends_on)}) ti končí omluvenka. Když ji potřebuješ prodloužit, podej novou na webu: ${siteLink(env, 'leave')}`);
+  }
+  const { results: absent } = await env.DB.prepare(
+    `SELECT l.member_name, l.ends_on, m.tag, m.number FROM leave_notices l LEFT JOIN roster_members m ON m.discord_id = l.discord_id
+     WHERE l.cancelled_at IS NULL AND l.starts_on <= ?1 AND l.ends_on >= ?1 ORDER BY l.ends_on ASC`
+  ).bind(today).all();
+  if ((absent || []).length) {
+    const lines = absent.map((row) => `• ${row.tag ? `${row.tag}-${row.number} ` : ''}${row.member_name || ''} — do ${czDay(row.ends_on)}`);
+    await botNotify(env, 'absence_digest', [], `📋 **Dnes nepřítomní (${absent.length})**\n${lines.join('\n')}`);
+  }
+}
+
+async function hourlyJobs(env, now = new Date()) {
+  if (!env.DB) return;
+  const run = async (label, job) => {
+    try { await job(); } catch (error) { console.error(`hourly job ${label} failed:`, error?.message || error); }
+  };
+  await run('promotion deadlines', () => closeExpiredPromotionVotes(env, now));
+  await run('promotion reminders', () => remindPromotionVoters(env, now));
+  await run('event reminders', () => remindCalendarEvents(env, now));
+  if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
 }
 
 // ---------- promotion requests (hospital-wide, not department-scoped) ----------
@@ -4022,11 +4790,12 @@ async function promotionVoteTallies(env, requestIds) {
   return tallies;
 }
 
-// Closes the vote once everyone has voted. The conditional UPDATE makes this
-// safe when the last two votes land at the same time — only one call closes it.
-async function closePromotionVoteIfComplete(env, requestId) {
-  const tally = (await promotionVoteTallies(env, [requestId])).get(requestId);
-  if (!tally || tally.total === 0 || tally.voted < tally.total) return null;
+// Closes the vote once everyone has voted — or, once its 4 days are up, on the
+// votes cast so far (a tie, including nobody voting, rejects). The conditional
+// UPDATE makes this safe when two calls race — only one of them closes it.
+async function closePromotionVoteIfComplete(env, requestId, { deadlinePassed = false } = {}) {
+  const tally = (await promotionVoteTallies(env, [requestId])).get(requestId) || { total: 0, voted: 0, for: 0, against: 0, voters: [] };
+  if (!deadlinePassed && (tally.total === 0 || tally.voted < tally.total)) return null;
   const status = tally.for > tally.against ? 'approved' : 'rejected';
   const result = await env.DB.prepare("UPDATE promotion_requests SET status = ?2, decided_at = ?3 WHERE id = ?1 AND status = 'pending'")
     .bind(requestId, status, new Date().toISOString()).run();
@@ -4039,23 +4808,43 @@ async function closePromotionVoteIfComplete(env, requestId) {
         : `Tvoje žádost o povýšení na ${row.desired_position} nebyla schválena (${tally.for} pro, ${tally.against} proti).`,
       'promotions');
     await logActivity(env, { sub: 'system', displayName: 'Hlasování' }, status === 'approved' ? 'promotion.approve' : 'promotion.reject',
-      `${row.applicant_name || requestId}: ${row.current_position} → ${row.desired_position} (${tally.for}:${tally.against})`, { requestId });
+      `${row.applicant_name || requestId}: ${row.current_position} → ${row.desired_position} (${tally.for}:${tally.against})${deadlinePassed ? ', vypršel čas' : ''}`, { requestId });
+    const settings = await loadBotSettings(env);
+    await botNotify(env, 'promotion_result', [row.discord_id], status === 'approved'
+      ? `🎉 Tvoje žádost o povýšení na **${row.desired_position}** byla schválena (${tally.for} pro, ${tally.against} proti). Teď ji ještě musí provést správce.`
+      : `Tvoje žádost o povýšení na **${row.desired_position}** nebyla schválena (${tally.for} pro, ${tally.against} proti).`, settings);
+    if (status === 'approved') {
+      const admins = tally.voters.map((voter) => voter.id);
+      for (const discordId of admins) {
+        await notify(env, discordId, 'promotion_to_execute', `Povýšení čeká na provedení: ${row.applicant_name} → ${row.desired_position}.`, 'promotions');
+      }
+      await botNotify(env, 'promotion_to_execute', admins, `✅ Hlasování schválilo povýšení **${row.applicant_name}** → ${row.desired_position}. Čeká, až ho někdo z vás provede: ${siteLink(env, 'promotions')}`, settings);
+    }
   }
   return status;
+}
+
+async function closeExpiredPromotionVotes(env, now = new Date()) {
+  const { results } = await env.DB.prepare(
+    "SELECT id FROM promotion_requests WHERE deadline_at <= ?1 AND status = 'pending'"
+  ).bind(now.toISOString()).all();
+  for (const row of (results || [])) await closePromotionVoteIfComplete(env, row.id, { deadlinePassed: true });
+  return (results || []).length;
 }
 
 async function getPromotionRequests(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const admin = isAdmin(session);
+  await closeExpiredPromotionVotes(env);
   const [positions, memberRow, myRequestRows, pendingRows, toExecuteRows] = await Promise.all([
     loadRosterPositions(env),
     env.DB.prepare('SELECT tag, number, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     env.DB.prepare(
-      'SELECT id, current_position, desired_position, message, status, created_at, decided_at, executed_at, executed_callsign FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 10'
+      'SELECT id, current_position, desired_position, message, status, created_at, decided_at, executed_at, executed_callsign, deadline_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 10'
     ).bind(session.sub).all(),
     admin
       ? env.DB.prepare(
-          "SELECT id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, created_at FROM promotion_requests WHERE status = 'pending' ORDER BY created_at ASC"
+          "SELECT id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, created_at, deadline_at FROM promotion_requests WHERE status = 'pending' ORDER BY created_at ASC"
         ).all()
       : null,
     admin
@@ -4079,19 +4868,22 @@ async function getPromotionRequests(env, session) {
       id: row.id, currentPosition: row.current_position, desiredPosition: row.desired_position,
       message: row.message || '', status: row.status, createdAt: row.created_at, decidedAt: row.decided_at,
       executedAt: row.executed_at || null, executedCallsign: row.executed_callsign || null,
+      deadlineAt: row.deadline_at || null,
       voting: closed
         ? { total: tally.total, voted: tally.voted, for: tally.for, against: tally.against }
         : { total: tally.total, voted: tally.voted },
     };
   });
 
+  const applicantDiscipline = openRows.length ? await disciplineCounts(env, new Set(openRows.map((row) => row.discord_id))) : new Map();
   const pendingRequests = openRows.map((row) => {
     const tally = tallies.get(row.id) || emptyTally;
     const mine = tally.voters.find((voter) => voter.id === session.sub);
     return {
       id: row.id, discordId: row.discord_id, applicantName: row.applicant_name || '',
       currentPosition: row.current_position, desiredPosition: row.desired_position,
-      message: row.message || '', tenureSince: row.tenure_since, createdAt: row.created_at,
+      message: row.message || '', tenureSince: row.tenure_since, createdAt: row.created_at, deadlineAt: row.deadline_at || null,
+      discipline: row.discord_id === session.sub ? null : (applicantDiscipline.get(row.discord_id) || { note: 0, reprimand: 0, warning: 0 }),
       isOwn: row.discord_id === session.sub,
       canVote: Boolean(mine),
       myVote: mine ? mine.vote : null,
@@ -4153,15 +4945,17 @@ async function createPromotionRequest(request, env, session) {
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
+  const deadlineAt = new Date(Date.now() + PROMOTION_VOTE_DAYS * 86400e3).toISOString();
   await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO promotion_requests (id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)"
-    ).bind(id, session.sub, member.full_name, currentPosition, desiredPosition, message || null, member.assigned_at || null, nowIso),
+      "INSERT INTO promotion_requests (id, discord_id, applicant_name, current_position, desired_position, message, tenure_since, status, created_at, deadline_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9)"
+    ).bind(id, session.sub, member.full_name, currentPosition, desiredPosition, message || null, member.assigned_at || null, nowIso, deadlineAt),
     ...[...voters].map(([voterId, voterName]) => env.DB.prepare('INSERT INTO promotion_votes (request_id, voter_id, voter_name) VALUES (?1, ?2, ?3)').bind(id, voterId, voterName)),
   ]);
   for (const voterId of voters.keys()) {
     await notify(env, voterId, 'promotion_vote', `Nové hlasování o povýšení: ${member.full_name} → ${desiredPosition}`, 'promotions');
   }
+  await botNotify(env, 'promotion_vote', [...voters.keys()], `🗳️ Nové hlasování o povýšení: **${member.full_name}** (${currentPosition} → ${desiredPosition}). Hlasuj do ${czDateTime(deadlineAt)}: ${siteLink(env, 'promotions')}`);
   await logActivity(env, session, 'promotion.request', `${member.full_name}: ${currentPosition} → ${desiredPosition}`, { voters: voters.size });
   return json({ ok: true, id, voters: voters.size });
 }
@@ -4178,9 +4972,13 @@ async function votePromotionRequest(request, env, session) {
   const id = String(body?.id || '').trim();
   const vote = body?.vote === 'for' || body?.vote === 'against' ? body.vote : null;
   if (!id || !vote) return json({ ok: false, error: 'Chybí žádost nebo hlas.' }, 400);
-  const reqRow = await env.DB.prepare('SELECT status FROM promotion_requests WHERE id = ?1').bind(id).first();
+  const reqRow = await env.DB.prepare('SELECT status, deadline_at FROM promotion_requests WHERE id = ?1').bind(id).first();
   if (!reqRow) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
   if (reqRow.status !== 'pending') return json({ ok: false, error: 'Hlasování už skončilo.' }, 400);
+  if (reqRow.deadline_at && reqRow.deadline_at <= new Date().toISOString()) {
+    await closePromotionVoteIfComplete(env, id, { deadlinePassed: true });
+    return json({ ok: false, error: 'Čas na hlasování vypršel — rozhodly odevzdané hlasy.' }, 400);
+  }
   const updated = await env.DB.prepare('UPDATE promotion_votes SET vote = ?3, voted_at = ?4 WHERE request_id = ?1 AND voter_id = ?2')
     .bind(id, session.sub, vote, new Date().toISOString()).run();
   if (!updated?.meta?.changes) return json({ ok: false, error: 'O téhle žádosti nehlasuješ — seznam hlasujících se určil při jejím podání.' }, 403);
@@ -4237,6 +5035,9 @@ async function executePromotionRequest(request, env, session) {
   await env.DB.prepare('UPDATE roster_members SET tag = ?2, number = ?3, updated_at = ?4 WHERE discord_id = ?1').bind(reqRow.discord_id, position.tag, number, nowIso).run();
 
   await notify(env, reqRow.discord_id, 'promotion_executed', `Tvoje povýšení na ${reqRow.desired_position} bylo provedeno. Nová volačka: ${callsign}.`, 'promotions');
+  const botSettings = await loadBotSettings(env);
+  await botNotify(env, 'promotion_executed', [reqRow.discord_id], `🎖️ Tvoje povýšení na **${reqRow.desired_position}** je provedené. Nová volačka: **${callsign}**.`, botSettings);
+  await botNotify(env, 'promotion_congrats', [], `🎉 **${member.full_name}** byl/a povýšen/a na **${reqRow.desired_position}** (${callsign}). Gratulujeme!`, botSettings);
   await logActivity(env, session, 'promotion.execute', `${reqRow.applicant_name || reqRow.discord_id}: ${member.tag} → ${callsign}`, { requestId: id, nick, skipDiscord });
   return json({ ok: true, callsign, nick, discordUpdated: !skipDiscord });
 }
@@ -4326,6 +5127,7 @@ async function createChangelogEntry(request, env, session) {
     'INSERT INTO changelog_entries (id, title, body, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)'
   ).bind(id, title, text, session.sub, session.displayName || null, nowIso).run();
   await logActivity(env, session, 'changelog.create', title, {});
+  await botNotify(env, 'changelog_created', [], `✨ **Co je nového:** ${title}\n${siteLink(env, 'changelog')}`);
   return json({ ok: true, id });
 }
 

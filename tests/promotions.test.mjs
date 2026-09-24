@@ -32,6 +32,8 @@ function makeEnv() {
   const votes = new Map(); // `${requestId}|${voterId}` -> row
   const notifications = [];
   const activity = [];
+  const discipline = []; // rows { discord_id, kind, n }
+  const botMessages = [];
   const votesOf = (requestId) => [...votes.values()].filter((v) => v.request_id === requestId);
 
   const statement = (sql, args) => ({
@@ -48,12 +50,24 @@ function makeEnv() {
       if (sql.includes("FROM promotion_requests WHERE status = 'pending'")) {
         return { results: [...requests.values()].filter((r) => r.status === 'pending').sort((a, b) => a.created_at.localeCompare(b.created_at)) };
       }
-      if (sql.startsWith('SELECT id, current_position, desired_position, message, status, created_at, decided_at, executed_at, executed_callsign FROM promotion_requests WHERE discord_id')) {
+      if (sql.startsWith('SELECT id, current_position, desired_position, message, status, created_at, decided_at, executed_at, executed_callsign, deadline_at FROM promotion_requests WHERE discord_id')) {
         return { results: [...requests.values()].filter((r) => r.discord_id === args[0]).sort((a, b) => b.created_at.localeCompare(a.created_at)) };
       }
       if (sql.startsWith('SELECT request_id, voter_id, voter_name, vote FROM promotion_votes WHERE request_id IN')) {
         const ids = new Set(args);
         return { results: [...votes.values()].filter((v) => ids.has(v.request_id)).sort((a, b) => a.voter_name.localeCompare(b.voter_name)) };
+      }
+      if (sql.startsWith("SELECT id FROM promotion_requests WHERE deadline_at <= ?1 AND status = 'pending'")) {
+        return { results: [...requests.values()].filter((r) => r.status === 'pending' && r.deadline_at && r.deadline_at <= args[0]).map((r) => ({ id: r.id })) };
+      }
+      if (sql.startsWith('SELECT id, applicant_name, desired_position, created_at, deadline_at, reminder_stage FROM promotion_requests')) {
+        return { results: [...requests.values()].filter((r) => r.status === 'pending' && r.deadline_at && r.reminder_stage < 2).map((r) => ({ ...r })) };
+      }
+      if (sql.startsWith('SELECT voter_id FROM promotion_votes WHERE request_id = ?1 AND vote IS NULL')) {
+        return { results: votesOf(args[0]).filter((v) => !v.vote).map((v) => ({ voter_id: v.voter_id })) };
+      }
+      if (sql.startsWith('SELECT discord_id, kind, COUNT(*) AS n FROM discipline_records')) {
+        return { results: discipline };
       }
       if (sql.startsWith('SELECT v.request_id, v.voter_id FROM promotion_votes v JOIN promotion_requests r')) {
         return { results: [...votes.values()].filter((v) => requests.get(v.request_id)?.status === 'pending').map((v) => ({ request_id: v.request_id, voter_id: v.voter_id })) };
@@ -90,9 +104,9 @@ function makeEnv() {
         const r = requests.get(args[0]);
         return r ? { ...r, executed_at: r.executed_at || null } : null;
       }
-      if (sql.startsWith('SELECT status FROM promotion_requests WHERE id')) {
+      if (sql.startsWith('SELECT status, deadline_at FROM promotion_requests WHERE id')) {
         const r = requests.get(args[0]);
-        return r ? { status: r.status } : null;
+        return r ? { status: r.status, deadline_at: r.deadline_at || null } : null;
       }
       if (sql.startsWith('SELECT discord_id, applicant_name, current_position, desired_position FROM promotion_requests WHERE id')) {
         const r = requests.get(args[0]);
@@ -104,7 +118,7 @@ function makeEnv() {
       if (sql.startsWith('INSERT INTO promotion_requests')) {
         requests.set(args[0], {
           id: args[0], discord_id: args[1], applicant_name: args[2], current_position: args[3], desired_position: args[4],
-          message: args[5], tenure_since: args[6], status: 'pending', created_at: args[7], decided_at: null,
+          message: args[5], tenure_since: args[6], status: 'pending', created_at: args[7], decided_at: null, deadline_at: args[8], reminder_stage: 0,
         });
       } else if (sql.startsWith('INSERT INTO promotion_votes')) {
         const key = `${args[0]}|${args[1]}`;
@@ -122,6 +136,10 @@ function makeEnv() {
         const r = requests.get(args[0]);
         if (!r || r.executed_at) return { meta: { changes: 0 } };
         requests.delete(args[0]);
+      } else if (sql.startsWith('UPDATE promotion_requests SET reminder_stage')) {
+        const r = requests.get(args[0]);
+        if (!r || r.reminder_stage >= args[1]) return { meta: { changes: 0 } };
+        r.reminder_stage = args[1];
       } else if (sql.startsWith('UPDATE promotion_requests SET status')) {
         const r = requests.get(args[0]);
         if (!r || r.status !== 'pending') return { meta: { changes: 0 } };
@@ -141,7 +159,7 @@ function makeEnv() {
     },
   });
   const db = {
-    positions, members, requests, votes, notifications, activity, votesOf,
+    positions, members, requests, votes, notifications, activity, votesOf, discipline, botMessages,
     prepare(sql) {
       return { ...statement(sql, []), bind: (...args) => statement(sql, args) };
     },
@@ -190,6 +208,9 @@ async function call(env, cookie, method, path, body, { guild = GUILD, discordMem
     const url = String(input);
     if (url.includes('/guilds/999/members?')) return guild ? Response.json(guild) : new Response('down', { status: 503 });
     if (discordMember && url.includes('/guilds/999/members/')) return discordMember(url, init);
+    if (url.endsWith('/users/@me/channels')) return Response.json({ id: `dm-${JSON.parse(init.body).recipient_id}` });
+    const posted = url.match(/\/channels\/([^/]+)\/messages$/);
+    if (posted) { env.DB.botMessages.push({ channel: posted[1], content: JSON.parse(init.body).content }); return Response.json({ id: 'm' }); }
     throw new Error(`Unexpected request: ${url}`);
   };
   try {

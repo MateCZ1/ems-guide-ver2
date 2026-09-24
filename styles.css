@@ -266,7 +266,7 @@ button { color: inherit; }
 }
 .roster-row .callsign { display: grid; place-items: center; padding: 7px 10px; border-radius: 9px; background: var(--panel-soft); color: var(--accent); font-family: var(--display); font-weight: 800; font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
 .roster-name { min-width: 0; }
-.roster-name-row { display: flex; align-items: center; gap: 8px; }
+.roster-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .roster-name b { font-size: 13.5px; font-weight: 700; }
 .you-pill { padding: 2px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
 .dept-tags { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; }
@@ -1680,3 +1680,191 @@ body.profile-gate-open { overflow: hidden; }
 .bot-test-steps li.ok b { color: var(--accent); }
 .bot-test-steps li.fail b { color: var(--red); }
 .bot-test-steps li.summary { background: transparent; padding-left: 0; }
+
+/* ---------- toasts ---------- */
+.badge-toast.info-toast { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.badge-toast.info-toast .badge-toast-title { font-size: 13px; }
+
+/* ---------- přehled: omluvenka + nejbližší akce ---------- */
+.duty-strip { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 12px; margin-bottom: 18px; }
+.duty-card { display: grid; align-content: start; gap: 8px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.duty-card.away { border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); background: color-mix(in srgb, var(--amber-soft) 60%, var(--panel)); }
+.duty-card > b { font-size: 15px; }
+.duty-card p { margin: 0; color: var(--muted); font-size: 13px; }
+.duty-label { display: inline-flex; align-items: center; gap: 6px; color: var(--subtle); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.duty-label .ico { width: 14px; height: 14px; }
+.duty-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 2px; }
+.duty-actions a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.duty-events ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.duty-events li a { display: grid; grid-template-columns: 118px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); color: var(--text); font-size: 13.5px; text-decoration: none; }
+.duty-events li:last-child a { border-bottom: 0; }
+.duty-events li a:hover span { color: var(--accent); }
+.duty-events time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.duty-events li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.duty-events em { color: var(--accent); font-size: 11px; font-style: normal; font-weight: 700; }
+.text-link { color: var(--accent); font-size: 12.5px; font-weight: 700; text-decoration: none; }
+.text-link:hover { text-decoration: underline; }
+@media (max-width: 720px) {
+  .duty-strip { grid-template-columns: 1fr; }
+  .duty-events li a { grid-template-columns: 1fr auto; }
+  .duty-events time { grid-column: 1 / -1; }
+}
+
+/* ---------- omluvenky ---------- */
+.leave-banner { display: grid; gap: 2px; max-width: 720px; margin-bottom: 18px; padding: 14px 18px; border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--line)); border-radius: 14px; background: var(--amber-soft); }
+.leave-banner span { color: var(--muted); font-size: 13px; }
+.leave-banner.warn { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); background: var(--red-soft); }
+.leave-form { margin-bottom: 28px; }
+.leave-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.leave-dates input { font-variant-numeric: tabular-nums; }
+.promo-field .optional { color: var(--subtle); font-weight: 500; text-transform: none; letter-spacing: 0; }
+.leave-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
+.chip-btn { padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.chip-btn:hover, .chip-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+.leave-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.leave-form-actions small { color: var(--subtle); font-size: 12px; }
+.leave-history { max-width: 720px; }
+.leave-item { display: grid; gap: 8px; max-width: 720px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.leave-item.active { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+.leave-item.ended, .leave-item.cancelled { opacity: .72; }
+.leave-item-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.leave-item-head > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.leave-who { display: inline-flex; align-items: center; gap: 8px; font-size: 14.5px; }
+.leave-who .callsign { font-size: 11px; }
+.leave-range { font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.leave-item-head small { color: var(--subtle); font-size: 12px; }
+.leave-reason { margin: 0; color: var(--body-text); font-size: 13px; line-height: 1.55; }
+.leave-item-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.leave-ack { color: var(--accent); font-size: 12px; font-weight: 700; }
+.leave-ack.waiting { color: var(--subtle); font-weight: 600; }
+.leave-item-foot .btn { margin-left: auto; }
+.promo-status.upcoming { background: var(--blue-soft); color: var(--blue); }
+.promo-status.muted { background: var(--panel-soft); color: var(--muted); }
+.leave-admin { max-width: 720px; }
+.absent-pill { padding: 2px 8px; border-radius: 6px; background: var(--amber-soft); color: var(--amber); font-size: 10.5px; font-weight: 800; white-space: nowrap; }
+.roster-absent-filter { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+@media (max-width: 520px) {
+  .leave-dates { grid-template-columns: 1fr; }
+}
+
+/* ---------- disciplinární záznamy ---------- */
+.roster-row.discipline-open .roster-discipline-edit { display: grid; }
+.roster-row-main .edit-btn .count-badge { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 99px; background: var(--amber-soft); color: var(--amber); font-size: 10px; font-weight: 800; }
+.roster-row-main .edit-btn.has-warning .count-badge { background: var(--red-soft); color: var(--red); }
+.discipline-list { display: grid; gap: 8px; }
+.discipline-item { display: grid; gap: 4px; padding: 10px 12px 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: 10px; background: var(--panel-soft); }
+.discipline-item.reprimand { border-left-color: var(--amber); }
+.discipline-item.warning { border-left-color: var(--red); }
+.discipline-item.revoked { border-left-color: var(--line-strong); opacity: .65; }
+.discipline-item.revoked p { text-decoration: line-through; }
+.discipline-kind { color: var(--blue); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+.discipline-item.reprimand .discipline-kind { color: var(--amber); }
+.discipline-item.warning .discipline-kind { color: var(--red); }
+.discipline-item.revoked .discipline-kind { color: var(--muted); }
+.discipline-item p { margin: 0; font-size: 13px; line-height: 1.5; }
+.discipline-item small { color: var(--subtle); font-size: 11.5px; }
+.discipline-item .btn { justify-self: start; margin-top: 4px; }
+.discipline-form { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto; align-items: start; gap: 8px; }
+.discipline-form select, .discipline-form textarea { min-height: 36px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 12.5px; }
+.discipline-form textarea { min-height: 36px; resize: vertical; }
+@media (max-width: 640px) {
+  .discipline-form { grid-template-columns: 1fr; }
+}
+.promo-discipline { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--amber); font-size: 12.5px; font-weight: 700; }
+.promo-discipline.warning { color: var(--red); }
+.promo-discipline .ico, .promo-deadline .ico { width: 14px; height: 14px; flex: 0 0 auto; }
+.promo-deadline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.promo-deadline small { color: var(--subtle); }
+
+/* ---------- kalendář ---------- */
+.cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.cal-nav { display: flex; align-items: center; gap: 8px; }
+.cal-nav h2 { min-width: 170px; margin: 0; font-size: 20px; text-align: center; text-transform: capitalize; }
+.cal-nav .btn { min-width: 36px; }
+#calEditorPanel:not(:empty) { margin-bottom: 18px; }
+.cal-editor { max-width: 720px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--line); gap: 1px; }
+.cal-weekday { padding: 8px 10px; background: var(--panel-solid); color: var(--subtle); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.cal-cell { display: grid; align-content: start; gap: 3px; min-height: 96px; padding: 6px; background: var(--panel-solid); }
+.cal-cell.outside { background: color-mix(in srgb, var(--panel-solid) 55%, var(--bg-deep)); }
+.cal-cell.outside .cal-daynum { color: var(--subtle); opacity: .6; }
+.cal-daynum { justify-self: start; min-width: 24px; padding: 1px 6px; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cal-cell.today .cal-daynum { background: var(--accent); color: var(--bg-deep); }
+.cal-chip { display: block; width: 100%; overflow: hidden; padding: 3px 6px; border: 0; border-left: 3px solid var(--blue); border-radius: 5px; background: var(--blue-soft); color: var(--text); font: inherit; font-size: 11px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.cal-chip.hospital { border-left-color: var(--accent); background: var(--accent-soft); }
+.cal-chip.mine { box-shadow: inset 0 0 0 1px var(--amber); }
+.cal-chip:hover, .cal-chip:focus-visible { filter: brightness(1.15); outline: 0; }
+.cal-chip-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cal-more { justify-self: start; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 28px; }
+.cal-legend .cal-chip { width: auto; cursor: default; }
+.cal-list { display: grid; gap: 12px; max-width: 820px; }
+.cal-list h2 { margin: 0 0 4px; font-size: 18px; }
+.cal-event { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); transition: border-color var(--dur-base) var(--ease-standard), box-shadow var(--dur-base) var(--ease-standard); scroll-margin: 90px; }
+.cal-event.focused { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.cal-event.past { opacity: .6; }
+.cal-event-date { display: grid; justify-items: center; align-content: start; padding: 8px 0; border-radius: 12px; background: var(--panel-soft); }
+.cal-event-date b { font-size: 24px; line-height: 1; font-variant-numeric: tabular-nums; }
+.cal-event-date span { color: var(--accent); font-size: 11px; font-weight: 800; text-transform: uppercase; }
+.cal-event-date small { color: var(--subtle); font-size: 11px; }
+.cal-event-main { display: grid; gap: 8px; min-width: 0; }
+.cal-event-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.cal-event-head h3 { margin: 0; font-size: 16px; }
+.cal-scope { padding: 3px 9px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); font-size: 11px; font-weight: 700; }
+.cal-scope.hospital { background: var(--accent-soft); color: var(--accent); }
+.cal-event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; color: var(--muted); font-size: 13px; }
+.cal-event-meta .ico { width: 14px; height: 14px; }
+.cal-dot { color: var(--subtle); }
+.cal-event-desc { margin: 0; color: var(--body-text); font-size: 13.5px; line-height: 1.6; }
+.cal-event-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.cal-count { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cal-count .ico { width: 14px; height: 14px; }
+.cal-count.full { color: var(--amber); }
+.cal-names { color: var(--subtle); font-size: 12px; }
+.cal-event-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cal-closed { color: var(--subtle); font-size: 12px; }
+@media (max-width: 720px) {
+  .cal-cell { min-height: 58px; padding: 4px; }
+  .cal-chip { height: 6px; padding: 0; border-left: 0; border-radius: 3px; background: var(--blue); font-size: 0; }
+  .cal-chip.hospital { background: var(--accent); }
+  .cal-legend .cal-chip { height: auto; padding: 3px 6px; font-size: 11px; background: var(--blue-soft); border-left: 3px solid var(--blue); }
+  .cal-legend .cal-chip.hospital { background: var(--accent-soft); border-left-color: var(--accent); }
+  .cal-more { font-size: 10px; }
+  .cal-weekday { padding: 6px 4px; text-align: center; }
+  .cal-nav h2 { min-width: 0; font-size: 17px; }
+  .cal-event { grid-template-columns: 1fr; gap: 10px; }
+  .cal-event-date { grid-auto-flow: column; justify-content: start; gap: 8px; padding: 6px 10px; align-items: baseline; }
+  .cal-event-date b { font-size: 18px; }
+}
+
+/* ---------- Administrace → Discord oznámení ---------- */
+.bot-settings { display: grid; gap: 18px; max-width: 900px; }
+.bot-settings > .edit-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.bot-settings-group { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.bot-settings-group h2 { margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.bot-setting-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 240px) auto; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.bot-setting-row:last-child { border-bottom: 0; }
+.bot-setting-row.off .bot-setting-text, .bot-setting-row.off .bot-setting-target { opacity: .5; }
+.bot-setting-toggle input { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+.bot-setting-text { display: grid; gap: 2px; }
+.bot-setting-text b { font-size: 13.5px; }
+.bot-setting-text small { color: var(--subtle); font-size: 12px; }
+.bot-setting-target { min-height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 12.5px; }
+.bot-settings-save { position: sticky; bottom: 12px; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-solid); box-shadow: var(--shadow); }
+.bot-settings-save small { color: var(--muted); font-size: 12.5px; }
+@media (max-width: 720px) {
+  .bot-setting-row { grid-template-columns: auto minmax(0, 1fr); }
+  .bot-setting-target { grid-column: 2; width: 100%; }
+  .bot-setting-row .btn { grid-column: 2; justify-self: start; }
+}
+
+/* Roster rows: with 3 admin buttons the actions no longer fit beside phone/e-mail
+   in a narrower list, so they drop to their own line instead of overlapping. */
+.roster-list { container-type: inline-size; }
+@container (max-width: 860px) {
+  .roster-row-main { grid-template-columns: 96px 190px 1fr; }
+  .roster-row-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+@container (max-width: 520px) {
+  .roster-row-main { grid-template-columns: 1fr; justify-items: start; }
+}
