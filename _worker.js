@@ -4064,16 +4064,16 @@ function botToken(env) {
 }
 
 function defaultBotSetting(event) {
-  return event.audience === 'person' ? { enabled: true, target: 'dm' } : { enabled: false, target: '' };
+  return event.audience === 'person' ? { enabled: true, target: 'dm', mentionRole: '' } : { enabled: false, target: '', mentionRole: '' };
 }
 
 async function loadBotSettings(env) {
   const settings = new Map(BOT_EVENTS.map((event) => [event.key, defaultBotSetting(event)]));
   if (!env.DB) return settings;
   try {
-    const { results } = await env.DB.prepare('SELECT event_key, enabled, target FROM bot_settings').all();
+    const { results } = await env.DB.prepare('SELECT event_key, enabled, target, mention_role FROM bot_settings').all();
     for (const row of (results || [])) {
-      if (settings.has(row.event_key)) settings.set(row.event_key, { enabled: Boolean(row.enabled), target: String(row.target || '') });
+      if (settings.has(row.event_key)) settings.set(row.event_key, { enabled: Boolean(row.enabled), target: String(row.target || ''), mentionRole: String(row.mention_role || '') });
     }
   } catch (error) {
     console.error('bot settings load failed:', error?.message || error);
@@ -4088,14 +4088,14 @@ function discordErrorText(status, code) {
   return `Discord zprávu nepřijal (chyba ${status}).`;
 }
 
-async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds = []) {
+async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds = [], mentionRoleIds = []) {
   const token = botToken(env);
   if (!token) return { ok: false, error: 'Discord bot není na serveru nastavený.' };
   try {
     const response = await fetch(`${API}/channels/${encodeURIComponent(channelId)}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: String(content).slice(0, 2000), allowed_mentions: { parse: [], users: mentionUserIds.slice(0, 100) } }),
+      body: JSON.stringify({ content: String(content).slice(0, 2000), allowed_mentions: { parse: [], users: mentionUserIds.slice(0, 100), roles: mentionRoleIds.slice(0, 100) } }),
     });
     if (response.ok) return { ok: true };
     const body = await response.json().catch(() => ({}));
@@ -4142,8 +4142,10 @@ async function botNotify(env, key, recipients, text, preloadedSettings) {
     }
     if (!/^\d+$/.test(setting.target)) return;
     const mentioned = event.audience === 'person' ? ids.slice(0, 50) : [];
-    const content = mentioned.length ? `${mentioned.map((id) => `<@${id}>`).join(' ')}\n${text}` : text;
-    const sent = await sendDiscordChannelMessage(env, setting.target, content, mentioned);
+    const roles = /^\d+$/.test(setting.mentionRole || '') ? [setting.mentionRole] : [];
+    const pings = [...roles.map((id) => `<@&${id}>`), ...mentioned.map((id) => `<@${id}>`)].join(' ');
+    const content = pings ? `${pings}\n${text}` : text;
+    const sent = await sendDiscordChannelMessage(env, setting.target, content, mentioned, roles);
     if (!sent.ok) console.error(`bot notify ${key} failed:`, sent.error);
   } catch (error) {
     console.error(`bot notify ${key} failed:`, error?.message || error);
@@ -4168,14 +4170,34 @@ async function fetchGuildTextChannels(env) {
   }
 }
 
+// Server roles a message can ping: not @everyone, not roles managed by bots/integrations.
+async function fetchGuildRoles(env) {
+  const token = botToken(env);
+  if (!token) return null;
+  try {
+    const guildId = env.DISCORD_GUILD_ID.trim();
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/roles`, { headers: { Authorization: `Bot ${token}` } });
+    if (!response.ok) return null;
+    const roles = await response.json();
+    return roles
+      .filter((role) => String(role.id) !== guildId && !role.managed)
+      .sort((a, b) => b.position - a.position)
+      .map((role) => ({ id: String(role.id), name: role.name, mentionable: Boolean(role.mentionable) }));
+  } catch (error) {
+    console.error('guild roles fetch failed:', error?.message || error);
+    return null;
+  }
+}
+
 async function getBotSettings(env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
-  const [settings, channels] = await Promise.all([loadBotSettings(env), fetchGuildTextChannels(env)]);
+  const [settings, channels, roles] = await Promise.all([loadBotSettings(env), fetchGuildTextChannels(env), fetchGuildRoles(env)]);
   return json({
     ok: true,
     botConfigured: Boolean(botToken(env)),
     channels: channels || [],
     channelsError: channels === null ? 'Seznam kanálů se nepodařilo načíst z Discordu.' : null,
+    roles: roles || [],
     events: BOT_EVENTS.map((event) => ({ key: event.key, audience: event.audience, label: event.label, who: event.who, ...settings.get(event.key) })),
   });
 }
@@ -4199,10 +4221,13 @@ async function saveBotSettings(request, env, session) {
     const validTarget = /^\d{5,25}$/.test(target) || (event.audience === 'person' && target === 'dm');
     const enabled = Boolean(row?.enabled);
     if (enabled && !validTarget) return json({ ok: false, error: `U „${event.label}“ vyber, kam se to má posílat.` }, 400);
+    // A role ping only makes sense in a channel, never in a DM.
+    const mentionRole = String(row?.mentionRole || '').trim();
+    const storedRole = /^\d{5,25}$/.test(mentionRole) && /^\d{5,25}$/.test(target) ? mentionRole : '';
     statements.push(env.DB.prepare(
-      `INSERT INTO bot_settings (event_key, enabled, target, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5)
-       ON CONFLICT(event_key) DO UPDATE SET enabled = ?2, target = ?3, updated_at = ?4, updated_by_name = ?5`
-    ).bind(event.key, enabled ? 1 : 0, validTarget ? target : '', nowIso, session.displayName || null));
+      `INSERT INTO bot_settings (event_key, enabled, target, mention_role, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+       ON CONFLICT(event_key) DO UPDATE SET enabled = ?2, target = ?3, mention_role = ?4, updated_at = ?5, updated_by_name = ?6`
+    ).bind(event.key, enabled ? 1 : 0, validTarget ? target : '', storedRole, nowIso, session.displayName || null));
   }
   if (statements.length) await env.DB.batch(statements);
   await logActivity(env, session, 'bot.settings', `${statements.length} událostí`, null);
@@ -4223,7 +4248,11 @@ async function testBotSetting(request, env, session) {
   const text = `🔔 Zkušební zpráva z EMS Internal System: „${event.label}“. Takhle ti budou chodit tyhle oznámení.`;
   let sent;
   if (target === 'dm' && event.audience === 'person') sent = await sendDiscordDm(env, session.sub, text);
-  else if (/^\d{5,25}$/.test(target)) sent = await sendDiscordChannelMessage(env, target, text);
+  else if (/^\d{5,25}$/.test(target)) {
+    const mentionRole = String(body?.mentionRole || '').trim();
+    const roles = /^\d{5,25}$/.test(mentionRole) ? [mentionRole] : [];
+    sent = await sendDiscordChannelMessage(env, target, roles.length ? `<@&${roles[0]}> ${text}` : text, [], roles);
+  }
   else return json({ ok: false, error: 'Nejdřív vyber, kam se to má posílat.' }, 400);
   if (!sent.ok) return json({ ok: false, error: sent.error }, 502);
   return json({ ok: true, where: target === 'dm' ? 'dm' : 'channel' });

@@ -87,6 +87,12 @@ function discordFetch(sent, extra) {
       { id: '1200000000000000901', type: 0, name: 'oznameni', position: 1, parent_id: '1200000000000000900' },
       { id: '1200000000000000902', type: 2, name: 'voice', position: 2 },
     ]);
+    if (url.includes('/guilds/999/roles')) return Response.json([
+      { id: '999', name: '@everyone', position: 0, managed: false, mentionable: false },
+      { id: '1400000000000000001', name: 'EMS', position: 2, managed: false, mentionable: true },
+      { id: '1400000000000000002', name: 'Vedení', position: 5, managed: false, mentionable: false },
+      { id: '1400000000000000003', name: 'EMS Bot', position: 6, managed: true, mentionable: false },
+    ]);
     const member = url.match(/\/guilds\/999\/members\/(\d+)$/);
     if (member) {
       const found = GUILD.find((m) => m.user.id === member[1]);
@@ -96,7 +102,7 @@ function discordFetch(sent, extra) {
     const posted = url.match(/\/channels\/([^/]+)\/messages$/);
     if (posted) {
       const body = JSON.parse(init.body);
-      sent.push({ channel: posted[1], content: body.content, mentions: body.allowed_mentions?.users || [] });
+      sent.push({ channel: posted[1], content: body.content, mentions: body.allowed_mentions?.users || [], roles: body.allowed_mentions?.roles || [] });
       return Response.json({ id: 'm' });
     }
     throw new Error(`Unexpected request: ${url}`);
@@ -472,4 +478,29 @@ test('akreditace: Chief dostane žádost, žadatel výsledek', async () => {
   assert.equal((await call(ctx, await login(ctx, '3', READER), 'POST', '/api/department-board/requests/decide', { id: requestId, approve: true })).status, 200);
   assert.ok(notificationsOf(ctx, '4').some((n) => n.kind === 'accreditation_approved'));
   assert.ok(ctx.sent.some((m) => m.channel === 'dm-4' && m.content.includes('schválena')));
+});
+
+test('ping role: výběr z rolí serveru, jen u kanálu (ne DM), zpráva roli označí', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  const view = (await call(ctx, superAdmin, 'GET', '/api/admin/bot-settings')).body;
+  assert.deepEqual(view.roles.map((r) => r.name), ['Vedení', 'EMS'], 'bez @everyone a rolí botů, seřazené podle pozice');
+
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { settings: [
+    { key: 'event_created', enabled: true, target: '1200000000000000901', mentionRole: '1400000000000000001' },
+    { key: 'leave_acknowledged', enabled: true, target: 'dm', mentionRole: '1400000000000000001' },
+  ] });
+  const saved = (await call(ctx, superAdmin, 'GET', '/api/admin/bot-settings')).body.events;
+  assert.equal(saved.find((e) => e.key === 'event_created').mentionRole, '1400000000000000001');
+  assert.equal(saved.find((e) => e.key === 'leave_acknowledged').mentionRole, '', 'u DM se role neukládá');
+
+  await call(ctx, superAdmin, 'POST', '/api/calendar', { title: 'Školení', startsAt: inHours(24) });
+  const post = ctx.sent.find((m) => m.channel === '1200000000000000901');
+  assert.match(post.content, /^<@&1400000000000000001>\n📆 Nová akce/);
+  assert.deepEqual(post.roles, ['1400000000000000001']);
+
+  ctx.sent.length = 0;
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings/test', { key: 'event_created', target: '1200000000000000901', mentionRole: '1400000000000000002' });
+  assert.deepEqual(ctx.sent[0].roles, ['1400000000000000002']);
+  assert.match(ctx.sent[0].content, /^<@&1400000000000000002> /);
 });

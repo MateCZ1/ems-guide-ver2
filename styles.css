@@ -1842,9 +1842,10 @@ body.profile-gate-open { overflow: hidden; }
 .bot-settings > .edit-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .bot-settings-group { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
 .bot-settings-group h2 { margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--line); font-size: 15px; }
-.bot-setting-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 240px) auto; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.bot-setting-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 200px) minmax(0, 170px) auto; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
 .bot-setting-row:last-child { border-bottom: 0; }
 .bot-setting-row.off .bot-setting-text, .bot-setting-row.off .bot-setting-target { opacity: .5; }
+.bot-setting-role:disabled { opacity: .45; cursor: not-allowed; }
 .bot-setting-toggle input { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
 .bot-setting-text { display: grid; gap: 2px; }
 .bot-setting-text b { font-size: 13.5px; }
@@ -1854,7 +1855,7 @@ body.profile-gate-open { overflow: hidden; }
 .bot-settings-save small { color: var(--muted); font-size: 12.5px; }
 @media (max-width: 720px) {
   .bot-setting-row { grid-template-columns: auto minmax(0, 1fr); }
-  .bot-setting-target { grid-column: 2; width: 100%; }
+  .bot-setting-target, .bot-setting-role { grid-column: 2; width: 100%; }
   .bot-setting-row .btn { grid-column: 2; justify-self: start; }
 }
 

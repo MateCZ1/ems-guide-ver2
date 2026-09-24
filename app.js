@@ -2838,7 +2838,8 @@
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { events, channels, channelsError, botConfigured } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [] } = botSettingsCache;
+    const roleOptions = (selected) => `<option value="">Bez pingu role</option>${roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === selected ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}${selected && !roles.some((role) => role.id === selected) ? `<option value="${escapeHtml(selected)}" selected>@neznámá role (${escapeHtml(selected)})</option>` : ''}`;
     const channelOptions = (selected) => {
       const known = channels.some((channel) => channel.id === selected);
       let lastCategory = null;
@@ -2863,6 +2864,7 @@
           ${event.audience === 'person' ? `<option value="dm"${event.target === 'dm' ? ' selected' : ''}>Soukromá zpráva (DM)</option>` : `<option value=""${event.target ? '' : ' selected'}>— vyber kanál —</option>`}
           ${channelOptions(event.target)}
         </select>
+        <select class="bot-setting-target bot-setting-role" data-bot-role aria-label="Ping role: ${escapeHtml(event.label)}"${event.target === 'dm' ? ' disabled' : ''}>${roleOptions(event.mentionRole || '')}</select>
         <button type="button" class="btn ghost small" data-bot-test>Vyzkoušet</button>
       </div>`;
     list.innerHTML = `
@@ -2870,6 +2872,7 @@
         ${!botConfigured ? '<div class="leave-banner warn"><b>Discord bot není na serveru nastavený.</b><span>Bez tokenu bota chodí upozornění jen do zvonku na webu.</span></div>' : ''}
         ${channelsError ? `<div class="leave-banner warn"><b>${escapeHtml(channelsError)}</b><span>Zkontroluj, že bot je na serveru a vidí kanály.</span></div>` : ''}
         <p class="edit-note">Upozornění do zvonku na webu chodí vždycky. Tady nastavíš, co bot navíc pošle na Discord a kam. U zpráv konkrétním lidem můžeš místo DM vybrat kanál — bot je v něm označí. Do vybraného kanálu musí mít bot právo „Zobrazit kanál“ a „Odesílat zprávy“. Kdo má vypnuté soukromé zprávy od členů serveru, DM nedostane.</p>
+        <p class="edit-note">U zpráv do kanálu můžeš navíc vybrat roli, kterou bot označí (ping). Bot ji označí, jen když má role zapnuté „Povolit komukoli @zmínit tuto roli“, nebo když má bot oprávnění „Zmínit @everyone, @here a všechny role“.</p>
         <section class="bot-settings-group">
           <h2>Zprávy konkrétním lidem</h2>
           ${events.filter((event) => event.audience === 'person').map(rowHtml).join('')}
@@ -2887,13 +2890,19 @@
     $$('.bot-setting-row', list).forEach((row) => {
       const toggle = $('[data-bot-enabled]', row);
       toggle.onchange = () => { row.classList.toggle('off', !toggle.checked); status.textContent = 'Neuložené změny'; };
-      $('[data-bot-target]', row).onchange = () => { status.textContent = 'Neuložené změny'; };
+      $('[data-bot-target]', row).onchange = () => {
+        const roleSelect = $('[data-bot-role]', row);
+        roleSelect.disabled = $('[data-bot-target]', row).value === 'dm';
+        if (roleSelect.disabled) roleSelect.value = '';
+        status.textContent = 'Neuložené změny';
+      };
+      $('[data-bot-role]', row).onchange = () => { status.textContent = 'Neuložené změny'; };
       $('[data-bot-test]', row).onclick = async (clickEvent) => {
         const button = clickEvent.currentTarget;
         const target = $('[data-bot-target]', row).value;
         button.disabled = true;
         try {
-          const result = await postJson('/api/admin/bot-settings/test', { key: row.dataset.botKey, target });
+          const result = await postJson('/api/admin/bot-settings/test', { key: row.dataset.botKey, target, mentionRole: $('[data-bot-role]', row).value });
           showToast(result.where === 'dm' ? 'Zkušební zpráva ti přišla do DM.' : 'Zkušební zpráva odeslaná do kanálu.');
         } catch (error) {
           alert(error.message);
@@ -2907,6 +2916,7 @@
         key: row.dataset.botKey,
         enabled: $('[data-bot-enabled]', row).checked,
         target: $('[data-bot-target]', row).value,
+        mentionRole: $('[data-bot-role]', row).value,
       }));
       const button = $('#botSettingsSave');
       button.disabled = true;
