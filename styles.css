@@ -1686,7 +1686,7 @@ body.profile-gate-open { overflow: hidden; }
 .badge-toast.info-toast .badge-toast-title { font-size: 13px; }
 
 /* ---------- přehled: omluvenka + nejbližší akce ---------- */
-.duty-strip { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 12px; margin-bottom: 18px; }
+.duty-strip { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 16px; max-width: 1080px; margin: 0 auto 24px; padding-top: 44px; border-top: 1px solid var(--line); }
 .duty-card { display: grid; align-content: start; gap: 8px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
 .duty-card.away { border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); background: color-mix(in srgb, var(--amber-soft) 60%, var(--panel)); }
 .duty-card > b { font-size: 15px; }
