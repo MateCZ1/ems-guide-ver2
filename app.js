@@ -121,6 +121,7 @@
   ICON_PATHS.male = '<circle cx="10" cy="14" r="5"/><path d="m13.5 10.5 6-6M15 4.5h4.5V9"/>';
   ICON_PATHS.shirt ='<path d="M9 4 4.5 6.5 6 11l2-.8V20h8v-9.8l2 .8 1.5-4.5L15 4c-.4 1.4-1.6 2.3-3 2.3S9.4 5.4 9 4z"/>';
   ICON_PATHS.calendar = '<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>';
+  ICON_PATHS.car = '<path d="M4 16.5V12l2-5h12l2 5v4.5"/><path d="M3.5 16.5h17"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/><path d="M6 12h12"/>';
   ICON_PATHS.shield = '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -302,6 +303,7 @@
       <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nástěnka</a>
       <a class="nav-link" href="#promotions" data-special="promotions"><span>${icon('rankup')}</span>Povýšení</a>
       <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
+      <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla</a>
       ${state.myDepartments.length ? departmentsNavHtml() : ''}
       ${myNavHtml()}
       ${trainingNavHtml()}
@@ -1724,6 +1726,7 @@
     else if (type === 'changelog') renderChangelog();
     else if (type === 'uniforms') renderUniforms();
     else if (type === 'leave') renderLeave();
+    else if (type === 'vehicles') renderVehicles();
     else if (type === 'calendar') renderCalendar(arg);
     else if (type === 'help') renderHelp();
     else renderSources();
@@ -3136,6 +3139,308 @@
       newRow.classList.add('discipline-open');
       await loadDisciplinePanel(newRow);
     }
+  }
+
+  // ---------- vozidla ----------
+  let vehiclesCache = null;
+  let vehicleFilter = { query: '', kind: '' };
+  const VEHICLE_KIND_TOPICS = { ambulance: 'equipment/vybaveni-sanitky', qrv: 'equipment/qrv-a-vrtulnik', helicopter: 'equipment/qrv-a-vrtulnik' };
+  const VEHICLE_STATUS_CLASS = { active: 'approved', service: 'pending', retired: 'muted' };
+  const VEHICLE_SCOPE_LABEL = { person: 'Člověk', department: 'Oddělení', tag: 'Hodnost' };
+
+  async function renderVehicles() {
+    document.title = 'Vozidla · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>VOZOVÝ PARK</div><h1>Vozidla</h1><p id="vehiclesIntro">Auta, se kterými jezdíš, a kdo za ně odpovídá.</p></header>
+      <div id="vehiclesBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    await loadVehicles();
+  }
+
+  async function loadVehicles() {
+    try {
+      const response = await fetch('/api/vehicles', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst vozidla.');
+      vehiclesCache = result;
+      renderVehiclesBody();
+    } catch (error) {
+      const body = $('#vehiclesBody');
+      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function vehicleImageUrl(vehicle) {
+    return `/api/vehicles/image?id=${encodeURIComponent(vehicle.id)}&v=${encodeURIComponent(vehicle.image.version)}`;
+  }
+
+  function vehicleCardHtml(vehicle) {
+    const { kinds, statuses, canManage } = vehiclesCache;
+    const topic = vehicle.topicId ? topicById.get(vehicle.topicId) : null;
+    const canNotify = canManage || vehicle.myRole === 'lead';
+    return `<article class="vehicle-card ${vehicle.status}" data-vehicle-id="${escapeHtml(vehicle.id)}">
+      <div class="vehicle-photo">${vehicle.image
+        ? `<img src="${vehicleImageUrl(vehicle)}" alt="${escapeHtml(vehicle.callsign)}${vehicle.model ? ` — ${escapeHtml(vehicle.model)}` : ''}" loading="lazy">`
+        : `<span class="vehicle-photo-empty">${icon('car')}<small>${escapeHtml(kinds[vehicle.kind] || '')}</small></span>`}</div>
+      <div class="vehicle-body">
+        <div class="vehicle-head">
+          <span class="callsign">${escapeHtml(vehicle.callsign)}</span>
+          <span class="promo-status ${VEHICLE_STATUS_CLASS[vehicle.status] || 'muted'}">${escapeHtml(statuses[vehicle.status] || vehicle.status)}</span>
+        </div>
+        <h3>${escapeHtml(vehicle.model || kinds[vehicle.kind] || 'Vozidlo')}</h3>
+        <p class="vehicle-meta">${[vehicle.plate ? `SPZ <b>${escapeHtml(vehicle.plate)}</b>` : '', escapeHtml(kinds[vehicle.kind] || '')].filter(Boolean).join(' · ')}</p>
+        ${vehicle.topicId ? (topic
+          ? `<a class="vehicle-topic" href="#topic/${escapeHtml(vehicle.topicId)}">${icon('book')}${escapeHtml(topic.title)} →</a>`
+          : `<span class="vehicle-topic muted">${icon('book')}${escapeHtml(vehicle.topicTitle || 'Materiál')}</span>`) : ''}
+        <p class="vehicle-leads">${vehicle.leads.length ? `Odpovídá: ${vehicle.leads.map((lead) => escapeHtml(lead.name)).join(', ')}` : '<span class="muted">Nikdo za něj zatím neodpovídá.</span>'}</p>
+        ${vehicle.note ? `<p class="vehicle-note">${escapeHtml(vehicle.note).replace(/\n/g, '<br>')}</p>` : ''}
+        ${vehicle.myRole ? `<p class="vehicle-my-role ${vehicle.myRole}">${vehicle.myRole === 'lead' ? `${icon('star')}Máš ho na starost` : `${icon('clipboard')}Můžeš ho používat`}</p>` : ''}
+        <div class="vehicle-actions">
+          ${canNotify ? '<button type="button" class="btn ghost small" data-vehicle-notice>Poslat oznámení</button>' : ''}
+          ${canManage ? `<button type="button" class="btn ghost small" data-vehicle-people>Lidé (${vehicle.assignments.length})</button><button type="button" class="btn ghost small" data-vehicle-edit>Upravit</button><button type="button" class="btn ghost small danger" data-vehicle-delete>Smazat</button>` : ''}
+        </div>
+        <div class="vehicle-panel" data-vehicle-panel hidden></div>
+      </div>
+    </article>`;
+  }
+
+  function renderVehiclesBody() {
+    const body = $('#vehiclesBody');
+    if (!body || !vehiclesCache) return;
+    const { vehicles, canManage, unassigned, kinds } = vehiclesCache;
+    if (canManage) $('#vehiclesIntro').textContent = 'Seznam vozidel EMS a kdo je smí používat. Každý vidí jen auta, ke kterým je přiřazený — osobně, přes oddělení nebo hodnost.';
+    const query = vehicleFilter.query.toLocaleLowerCase('cs');
+    const shown = vehicles.filter((vehicle) => (!vehicleFilter.kind || vehicle.kind === vehicleFilter.kind)
+      && (!query || `${vehicle.callsign} ${vehicle.model} ${vehicle.plate}`.toLocaleLowerCase('cs').includes(query)));
+    body.innerHTML = `
+      ${canManage && unassigned.length ? `<div class="leave-banner vehicle-unassigned">
+        <b>Bez přiděleného auta: ${czechCount(unassigned.length, 'člověk', 'lidé', 'lidí')}</b>
+        <div class="vehicle-unassigned-list">${unassigned.map((member) => `<span><em>${escapeHtml(member.callsign)}</em> ${escapeHtml(member.name)}</span>`).join('')}</div>
+      </div>` : ''}
+      ${canManage ? `<div class="roster-toolbar vehicle-toolbar">
+        <label class="roster-search-box"><input type="search" id="vehicleSearch" placeholder="Hledat označení, model nebo SPZ…" value="${escapeHtml(vehicleFilter.query)}"></label>
+        <select class="roster-filter-select" id="vehicleKindFilter"><option value="">Všechny typy</option>${Object.entries(kinds).map(([key, label]) => `<option value="${key}"${vehicleFilter.kind === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
+        <button type="button" class="btn primary" id="vehicleAddBtn">+ Přidat vozidlo</button>
+      </div>
+      <div id="vehicleEditorPanel"></div>` : ''}
+      ${shown.length
+        ? `<div class="vehicle-grid">${shown.map(vehicleCardHtml).join('')}</div>`
+        : `<div class="empty-card">${vehicles.length ? 'Nic tomu neodpovídá.' : (canManage ? 'Zatím tu nejsou žádná vozidla — přidej první.' : 'Zatím ti není přiřazené žádné vozidlo. Když ti ho správce přidělí, objeví se tady.')}</div>`}`;
+
+    if (canManage) {
+      $('#vehicleSearch').oninput = (event) => { vehicleFilter.query = event.target.value; renderVehicleGridOnly(); };
+      $('#vehicleKindFilter').onchange = (event) => { vehicleFilter.kind = event.target.value; renderVehiclesBody(); };
+      $('#vehicleAddBtn').onclick = () => openVehicleEditor(null);
+    }
+    bindVehicleCards(body);
+  }
+
+  // Re-filter without rebuilding the toolbar, so the search box keeps focus.
+  function renderVehicleGridOnly() {
+    const query = vehicleFilter.query.toLocaleLowerCase('cs');
+    $$('.vehicle-card').forEach((card) => {
+      const vehicle = vehiclesCache.vehicles.find((item) => item.id === card.dataset.vehicleId);
+      card.hidden = Boolean(query) && !`${vehicle.callsign} ${vehicle.model} ${vehicle.plate}`.toLocaleLowerCase('cs').includes(query);
+    });
+  }
+
+  function bindVehicleCards(root) {
+    $$('.vehicle-card', root).forEach((card) => {
+      const vehicle = vehiclesCache.vehicles.find((item) => item.id === card.dataset.vehicleId);
+      const panel = $('[data-vehicle-panel]', card);
+      const toggle = (kind, render) => {
+        if (!panel.hidden && panel.dataset.kind === kind) { panel.hidden = true; return; }
+        panel.dataset.kind = kind;
+        panel.hidden = false;
+        render(panel, vehicle);
+      };
+      $('[data-vehicle-notice]', card)?.addEventListener('click', () => toggle('notice', renderVehicleNotice));
+      $('[data-vehicle-people]', card)?.addEventListener('click', () => toggle('people', renderVehiclePeople));
+      $('[data-vehicle-edit]', card)?.addEventListener('click', () => openVehicleEditor(vehicle));
+      $('[data-vehicle-delete]', card)?.addEventListener('click', async (event) => {
+        if (!confirm(`Smazat vozidlo ${vehicle.callsign}? Zmizí i jeho fotka a všechna přiřazení.`)) return;
+        event.currentTarget.disabled = true;
+        try {
+          await postJson('/api/vehicles', { id: vehicle.id }, 'DELETE');
+          await loadVehicles();
+        } catch (error) {
+          alert(error.message);
+          event.currentTarget.disabled = false;
+        }
+      });
+    });
+  }
+
+  function renderVehicleNotice(panel, vehicle) {
+    const { statuses } = vehiclesCache;
+    panel.innerHTML = `
+      <div class="vehicle-notice">
+        <label class="ping-label" for="vehicleNotice-${escapeHtml(vehicle.id)}">Oznámení všem, kdo mají ${escapeHtml(vehicle.callsign)} přidělené</label>
+        <textarea id="vehicleNotice-${escapeHtml(vehicle.id)}" maxlength="500" placeholder="Např. stojí rozbité v garáži, prosím opravte ho."></textarea>
+        <div class="vehicle-notice-row">
+          <select data-notice-status aria-label="Změnit stav vozidla"><option value="">Stav nechat (${escapeHtml(statuses[vehicle.status])})</option>${Object.entries(statuses).filter(([key]) => key !== vehicle.status).map(([key, label]) => `<option value="${key}">Změnit na: ${escapeHtml(label)}</option>`).join('')}</select>
+          <button type="button" class="btn primary small" data-notice-send>Poslat</button>
+        </div>
+        <small class="edit-note">Přijde jim do zvonku na webu a podle nastavení i na Discord.</small>
+      </div>`;
+    const textarea = $('textarea', panel);
+    textarea.focus();
+    $('[data-notice-send]', panel).onclick = async (event) => {
+      const button = event.currentTarget;
+      const message = textarea.value.trim();
+      if (!message) { textarea.focus(); return; }
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/vehicles/notice', { vehicleId: vehicle.id, message, status: $('[data-notice-status]', panel).value });
+        showToast(result.recipients ? `Oznámení posláno ${czechCount(result.recipients, 'člověku', 'lidem', 'lidem')}.` : 'Oznámení uloženo — k autu ale zatím nikdo jiný přiřazený není.');
+        await loadVehicles();
+      } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+      }
+    };
+  }
+
+  function renderVehiclePeople(panel, vehicle) {
+    const { options } = vehiclesCache;
+    const refOptions = (scope) => {
+      if (scope === 'person') return options.members.map((member) => `<option value="${escapeHtml(member.discordId)}">${escapeHtml(member.callsign)} · ${escapeHtml(member.name)}</option>`).join('');
+      if (scope === 'department') return options.departments.map((department) => `<option value="${escapeHtml(department.id)}">${escapeHtml(department.name)}</option>`).join('');
+      return options.ranks.map((rank) => `<option value="${escapeHtml(rank.tag)}">${escapeHtml(rank.tag)} — ${escapeHtml(rank.names)}</option>`).join('');
+    };
+    const sorted = [...vehicle.assignments].sort((a, b) => (b.role === 'lead') - (a.role === 'lead') || a.scope.localeCompare(b.scope) || a.name.localeCompare(b.name, 'cs'));
+    panel.innerHTML = `
+      <div class="vehicle-people">
+        ${sorted.length ? sorted.map((assignment) => `
+          <div class="vehicle-person" data-scope="${escapeHtml(assignment.scope)}" data-ref="${escapeHtml(assignment.ref)}">
+            <span class="vehicle-scope">${VEHICLE_SCOPE_LABEL[assignment.scope]}</span>
+            <span class="vehicle-person-name">${assignment.scope === 'person' && assignment.callsign ? `<em>${escapeHtml(assignment.callsign)}</em> ` : ''}${escapeHtml(assignment.name)}</span>
+            <span class="vehicle-role ${assignment.role}">${assignment.role === 'lead' ? 'Odpovídá za vůz' : 'Může používat'}</span>
+            <button type="button" class="btn ghost small danger" data-unassign>Odebrat</button>
+          </div>`).join('') : '<p class="edit-note">Zatím nikdo. Přiřaď lidi jednotlivě, nebo rovnou celé oddělení či hodnost.</p>'}
+        <div class="vehicle-assign-form">
+          <select data-assign-scope aria-label="Komu přiřadit"><option value="person">Člověk</option><option value="department">Oddělení</option><option value="tag">Hodnost</option></select>
+          <select data-assign-ref aria-label="Kdo">${refOptions('person')}</select>
+          <select data-assign-role aria-label="Role"><option value="user">Může používat</option><option value="lead">Odpovídá za vůz</option></select>
+          <button type="button" class="btn primary small" data-assign-add>Přidat</button>
+        </div>
+        <small class="edit-note">Oddělení a hodnost platí i pro lidi, kteří do nich přibudou později. Za vůz může odpovídat jen konkrétní člověk.</small>
+      </div>`;
+    const scopeSelect = $('[data-assign-scope]', panel);
+    const roleSelect = $('[data-assign-role]', panel);
+    scopeSelect.onchange = () => {
+      $('[data-assign-ref]', panel).innerHTML = refOptions(scopeSelect.value);
+      roleSelect.hidden = scopeSelect.value !== 'person';
+      roleSelect.value = 'user';
+    };
+    const refresh = async () => {
+      await loadVehicles();
+      const card = $(`.vehicle-card[data-vehicle-id="${CSS.escape(vehicle.id)}"]`);
+      const fresh = vehiclesCache.vehicles.find((item) => item.id === vehicle.id);
+      const newPanel = card && $('[data-vehicle-panel]', card);
+      if (newPanel && fresh) { newPanel.dataset.kind = 'people'; newPanel.hidden = false; renderVehiclePeople(newPanel, fresh); }
+    };
+    $('[data-assign-add]', panel).onclick = async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        await postJson('/api/vehicles/assign', { vehicleId: vehicle.id, scope: scopeSelect.value, ref: $('[data-assign-ref]', panel).value, role: roleSelect.value });
+        await refresh();
+      } catch (error) {
+        alert(error.message);
+        event.currentTarget.disabled = false;
+      }
+    };
+    $$('[data-unassign]', panel).forEach((button) => button.onclick = async () => {
+      const row = button.closest('.vehicle-person');
+      button.disabled = true;
+      try {
+        await postJson('/api/vehicles/assign', { vehicleId: vehicle.id, scope: row.dataset.scope, ref: row.dataset.ref }, 'DELETE');
+        await refresh();
+      } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+      }
+    });
+  }
+
+  function openVehicleEditor(vehicle) {
+    const panel = $('#vehicleEditorPanel');
+    const { kinds, statuses } = vehiclesCache;
+    const topicOptions = categories.map((category) => `<optgroup label="${escapeHtml(category.title)}">${category.topics.map((topic) => `<option value="${escapeHtml(topic.id)}"${vehicle?.topicId === topic.id ? ' selected' : ''}>${escapeHtml(topic.title)}</option>`).join('')}</optgroup>`).join('');
+    const initialKind = vehicle?.kind || 'ambulance';
+    panel.innerHTML = `
+      <div class="promo-form-card vehicle-editor">
+        <h2>${vehicle ? `Upravit ${escapeHtml(vehicle.callsign)}` : 'Nové vozidlo'}</h2>
+        <div class="vehicle-editor-grid">
+          <div class="promo-field"><label for="vehCallsign">Označení</label><input type="text" id="vehCallsign" maxlength="24" placeholder="MED-12" value="${escapeHtml(vehicle?.callsign || '')}"></div>
+          <div class="promo-field"><label for="vehModel">Model</label><input type="text" id="vehModel" maxlength="80" placeholder="Ford F-450 Ambulance" value="${escapeHtml(vehicle?.model || '')}"></div>
+          <div class="promo-field"><label for="vehPlate">SPZ</label><input type="text" id="vehPlate" maxlength="16" placeholder="5EMS123" value="${escapeHtml(vehicle?.plate || '')}"></div>
+          <div class="promo-field"><label for="vehKind">Typ</label><select id="vehKind">${Object.entries(kinds).map(([key, label]) => `<option value="${key}"${initialKind === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></div>
+          <div class="promo-field"><label for="vehStatus">Stav</label><select id="vehStatus">${Object.entries(statuses).map(([key, label]) => `<option value="${key}"${(vehicle?.status || 'active') === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></div>
+          <div class="promo-field"><label for="vehTopic">Materiál k vozidlu</label><select id="vehTopic"><option value="">— bez odkazu —</option>${topicOptions}</select></div>
+        </div>
+        <div class="promo-field"><label for="vehNote">Poznámka <span class="optional">(nepovinné)</span></label><textarea id="vehNote" maxlength="2000" placeholder="Např. kde parkuje, na co si dát pozor…">${escapeHtml(vehicle?.note || '')}</textarea></div>
+        <div class="promo-field">
+          <label for="vehPhoto">Fotka <span class="optional">(PNG/JPEG/WEBP, max 5 MB)</span></label>
+          <div class="vehicle-photo-field">
+            ${vehicle?.image ? `<img src="${vehicleImageUrl(vehicle)}" alt="">` : ''}
+            <input type="file" id="vehPhoto" accept="image/png,image/jpeg,image/webp">
+            ${vehicle?.image ? '<label class="vehicle-photo-remove"><input type="checkbox" id="vehPhotoRemove"> Odebrat fotku</label>' : ''}
+          </div>
+        </div>
+        <p class="promo-error" id="vehError" hidden></p>
+        <div class="leave-form-actions">
+          <button type="button" class="btn primary" id="vehSave">${vehicle ? 'Uložit změny' : 'Přidat vozidlo'}</button>
+          <button type="button" class="btn ghost" id="vehCancel">Zrušit</button>
+        </div>
+      </div>`;
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#vehCallsign').focus();
+    if (!vehicle) $('#vehTopic').value = VEHICLE_KIND_TOPICS[initialKind] && topicById.has(VEHICLE_KIND_TOPICS[initialKind]) ? VEHICLE_KIND_TOPICS[initialKind] : '';
+    let topicTouched = Boolean(vehicle?.topicId);
+    $('#vehTopic').onchange = () => { topicTouched = true; };
+    $('#vehKind').onchange = () => {
+      const suggested = VEHICLE_KIND_TOPICS[$('#vehKind').value];
+      if (!topicTouched) $('#vehTopic').value = suggested && topicById.has(suggested) ? suggested : '';
+    };
+    $('#vehCancel').onclick = () => { panel.innerHTML = ''; };
+    $('#vehSave').onclick = async () => {
+      const errorBox = $('#vehError');
+      errorBox.hidden = true;
+      const button = $('#vehSave');
+      button.disabled = true;
+      const topicId = $('#vehTopic').value;
+      try {
+        const result = await postJson('/api/vehicles', {
+          id: vehicle?.id,
+          callsign: $('#vehCallsign').value.trim(),
+          model: $('#vehModel').value.trim(),
+          plate: $('#vehPlate').value.trim(),
+          kind: $('#vehKind').value,
+          status: $('#vehStatus').value,
+          topicId,
+          topicTitle: topicId ? topicById.get(topicId)?.title || '' : '',
+          note: $('#vehNote').value.trim(),
+        });
+        const file = $('#vehPhoto').files[0];
+        if (file) {
+          const form = new FormData();
+          form.set('vehicleId', result.id);
+          form.set('file', file);
+          const response = await fetch('/api/vehicles/image', { method: 'POST', credentials: 'same-origin', body: form });
+          const uploaded = await response.json();
+          if (!response.ok || !uploaded.ok) throw new Error(`Vozidlo je uložené, ale fotka ne: ${uploaded.error || 'nahrání selhalo.'}`);
+        } else if ($('#vehPhotoRemove')?.checked) {
+          await postJson('/api/vehicles/image', { vehicleId: result.id }, 'DELETE');
+        }
+        panel.innerHTML = '';
+        await loadVehicles();
+        showToast(vehicle ? 'Vozidlo upravené.' : 'Vozidlo přidané. Teď mu přiřaď lidi tlačítkem „Lidé“.');
+      } catch (error) {
+        errorBox.textContent = error.message;
+        errorBox.hidden = false;
+        button.disabled = false;
+      }
+    };
   }
 
   // ---------- changelog ("Co je nového") ----------
@@ -4587,6 +4892,7 @@
       ['Vidět seznam zaměstnanců a upravit svůj vlastní řádek', 1, 1, 1, 'Volačka, jméno a e-mail (Discord) se doplní samy; telefon si vyplňuje každý sám.'],
       ['Podat omluvenku (Moje → Omluvenky)', 1, 1, 1, 'Platí hned; ostatní vidí jen „nepřítomen do“, důvod jen vedení.'],
       ['Přihlásit se na akci v kalendáři', 1, 1, 1, 'Na akci oddělení jen jeho členové.'],
+      ['Vidět vozidla, ke kterým je přiřazený', 1, 1, 1, 'Kdo za vůz odpovídá, může přiřazeným poslat oznámení (např. že je rozbitý).'],
     ] },
     { title: 'Správa webu', rows: [
       ['Vidět sekci Administrace', 0, 1, 1],
@@ -4602,6 +4908,7 @@
       ['Přijímat omluvenky', 0, 1, 1, 'Omluvenka platí i bez toho — „Přijímám“ jen potvrdí, že o ní vedení ví.'],
       ['Disciplinární záznamy (poznámka, napomenutí, varování)', 0, 1, 1, 'Dotyčný je nevidí; platí, dokud je správce ručně nezruší.'],
       ['Vytvářet akce v kalendáři pro celou nemocnici', 0, 1, 1, 'Chief oddělení může vytvářet akce svého oddělení.'],
+      ['Spravovat vozidla a přiřazovat k nim lidi', 0, 1, 1, 'Jednotlivě, celé oddělení nebo hodnost; vidí i kdo žádné auto nemá.'],
     ] },
     { title: 'Jen super admin', rows: [
       ['Upravit text materiálů přímo na webu', 0, 0, 1, 'Tužka u každého bloku textu, s historií a návratem na původní znění.'],
@@ -8225,7 +8532,7 @@
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles') return renderSpecial(hash);
       routeHome();
     };
 

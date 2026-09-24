@@ -1,0 +1,142 @@
+// Vozidla — against real SQLite (see tests/support/real-worker.mjs).
+// Roster: 100 admin (Head), 101 super admin (Director), 2 Diego (EMT, Cardiology),
+// 3 Carla (PM, Chief of Cardiology), 4 Olga (EMT, no department).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+import { READER, ADMIN, makeEnv, login, call, discordFetch, notificationsOf } from './support/real-worker.mjs';
+
+function withFakeR2(ctx) {
+  const objects = new Map();
+  ctx.r2 = objects;
+  ctx.env.DEPT_FILES = {
+    async put(key, value, options) { objects.set(key, { body: value, type: options?.httpMetadata?.contentType }); },
+    async get(key) { const o = objects.get(key); return o ? { body: o.body } : null; },
+    async delete(key) { objects.delete(key); },
+  };
+  return ctx;
+}
+
+async function upload(ctx, cookie, vehicleId, type = 'image/jpeg') {
+  const form = new FormData();
+  form.set('vehicleId', vehicleId);
+  form.set('file', new File([new Uint8Array([1, 2, 3])], 'sanitka.jpg', { type }));
+  const response = await worker.fetch(new Request('https://ems.test/api/vehicles/image', { method: 'POST', headers: { Cookie: cookie }, body: form }), ctx.env);
+  return { status: response.status, body: await response.json() };
+}
+
+async function rawGet(ctx, cookie, path) {
+  const original = globalThis.fetch;
+  globalThis.fetch = discordFetch(ctx.sent);
+  try {
+    return await worker.fetch(new Request(`https://ems.test${path}`, { headers: { Cookie: cookie } }), ctx.env);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+async function fleet(ctx) {
+  const admin = await login(ctx, '100', ADMIN);
+  const med = (await call(ctx, admin, 'POST', '/api/vehicles', { callsign: 'MED-12', model: 'Ford F-450', plate: '5ems123', kind: 'ambulance', topicId: 'equipment/vybaveni-sanitky', topicTitle: 'Vybavení sanitky' })).body.id;
+  const qrv = (await call(ctx, admin, 'POST', '/api/vehicles', { callsign: 'QRV-1', model: 'Tahoe', kind: 'qrv' })).body.id;
+  const heli = (await call(ctx, admin, 'POST', '/api/vehicles', { callsign: 'AIR-1', kind: 'helicopter', status: 'retired' })).body.id;
+  return { admin, med, qrv, heli };
+}
+
+const names = (list) => list.map((v) => v.callsign).sort();
+
+test('člen vidí jen auta, ke kterým je přiřazený — osobně, přes oddělení nebo hodnost; správce vidí všechna', async () => {
+  const ctx = makeEnv();
+  const { admin, med, qrv } = await fleet(ctx);
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '3', role: 'lead' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: qrv, scope: 'tag', ref: 'EMT' });
+
+  const view = async (id) => (await call(ctx, await login(ctx, id, READER), 'GET', '/api/vehicles')).body;
+  const carla = await view('3');
+  assert.deepEqual(names(carla.vehicles), ['MED-12']);
+  assert.equal(carla.vehicles[0].myRole, 'lead');
+  assert.equal(carla.canManage, false);
+  assert.equal(carla.vehicles[0].assignments, undefined, 'člen nevidí seznam přiřazení');
+  assert.equal(carla.unassigned, null);
+
+  const diego = await view('2');
+  assert.deepEqual(names(diego.vehicles), ['MED-12', 'QRV-1'], 'kardiologie + hodnost EMT');
+  assert.deepEqual(diego.vehicles.map((v) => v.myRole), ['user', 'user']);
+  assert.deepEqual(diego.vehicles.find((v) => v.callsign === 'MED-12').leads.map((l) => l.name), ['Carla Chief']);
+
+  assert.deepEqual(names((await view('4')).vehicles), ['QRV-1']);
+
+  const adminView = (await call(ctx, admin, 'GET', '/api/vehicles')).body;
+  assert.deepEqual(names(adminView.vehicles), ['AIR-1', 'MED-12', 'QRV-1']);
+  assert.equal(adminView.vehicles.find((v) => v.callsign === 'MED-12').plate, '5EMS123');
+  assert.deepEqual(adminView.vehicles.find((v) => v.callsign === 'MED-12').assignments.map((a) => `${a.scope}:${a.name}:${a.role}`).sort(),
+    ['department:Cardiology:user', 'person:Carla Chief:lead']);
+  assert.deepEqual(adminView.unassigned.map((m) => m.name).sort(), ['Ben Super', 'Emily Admin'], 'upozornění: kdo nemá žádné auto');
+});
+
+test('vyřazené auto se do „má auto“ nepočítá', async () => {
+  const ctx = makeEnv();
+  const { admin, heli } = await fleet(ctx);
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: heli, scope: 'person', ref: '4' });
+  const view = (await call(ctx, admin, 'GET', '/api/vehicles')).body;
+  assert.ok(view.unassigned.some((m) => m.discordId === '4'));
+});
+
+test('spravovat auta smí jen správce; označení je unikátní; „odpovídá“ jde dát jen člověku', async () => {
+  const ctx = makeEnv();
+  const { admin, med } = await fleet(ctx);
+  const chief = await login(ctx, '3', READER);
+  assert.equal((await call(ctx, chief, 'POST', '/api/vehicles', { callsign: 'X-1', kind: 'qrv' })).status, 403);
+  assert.equal((await call(ctx, chief, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '3' })).status, 403);
+  assert.equal((await call(ctx, chief, 'DELETE', '/api/vehicles', { id: med })).status, 403);
+  assert.equal((await call(ctx, admin, 'POST', '/api/vehicles', { callsign: 'med-12', kind: 'qrv' })).status, 409);
+  assert.equal((await call(ctx, admin, 'POST', '/api/vehicles', { callsign: 'X-2', kind: 'tank' })).status, 400);
+  assert.equal((await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'tag', ref: 'NOPE' })).status, 400);
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest', role: 'lead' });
+  assert.equal(ctx.db.prepare('SELECT role FROM vehicle_assignments WHERE scope = ?').get('department').role, 'user');
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest' })).status, 200);
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM vehicle_assignments').get().n, 0);
+});
+
+test('odpovědná osoba pošle oznámení všem přiřazeným (zvonek + Discord) a může změnit stav; jen jednou za pár minut', async () => {
+  const ctx = makeEnv();
+  const { admin, med } = await fleet(ctx);
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '3', role: 'lead' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '4' });
+
+  assert.equal((await call(ctx, await login(ctx, '2', READER), 'POST', '/api/vehicles/notice', { vehicleId: med, message: 'x' })).status, 403, 'běžný uživatel auta ne');
+  const chief = await login(ctx, '3', READER);
+  ctx.sent.length = 0;
+  const sent = await call(ctx, chief, 'POST', '/api/vehicles/notice', { vehicleId: med, message: 'Stojí rozbité v garáži, prosím opravte ho.', status: 'service' });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.recipients, 2, 'Diego (oddělení) a Olga, ne odesílatel');
+  for (const id of ['2', '4']) assert.ok(notificationsOf(ctx, id).some((n) => n.kind === 'vehicle_notice' && n.message.includes('rozbité') && n.message.includes('V servisu')));
+  assert.equal(notificationsOf(ctx, '3').length, 0);
+  assert.deepEqual(ctx.sent.map((m) => m.channel).sort(), ['dm-2', 'dm-4']);
+  assert.match(ctx.sent[0].content, /^<@\d> 🚑 \*\*MED-12 \(Ford F-450\)\*\* — Stojí rozbité/);
+  assert.equal(ctx.db.prepare('SELECT status FROM vehicles WHERE id = ?').get(med).status, 'service');
+
+  assert.equal((await call(ctx, chief, 'POST', '/api/vehicles/notice', { vehicleId: med, message: 'Znovu' })).status, 429);
+  assert.equal((await call(ctx, admin, 'POST', '/api/vehicles/notice', { vehicleId: med, message: 'Opraveno', status: 'active' })).status, 200, 'správce limit nemá');
+});
+
+test('fotku vidí jen ten, kdo má k autu přístup; se smazáním auta zmizí i z úložiště', async () => {
+  const ctx = withFakeR2(makeEnv());
+  const { admin, med } = await fleet(ctx);
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '2' });
+  assert.equal((await upload(ctx, admin, med, 'application/pdf')).status, 400);
+  assert.equal((await upload(ctx, await login(ctx, '2', READER), med)).status, 403);
+  assert.equal((await upload(ctx, admin, med)).status, 200);
+  assert.equal((await upload(ctx, admin, med)).status, 200, 'nová fotka nahradí starou');
+  assert.equal(ctx.r2.size, 1);
+
+  assert.equal((await rawGet(ctx, await login(ctx, '2', READER), `/api/vehicles/image?id=${med}`)).status, 200);
+  assert.equal((await rawGet(ctx, await login(ctx, '4', READER), `/api/vehicles/image?id=${med}`)).status, 403);
+  assert.ok((await call(ctx, admin, 'GET', '/api/vehicles')).body.vehicles.find((v) => v.id === med).image);
+
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/vehicles', { id: med })).status, 200);
+  assert.equal(ctx.r2.size, 0);
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM vehicle_assignments').get().n, 0);
+});

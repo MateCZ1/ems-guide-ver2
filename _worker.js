@@ -278,6 +278,15 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'POST') return saveBotSettings(request, env, session);
   if (url.pathname === '/api/admin/bot-settings/test' && request.method === 'POST') return testBotSetting(request, env, session);
   if (url.pathname === '/api/discord/ping-options' && request.method === 'GET') return getPingOptions(request, env, session);
+  if (url.pathname === '/api/vehicles' && request.method === 'GET') return getVehicles(env, session);
+  if (url.pathname === '/api/vehicles' && request.method === 'POST') return saveVehicle(request, env, session);
+  if (url.pathname === '/api/vehicles' && request.method === 'DELETE') return deleteVehicle(request, env, session);
+  if (url.pathname === '/api/vehicles/assign' && request.method === 'POST') return assignVehicle(request, env, session);
+  if (url.pathname === '/api/vehicles/assign' && request.method === 'DELETE') return unassignVehicle(request, env, session);
+  if (url.pathname === '/api/vehicles/image' && request.method === 'GET') return getVehicleImage(request, env, session);
+  if (url.pathname === '/api/vehicles/image' && request.method === 'POST') return uploadVehicleImage(request, env, session);
+  if (url.pathname === '/api/vehicles/image' && request.method === 'DELETE') return deleteVehicleImage(request, env, session);
+  if (url.pathname === '/api/vehicles/notice' && request.method === 'POST') return sendVehicleNotice(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -4055,6 +4064,7 @@ const BOT_EVENTS = [
   { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Přihlášeným, zhruba hodinu před začátkem.' },
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
+  { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba pošle zprávu (např. že je rozbité).' },
   { key: 'promotion_congrats', audience: 'channel', label: 'Gratulace k povýšení', who: 'Po provedení povýšení.' },
   { key: 'event_created', audience: 'channel', label: 'Nová akce v kalendáři', who: 'Když někdo vytvoří akci.' },
   { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor.' },
@@ -5554,6 +5564,366 @@ async function deleteUniformImage(request, env, session) {
   if (env.DEPT_FILES) await env.DEPT_FILES.delete(row.r2_key).catch(() => {});
   await logActivity(env, session, 'uniform.image_delete', row.filename, null);
   return json({ ok: true });
+}
+
+// ---------- vozidla ----------
+// Admins manage the fleet. Everyone else sees only the vehicles they're
+// assigned to — personally, through a department, or through their rank —
+// and whoever "odpovídá za vůz" (lead) can message everyone assigned to it.
+const VEHICLE_KINDS = { ambulance: 'Sanitka', qrv: 'QRV', helicopter: 'Vrtulník', other: 'Jiné' };
+const VEHICLE_STATUSES = { active: 'V provozu', service: 'V servisu', retired: 'Vyřazeno' };
+const VEHICLE_SCOPES = new Set(['person', 'department', 'tag']);
+const VEHICLE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const VEHICLE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const VEHICLE_NOTICE_COOLDOWN_MS = 5 * 60e3;
+
+async function vehicleViewer(env, session) {
+  const [member, { results }] = await Promise.all([
+    env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
+    env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+  ]);
+  return { discordId: session.sub, tag: member?.tag || null, departments: new Set((results || []).map((row) => row.department_id)) };
+}
+
+// 'lead' | 'user' | null — how this person relates to a vehicle.
+function vehicleRoleFor(assignments, viewer) {
+  let role = null;
+  for (const assignment of assignments) {
+    const matches = (assignment.scope === 'person' && assignment.ref === viewer.discordId)
+      || (assignment.scope === 'department' && viewer.departments.has(assignment.ref))
+      || (assignment.scope === 'tag' && viewer.tag && assignment.ref === viewer.tag);
+    if (!matches) continue;
+    if (assignment.scope === 'person' && assignment.role === 'lead') return 'lead';
+    role = 'user';
+  }
+  return role;
+}
+
+async function loadVehicle(env, id) {
+  const vehicle = id ? await env.DB.prepare('SELECT * FROM vehicles WHERE id = ?1').bind(id).first() : null;
+  if (!vehicle) return null;
+  const { results } = await env.DB.prepare('SELECT scope, ref, role FROM vehicle_assignments WHERE vehicle_id = ?1').bind(id).all();
+  return { vehicle, assignments: results || [] };
+}
+
+// Every active roster member the vehicle is assigned to (all three scopes).
+async function vehicleAudience(env, assignments) {
+  const ids = new Set();
+  const people = assignments.filter((a) => a.scope === 'person').map((a) => a.ref);
+  const departments = assignments.filter((a) => a.scope === 'department').map((a) => a.ref);
+  const tags = assignments.filter((a) => a.scope === 'tag').map((a) => a.ref);
+  const inList = (list) => list.map((_, i) => `?${i + 1}`).join(',');
+  if (people.length) {
+    const { results } = await env.DB.prepare(`SELECT discord_id FROM roster_members WHERE active = 1 AND discord_id IN (${inList(people)})`).bind(...people).all();
+    for (const row of (results || [])) ids.add(row.discord_id);
+  }
+  if (departments.length) {
+    const { results } = await env.DB.prepare(
+      `SELECT d.discord_id FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.department_id IN (${inList(departments)})`
+    ).bind(...departments).all();
+    for (const row of (results || [])) ids.add(row.discord_id);
+  }
+  if (tags.length) {
+    const { results } = await env.DB.prepare(`SELECT discord_id FROM roster_members WHERE active = 1 AND tag IN (${inList(tags)})`).bind(...tags).all();
+    for (const row of (results || [])) ids.add(row.discord_id);
+  }
+  return [...ids];
+}
+
+async function getVehicles(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const admin = isAdmin(session);
+  const [viewer, vehicleResult, assignmentResult, rosterResult, deptMemberResult, departments, positions] = await Promise.all([
+    vehicleViewer(env, session),
+    env.DB.prepare("SELECT * FROM vehicles ORDER BY CASE status WHEN 'retired' THEN 1 ELSE 0 END, callsign COLLATE NOCASE ASC").all(),
+    env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
+    env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC').all(),
+    env.DB.prepare('SELECT discord_id, department_id FROM roster_member_departments').all(),
+    loadRosterDepartments(env),
+    loadRosterPositions(env),
+  ]);
+  const members = rosterResult.results || [];
+  const memberById = new Map(members.map((row) => [row.discord_id, row]));
+  const departmentName = new Map(departments.map((department) => [department.id, department.name]));
+  const rankNames = new Map(rankOptionsFromPositions(positions).map((rank) => [rank.tag, rank.names.join(' / ')]));
+  const assignmentsByVehicle = new Map();
+  for (const row of (assignmentResult.results || [])) {
+    if (!assignmentsByVehicle.has(row.vehicle_id)) assignmentsByVehicle.set(row.vehicle_id, []);
+    assignmentsByVehicle.get(row.vehicle_id).push(row);
+  }
+  const personLabel = (discordId) => {
+    const member = memberById.get(discordId);
+    return member ? { name: member.full_name, callsign: `${member.tag}-${member.number}` } : { name: 'Neaktivní člen', callsign: '' };
+  };
+
+  const vehicles = [];
+  for (const row of (vehicleResult.results || [])) {
+    const assignments = assignmentsByVehicle.get(row.id) || [];
+    const myRole = vehicleRoleFor(assignments, viewer);
+    if (!admin && !myRole) continue;
+    vehicles.push({
+      id: row.id, callsign: row.callsign, model: row.model || '', plate: row.plate || '',
+      kind: row.kind, status: row.status, note: row.note || '',
+      topicId: row.topic_id || '', topicTitle: row.topic_title || '',
+      image: row.image_key ? { version: row.updated_at } : null,
+      myRole,
+      leads: assignments.filter((a) => a.scope === 'person' && a.role === 'lead').map((a) => ({ discordId: a.ref, ...personLabel(a.ref) })),
+      updatedAt: row.updated_at, updatedBy: row.updated_by_name || '',
+      ...(admin ? {
+        assignments: assignments.map((a) => ({
+          scope: a.scope, ref: a.ref, role: a.role,
+          ...(a.scope === 'person' ? personLabel(a.ref) : { name: a.scope === 'department' ? (departmentName.get(a.ref) || a.ref) : (rankNames.get(a.ref) || a.ref), callsign: a.scope === 'tag' ? a.ref : '' }),
+        })),
+      } : {}),
+    });
+  }
+
+  let unassigned = null;
+  if (admin) {
+    // Who has no vehicle at all (retired vehicles don't count).
+    const departmentsByMember = new Map();
+    for (const row of (deptMemberResult.results || [])) {
+      if (!departmentsByMember.has(row.discord_id)) departmentsByMember.set(row.discord_id, new Set());
+      departmentsByMember.get(row.discord_id).add(row.department_id);
+    }
+    const liveAssignments = (vehicleResult.results || []).filter((row) => row.status !== 'retired').map((row) => assignmentsByVehicle.get(row.id) || []);
+    unassigned = members
+      .filter((member) => {
+        const who = { discordId: member.discord_id, tag: member.tag, departments: departmentsByMember.get(member.discord_id) || new Set() };
+        return !liveAssignments.some((assignments) => vehicleRoleFor(assignments, who));
+      })
+      .map((member) => ({ discordId: member.discord_id, name: member.full_name, callsign: `${member.tag}-${member.number}` }));
+  }
+
+  return json({
+    ok: true,
+    canManage: admin,
+    vehicles,
+    unassigned,
+    kinds: VEHICLE_KINDS,
+    statuses: VEHICLE_STATUSES,
+    ...(admin ? {
+      options: {
+        members: members.map((member) => ({ discordId: member.discord_id, name: member.full_name, callsign: `${member.tag}-${member.number}` })),
+        departments: departments.map((department) => ({ id: department.id, name: department.name })),
+        ranks: [...rankNames].map(([tag, names]) => ({ tag, names })),
+      },
+    } : {}),
+  });
+}
+
+async function saveVehicle(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const id = String(body?.id || '').trim();
+  const callsign = String(body?.callsign || '').slice(0, 24).trim();
+  const model = String(body?.model || '').slice(0, 80).trim();
+  const plate = String(body?.plate || '').slice(0, 16).trim().toUpperCase();
+  const kind = String(body?.kind || '');
+  const status = String(body?.status || 'active');
+  const note = String(body?.note || '').slice(0, 2000).trim();
+  const topicId = String(body?.topicId || '').slice(0, 200).trim();
+  const topicTitle = topicId ? String(body?.topicTitle || '').slice(0, 200).trim() : '';
+  if (!callsign) return json({ ok: false, error: 'Vyplň označení vozidla.' }, 400);
+  if (!VEHICLE_KINDS[kind]) return json({ ok: false, error: 'Vyber typ vozidla.' }, 400);
+  if (!VEHICLE_STATUSES[status]) return json({ ok: false, error: 'Neznámý stav vozidla.' }, 400);
+  if (topicId && !/^[\w-]+\/[\w-]+$/.test(topicId)) return json({ ok: false, error: 'Neplatný odkaz na materiál.' }, 400);
+  const clash = await env.DB.prepare('SELECT id FROM vehicles WHERE callsign = ?1 COLLATE NOCASE AND id != ?2').bind(callsign, id).first();
+  if (clash) return json({ ok: false, error: `Vozidlo s označením ${callsign} už existuje.` }, 409);
+
+  const nowIso = new Date().toISOString();
+  if (id) {
+    const updated = await env.DB.prepare(
+      'UPDATE vehicles SET callsign = ?2, model = ?3, plate = ?4, kind = ?5, status = ?6, note = ?7, topic_id = ?8, topic_title = ?9, updated_at = ?10, updated_by_name = ?11 WHERE id = ?1'
+    ).bind(id, callsign, model || null, plate || null, kind, status, note || null, topicId || null, topicTitle || null, nowIso, session.displayName || null).run();
+    if (!updated?.meta?.changes) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
+    await logActivity(env, session, 'vehicle.update', callsign, { id });
+    return json({ ok: true, id });
+  }
+  const newId = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO vehicles (id, callsign, model, plate, kind, status, note, topic_id, topic_title, created_at, updated_at, updated_by_name)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)`
+  ).bind(newId, callsign, model || null, plate || null, kind, status, note || null, topicId || null, topicTitle || null, nowIso, session.displayName || null).run();
+  await logActivity(env, session, 'vehicle.create', callsign, { id: newId });
+  return json({ ok: true, id: newId });
+}
+
+async function deleteVehicle(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const loaded = await loadVehicle(env, String(body?.id || '').trim());
+  if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
+  const { vehicle } = loaded;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM vehicle_assignments WHERE vehicle_id = ?1').bind(vehicle.id),
+    env.DB.prepare('DELETE FROM vehicles WHERE id = ?1').bind(vehicle.id),
+  ]);
+  if (vehicle.image_key && env.DEPT_FILES) await env.DEPT_FILES.delete(vehicle.image_key).catch(() => {});
+  await logActivity(env, session, 'vehicle.delete', vehicle.callsign, { id: vehicle.id });
+  return json({ ok: true });
+}
+
+async function assignVehicle(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const vehicleId = String(body?.vehicleId || '').trim();
+  const scope = String(body?.scope || '');
+  const ref = String(body?.ref || '').trim();
+  if (!VEHICLE_SCOPES.has(scope) || !ref) return json({ ok: false, error: 'Vyber, komu vozidlo přiřadit.' }, 400);
+  const role = scope === 'person' && body?.role === 'lead' ? 'lead' : 'user';
+  const vehicle = await env.DB.prepare('SELECT callsign FROM vehicles WHERE id = ?1').bind(vehicleId).first();
+  if (!vehicle) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
+  let label = ref;
+  if (scope === 'person') {
+    const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(ref).first();
+    if (!member) return json({ ok: false, error: 'Tenhle člověk není v seznamu zaměstnanců.' }, 400);
+    label = member.full_name;
+  } else if (scope === 'department') {
+    const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(ref).first();
+    if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
+    label = department.name;
+  } else if (!(await loadRosterPositions(env)).some((position) => position.tag === ref)) {
+    return json({ ok: false, error: 'Neznámá hodnost.' }, 400);
+  }
+  await env.DB.prepare(
+    `INSERT INTO vehicle_assignments (vehicle_id, scope, ref, role, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(vehicle_id, scope, ref) DO UPDATE SET role = ?4`
+  ).bind(vehicleId, scope, ref, role, new Date().toISOString()).run();
+  await logActivity(env, session, 'vehicle.assign', `${vehicle.callsign} → ${label}${role === 'lead' ? ' (odpovídá)' : ''}`, { vehicleId, scope, ref });
+  return json({ ok: true });
+}
+
+async function unassignVehicle(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const vehicleId = String(body?.vehicleId || '').trim();
+  const scope = String(body?.scope || '');
+  const ref = String(body?.ref || '').trim();
+  const removed = await env.DB.prepare('DELETE FROM vehicle_assignments WHERE vehicle_id = ?1 AND scope = ?2 AND ref = ?3').bind(vehicleId, scope, ref).run();
+  if (!removed?.meta?.changes) return json({ ok: false, error: 'Přiřazení nenalezeno.' }, 404);
+  await logActivity(env, session, 'vehicle.unassign', `${vehicleId}: ${scope} ${ref}`, { vehicleId });
+  return json({ ok: true });
+}
+
+async function uploadVehicleImage(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const vehicleId = String(form.get('vehicleId') || '').trim();
+  const file = form.get('file');
+  if (!vehicleId || !(file instanceof File)) return json({ ok: false, error: 'Chybí vozidlo nebo fotka.' }, 400);
+  if (!VEHICLE_IMAGE_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen fotky PNG, JPEG nebo WEBP.' }, 400);
+  if (file.size > VEHICLE_IMAGE_MAX_BYTES) return json({ ok: false, error: 'Fotka je moc velká (max 5 MB).' }, 400);
+  const vehicle = await env.DB.prepare('SELECT callsign, image_key FROM vehicles WHERE id = ?1').bind(vehicleId).first();
+  if (!vehicle) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
+  const filename = String(file.name || 'foto').slice(0, 180);
+  const key = `vehicles/${vehicleId}/${crypto.randomUUID()}`;
+  await env.DEPT_FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  await env.DB.prepare('UPDATE vehicles SET image_key = ?2, image_type = ?3, image_name = ?4, updated_at = ?5, updated_by_name = ?6 WHERE id = ?1')
+    .bind(vehicleId, key, file.type, filename, new Date().toISOString(), session.displayName || null).run();
+  if (vehicle.image_key) await env.DEPT_FILES.delete(vehicle.image_key).catch(() => {});
+  await logActivity(env, session, 'vehicle.image', vehicle.callsign, { vehicleId });
+  return json({ ok: true });
+}
+
+async function getVehicleImage(request, env, session) {
+  if (!env.DB || !env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  const loaded = await loadVehicle(env, String(new URL(request.url).searchParams.get('id') || '').trim());
+  if (!loaded?.vehicle.image_key) return json({ ok: false, error: 'Fotka nenalezena.' }, 404);
+  if (!isAdmin(session) && !vehicleRoleFor(loaded.assignments, await vehicleViewer(env, session))) {
+    return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
+  }
+  const object = await env.DEPT_FILES.get(loaded.vehicle.image_key);
+  if (!object) return json({ ok: false, error: 'Soubor nenalezen v úložišti.' }, 404);
+  return new Response(object.body, {
+    headers: { ...securityHeaders(loaded.vehicle.image_type || 'image/jpeg'), 'Content-Disposition': contentDisposition(loaded.vehicle.image_name || 'foto'), 'Cache-Control': 'private, max-age=3600' },
+  });
+}
+
+async function deleteVehicleImage(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const loaded = await loadVehicle(env, String(body?.vehicleId || '').trim());
+  if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
+  await env.DB.prepare('UPDATE vehicles SET image_key = NULL, image_type = NULL, image_name = NULL, updated_at = ?2 WHERE id = ?1').bind(loaded.vehicle.id, new Date().toISOString()).run();
+  if (loaded.vehicle.image_key && env.DEPT_FILES) await env.DEPT_FILES.delete(loaded.vehicle.image_key).catch(() => {});
+  return json({ ok: true });
+}
+
+// The person responsible for a vehicle (or an admin) messages everyone
+// assigned to it — e.g. "stojí rozbité v garáži, opravte ho" — and can switch
+// its status at the same time.
+async function sendVehicleNotice(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const loaded = await loadVehicle(env, String(body?.vehicleId || '').trim());
+  if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
+  const { vehicle, assignments } = loaded;
+  const admin = isAdmin(session);
+  if (!admin && vehicleRoleFor(assignments, await vehicleViewer(env, session)) !== 'lead') {
+    return json({ ok: false, error: 'Oznámení posílá jen ten, kdo za vozidlo odpovídá, nebo správce.' }, 403);
+  }
+  const message = String(body?.message || '').slice(0, 500).trim();
+  const status = body?.status ? String(body.status) : '';
+  if (!message) return json({ ok: false, error: 'Napiš, co se s vozidlem děje.' }, 400);
+  if (status && !VEHICLE_STATUSES[status]) return json({ ok: false, error: 'Neznámý stav vozidla.' }, 400);
+  if (!admin && vehicle.last_notice_at && Date.now() - new Date(vehicle.last_notice_at).getTime() < VEHICLE_NOTICE_COOLDOWN_MS) {
+    return json({ ok: false, error: 'Oznámení k tomuhle vozidlu šlo před chvílí — další můžeš poslat za pár minut.' }, 429);
+  }
+  const recipients = (await vehicleAudience(env, assignments)).filter((discordId) => discordId !== session.sub);
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(`UPDATE vehicles SET last_notice_at = ?2${status ? ', status = ?3, updated_at = ?2' : ''} WHERE id = ?1`)
+    .bind(...(status ? [vehicle.id, nowIso, status] : [vehicle.id, nowIso])).run();
+  const label = `${vehicle.callsign}${vehicle.model ? ` (${vehicle.model})` : ''}`;
+  const statusText = status && status !== vehicle.status ? ` Stav: ${VEHICLE_STATUSES[status]}.` : '';
+  for (const discordId of recipients) {
+    await notify(env, discordId, 'vehicle_notice', `${label}: ${message}${statusText}`, 'vehicles');
+  }
+  await botNotify(env, 'vehicle_notice', recipients, `🚑 **${label}** — ${message}${statusText}\n— ${session.displayName || 'správce vozidla'}\n${siteLink(env, 'vehicles')}`);
+  await logActivity(env, session, 'vehicle.notice', `${vehicle.callsign}: ${message.slice(0, 80)}`, { vehicleId: vehicle.id, recipients: recipients.length, status: status || null });
+  return json({ ok: true, recipients: recipients.length });
 }
 
 async function personalizedData(request, env, session, activeTestId) {
