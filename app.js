@@ -4877,7 +4877,6 @@
     { key: 'progress', label: 'Postup', desc: 'Kolik lidí přečetlo které téma.' },
     { key: 'accuracy', label: 'Přesnost témat', desc: 'Ve kterých tématech čtenáři nejvíc chybují.' },
     { key: 'inactive', label: 'Neaktivní', desc: 'Kdo se na webu dlouho neukázal.' },
-    { key: 'announcements', label: 'Oznámení', desc: 'Zprávy, které přijdou všem do zvonečku — a podle nastavení i na Discord.' },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
     { key: 'notifications', label: 'Discord oznámení', desc: 'Co bot posílá na Discord a kam — soukromou zprávou, nebo do kanálu.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
@@ -4979,7 +4978,6 @@
     else if (state.adminTab === 'users') await loadAdminUsers();
     else if (state.adminTab === 'activity') await loadActivityLog();
     else if (state.adminTab === 'inactive') await loadInactiveUsers();
-    else if (state.adminTab === 'announcements') await renderAnnouncementsAdmin();
     else if (state.adminTab === 'bot') await renderBotTest();
     else if (state.adminTab === 'backups') await renderBackupsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
@@ -5091,7 +5089,6 @@
     ['progress', 'Kolik procent lidí s přístupem přečetlo které téma.', 'Rozbal oblast a kapitolu. Hodí se, když hledáš témata, která nikdo nečte.'],
     ['accuracy', 'Témata, ve kterých čtenáři nejvíc chybují v testech.', 'Seřazeno od nejnižší úspěšnosti. Slabé téma je kandidát na srozumitelnější text, podnět předej super adminovi.'],
     ['inactive', 'Lidé, kteří se na webu dlouho neukázali.', 'Seřazeno od nejdéle neaktivních. Použij to, když chceš někoho připomenout nebo zkontrolovat, že zaostává.'],
-    ['announcements', 'Zpráva, která přijde všem do zvonečku.', 'Napiš text, nastav, do kdy platí, případně vyber, koho označit na Discordu, a zveřejni. Po vypršení ze zvonečku samo zmizí, aktivní oznámení jde ukončit dřív.'],
     ['activity', 'Záznam změn, které admini na webu udělali.', 'Slouží ke kontrole a dohledání, kdo co změnil, včetně úprav textu materiálů. Vidí ho jen super admin.'],
   ];
 
@@ -5118,7 +5115,7 @@
           <h2>Tři role</h2>
           <div class="guide-roles">
             <div><b>Uživatel</b><span>Čte materiály, učí se a plní testy. Přístup k jednotlivým oblastem (terénní péče, interní péče, psychiatrie, školení) mu dávají role na Discordu.</span></div>
-            <div><b>Admin</b><span>S rolí „správce“ má přístup ke všem oblastem a k Administraci. Řídí testy, hlášení, otázky, modelové situace a oznámení.</span></div>
+            <div><b>Admin</b><span>S rolí „správce“ má přístup ke všem oblastem a k Administraci. Řídí testy, hlášení, otázky a modelové situace a posílá oznámení (megafon vedle zvonečku).</span></div>
             <div><b>Super admin</b><span>Vše, co admin, a navíc úpravu textu materiálů, mazání a hromadné zásahy. Je to záměrně úzký okruh lidí.</span></div>
           </div>
           <p class="guide-note">Role se nastavují v Discordu, ne na webu. Web je čte při přihlášení, takže po změně role se dotyčný musí odhlásit a přihlásit znovu.</p>
@@ -5153,7 +5150,7 @@
                 <li>Zadání a obodování testů</li>
                 <li>Vyřízení hlášení nepřesností (stav, přiřazení, poznámka)</li>
                 <li>Úprava otázek ke kapitolám a modelových situací</li>
-                <li>Oznámení ve zvonečku</li>
+                <li>Oznámení ve zvonečku (tlačítko s megafonem vedle zvonečku)</li>
                 <li>Sledování postupu, přesnosti témat a neaktivních lidí</li>
               </ul>
             </div>
@@ -6636,11 +6633,15 @@
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
   }
 
-  async function renderAnnouncementsAdmin() {
-    const container = $('#adminList');
+  function openAnnounceDialog() {
+    const dialog = $('#announceDialog');
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    renderAnnouncementComposer($('#announceDialogBody'));
+  }
+
+  async function renderAnnouncementComposer(container) {
     container.innerHTML = `
-      <div id="announcementCurrentWrap"><div class="empty-card">${skeletonHtml(1)}</div></div>
-      <h3 class="badge-section-title" style="font-size:15px;margin-top:20px">Nové oznámení</h3>
       <div class="announcement-composer">
         <label for="announcementMessageInput">Text (přijde všem do zvonečku)</label>
         <textarea id="announcementMessageInput" rows="3" maxlength="300" placeholder="Např. V sobotu 20:00 proběhne údržba serveru, appka nebude pár minut dostupná…"></textarea>
@@ -6665,7 +6666,9 @@
         </div>
         <small id="announcementMsg" role="status"></small>
       </div>
-      <h3 class="badge-section-title" style="font-size:15px;margin-top:24px">Historie</h3>
+      <h3 class="announce-subhead">Právě platí</h3>
+      <div id="announcementCurrentWrap"><div class="empty-card">${skeletonHtml(1)}</div></div>
+      <h3 class="announce-subhead">Poslední oznámení</h3>
       <div id="announcementHistory" class="admin-list"><div class="empty-card">${skeletonHtml()}</div></div>`;
 
     $('#announcementExpiryInput').value = toDatetimeLocalValue(new Date(Date.now() + 24 * 3600000));
@@ -6716,9 +6719,10 @@
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění selhalo.');
         $('#announcementMessageInput').value = '';
-        $('#announcementMsg').textContent = 'Zveřejněno.';
+        $('#announcementMsg').textContent = 'Zveřejněno — všem přišlo do zvonečku.';
         updatePreview();
         loadAnnouncementsAdminData();
+        loadNotifications();
       } catch (error) {
         $('#announcementMsg').textContent = error.message || 'Zveřejnění selhalo.';
       } finally {
@@ -6738,20 +6742,19 @@
       const response = await fetch('/api/admin/announcements', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst oznámení.');
-      const active = result.announcements.find((entry) => entry.active);
-      currentWrap.innerHTML = active ? `
+      const active = result.announcements.filter((entry) => entry.active);
+      currentWrap.innerHTML = active.length ? active.map((entry) => `
         <div class="empty-card announcement-current-card">
-          <div><b>📣 Aktuálně živé:</b> ${escapeHtml(active.message)}<br><small>Platí do ${new Date(active.expiresAt).toLocaleString('cs')}</small></div>
-          <button type="button" class="btn ghost admin-delete" id="announcementEndNowBtn">Ukončit teď</button>
-        </div>` : '<div class="empty-card">Teď zrovna nic aktivního neběží.</div>';
-      const endBtn = $('#announcementEndNowBtn');
-      if (endBtn) endBtn.onclick = () => endAnnouncementNow(active.id);
+          <div><b>📣 ${escapeHtml(entry.message)}</b><br><small>${escapeHtml(entry.createdByName || '?')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small></div>
+          <button type="button" class="btn ghost admin-delete" data-announcement-end="${escapeHtml(entry.id)}">Ukončit teď</button>
+        </div>`).join('') : '<p class="announce-none">Teď žádné oznámení neplatí.</p>';
+      $$('[data-announcement-end]', currentWrap).forEach((button) => button.onclick = () => endAnnouncementNow(button.dataset.announcementEnd));
 
       if (!result.announcements.length) {
-        history.innerHTML = '<div class="empty-card">Zatím žádná historie.</div>';
+        history.innerHTML = '<p class="announce-none">Zatím žádná.</p>';
         return;
       }
-      history.innerHTML = result.announcements.map((entry) => `
+      history.innerHTML = result.announcements.slice(0, 5).map((entry) => `
         <div class="admin-row announcement-history-row${entry.active ? '' : ' expired'}">
           <div class="admin-row-info">
             <b>${escapeHtml(entry.message)}</b>
@@ -8803,6 +8806,8 @@
       if (opening) renderNotificationsList();
     };
     $('#notificationsPanel').onclick = (event) => event.stopPropagation();
+    $('#announceBtn').onclick = openAnnounceDialog;
+    $('#announceDialogClose').onclick = () => $('#announceDialog').close();
     document.addEventListener('click', () => { $('#notificationsPanel').hidden = true; });
     $('#notificationsMarkAllBtn').onclick = async (event) => {
       event.stopPropagation();
@@ -8998,6 +9003,7 @@
       }
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
+      $('#announceBtn').hidden = !state.isAdmin;
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];
       decorateEditControls();
       if (state.isAdmin || state.myDepartments.length) renderSidebarNavigation();
