@@ -399,6 +399,7 @@
 
   // ---------- customizable dashboard (order + show/hide, per-browser via localStorage) ----------
   const HOME_SECTIONS = [
+    { key: 'duty', label: 'Omluvenka a nejbližší akce', selector: '#dutyStrip' },
     { key: 'engagement', label: 'Otázka dne a žebříček', selector: '.engagement-row' },
     { key: 'recent', label: 'Pokračovat ve čtení', selector: '#recentSection' },
     { key: 'recommended', label: 'Doporučená trasa', selector: '#recommendedPathSection' },
@@ -476,6 +477,7 @@
       saveDashboardPrefs(prefs);
       $('#dashboardSettingsDialog').close();
       applyDashboardLayout();
+      if (!prefs.hidden.includes('duty') && $('#dutyStrip')?.hidden) loadDutyStrip();
     };
     $('#dashboardSettingsCancel').onclick = () => $('#dashboardSettingsDialog').close();
   }
@@ -2521,6 +2523,8 @@
   async function loadDutyStrip() {
     const strip = $('#dutyStrip');
     if (!strip) return;
+    // Hidden via "Přizpůsobit stránku" — no need to load anything.
+    if (loadDashboardPrefs().hidden.includes('duty')) return;
     let leaves = null;
     let calendar = null;
     try {
