@@ -418,9 +418,9 @@
     if (!button) return;
     const on = !ambulanceLightsOn();
     try { localStorage.setItem(AMBULANCE_LIGHTS_KEY, on ? 'on' : 'off'); } catch { /* private mode: just this page view */ }
-    button.closest('.ambulance-stage').classList.toggle('lights-off', !on);
+    button.closest('.today-monitor')?.querySelector('.ambulance-stage')?.classList.toggle('lights-off', !on);
     button.setAttribute('aria-pressed', String(on));
-    button.textContent = on ? 'Vypnout majáky' : 'Zapnout majáky';
+    button.title = on ? 'Vypnout majáky' : 'Zapnout majáky';
   });
 
   async function renderHomeToday() {
@@ -453,10 +453,9 @@
       const absentToday = leaves?.overview ? leaves.overview.current.filter((leave) => leave.state === 'active').length : null;
       const eventsThisWeek = (calendar.upcoming || []).filter((event) => new Date(event.startsAt).getTime() <= weekAhead).length;
       const monitorHtml = `<div class="pulse-card today-monitor" aria-label="Přehled provozu">
-          <div class="monitor-top"><span>EMS · PROVOZ LIVE</span><i></i></div>
+          <div class="monitor-top"><span>EMS · PROVOZ LIVE</span><span class="monitor-top-right"><button type="button" class="amb-switch" data-amb-toggle role="switch" aria-pressed="${ambulanceLightsOn()}" aria-label="Majáky sanitky" title="${ambulanceLightsOn() ? 'Vypnout majáky' : 'Zapnout majáky'}"><span class="amb-switch-icon" aria-hidden="true">🚨</span><span class="amb-switch-track" aria-hidden="true"><span class="amb-switch-knob"></span></span></button><i></i></span></div>
           <div class="today-ambulance" aria-hidden="true">
             <div class="ambulance-stage code3${ambulanceLightsOn() ? '' : ' lights-off'}">
-              <button type="button" class="amb-toggle" data-amb-toggle aria-pressed="${ambulanceLightsOn()}">${ambulanceLightsOn() ? 'Vypnout majáky' : 'Zapnout majáky'}</button>
               <span class="spill blue qa"></span><span class="spill red qb"></span>
               <img src="assets/ambulance-off.webp" alt="" width="960" height="639">
               <span class="lamp white w2" style="left:3.44%;top:27.86%;width:1.25%;height:2.19%"></span>
