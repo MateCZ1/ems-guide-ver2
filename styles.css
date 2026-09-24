@@ -2046,3 +2046,12 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .announce-dialog .admin-list { gap: 6px; }
 .announce-dialog #announcementCurrentWrap { display: grid; gap: 8px; }
 .announce-dialog .announcement-current-card b { font-weight: 700; }
+
+/* ping block: people + "off" state */
+.ping-chip.person { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ping-person-select { min-height: 30px; max-width: 100%; padding: 0 8px; border: 1px dashed var(--line-strong); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.ping-person-select:focus { border-color: var(--accent); outline: 0; }
+.ping-block.off { border-style: dashed; border-color: var(--line-strong); background: transparent; }
+.ping-off { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.ping-off .ico { flex: 0 0 auto; width: 16px; height: 16px; margin-top: 1px; }
+.ping-off a { color: var(--accent); font-weight: 700; }

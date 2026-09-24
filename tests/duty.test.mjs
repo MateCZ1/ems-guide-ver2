@@ -476,3 +476,34 @@ test('pochvala je nový typ záznamu; u hlasování ji správci vidí zvlášť 
   assert.deepEqual(adminView.pendingRequests[0].discipline, { note: 0, reprimand: 1, warning: 0, commendation: 2 });
   assert.equal((await call(ctx, diego, 'GET', '/api/admin/discipline?discordId=2')).status, 403, 'ani pochvaly člověk zatím nevidí');
 });
+
+test('oznámení může označit i konkrétní lidi (admin kohokoli, Chief jen své oddělení); když je posílání vypnuté, řekne proč', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  const admin = await login(ctx, '100', ADMIN);
+  const off = (await call(ctx, admin, 'GET', '/api/discord/ping-options?event=announcement_created')).body;
+  assert.deepEqual([off.available, off.reason, off.canConfigure], [false, 'disabled', false]);
+  assert.equal((await call(ctx, superAdmin, 'GET', '/api/discord/ping-options?event=announcement_created')).body.canConfigure, true);
+
+  const CHANNEL = '1200000000000000901';
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { settings: [
+    { key: 'announcement_created', enabled: true, target: CHANNEL },
+    { key: 'event_created', enabled: true, target: CHANNEL },
+  ] });
+  const options = (await call(ctx, admin, 'GET', '/api/discord/ping-options?event=announcement_created')).body;
+  assert.equal(options.available, true);
+  assert.ok(options.people.some((p) => p.id === '4' && p.callsign === 'EMT-2'));
+
+  ctx.sent.length = 0;
+  const posted = await call(ctx, admin, 'POST', '/api/admin/announcements', {
+    message: 'Porada vedení.', expiresAt: new Date(Date.now() + 3600e3).toISOString(),
+    discordPing: { send: true, roles: [], users: ['3', '4'] },
+  });
+  assert.equal(posted.status, 200);
+  assert.match(ctx.sent[0].content, /^<@3> <@4>\n📣 \*\*Oznámení:\*\* Porada vedení\./);
+  assert.deepEqual(ctx.sent[0].mentions, ['3', '4']);
+
+  const chief = await login(ctx, '3', READER);
+  assert.deepEqual((await call(ctx, chief, 'GET', '/api/discord/ping-options?event=event_created')).body.people.map((p) => p.id).sort(), ['2', '3'], 'jen lidé z kardiologie');
+  assert.equal((await call(ctx, chief, 'POST', '/api/calendar', { title: 'Porada', startsAt: new Date(Date.now() + 86400e3).toISOString(), departmentId: 'kardiotest', discordPing: { send: true, roles: [], users: ['4'] } })).status, 403, 'Olga do kardiologie nepatří');
+});

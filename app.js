@@ -2831,6 +2831,7 @@
   function mountDiscordPing(host, eventKey, { isEdit = false, departmentId = null, preview = () => '' } = {}) {
     let options = null;
     let selected = new Set();
+    let people = [];
     let everyone = null;
     host.className = 'ping-block';
     host.hidden = true;
@@ -2846,11 +2847,20 @@
         ...options.roles.map((role) => `<button type="button" class="ping-chip${selected.has(role.id) ? ' on' : ''}" data-ping-role="${escapeHtml(role.id)}" aria-pressed="${selected.has(role.id)}">@${escapeHtml(role.name)}</button>`),
         ...(options.canEveryone ? ['everyone', 'here'].map((kind) => `<button type="button" class="ping-chip warn${everyone === kind ? ' on' : ''}" data-ping-everyone="${kind}" aria-pressed="${everyone === kind}">@${kind}</button>`) : []),
       ];
-      const tags = [everyone ? `@${everyone}` : '', ...options.roles.filter((role) => selected.has(role.id)).map((role) => `@${role.name}`)].filter(Boolean);
+      const pickedPeople = people.map((id) => options.people.find((person) => person.id === id)).filter(Boolean);
+      const tags = [everyone ? `@${everyone}` : '', ...options.roles.filter((role) => selected.has(role.id)).map((role) => `@${role.name}`), ...pickedPeople.map((person) => `@${person.name}`)].filter(Boolean);
       host.innerHTML = `
         <label class="ping-send"><input type="checkbox" data-ping-send${send ? ' checked' : ''}> ${isEdit ? 'Poslat na Discord aktualizaci' : 'Oznámit na Discordu'}${options.channelName ? ` <span>→ #${escapeHtml(options.channelName)}</span>` : ''}</label>
         <div class="ping-body"${send ? '' : ' hidden'}>
-          ${chips.length ? `<div class="ping-label">Označit</div><div class="ping-chips">${chips.join('')}</div>` : '<p class="ping-empty">Nemáš žádnou roli, kterou bys mohl/a označit — zpráva odejde bez pingu.</p>'}
+          ${chips.length ? `<div class="ping-label">Označit role</div><div class="ping-chips">${chips.join('')}</div>` : '<p class="ping-empty">Nemáš žádnou roli, kterou bys mohl/a označit.</p>'}
+          ${options.people?.length ? `<div class="ping-label">Označit lidi</div>
+          <div class="ping-chips">
+            ${pickedPeople.map((person) => `<button type="button" class="ping-chip on person" data-ping-person-remove="${escapeHtml(person.id)}" aria-label="Odebrat ${escapeHtml(person.name)}">@${escapeHtml(person.name)} ×</button>`).join('')}
+            <select class="ping-person-select" data-ping-person-add aria-label="Přidat člověka k označení">
+              <option value="">+ přidat člověka…</option>
+              ${options.people.filter((person) => !people.includes(person.id)).map((person) => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.callsign)} · ${escapeHtml(person.name)}</option>`).join('')}
+            </select>
+          </div>` : ''}
           <div class="ping-preview">${tags.map((tag) => `<span class="ping-tag">${escapeHtml(tag)}</span>`).join(' ')} ${escapeHtml(preview() || '')}</div>
         </div>`;
       $('[data-ping-send]', host).onchange = render;
@@ -2859,6 +2869,16 @@
         if (selected.has(id)) selected.delete(id); else selected.add(id);
         render();
       });
+      $$('[data-ping-person-remove]', host).forEach((chip) => chip.onclick = () => {
+        people = people.filter((id) => id !== chip.dataset.pingPersonRemove);
+        render();
+      });
+      const personSelect = $('[data-ping-person-add]', host);
+      if (personSelect) personSelect.onchange = () => {
+        if (personSelect.value && !people.includes(personSelect.value)) people.push(personSelect.value);
+        render();
+        $('[data-ping-person-add]', host)?.focus();
+      };
       $$('[data-ping-everyone]', host).forEach((chip) => chip.onclick = () => {
         everyone = everyone === chip.dataset.pingEveryone ? null : chip.dataset.pingEveryone;
         render();
@@ -2868,7 +2888,18 @@
     fetch(`/api/discord/ping-options?event=${encodeURIComponent(eventKey)}`, { credentials: 'same-origin', cache: 'no-store' })
       .then((response) => response.json())
       .then((result) => {
-        if (!result.ok || !result.available) return;
+        if (!result.ok) return;
+        if (!result.available) {
+          // Show why nothing goes to Discord instead of hiding the option.
+          host.hidden = false;
+          host.classList.add('off');
+          host.innerHTML = `<p class="ping-off">${icon('megaphone')}<span>${result.reason === 'no_bot'
+            ? 'Na Discord se teď nic neposílá — bot není na serveru nastavený.'
+            : `Posílání „${escapeHtml(result.eventLabel || '')}“ na Discord je vypnuté, takže nejde vybrat, koho označit.`}
+            ${result.canConfigure && result.reason !== 'no_bot' ? ' <a href="#admin/notifications">Zapnout a vybrat kanál →</a>' : (result.reason !== 'no_bot' ? ' Zapnout ho může super admin v Administraci → Discord oznámení.' : '')}</span></p>`;
+          $('a', host)?.addEventListener('click', () => $('#announceDialog')?.open && $('#announceDialog').close());
+          return;
+        }
         options = result;
         selected = defaultSelection(departmentId);
         host.hidden = false;
@@ -2880,7 +2911,7 @@
       value() {
         if (!options) return undefined;
         const send = $('[data-ping-send]', host)?.checked;
-        return send ? { send: true, roles: [...selected], everyone } : { send: false };
+        return send ? { send: true, roles: [...selected], users: [...people], everyone } : { send: false };
       },
       setDepartment(deptId) {
         if (!options) return;

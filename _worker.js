@@ -4188,7 +4188,7 @@ async function botNotify(env, key, recipients, text, preloadedSettings, ping = n
       }
     }
     if (!/^\d+$/.test(setting.target)) return;
-    const mentioned = event.audience === 'person' ? (ping?.users ?? ids).slice(0, 50) : [];
+    const mentioned = (event.audience === 'person' ? (ping?.users ?? ids) : (ping?.users || [])).slice(0, 50);
     const defaultRole = /^\d+$/.test(setting.mentionRole || '') ? [setting.mentionRole] : [];
     const roles = [...new Set(ping ? [...ping.roles, ...(ping.withDefaultRole ? defaultRole : [])] : defaultRole)];
     const everyone = ping?.everyone ? `@${ping.everyone}` : '';
@@ -4302,9 +4302,34 @@ async function allowedPingRoles(env, session, config) {
 
 // Validates the ping the author picked. null = no choice sent (use the
 // event's default); { error } = not allowed.
+// People an author may tag by name: admins anyone on the roster, a Chief the
+// members of the departments they lead.
+const MAX_PING_PEOPLE = 20;
+
+async function allowedPingPeople(env, session) {
+  if (isAdmin(session)) {
+    const { results } = await env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC').all();
+    return results || [];
+  }
+  const managed = [...await managedDepartmentIds(env, session)];
+  if (!managed.length) return [];
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT m.discord_id, m.tag, m.number, m.full_name FROM roster_members m
+     JOIN roster_member_departments d ON d.discord_id = m.discord_id
+     WHERE m.active = 1 AND d.department_id IN (${managed.map((_, i) => `?${i + 1}`).join(',')}) ORDER BY m.tag ASC, m.number ASC`
+  ).bind(...managed).all();
+  return results || [];
+}
+
 async function resolveAuthorPing(env, session, raw) {
   if (!raw || typeof raw !== 'object') return null;
-  if (raw.send === false) return { send: false, roles: [], everyone: null };
+  if (raw.send === false) return { send: false, roles: [], users: [], everyone: null };
+  const people = [...new Set((Array.isArray(raw.users) ? raw.users : []).map(String))];
+  if (people.length > MAX_PING_PEOPLE) return { error: `Najednou jde označit nejvýš ${MAX_PING_PEOPLE} lidí.` };
+  if (people.length) {
+    const allowedPeople = new Set((await allowedPingPeople(env, session)).map((row) => row.discord_id));
+    if (people.some((id) => !allowedPeople.has(id))) return { error: 'Tohohle člověka na Discordu označit nemůžeš.' };
+  }
   const everyone = raw.everyone === 'everyone' || raw.everyone === 'here' ? raw.everyone : null;
   if (everyone && !isSuperAdmin(session)) return { error: '@everyone a @here může označit jen super admin.' };
   const requested = [...new Set((Array.isArray(raw.roles) ? raw.roles : []).map(String))];
@@ -4314,7 +4339,7 @@ async function resolveAuthorPing(env, session, raw) {
     const allowed = new Set(roles.map((role) => role.id));
     if (requested.some((roleId) => !allowed.has(roleId))) return { error: 'Tuhle roli na Discordu označit nemůžeš.' };
   }
-  return { send: true, roles: requested, everyone };
+  return { send: true, roles: requested, users: people, everyone };
 }
 
 async function getPingOptions(request, env, session) {
@@ -4324,8 +4349,10 @@ async function getPingOptions(request, env, session) {
   if (!canAuthor) return json({ ok: false, error: 'Oznámení na Discord posílají jen Chiefové a správci.' }, 403);
   const [settings, config] = await Promise.all([loadBotSettings(env), loadBotConfig(env)]);
   const setting = settings.get(key);
-  if (!botToken(env) || !setting.enabled || !/^\d{5,25}$/.test(setting.target)) return json({ ok: true, available: false });
-  const [allowed, channels] = await Promise.all([allowedPingRoles(env, session, config), fetchGuildTextChannels(env, notifyGuildId(env, config))]);
+  // Say why nothing will be posted instead of silently hiding the choice.
+  if (!botToken(env)) return json({ ok: true, available: false, reason: 'no_bot', canConfigure: isSuperAdmin(session) });
+  if (!setting.enabled || !/^\d{5,25}$/.test(setting.target)) return json({ ok: true, available: false, reason: 'disabled', eventLabel: BOT_EVENT_BY_KEY.get(key).label, canConfigure: isSuperAdmin(session) });
+  const [allowed, channels, people] = await Promise.all([allowedPingRoles(env, session, config), fetchGuildTextChannels(env, notifyGuildId(env, config)), allowedPingPeople(env, session)]);
   const channel = (channels || []).find((item) => item.id === setting.target);
   return json({
     ok: true,
@@ -4335,6 +4362,7 @@ async function getPingOptions(request, env, session) {
     departmentRoles: allowed.departmentRoles,
     defaultRoleId: allowed.roles.some((role) => role.id === setting.mentionRole) ? setting.mentionRole : '',
     canEveryone: isSuperAdmin(session),
+    people: people.map((row) => ({ id: row.discord_id, name: row.full_name, callsign: `${row.tag}-${row.number}` })),
   });
 }
 
