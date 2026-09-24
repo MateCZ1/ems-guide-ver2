@@ -4163,8 +4163,9 @@ async function botNotify(env, key, recipients, text, preloadedSettings, ping = n
       }
     }
     if (!/^\d+$/.test(setting.target)) return;
-    const mentioned = event.audience === 'person' ? ids.slice(0, 50) : [];
-    const roles = ping ? ping.roles : (/^\d+$/.test(setting.mentionRole || '') ? [setting.mentionRole] : []);
+    const mentioned = event.audience === 'person' ? (ping?.users ?? ids).slice(0, 50) : [];
+    const defaultRole = /^\d+$/.test(setting.mentionRole || '') ? [setting.mentionRole] : [];
+    const roles = [...new Set(ping ? [...ping.roles, ...(ping.withDefaultRole ? defaultRole : [])] : defaultRole)];
     const everyone = ping?.everyone ? `@${ping.everyone}` : '';
     const pings = [everyone, ...roles.map((id) => `<@&${id}>`), ...mentioned.map((id) => `<@${id}>`)].filter(Boolean).join(' ');
     const content = pings ? `${pings}\n${text}` : text;
@@ -4181,13 +4182,19 @@ const AUTHOR_PING_EVENTS = new Set(['event_created', 'posting_created', 'changel
 const MAX_PING_ROLES = 10;
 
 async function loadBotConfig(env) {
-  const config = { notifyGuildId: '', pingableRoles: null };
+  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {} };
   if (!env.DB) return config;
   try {
     const { results } = await env.DB.prepare('SELECT key, value FROM bot_config').all();
     for (const row of (results || [])) {
       if (row.key === 'notify_guild_id') config.notifyGuildId = String(row.value || '');
       if (row.key === 'pingable_roles') config.pingableRoles = parseJsonList(row.value);
+      if (row.key === 'rank_roles') {
+        try {
+          const parsed = JSON.parse(row.value);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) config.rankRoles = Object.fromEntries(Object.entries(parsed).map(([tag, roleId]) => [tag, String(roleId)]));
+        } catch { /* ignore a broken value */ }
+      }
     }
   } catch (error) {
     console.error('bot config load failed:', error?.message || error);
@@ -4310,9 +4317,10 @@ async function getBotSettings(env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
   const config = await loadBotConfig(env);
   const guildId = notifyGuildId(env, config);
-  const [settings, channels, roles, guilds, departments] = await Promise.all([
+  const [settings, channels, roles, guilds, departments, positions] = await Promise.all([
     loadBotSettings(env), fetchGuildTextChannels(env, guildId), fetchGuildRoles(env, guildId), fetchBotGuilds(env),
     env.DB.prepare('SELECT id, name, discord_role_id FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
+    loadRosterPositions(env),
   ]);
   return json({
     ok: true,
@@ -4325,6 +4333,7 @@ async function getBotSettings(env, session) {
     roles: roles || [],
     pingableRoles: config.pingableRoles || (roles || []).map((role) => role.id),
     departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name, discordRoleId: row.discord_role_id || '' })),
+    ranks: rankOptionsFromPositions(positions).map((rank) => ({ tag: rank.tag, names: rank.names.join(' / '), discordRoleId: config.rankRoles[rank.tag] || '' })),
     events: BOT_EVENTS.map((event) => ({ key: event.key, audience: event.audience, label: event.label, who: event.who, authorPicks: AUTHOR_PING_EVENTS.has(event.key), ...settings.get(event.key) })),
   });
 }
@@ -4355,7 +4364,7 @@ async function saveBotSettings(request, env, session) {
     if (guildId === notifyGuildId(env, config)) return json({ ok: true, changed: false });
     await env.DB.batch([
       configUpsert('notify_guild_id', guildId),
-      env.DB.prepare("DELETE FROM bot_config WHERE key = 'pingable_roles'"),
+      env.DB.prepare("DELETE FROM bot_config WHERE key IN ('pingable_roles', 'rank_roles')"),
       env.DB.prepare("UPDATE bot_settings SET enabled = CASE WHEN target = 'dm' THEN enabled ELSE 0 END, target = CASE WHEN target = 'dm' THEN 'dm' ELSE '' END, mention_role = ''"),
       env.DB.prepare('UPDATE roster_departments SET discord_role_id = NULL'),
     ]);
@@ -4383,6 +4392,12 @@ async function saveBotSettings(request, env, session) {
   if (Array.isArray(body?.pingableRoles)) {
     const ids = [...new Set(body.pingableRoles.map(String).filter((id) => /^\d{5,25}$/.test(id)))];
     statements.push(configUpsert('pingable_roles', JSON.stringify(ids)));
+  }
+  if (body?.rankRoles && typeof body.rankRoles === 'object') {
+    const mapping = Object.fromEntries(Object.entries(body.rankRoles)
+      .map(([tag, roleId]) => [String(tag).slice(0, 40), String(roleId || '')])
+      .filter(([, roleId]) => /^\d{5,25}$/.test(roleId)));
+    statements.push(configUpsert('rank_roles', JSON.stringify(mapping)));
   }
   if (body?.departmentRoles && typeof body.departmentRoles === 'object') {
     for (const [departmentId, roleId] of Object.entries(body.departmentRoles)) {
@@ -5887,6 +5902,42 @@ async function deleteVehicleImage(request, env, session) {
   return json({ ok: true });
 }
 
+// In a channel, a department or rank assigned to the vehicle is pinged by its
+// Discord role (when one is mapped) instead of tagging each member; people
+// reached only through an unmapped department/rank, or assigned personally,
+// are still tagged one by one. DMs are unaffected.
+async function vehicleChannelPing(env, assignments, recipients) {
+  const config = await loadBotConfig(env);
+  const { results: deptRows } = await env.DB.prepare('SELECT id, discord_role_id FROM roster_departments WHERE discord_role_id IS NOT NULL').all();
+  const departmentRoles = new Map((deptRows || []).map((row) => [row.id, String(row.discord_role_id)]));
+  const roles = [];
+  const coveredDepartments = new Set();
+  const coveredTags = new Set();
+  for (const assignment of assignments) {
+    if (assignment.scope === 'department' && departmentRoles.has(assignment.ref)) {
+      roles.push(departmentRoles.get(assignment.ref));
+      coveredDepartments.add(assignment.ref);
+    } else if (assignment.scope === 'tag' && config.rankRoles[assignment.ref]) {
+      roles.push(config.rankRoles[assignment.ref]);
+      coveredTags.add(assignment.ref);
+    }
+  }
+  let users = recipients;
+  if (recipients.length && (coveredDepartments.size || coveredTags.size)) {
+    const inList = recipients.map((_, i) => `?${i + 1}`).join(',');
+    const [{ results: tagRows }, { results: memberDeptRows }] = await Promise.all([
+      env.DB.prepare(`SELECT discord_id, tag FROM roster_members WHERE discord_id IN (${inList})`).bind(...recipients).all(),
+      env.DB.prepare(`SELECT discord_id, department_id FROM roster_member_departments WHERE discord_id IN (${inList})`).bind(...recipients).all(),
+    ]);
+    const covered = new Set([
+      ...(tagRows || []).filter((row) => coveredTags.has(row.tag)).map((row) => row.discord_id),
+      ...(memberDeptRows || []).filter((row) => coveredDepartments.has(row.department_id)).map((row) => row.discord_id),
+    ]);
+    users = recipients.filter((discordId) => !covered.has(discordId));
+  }
+  return { send: true, roles: [...new Set(roles)], users, everyone: null, withDefaultRole: true };
+}
+
 // The person responsible for a vehicle (or an admin) messages everyone
 // assigned to it — e.g. "stojí rozbité v garáži, opravte ho" — and can switch
 // its status at the same time.
@@ -5921,7 +5972,8 @@ async function sendVehicleNotice(request, env, session) {
   for (const discordId of recipients) {
     await notify(env, discordId, 'vehicle_notice', `${label}: ${message}${statusText}`, 'vehicles');
   }
-  await botNotify(env, 'vehicle_notice', recipients, `🚑 **${label}** — ${message}${statusText}\n— ${session.displayName || 'správce vozidla'}\n${siteLink(env, 'vehicles')}`);
+  const channelPing = await vehicleChannelPing(env, assignments, recipients);
+  await botNotify(env, 'vehicle_notice', recipients, `🚑 **${label}** — ${message}${statusText}\n— ${session.displayName || 'správce vozidla'}\n${siteLink(env, 'vehicles')}`, null, channelPing);
   await logActivity(env, session, 'vehicle.notice', `${vehicle.callsign}: ${message.slice(0, 80)}`, { vehicleId: vehicle.id, recipients: recipients.length, status: status || null });
   return json({ ok: true, recipients: recipients.length });
 }

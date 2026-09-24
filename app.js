@@ -2917,7 +2917,7 @@
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [] } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [] } = botSettingsCache;
     const roleOptions = (selected) => `<option value="">Bez pingu role</option>${roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === selected ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}${selected && !roles.some((role) => role.id === selected) ? `<option value="${escapeHtml(selected)}" selected>@neznámá role (${escapeHtml(selected)})</option>` : ''}`;
     const channelOptions = (selected) => {
       const known = channels.some((channel) => channel.id === selected);
@@ -2979,11 +2979,20 @@
         </section>
         <section class="bot-settings-group">
           <h2>Role oddělení</h2>
-          <p class="bot-group-note">Kterou roli na oznamovacím serveru má které oddělení. Tuhle roli může Chief oddělení označit a ve formuláři je předvybraná.</p>
+          <p class="bot-group-note">Kterou roli na oznamovacím serveru má které oddělení. Tuhle roli může Chief oddělení označit a ve formuláři je předvybraná. Používá se i u oznámení k vozidlům přiřazeným celému oddělení.</p>
           ${departments.map((department) => `
             <div class="bot-dept-row" data-dept-role="${escapeHtml(department.id)}">
               <span>${escapeHtml(department.name)}</span>
               <select class="bot-setting-target" aria-label="Role oddělení ${escapeHtml(department.name)}">${roleOptions(department.discordRoleId).replace('Bez pingu role', '— bez role —')}</select>
+            </div>`).join('')}
+        </section>
+        <section class="bot-settings-group">
+          <h2>Role hodností</h2>
+          <p class="bot-group-note">Kterou roli na oznamovacím serveru má která hodnost. Když je vozidlo přiřazené celé hodnosti nebo oddělení, oznámení k vozidlu v kanálu označí jejich roli místo jednotlivých lidí.</p>
+          ${ranks.map((rank) => `
+            <div class="bot-dept-row" data-rank-role="${escapeHtml(rank.tag)}">
+              <span>${escapeHtml(rank.tag)} <small class="bot-rank-names">${escapeHtml(rank.names)}</small></span>
+              <select class="bot-setting-target" aria-label="Role hodnosti ${escapeHtml(rank.tag)}">${roleOptions(rank.discordRoleId).replace('Bez pingu role', '— bez role —')}</select>
             </div>`).join('')}
         </section>
         <div class="bot-settings-save">
@@ -2992,7 +3001,7 @@
         </div>
       </div>`;
     const status = $('#botSettingsStatus');
-    $$('[data-pingable-role], [data-dept-role] select', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
+    $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
     $('#botNotifyGuild').onchange = async (changeEvent) => {
       const select = changeEvent.currentTarget;
       const name = select.selectedOptions[0]?.textContent || '';
@@ -3047,7 +3056,8 @@
       try {
         const pingable = $$('[data-pingable-role]', list).filter((box) => box.checked).map((box) => box.dataset.pingableRole);
         const departmentRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('select', row).value]));
-        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles });
+        const rankRoles = Object.fromEntries($$('[data-rank-role]', list).map((row) => [row.dataset.rankRole, $('select', row).value]));
+        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, rankRoles });
         status.textContent = 'Uloženo';
         showToast('Nastavení oznámení uloženo.');
       } catch (error) {

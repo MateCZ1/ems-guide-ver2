@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-import { READER, ADMIN, makeEnv, login, call, discordFetch, notificationsOf } from './support/real-worker.mjs';
+import { READER, ADMIN, SUPER, makeEnv, login, call, discordFetch, notificationsOf } from './support/real-worker.mjs';
 
 function withFakeR2(ctx) {
   const objects = new Map();
@@ -139,4 +139,37 @@ test('fotku vidí jen ten, kdo má k autu přístup; se smazáním auta zmizí i
   assert.equal((await call(ctx, admin, 'DELETE', '/api/vehicles', { id: med })).status, 200);
   assert.equal(ctx.r2.size, 0);
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM vehicle_assignments').get().n, 0);
+});
+
+test('oznámení k vozidlu v kanálu označí roli oddělení/hodnosti místo jejích lidí; kdo je jen osobně nebo bez role, je označen zvlášť', async () => {
+  const ctx = makeEnv();
+  const { admin, med } = await fleet(ctx);
+  const superAdmin = await login(ctx, '101', SUPER);
+  const CHANNEL = '1200000000000000901';
+  const CARDIO = '1400000000000000001';
+  const EMT = '1400000000000000002';
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', {
+    settings: [{ key: 'vehicle_notice', enabled: true, target: CHANNEL }],
+    departmentRoles: { kardiotest: CARDIO },
+    rankRoles: { EMT },
+  });
+  const ranks = (await call(ctx, superAdmin, 'GET', '/api/admin/bot-settings')).body.ranks;
+  assert.equal(ranks.find((rank) => rank.tag === 'EMT').discordRoleId, EMT);
+
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '3', role: 'lead' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest' }); // Diego
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'tag', ref: 'EMT' }); // Diego + Olga
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'tag', ref: 'Head' }); // Emily, no role mapped
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '101' });
+
+  ctx.sent.length = 0;
+  const sent = await call(ctx, await login(ctx, '3', READER), 'POST', '/api/vehicles/notice', { vehicleId: med, message: 'Rozbité.' });
+  assert.equal(sent.body.recipients, 4, 'Diego, Olga, Emily, Ben — ne odesílatel');
+  assert.equal(ctx.sent.length, 1, 'jedna zpráva do kanálu');
+  const post = ctx.sent[0];
+  assert.equal(post.channel, CHANNEL);
+  assert.deepEqual(post.roles.sort(), [CARDIO, EMT].sort());
+  assert.deepEqual(post.mentions.sort(), ['100', '101'], 'Emily (hodnost bez role) a Ben (osobně)');
+  assert.match(post.content, /^<@&1400000000000000001> <@&1400000000000000002> (<@100> <@101>|<@101> <@100>)\n🚑/, 'nejdřív role, pak jednotlivci');
+  assert.ok(notificationsOf(ctx, '2').some((n) => n.kind === 'vehicle_notice'), 'zvonek dostane každý');
 });

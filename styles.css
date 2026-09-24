@@ -1955,3 +1955,4 @@ a.vehicle-topic:hover { text-decoration: underline; }
   .vehicle-person { grid-template-columns: minmax(0, 1fr) auto; }
   .vehicle-scope { grid-column: 1 / -1; }
 }
+.bot-rank-names { margin-left: 6px; color: var(--subtle); font-size: 11.5px; font-weight: 500; }
