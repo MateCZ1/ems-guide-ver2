@@ -173,3 +173,41 @@ test('oznámení k vozidlu v kanálu označí roli oddělení/hodnosti místo je
   assert.match(post.content, /^<@&1400000000000000001> <@&1400000000000000002> (<@100> <@101>|<@101> <@100>)\n🚑/, 'nejdřív role, pak jednotlivci');
   assert.ok(notificationsOf(ctx, '2').some((n) => n.kind === 'vehicle_notice'), 'zvonek dostane každý');
 });
+
+test('závadu nahlásí kdokoli z přiřazených: auto jde do servisu a ostatní to vědí; po opravě zpět do provozu a vědí to odpovědná osoba a ten, kdo ji nahlásil', async () => {
+  const ctx = makeEnv();
+  const { admin, med } = await fleet(ctx);
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '3', role: 'lead' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest' });
+  const diego = await login(ctx, '2', READER);
+  assert.equal((await call(ctx, await login(ctx, '4', READER), 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'x' })).status, 403, 'kdo k autu nepatří, závadu nenahlásí');
+
+  ctx.sent.length = 0;
+  const first = await call(ctx, diego, 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'Nefunguje maják.' });
+  assert.equal(first.status, 200);
+  await call(ctx, diego, 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'Prázdná kyslíková lahev.' });
+  assert.equal(ctx.db.prepare('SELECT status FROM vehicles WHERE id = ?').get(med).status, 'service');
+  assert.ok(notificationsOf(ctx, '3').some((n) => n.kind === 'vehicle_defect' && n.message.includes('maják')));
+  assert.ok(ctx.sent.some((m) => m.channel === 'dm-3' && m.content.includes('🔧 **Závada na MED-12')));
+
+  let view = (await call(ctx, diego, 'GET', '/api/vehicles')).body.vehicles.find((v) => v.id === med);
+  assert.deepEqual(view.openDefects.map((d) => d.description).sort(), ['Nefunguje maják.', 'Prázdná kyslíková lahev.']);
+
+  const carla = await login(ctx, '3', READER);
+  const ids = view.openDefects.map((d) => d.id);
+  assert.equal((await call(ctx, carla, 'POST', '/api/vehicles/defects/fix', { id: ids[0], note: 'Vyměněná žárovka' })).body.backInService, false, 'jedna závada ještě zbývá');
+  assert.equal((await call(ctx, carla, 'POST', '/api/vehicles/defects/fix', { id: ids[0] })).status, 409);
+  ctx.sent.length = 0;
+  assert.equal((await call(ctx, carla, 'POST', '/api/vehicles/defects/fix', { id: ids[1] })).body.backInService, true);
+  assert.equal(ctx.db.prepare('SELECT status FROM vehicles WHERE id = ?').get(med).status, 'active');
+  assert.ok(notificationsOf(ctx, '2').some((n) => n.kind === 'vehicle_fixed'), 'kdo nahlásil, ví že je opraveno');
+  assert.deepEqual(ctx.sent.map((m) => m.channel), ['dm-2'], 'odpovědná osoba opravovala sama, tak jen nahlašovatel');
+
+  view = (await call(ctx, diego, 'GET', '/api/vehicles')).body.vehicles.find((v) => v.id === med);
+  assert.equal(view.openDefects.length, 0);
+  assert.equal(view.defectHistory.length, 2);
+  assert.ok(view.defectHistory.some((d) => d.fixNote === 'Vyměněná žárovka' && d.fixedBy === '[PM] Carla Chief'));
+
+  await call(ctx, admin, 'DELETE', '/api/vehicles', { id: med });
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM vehicle_defects').get().n, 0);
+});

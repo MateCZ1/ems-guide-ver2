@@ -2133,7 +2133,10 @@
       </div>
       <p class="promo-vote-change">${escapeHtml(request.currentPosition)} → <b>${escapeHtml(request.desiredPosition)}</b></p>
       ${request.message ? `<p class="promo-message">„${escapeHtml(request.message)}“</p>` : ''}
-      ${request.discipline && disciplineSummary(request.discipline) ? `<p class="promo-discipline${request.discipline.warning ? ' warning' : ''}">${icon('shield')}Aktivní záznamy: ${escapeHtml(disciplineSummary(request.discipline))}</p>` : ''}
+      ${request.discipline && (disciplineSummary(request.discipline) || commendationSummary(request.discipline)) ? `<div class="promo-records">
+        ${commendationSummary(request.discipline) ? `<p class="promo-record good">${icon('star')}${escapeHtml(commendationSummary(request.discipline))}</p>` : ''}
+        ${disciplineSummary(request.discipline) ? `<p class="promo-record bad">${icon('shield')}${escapeHtml(disciplineSummary(request.discipline))}</p>` : ''}
+      </div>` : ''}
       ${promotionVoteBarHtml(voting, true)}
       <p class="promo-vote-summary">Hlasovali ${voting.voted} z ${voting.total} · ${voting.for} pro · ${voting.against} proti</p>
       ${request.deadlineAt ? `<p class="promo-deadline">${icon('clock')}Končí ${escapeHtml(timeLeftText(request.deadlineAt))} <small>(${escapeHtml(eventWhen(request.deadlineAt, false))})</small></p>` : ''}
@@ -3069,7 +3072,11 @@
   }
 
   // ---------- disciplinární záznamy (Zaměstnanci, jen správci) ----------
-  const DISCIPLINE_LABELS = { note: 'Poznámka', reprimand: 'Napomenutí', warning: 'Písemné varování' };
+  const DISCIPLINE_LABELS = { commendation: 'Pochvala', note: 'Poznámka', reprimand: 'Napomenutí', warning: 'Písemné varování' };
+
+  function commendationSummary(counts) {
+    return counts?.commendation ? czechCount(counts.commendation, 'pochvala', 'pochvaly', 'pochval') : '';
+  }
 
   function disciplineSummary(counts) {
     if (!counts) return '';
@@ -3103,7 +3110,7 @@
           <textarea data-discipline-reason maxlength="1500" placeholder="Co se stalo…" aria-label="Důvod"></textarea>
           <button type="button" class="btn-save" data-discipline-add>Přidat záznam</button>
         </div>
-        <p class="edit-note">Záznamy vidí jen správci. Dotyčný je nevidí a nedostane o nich upozornění. Platí, dokud je správce ručně nezruší.</p>`;
+        <p class="edit-note">Záznamy i pochvaly vidí jen správci. Dotyčný je nevidí a nedostane o nich upozornění. Platí, dokud je správce ručně nezruší.</p>`;
       $$('[data-discipline-revoke]', panel).forEach((button) => button.onclick = async () => {
         if (!confirm('Zrušit platnost záznamu? V historii zůstane jako neplatný.')) return;
         button.disabled = true;
@@ -3203,9 +3210,19 @@
           : `<span class="vehicle-topic muted">${icon('book')}${escapeHtml(vehicle.topicTitle || 'Materiál')}</span>`) : ''}
         <p class="vehicle-leads">${vehicle.leads.length ? `Odpovídá: ${vehicle.leads.map((lead) => escapeHtml(lead.name)).join(', ')}` : '<span class="muted">Nikdo za něj zatím neodpovídá.</span>'}</p>
         ${vehicle.note ? `<p class="vehicle-note">${escapeHtml(vehicle.note).replace(/\n/g, '<br>')}</p>` : ''}
+        ${vehicle.openDefects?.length ? `<div class="vehicle-defects">
+          <b>${icon('bolt')}${vehicle.openDefects.length === 1 ? 'Nahlášená závada' : `Nahlášené závady (${vehicle.openDefects.length})`}</b>
+          ${vehicle.openDefects.map((defect) => `<div class="vehicle-defect" data-defect-id="${escapeHtml(defect.id)}">
+            <p>${escapeHtml(defect.description)}</p>
+            <small>${escapeHtml(defect.reportedBy || 'někdo z posádky')} · ${escapeHtml(formatEditDate(defect.reportedAt))}</small>
+            <button type="button" class="btn ghost small" data-defect-fix>Opraveno</button>
+          </div>`).join('')}
+        </div>` : ''}
         ${vehicle.myRole ? `<p class="vehicle-my-role ${vehicle.myRole}">${vehicle.myRole === 'lead' ? `${icon('star')}Máš ho na starost` : `${icon('clipboard')}Můžeš ho používat`}</p>` : ''}
         <div class="vehicle-actions">
+          ${vehicle.myRole || canManage ? '<button type="button" class="btn ghost small" data-vehicle-defect>Nahlásit závadu</button>' : ''}
           ${canNotify ? '<button type="button" class="btn ghost small" data-vehicle-notice>Poslat oznámení</button>' : ''}
+          ${vehicle.defectHistory?.length ? `<button type="button" class="btn ghost small" data-vehicle-history>Historie oprav (${vehicle.defectHistory.length})</button>` : ''}
           ${canManage ? `<button type="button" class="btn ghost small" data-vehicle-people>Lidé (${vehicle.assignments.length})</button><button type="button" class="btn ghost small" data-vehicle-edit>Upravit</button><button type="button" class="btn ghost small danger" data-vehicle-delete>Smazat</button>` : ''}
         </div>
         <div class="vehicle-panel" data-vehicle-panel hidden></div>
@@ -3264,6 +3281,27 @@
         render(panel, vehicle);
       };
       $('[data-vehicle-notice]', card)?.addEventListener('click', () => toggle('notice', renderVehicleNotice));
+      $('[data-vehicle-defect]', card)?.addEventListener('click', () => toggle('defect', renderVehicleDefectForm));
+      $('[data-vehicle-history]', card)?.addEventListener('click', () => toggle('history', renderVehicleDefectHistory));
+      $$('[data-defect-fix]', card).forEach((button) => button.addEventListener('click', () => {
+        const row = button.closest('.vehicle-defect');
+        if ($('.vehicle-fix-form', row)) return;
+        button.hidden = true;
+        row.insertAdjacentHTML('beforeend', `<div class="vehicle-fix-form"><input type="text" maxlength="500" placeholder="Co se opravilo (nepovinné)" aria-label="Poznámka k opravě"><button type="button" class="btn primary small" data-fix-confirm>Potvrdit opravu</button></div>`);
+        const input = $('input', row);
+        input.focus();
+        $('[data-fix-confirm]', row).onclick = async (event) => {
+          event.currentTarget.disabled = true;
+          try {
+            const result = await postJson('/api/vehicles/defects/fix', { id: row.dataset.defectId, note: input.value.trim() });
+            showToast(result.backInService ? 'Opraveno — vozidlo je zpět v provozu.' : 'Závada označená jako opravená.');
+            await loadVehicles();
+          } catch (error) {
+            alert(error.message);
+            event.currentTarget.disabled = false;
+          }
+        };
+      }));
       $('[data-vehicle-people]', card)?.addEventListener('click', () => toggle('people', renderVehiclePeople));
       $('[data-vehicle-edit]', card)?.addEventListener('click', () => openVehicleEditor(vehicle));
       $('[data-vehicle-delete]', card)?.addEventListener('click', async (event) => {
@@ -3278,6 +3316,41 @@
         }
       });
     });
+  }
+
+  function renderVehicleDefectForm(panel, vehicle) {
+    panel.innerHTML = `
+      <div class="vehicle-notice">
+        <label class="ping-label" for="vehicleDefect-${escapeHtml(vehicle.id)}">Co je s ${escapeHtml(vehicle.callsign)} špatně?</label>
+        <textarea id="vehicleDefect-${escapeHtml(vehicle.id)}" maxlength="800" placeholder="Např. nefunguje maják, prázdná kyslíková lahev…"></textarea>
+        <div class="vehicle-notice-row"><button type="button" class="btn primary small" data-defect-send>Nahlásit závadu</button></div>
+        <small class="edit-note">Vozidlo se přepne na „V servisu“ a všichni přiřazení dostanou upozornění. Kdo ho opraví, klikne u závady na „Opraveno“.</small>
+      </div>`;
+    const textarea = $('textarea', panel);
+    textarea.focus();
+    $('[data-defect-send]', panel).onclick = async (event) => {
+      const button = event.currentTarget;
+      const description = textarea.value.trim();
+      if (!description) { textarea.focus(); return; }
+      button.disabled = true;
+      try {
+        await postJson('/api/vehicles/defects', { vehicleId: vehicle.id, description });
+        showToast('Závada nahlášená.');
+        await loadVehicles();
+      } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+      }
+    };
+  }
+
+  function renderVehicleDefectHistory(panel, vehicle) {
+    panel.innerHTML = `<div class="vehicle-history">${vehicle.defectHistory.map((defect) => `
+      <div class="vehicle-history-item">
+        <p>${escapeHtml(defect.description)}</p>
+        <small>Nahlásil/a ${escapeHtml(defect.reportedBy || '—')} ${escapeHtml(formatEditDate(defect.reportedAt))} · opravil/a ${escapeHtml(defect.fixedBy || '—')} ${escapeHtml(formatEditDate(defect.fixedAt))}</small>
+        ${defect.fixNote ? `<small class="vehicle-fix-note">„${escapeHtml(defect.fixNote)}“</small>` : ''}
+      </div>`).join('')}</div>`;
   }
 
   function renderVehicleNotice(panel, vehicle) {
@@ -5241,7 +5314,7 @@
           ${member.isYou ? `<button type="button" class="edit-btn" data-roster-edit-self>${icon('note')}Upravit své údaje</button>` : ''}
           ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
           ${canManageDepts ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
-          ${state.isAdmin && !member.isYou ? (() => { const total = member.discipline ? member.discipline.note + member.discipline.reprimand + member.discipline.warning : 0; return `<button type="button" class="edit-btn${member.discipline?.warning ? ' has-warning' : ''}" data-roster-discipline title="${escapeHtml(disciplineSummary(member.discipline) || 'Disciplinární záznamy')}">${icon('shield')}Záznamy${total ? `<span class="count-badge">${total}</span>` : ''}</button>`; })() : ''}
+          ${state.isAdmin && !member.isYou ? (() => { const total = member.discipline ? member.discipline.note + member.discipline.reprimand + member.discipline.warning : 0; return `<button type="button" class="edit-btn${member.discipline?.warning ? ' has-warning' : ''}" data-roster-discipline title="${escapeHtml([commendationSummary(member.discipline), disciplineSummary(member.discipline)].filter(Boolean).join(' · ') || 'Záznamy a pochvaly')}">${icon('shield')}Záznamy${member.discipline?.commendation ? `<span class="count-badge good">+${member.discipline.commendation}</span>` : ''}${total ? `<span class="count-badge">${total}</span>` : ''}</button>`; })() : ''}
         </div>
       </div>
       ${state.isAdmin && !member.isYou ? '<div class="roster-edit roster-discipline-edit"></div>' : ''}

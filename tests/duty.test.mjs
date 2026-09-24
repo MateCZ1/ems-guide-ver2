@@ -124,12 +124,12 @@ test('disciplinární záznamy vidí a spravují jen správci; platnost jen ruč
   assert.equal(notificationsOf(ctx, '2').length, 0, 'člověk o záznamu nedostane upozornění');
 
   let roster = (await call(ctx, admin, 'GET', '/api/roster')).body;
-  assert.deepEqual(roster.members.find((m) => m.discordId === '2').discipline, { note: 1, reprimand: 0, warning: 1 });
+  assert.deepEqual(roster.members.find((m) => m.discordId === '2').discipline, { note: 1, reprimand: 0, warning: 1, commendation: 0 });
 
   assert.equal((await call(ctx, admin, 'POST', '/api/admin/discipline/revoke', { id: warn.body.id })).status, 200);
   assert.equal((await call(ctx, admin, 'POST', '/api/admin/discipline/revoke', { id: warn.body.id })).status, 400);
   roster = (await call(ctx, admin, 'GET', '/api/roster')).body;
-  assert.deepEqual(roster.members.find((m) => m.discordId === '2').discipline, { note: 1, reprimand: 0, warning: 0 });
+  assert.deepEqual(roster.members.find((m) => m.discordId === '2').discipline, { note: 1, reprimand: 0, warning: 0, commendation: 0 });
   const records = (await call(ctx, admin, 'GET', '/api/admin/discipline?discordId=2')).body.records;
   assert.equal(records.length, 2, 'odebraný záznam zůstane v historii');
   assert.ok(records.find((r) => r.id === warn.body.id).revokedAt);
@@ -291,7 +291,7 @@ test('správci u hlasování vidí počet aktivních záznamů žadatele, žadat
   await call(ctx, admin, 'POST', '/api/admin/discipline', { discordId: '2', kind: 'reprimand', reason: 'x' });
   const { diego } = await fileRequest(ctx);
   const adminView = (await call(ctx, admin, 'GET', '/api/promotions')).body;
-  assert.deepEqual(adminView.pendingRequests[0].discipline, { note: 0, reprimand: 1, warning: 0 });
+  assert.deepEqual(adminView.pendingRequests[0].discipline, { note: 0, reprimand: 1, warning: 0, commendation: 0 });
   assert.ok(adminView.pendingRequests[0].deadlineAt);
   const own = (await call(ctx, diego, 'GET', '/api/promotions')).body;
   assert.deepEqual(own.pendingRequests, []);
@@ -461,4 +461,18 @@ test('osobní zpráva v DM začíná označením toho, koho se týká', async ()
   ctx.sent.length = 0;
   await call(ctx, await login(ctx, '100', ADMIN), 'POST', '/api/leave/acknowledge', { id });
   assert.match(ctx.sent.find((m) => m.channel === 'dm-2').content, /^<@2> ✅ Tvoje omluvenka/);
+});
+
+test('pochvala je nový typ záznamu; u hlasování ji správci vidí zvlášť od napomenutí', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  await call(ctx, admin, 'POST', '/api/admin/discipline', { discordId: '2', kind: 'commendation', reason: 'Skvělý zásah u autonehody.' });
+  await call(ctx, admin, 'POST', '/api/admin/discipline', { discordId: '2', kind: 'commendation', reason: 'Pomoc při školení.' });
+  await call(ctx, admin, 'POST', '/api/admin/discipline', { discordId: '2', kind: 'reprimand', reason: 'Pozdní příchod.' });
+  const records = (await call(ctx, admin, 'GET', '/api/admin/discipline?discordId=2')).body.records;
+  assert.equal(records.filter((r) => r.kind === 'commendation' && r.kindLabel === 'Pochvala').length, 2);
+  const { diego } = await fileRequest(ctx);
+  const adminView = (await call(ctx, admin, 'GET', '/api/promotions')).body;
+  assert.deepEqual(adminView.pendingRequests[0].discipline, { note: 0, reprimand: 1, warning: 0, commendation: 2 });
+  assert.equal((await call(ctx, diego, 'GET', '/api/admin/discipline?discordId=2')).status, 403, 'ani pochvaly člověk zatím nevidí');
 });

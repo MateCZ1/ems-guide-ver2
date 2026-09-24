@@ -287,6 +287,8 @@ async function route(request, env) {
   if (url.pathname === '/api/vehicles/image' && request.method === 'POST') return uploadVehicleImage(request, env, session);
   if (url.pathname === '/api/vehicles/image' && request.method === 'DELETE') return deleteVehicleImage(request, env, session);
   if (url.pathname === '/api/vehicles/notice' && request.method === 'POST') return sendVehicleNotice(request, env, session);
+  if (url.pathname === '/api/vehicles/defects' && request.method === 'POST') return reportVehicleDefect(request, env, session);
+  if (url.pathname === '/api/vehicles/defects/fix' && request.method === 'POST') return fixVehicleDefect(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -3003,7 +3005,7 @@ async function getRoster(env, session) {
     isYou: row.discord_id === session.sub,
     updatedAt: row.updated_at,
     absentUntil: absentUntil.get(row.discord_id) || null,
-    ...(discipline ? { discipline: discipline.get(row.discord_id) || { note: 0, reprimand: 0, warning: 0 } } : {}),
+    ...(discipline ? { discipline: discipline.get(row.discord_id) || emptyDisciplineCounts() } : {}),
   }));
   return json({
     ok: true,
@@ -4064,6 +4066,7 @@ const BOT_EVENTS = [
   { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Přihlášeným, zhruba hodinu před začátkem.' },
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
+  { key: 'vehicle_fixed', audience: 'person', label: 'Závada vozidla opravena', who: 'Kdo za vozidlo odpovídá a kdo závadu nahlásil.' },
   { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba pošle zprávu (např. že je rozbité).' },
   { key: 'promotion_congrats', audience: 'channel', label: 'Gratulace k povýšení', who: 'Po provedení povýšení.' },
   { key: 'event_created', audience: 'channel', label: 'Nová akce v kalendáři', who: 'Když někdo vytvoří akci.' },
@@ -4594,7 +4597,8 @@ async function activeLeaveMap(env, today = pragueDate()) {
 }
 
 // ---------- disciplinární záznamy (admin-only) ----------
-const DISCIPLINE_KINDS = { note: 'Poznámka', reprimand: 'Napomenutí', warning: 'Písemné varování' };
+const DISCIPLINE_KINDS = { note: 'Poznámka', reprimand: 'Napomenutí', warning: 'Písemné varování', commendation: 'Pochvala' };
+const emptyDisciplineCounts = () => ({ note: 0, reprimand: 0, warning: 0, commendation: 0 });
 
 async function disciplineCounts(env, discordIds = null) {
   const { results } = await env.DB.prepare(
@@ -4603,7 +4607,7 @@ async function disciplineCounts(env, discordIds = null) {
   const counts = new Map();
   for (const row of (results || [])) {
     if (discordIds && !discordIds.has(row.discord_id)) continue;
-    if (!counts.has(row.discord_id)) counts.set(row.discord_id, { note: 0, reprimand: 0, warning: 0 });
+    if (!counts.has(row.discord_id)) counts.set(row.discord_id, emptyDisciplineCounts());
     counts.get(row.discord_id)[row.kind] = row.n;
   }
   return counts;
@@ -5093,7 +5097,7 @@ async function getPromotionRequests(env, session) {
       id: row.id, discordId: row.discord_id, applicantName: row.applicant_name || '',
       currentPosition: row.current_position, desiredPosition: row.desired_position,
       message: row.message || '', tenureSince: row.tenure_since, createdAt: row.created_at, deadlineAt: row.deadline_at || null,
-      discipline: row.discord_id === session.sub ? null : (applicantDiscipline.get(row.discord_id) || { note: 0, reprimand: 0, warning: 0 }),
+      discipline: row.discord_id === session.sub ? null : (applicantDiscipline.get(row.discord_id) || emptyDisciplineCounts()),
       isOwn: row.discord_id === session.sub,
       canVote: Boolean(mine),
       myVote: mine ? mine.vote : null,
@@ -5648,7 +5652,7 @@ async function vehicleAudience(env, assignments) {
 async function getVehicles(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const admin = isAdmin(session);
-  const [viewer, vehicleResult, assignmentResult, rosterResult, deptMemberResult, departments, positions] = await Promise.all([
+  const [viewer, vehicleResult, assignmentResult, rosterResult, deptMemberResult, departments, positions, defectResult] = await Promise.all([
     vehicleViewer(env, session),
     env.DB.prepare("SELECT * FROM vehicles ORDER BY CASE status WHEN 'retired' THEN 1 ELSE 0 END, callsign COLLATE NOCASE ASC").all(),
     env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
@@ -5656,8 +5660,17 @@ async function getVehicles(env, session) {
     env.DB.prepare('SELECT discord_id, department_id FROM roster_member_departments').all(),
     loadRosterDepartments(env),
     loadRosterPositions(env),
+    env.DB.prepare('SELECT * FROM vehicle_defects ORDER BY reported_at DESC').all(),
   ]);
   const members = rosterResult.results || [];
+  const defectsByVehicle = new Map();
+  for (const row of (defectResult.results || [])) {
+    if (!defectsByVehicle.has(row.vehicle_id)) defectsByVehicle.set(row.vehicle_id, []);
+    defectsByVehicle.get(row.vehicle_id).push({
+      id: row.id, description: row.description, reportedBy: row.reported_by_name || '', reportedAt: row.reported_at,
+      fixedAt: row.fixed_at || null, fixedBy: row.fixed_by_name || '', fixNote: row.fix_note || '',
+    });
+  }
   const memberById = new Map(members.map((row) => [row.discord_id, row]));
   const departmentName = new Map(departments.map((department) => [department.id, department.name]));
   const rankNames = new Map(rankOptionsFromPositions(positions).map((rank) => [rank.tag, rank.names.join(' / ')]));
@@ -5683,6 +5696,8 @@ async function getVehicles(env, session) {
       image: row.image_key ? { version: row.updated_at } : null,
       myRole,
       leads: assignments.filter((a) => a.scope === 'person' && a.role === 'lead').map((a) => ({ discordId: a.ref, ...personLabel(a.ref) })),
+      openDefects: (defectsByVehicle.get(row.id) || []).filter((defect) => !defect.fixedAt),
+      defectHistory: (defectsByVehicle.get(row.id) || []).filter((defect) => defect.fixedAt).slice(0, 15),
       updatedAt: row.updated_at, updatedBy: row.updated_by_name || '',
       ...(admin ? {
         assignments: assignments.map((a) => ({
@@ -5784,6 +5799,7 @@ async function deleteVehicle(request, env, session) {
   const { vehicle } = loaded;
   await env.DB.batch([
     env.DB.prepare('DELETE FROM vehicle_assignments WHERE vehicle_id = ?1').bind(vehicle.id),
+    env.DB.prepare('DELETE FROM vehicle_defects WHERE vehicle_id = ?1').bind(vehicle.id),
     env.DB.prepare('DELETE FROM vehicles WHERE id = ?1').bind(vehicle.id),
   ]);
   if (vehicle.image_key && env.DEPT_FILES) await env.DEPT_FILES.delete(vehicle.image_key).catch(() => {});
@@ -5976,6 +5992,73 @@ async function sendVehicleNotice(request, env, session) {
   await botNotify(env, 'vehicle_notice', recipients, `🚑 **${label}** — ${message}${statusText}\n— ${session.displayName || 'správce vozidla'}\n${siteLink(env, 'vehicles')}`, null, channelPing);
   await logActivity(env, session, 'vehicle.notice', `${vehicle.callsign}: ${message.slice(0, 80)}`, { vehicleId: vehicle.id, recipients: recipients.length, status: status || null });
   return json({ ok: true, recipients: recipients.length });
+}
+
+// Závady: anyone who may use the vehicle reports one (the vehicle goes to
+// "V servisu" and everyone assigned is told); whoever repairs it marks it fixed
+// (back to "V provozu" once nothing is open) and the lead + reporter are told.
+async function reportVehicleDefect(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const loaded = await loadVehicle(env, String(body?.vehicleId || '').trim());
+  if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
+  const { vehicle, assignments } = loaded;
+  if (!isAdmin(session) && !vehicleRoleFor(assignments, await vehicleViewer(env, session))) return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
+  const description = String(body?.description || '').slice(0, 800).trim();
+  if (!description) return json({ ok: false, error: 'Popiš, co je s vozidlem špatně.' }, 400);
+  const nowIso = new Date().toISOString();
+  const id = crypto.randomUUID();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO vehicle_defects (id, vehicle_id, description, reported_by_id, reported_by_name, reported_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
+      .bind(id, vehicle.id, description, session.sub, session.displayName || null, nowIso),
+    env.DB.prepare("UPDATE vehicles SET status = 'service', updated_at = ?2 WHERE id = ?1 AND status = 'active'").bind(vehicle.id, nowIso),
+  ]);
+  const recipients = (await vehicleAudience(env, assignments)).filter((discordId) => discordId !== session.sub);
+  const label = `${vehicle.callsign}${vehicle.model ? ` (${vehicle.model})` : ''}`;
+  for (const discordId of recipients) await notify(env, discordId, 'vehicle_defect', `Závada na ${label}: ${description}`, 'vehicles');
+  await botNotify(env, 'vehicle_notice', recipients, `🔧 **Závada na ${label}** — ${description}\nNahlásil/a: ${session.displayName || 'člen posádky'}. Kdo ho opraví, ať to označí na webu: ${siteLink(env, 'vehicles')}`, null, await vehicleChannelPing(env, assignments, recipients));
+  await logActivity(env, session, 'vehicle.defect', `${vehicle.callsign}: ${description.slice(0, 80)}`, { vehicleId: vehicle.id, defectId: id });
+  return json({ ok: true, id, recipients: recipients.length });
+}
+
+async function fixVehicleDefect(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const defect = await env.DB.prepare('SELECT * FROM vehicle_defects WHERE id = ?1').bind(String(body?.id || '').trim()).first();
+  if (!defect) return json({ ok: false, error: 'Závada nenalezena.' }, 404);
+  const loaded = await loadVehicle(env, defect.vehicle_id);
+  if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
+  const { vehicle, assignments } = loaded;
+  if (!isAdmin(session) && !vehicleRoleFor(assignments, await vehicleViewer(env, session))) return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
+  const note = String(body?.note || '').slice(0, 500).trim();
+  const nowIso = new Date().toISOString();
+  const fixed = await env.DB.prepare('UPDATE vehicle_defects SET fixed_at = ?2, fixed_by_id = ?3, fixed_by_name = ?4, fix_note = ?5 WHERE id = ?1 AND fixed_at IS NULL')
+    .bind(defect.id, nowIso, session.sub, session.displayName || null, note || null).run();
+  if (!fixed?.meta?.changes) return json({ ok: false, error: 'Tahle závada už je opravená.' }, 409);
+  const stillOpen = await env.DB.prepare('SELECT COUNT(*) AS n FROM vehicle_defects WHERE vehicle_id = ?1 AND fixed_at IS NULL').bind(vehicle.id).first();
+  let backInService = false;
+  if (!stillOpen?.n && vehicle.status === 'service') {
+    await env.DB.prepare("UPDATE vehicles SET status = 'active', updated_at = ?2 WHERE id = ?1").bind(vehicle.id, nowIso).run();
+    backInService = true;
+  }
+  const leads = assignments.filter((a) => a.scope === 'person' && a.role === 'lead').map((a) => a.ref);
+  const recipients = [...new Set([...leads, defect.reported_by_id].filter(Boolean))].filter((discordId) => discordId !== session.sub);
+  const label = `${vehicle.callsign}${vehicle.model ? ` (${vehicle.model})` : ''}`;
+  const text = `Závada na ${label} je opravená (${session.displayName || 'posádka'}): ${defect.description}${note ? ` — ${note}` : ''}${backInService ? ' Vozidlo je zpět v provozu.' : ''}`;
+  for (const discordId of recipients) await notify(env, discordId, 'vehicle_fixed', text, 'vehicles');
+  await botNotify(env, 'vehicle_fixed', recipients, `✅ ${text}`);
+  await logActivity(env, session, 'vehicle.defect_fixed', `${vehicle.callsign}: ${defect.description.slice(0, 80)}`, { vehicleId: vehicle.id, defectId: defect.id });
+  return json({ ok: true, backInService });
 }
 
 async function personalizedData(request, env, session, activeTestId) {
