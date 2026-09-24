@@ -1982,3 +1982,45 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .vehicle-history-item p { margin: 0; font-size: 12.5px; font-weight: 600; }
 .vehicle-history-item small { color: var(--subtle); font-size: 11.5px; }
 .vehicle-history-item .vehicle-fix-note { color: var(--muted); font-style: italic; }
+
+/* ---------- Moje ---------- */
+.special-crumb { padding-top: 22px; }
+.special-crumb a { color: var(--muted); font-size: 13px; font-weight: 700; text-decoration: none; }
+.special-crumb a:hover { color: var(--accent); }
+.special-crumb + .special-view .special-head { padding-top: 14px; }
+.me-card { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; max-width: 900px; margin-bottom: 18px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
+.me-avatar { display: grid; flex: 0 0 auto; place-items: center; width: 64px; height: 64px; overflow: hidden; border-radius: 18px; background: var(--accent-soft); color: var(--accent); font-family: var(--display); font-size: 22px; font-weight: 800; }
+.me-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.me-main { display: grid; flex: 1 1 260px; gap: 6px; min-width: 0; }
+.me-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.me-name-row h2 { margin: 0; font-size: 22px; }
+.me-name-row .callsign { padding: 4px 9px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-family: var(--display); font-size: 13px; font-weight: 800; }
+.me-available { padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 800; }
+.me-meta { margin: 0; color: var(--muted); font-size: 13px; }
+.me-main .dept-tags a { text-decoration: none; }
+.me-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; max-width: 900px; }
+.me-tile { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); text-decoration: none; transition: border-color var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-standard); }
+.me-tile:hover, .me-tile:focus-visible { border-color: var(--accent); outline: 0; transform: translateY(-1px); }
+.me-tile.alert { border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); }
+.me-tile-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--panel-soft); color: var(--accent); }
+.me-tile.alert .me-tile-icon { background: var(--amber-soft); color: var(--amber); }
+.me-tile-icon .ico { width: 19px; height: 19px; }
+.me-tile-text { display: grid; gap: 2px; min-width: 0; }
+.me-tile-text b { font-size: 14px; }
+.me-tile-text small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.me-tile-arrow { color: var(--subtle); }
+.vehicle-card.focused { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.search-result > span:first-child .ico { width: 20px; height: 20px; color: var(--accent); }
+.search-result-person > span:first-child, .search-result-site > span:first-child { background: var(--blue-soft); }
+.search-result-person > span:first-child .ico, .search-result-site > span:first-child .ico { color: var(--blue); }
+/* ---------- Zálohy ---------- */
+.backups { display: grid; gap: 14px; max-width: 760px; }
+.backups .edit-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.leave-banner.ok { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--accent-soft); }
+.backup-list { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.backup-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 13px; }
+.backup-row:first-child { border-top: 0; }
+.backup-date { font-weight: 700; font-variant-numeric: tabular-nums; }
+.backup-size { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.backup-row a.btn { text-decoration: none; }
+@media (max-width: 560px) { .backup-row { grid-template-columns: minmax(0, 1fr) auto; } }

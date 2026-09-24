@@ -236,6 +236,8 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'DELETE') return deleteRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/resync' && request.method === 'POST') return triggerRosterResync(env, session);
   if (url.pathname === '/api/admin/bot-test' && request.method === 'POST') return testDiscordBot(request, env, session);
+  if (url.pathname === '/api/admin/backups' && request.method === 'GET') return getBackups(env, session);
+  if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
@@ -289,6 +291,8 @@ async function route(request, env) {
   if (url.pathname === '/api/vehicles/notice' && request.method === 'POST') return sendVehicleNotice(request, env, session);
   if (url.pathname === '/api/vehicles/defects' && request.method === 'POST') return reportVehicleDefect(request, env, session);
   if (url.pathname === '/api/vehicles/defects/fix' && request.method === 'POST') return fixVehicleDefect(request, env, session);
+  if (url.pathname === '/api/me' && request.method === 'GET') return getMe(env, session);
+  if (url.pathname === '/api/search' && request.method === 'GET') return searchEverything(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
   if (session.realms.length === 0 && !isAdmin(session) && isPage(url)) return noAccessPage(request);
@@ -4932,6 +4936,133 @@ async function morningLeaveJobs(env, now = new Date()) {
   }
 }
 
+// ---------- nightly database backup to R2 ----------
+// Every night the hourly cron exports each table as JSON into the R2 bucket
+// under backups/<Prague date>/<table>.json. The work is spread over several
+// runs (02:00–05:00 Prague) so no single run gets near the free plan's CPU
+// limit: the large content tables get their own hour, everything else shares
+// one, and the last run writes the schema + a manifest and drops backups older
+// than BACKUP_KEEP_DAYS. (D1's own Time Travel also keeps 7 days on top.)
+const BACKUP_PREFIX = 'backups/';
+const BACKUP_KEEP_DAYS = 14;
+const BACKUP_HEAVY_SLOTS = { 2: ['practice_choices'], 3: ['scenarios', 'question_bank_items'] };
+const BACKUP_REST_HOUR = 4;
+const BACKUP_FINAL_HOUR = 5;
+
+async function backupTables(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name"
+  ).all();
+  return results || [];
+}
+
+async function exportTablesToBackup(env, day, names) {
+  for (const name of names) {
+    const { results } = await env.DB.prepare(`SELECT * FROM "${name.replace(/"/g, '""')}"`).all();
+    await env.DEPT_FILES.put(`${BACKUP_PREFIX}${day}/${name}.json`, JSON.stringify(results || []), { httpMetadata: { contentType: 'application/json' } });
+  }
+}
+
+async function listBackupDays(env) {
+  const days = new Set();
+  let cursor;
+  do {
+    const page = await env.DEPT_FILES.list({ prefix: BACKUP_PREFIX, delimiter: '/', cursor });
+    for (const prefix of (page.delimitedPrefixes || [])) {
+      const day = prefix.slice(BACKUP_PREFIX.length).replace(/\/$/, '');
+      if (isYmd(day)) days.add(day);
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return [...days].sort().reverse();
+}
+
+async function listBackupObjects(env, day) {
+  const objects = [];
+  let cursor;
+  do {
+    const page = await env.DEPT_FILES.list({ prefix: `${BACKUP_PREFIX}${day}/`, cursor });
+    objects.push(...(page.objects || []));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return objects;
+}
+
+async function finishBackup(env, day, now) {
+  const tables = await backupTables(env);
+  const objects = await listBackupObjects(env, day);
+  const byName = new Map(objects.map((object) => [object.key.slice(`${BACKUP_PREFIX}${day}/`.length), object]));
+  await env.DEPT_FILES.put(`${BACKUP_PREFIX}${day}/schema.sql`, tables.map((table) => `${table.sql};`).join('\n\n'), { httpMetadata: { contentType: 'application/sql' } });
+  const manifest = {
+    date: day,
+    finishedAt: now.toISOString(),
+    tables: tables.map((table) => ({ name: table.name, bytes: byName.get(`${table.name}.json`)?.size ?? null })),
+    missing: tables.map((table) => table.name).filter((name) => !byName.has(`${name}.json`)),
+  };
+  await env.DEPT_FILES.put(`${BACKUP_PREFIX}${day}/manifest.json`, JSON.stringify(manifest), { httpMetadata: { contentType: 'application/json' } });
+  const oldest = addDaysYmd(day, -(BACKUP_KEEP_DAYS - 1));
+  for (const oldDay of (await listBackupDays(env)).filter((candidate) => candidate < oldest)) {
+    const keys = (await listBackupObjects(env, oldDay)).map((object) => object.key);
+    if (keys.length) await env.DEPT_FILES.delete(keys);
+  }
+  if (manifest.missing.length) console.error(`backup ${day}: missing tables`, manifest.missing.join(', '));
+}
+
+async function backupSlot(env, now = new Date()) {
+  if (!env.DB || !env.DEPT_FILES) return;
+  const hour = pragueHour(now);
+  const day = pragueDate(now);
+  if (hour === BACKUP_FINAL_HOUR) return finishBackup(env, day, now);
+  const tables = (await backupTables(env)).map((table) => table.name);
+  const heavy = new Set(Object.values(BACKUP_HEAVY_SLOTS).flat());
+  if (BACKUP_HEAVY_SLOTS[hour]) return exportTablesToBackup(env, day, BACKUP_HEAVY_SLOTS[hour].filter((name) => tables.includes(name)));
+  if (hour === BACKUP_REST_HOUR) return exportTablesToBackup(env, day, tables.filter((name) => !heavy.has(name)));
+}
+
+async function getBackups(env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  const days = await listBackupDays(env);
+  const backups = [];
+  for (const day of days) {
+    const manifestObject = await env.DEPT_FILES.get(`${BACKUP_PREFIX}${day}/manifest.json`);
+    const manifest = manifestObject ? JSON.parse(await manifestObject.text()) : null;
+    backups.push({
+      date: day,
+      complete: Boolean(manifest) && manifest.missing.length === 0,
+      finishedAt: manifest?.finishedAt || null,
+      tables: manifest ? manifest.tables.length : null,
+      bytes: manifest ? manifest.tables.reduce((sum, table) => sum + (table.bytes || 0), 0) : null,
+      missing: manifest?.missing || null,
+    });
+  }
+  return json({ ok: true, keepDays: BACKUP_KEEP_DAYS, backups });
+}
+
+// One day's backup as a single JSON file: { date, schema, tables: { name: rows } }.
+// The per-table files are glued together as text, never parsed, so it stays cheap.
+async function downloadBackup(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  const day = String(new URL(request.url).searchParams.get('date') || '');
+  if (!isYmd(day)) return json({ ok: false, error: 'Neplatné datum zálohy.' }, 400);
+  const objects = (await listBackupObjects(env, day)).filter((object) => object.key.endsWith('.json') && !object.key.endsWith('/manifest.json'));
+  if (!objects.length) return json({ ok: false, error: 'Záloha z tohohle dne neexistuje.' }, 404);
+  const schemaObject = await env.DEPT_FILES.get(`${BACKUP_PREFIX}${day}/schema.sql`);
+  const parts = [];
+  for (const object of objects) {
+    const stored = await env.DEPT_FILES.get(object.key);
+    if (!stored) continue;
+    const name = object.key.slice(`${BACKUP_PREFIX}${day}/`.length, -'.json'.length);
+    parts.push(`${JSON.stringify(name)}:${await stored.text()}`);
+  }
+  const body = `{"date":${JSON.stringify(day)},"schema":${JSON.stringify(schemaObject ? await schemaObject.text() : '')},"tables":{${parts.join(',')}}}`;
+  await logActivity(env, session, 'backup.download', day, null);
+  return new Response(body, {
+    headers: { ...securityHeaders('application/json; charset=utf-8'), 'Content-Disposition': contentDisposition(`ems-zaloha-${day}.json`) },
+  });
+}
+
 async function hourlyJobs(env, now = new Date()) {
   if (!env.DB) return;
   const run = async (label, job) => {
@@ -4941,6 +5072,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('promotion reminders', () => remindPromotionVoters(env, now));
   await run('event reminders', () => remindCalendarEvents(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
+  await run('backup', () => backupSlot(env, now));
 }
 
 // ---------- promotion requests (hospital-wide, not department-scoped) ----------
@@ -6059,6 +6191,113 @@ async function fixVehicleDefect(request, env, session) {
   await botNotify(env, 'vehicle_fixed', recipients, `✅ ${text}`);
   await logActivity(env, session, 'vehicle.defect_fixed', `${vehicle.callsign}: ${defect.description.slice(0, 80)}`, { vehicleId: vehicle.id, defectId: defect.id });
   return json({ ok: true, backInService });
+}
+
+// ---------- Moje: personal overview ----------
+async function getMe(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const nowIso = new Date().toISOString();
+  const today = pragueDate();
+  const viewer = await vehicleViewer(env, session);
+  const [member, positions, deptResult, vehicleResult, assignmentResult, defectResult, leaveResult, eventResult, promotion, testResult] = await Promise.all([
+    env.DB.prepare('SELECT tag, number, full_name, phone, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
+    loadRosterPositions(env),
+    env.DB.prepare('SELECT d.department_id, d.is_chief, r.name FROM roster_member_departments d JOIN roster_departments r ON r.id = d.department_id WHERE d.discord_id = ?1 ORDER BY r.name ASC').bind(session.sub).all(),
+    env.DB.prepare("SELECT id, callsign, model, status FROM vehicles WHERE status != 'retired' ORDER BY callsign COLLATE NOCASE ASC").all(),
+    env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
+    env.DB.prepare('SELECT vehicle_id, COUNT(*) AS n FROM vehicle_defects WHERE fixed_at IS NULL GROUP BY vehicle_id').all(),
+    env.DB.prepare('SELECT id, starts_on, ends_on, cancelled_at FROM leave_notices WHERE discord_id = ?1 AND cancelled_at IS NULL AND ends_on >= ?2 ORDER BY starts_on ASC').bind(session.sub, today).all(),
+    env.DB.prepare(
+      'SELECT e.id, e.title, e.starts_at FROM calendar_signups s JOIN calendar_events e ON e.id = s.event_id WHERE s.discord_id = ?1 AND COALESCE(e.ends_at, e.starts_at) >= ?2 ORDER BY e.starts_at ASC LIMIT 3'
+    ).bind(session.sub, nowIso).all(),
+    env.DB.prepare('SELECT status, desired_position, executed_at, executed_callsign, created_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 1').bind(session.sub).first(),
+    env.DB.prepare('SELECT status, grade, assigned_at FROM tests WHERE discord_id = ?1 ORDER BY assigned_at DESC').bind(session.sub).all(),
+  ]);
+  const assignments = new Map();
+  for (const row of (assignmentResult.results || [])) {
+    if (!assignments.has(row.vehicle_id)) assignments.set(row.vehicle_id, []);
+    assignments.get(row.vehicle_id).push(row);
+  }
+  const openDefects = new Map((defectResult.results || []).map((row) => [row.vehicle_id, row.n]));
+  const vehicles = (vehicleResult.results || [])
+    .map((row) => ({ id: row.id, callsign: row.callsign, model: row.model || '', status: row.status, myRole: vehicleRoleFor(assignments.get(row.id) || [], viewer), openDefects: openDefects.get(row.id) || 0 }))
+    .filter((vehicle) => vehicle.myRole);
+  const leaves = (leaveResult.results || []).map((row) => ({ id: row.id, startsOn: row.starts_on, endsOn: row.ends_on, active: row.starts_on <= today }));
+  const tests = testResult.results || [];
+  return json({
+    ok: true,
+    profile: member ? {
+      fullName: member.full_name,
+      callsign: `${member.tag}-${member.number}`,
+      positionName: resolveCurrentPositionName(positions, member.tag),
+      phone: member.phone || '',
+      joinedAt: member.assigned_at || null,
+    } : null,
+    departments: (deptResult.results || []).map((row) => ({ id: row.department_id, name: row.name, isChief: Boolean(row.is_chief) })),
+    vehicles,
+    leave: { active: leaves.find((leave) => leave.active) || null, next: leaves.find((leave) => !leave.active) || null },
+    events: (eventResult.results || []).map((row) => ({ id: row.id, title: row.title, startsAt: row.starts_at })),
+    promotion: promotion ? { status: promotion.status, desiredPosition: promotion.desired_position, executedAt: promotion.executed_at || null, executedCallsign: promotion.executed_callsign || null, createdAt: promotion.created_at } : null,
+    tests: { total: tests.length, inProgress: tests.some((row) => row.status === 'in_progress'), lastGrade: tests.find((row) => row.grade)?.grade || null },
+  });
+}
+
+// ---------- global search: people, vehicles, events, department pages ----------
+// Materials are searched in the browser; this adds what lives in the database,
+// limited to what the person may see. Matching ignores case and diacritics.
+function foldText(value) {
+  return String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+}
+
+async function searchEverything(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const query = foldText(String(new URL(request.url).searchParams.get('q') || '').slice(0, 60)).trim();
+  const words = query.split(/\s+/).filter(Boolean);
+  if (query.length < 2) return json({ ok: true, people: [], vehicles: [], events: [], pages: [] });
+  const matches = (...fields) => {
+    const haystack = foldText(fields.join(' '));
+    return words.every((word) => haystack.includes(word));
+  };
+  const admin = isAdmin(session);
+  const since = new Date(Date.now() - 30 * 86400e3).toISOString();
+  const [rosterResult, deptMembership, vehicleResult, assignmentResult, eventResult, sectionResult, departments, viewer] = await Promise.all([
+    env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1').all(),
+    env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    env.DB.prepare('SELECT id, callsign, model, plate, status FROM vehicles').all(),
+    env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
+    env.DB.prepare('SELECT id, title, location, starts_at, department_id FROM calendar_events WHERE starts_at >= ?1 ORDER BY starts_at ASC').bind(since).all(),
+    env.DB.prepare('SELECT id, department_id, parent_id, title FROM department_sections').all(),
+    loadRosterDepartments(env),
+    vehicleViewer(env, session),
+  ]);
+  const myDepartments = new Set((deptMembership.results || []).map((row) => row.department_id));
+  const departmentName = new Map(departments.map((department) => [department.id, department.name]));
+  const assignments = new Map();
+  for (const row of (assignmentResult.results || [])) {
+    if (!assignments.has(row.vehicle_id)) assignments.set(row.vehicle_id, []);
+    assignments.get(row.vehicle_id).push(row);
+  }
+  const canSeeDepartment = (id) => admin || myDepartments.has(id);
+
+  const people = (rosterResult.results || [])
+    .filter((row) => matches(row.full_name, `${row.tag}-${row.number}`, row.tag))
+    .slice(0, 6)
+    .map((row) => ({ discordId: row.discord_id, name: row.full_name, callsign: `${row.tag}-${row.number}` }));
+  const vehicles = (vehicleResult.results || [])
+    .filter((row) => (admin || vehicleRoleFor(assignments.get(row.id) || [], viewer)) && matches(row.callsign, row.model, row.plate))
+    .slice(0, 5)
+    .map((row) => ({ id: row.id, callsign: row.callsign, model: row.model || '', status: row.status }));
+  const events = (eventResult.results || [])
+    .filter((row) => matches(row.title, row.location, departmentName.get(row.department_id)))
+    .slice(0, 5)
+    .map((row) => ({ id: row.id, title: row.title, startsAt: row.starts_at, departmentName: row.department_id ? departmentName.get(row.department_id) || '' : '' }));
+  const pages = [
+    ...departments.filter((department) => canSeeDepartment(department.id) && matches(department.name))
+      .map((department) => ({ departmentId: department.id, nodeId: null, title: department.name, departmentName: department.name })),
+    ...(sectionResult.results || []).filter((row) => canSeeDepartment(row.department_id) && matches(row.title))
+      .map((row) => ({ departmentId: row.department_id, nodeId: row.id, title: row.title, departmentName: departmentName.get(row.department_id) || '' })),
+  ].slice(0, 6);
+  return json({ ok: true, people, vehicles, events, pages });
 }
 
 async function personalizedData(request, env, session, activeTestId) {

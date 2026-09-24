@@ -269,7 +269,7 @@
   function setActiveNav(type, key = '') {
     $$('.main-nav .nav-link, .category-nav .nav-link').forEach((link) => link.classList.remove('active'));
     if (type === 'home') $('[data-home].nav-link')?.classList.add('active');
-    if (type === 'special') $(`[data-special="${key}"]`)?.classList.add('active');
+    if (type === 'special') $(`[data-special="${MY_SUBPAGES.has(key) ? 'me' : key}"]`)?.classList.add('active');
     if (type === 'category' || type === 'topic') $(`[data-category-link="${key}"]`)?.classList.add('active');
     if (type === 'department') $(`[data-department-link="${key}"]`)?.classList.add('active');
   }
@@ -331,7 +331,6 @@
       $(`#${idPrefix}NavChevron`)?.addEventListener('click', toggleFn);
     };
     bindNavGroupToggle('departments', 'departmentsNavOpen');
-    bindNavGroupToggle('my', 'myNavOpen');
     bindNavGroupToggle('fieldTools', 'fieldToolsNavOpen');
     bindNavGroupToggle('training', 'trainingNavOpen');
     bindNavGroupToggle('info', 'infoNavOpen');
@@ -1701,6 +1700,8 @@
   }
 
   function renderSpecial(type, arg = null) {
+    const crumb = $('#specialCrumb');
+    if (crumb) crumb.hidden = !MY_SUBPAGES.has(type);
     state.realm = (type === 'xabcde' || type === 'als') ? 'field' : 'all';
     localStorage.setItem('ems-realm', state.realm);
     renderSidebarNavigation();
@@ -1727,6 +1728,7 @@
     else if (type === 'uniforms') renderUniforms();
     else if (type === 'leave') renderLeave();
     else if (type === 'vehicles') renderVehicles();
+    else if (type === 'me') renderMe();
     else if (type === 'calendar') renderCalendar(arg);
     else if (type === 'help') renderHelp();
     else renderSources();
@@ -3161,6 +3163,7 @@
   // ---------- vozidla ----------
   let vehiclesCache = null;
   let vehicleFilter = { query: '', kind: '' };
+  let vehicleFocusId = null;
   const VEHICLE_KIND_TOPICS = { ambulance: 'equipment/vybaveni-sanitky', qrv: 'equipment/qrv-a-vrtulnik', helicopter: 'equipment/qrv-a-vrtulnik' };
   const VEHICLE_STATUS_CLASS = { active: 'approved', service: 'pending', retired: 'muted' };
   const VEHICLE_SCOPE_LABEL = { person: 'Člověk', department: 'Oddělení', tag: 'Hodnost' };
@@ -3259,6 +3262,11 @@
       $('#vehicleAddBtn').onclick = () => openVehicleEditor(null);
     }
     bindVehicleCards(body);
+    if (vehicleFocusId) {
+      const card = $(`.vehicle-card[data-vehicle-id="${CSS.escape(vehicleFocusId)}"]`);
+      vehicleFocusId = null;
+      if (card) { card.classList.add('focused'); card.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    }
   }
 
   // Re-filter without rebuilding the toolbar, so the search box keeps focus.
@@ -3524,6 +3532,101 @@
         button.disabled = false;
       }
     };
+  }
+
+  // ---------- Moje: one page that branches into the personal sub-pages ----------
+  const MY_SUBPAGES = new Set(['bookmarks', 'notes', 'mytests', 'myactivity', 'leave']);
+
+  async function renderMe() {
+    document.title = 'Moje · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Můj profil</h1><p>Všechno o tobě na jednom místě — a odkazy dál na uložené, poznámky, testy a omluvenky.</p></header>
+      <div id="meBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let me;
+    try {
+      const response = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' });
+      me = await response.json();
+      if (!response.ok || !me.ok) throw new Error(me.error || 'Nepodařilo se načíst profil.');
+    } catch (error) {
+      $('#meBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const body = $('#meBody');
+    if (!body) return;
+    const profile = me.profile;
+    const initials = (profile?.fullName || state.displayName || '?').split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
+    const tenure = formatTenure(profile?.joinedAt);
+    const readCount = topics.filter((topic) => !topic.reference && state.read.has(topic.id)).length;
+    const noteCount = Object.keys(state.notes || {}).length;
+    const promotionText = !me.promotion ? 'Zatím žádná žádost'
+      : me.promotion.status === 'pending' ? `Probíhá hlasování → ${me.promotion.desiredPosition}`
+        : me.promotion.status === 'approved' && !me.promotion.executedAt ? `Schváleno, čeká na provedení → ${me.promotion.desiredPosition}`
+          : me.promotion.status === 'approved' ? `Naposledy povýšen/a na ${me.promotion.desiredPosition}`
+            : `Poslední žádost zamítnuta (${me.promotion.desiredPosition})`;
+    const tiles = [
+      { href: '#vehicles', icon: 'car', title: 'Moje vozidla', text: me.vehicles.length ? me.vehicles.map((vehicle) => `${vehicle.callsign}${vehicle.myRole === 'lead' ? ' ★' : ''}${vehicle.openDefects ? ' ⚠' : ''}`).join(', ') : 'Žádné přidělené', alert: me.vehicles.some((vehicle) => vehicle.openDefects) },
+      { href: '#leave', icon: 'clock', title: 'Omluvenky', text: me.leave.active ? `Omluvenka do ${czDay(me.leave.active.endsOn)}` : me.leave.next ? `Naplánovaná od ${czDay(me.leave.next.startsOn)}` : 'Nic naplánovaného' },
+      { href: me.events[0] ? `#calendar/${me.events[0].id}` : '#calendar', icon: 'calendar', title: 'Moje akce', text: me.events[0] ? `${eventWhen(me.events[0].startsAt)} · ${me.events[0].title}` : 'Nikam nejsi přihlášený/á' },
+      { href: '#promotions', icon: 'rankup', title: 'Povýšení', text: promotionText },
+      { href: '#mytests', icon: 'clipboard', title: 'Moje testy', text: me.tests.inProgress ? 'Máš rozpracovaný test' : me.tests.total ? `${czechCount(me.tests.total, 'test', 'testy', 'testů')}${me.tests.lastGrade ? ` · poslední známka ${me.tests.lastGrade}` : ''}` : 'Zatím žádné', alert: me.tests.inProgress },
+      { href: '#bookmarks', icon: 'star', title: 'Uložené', text: state.bookmarks.size ? czechCount(state.bookmarks.size, 'uložené téma', 'uložená témata', 'uložených témat') : 'Nic uloženého' },
+      { href: '#notes', icon: 'note', title: 'Poznámky', text: noteCount ? czechCount(noteCount, 'poznámka', 'poznámky', 'poznámek') : 'Žádné poznámky' },
+      { href: '#myactivity', icon: 'book', title: 'Moje historie', text: `Přečteno ${czechCount(readCount, 'téma', 'témata', 'témat')}` },
+      { href: '#badges', icon: 'award', title: 'Odznaky', text: 'Tvoje odznaky a série' },
+    ];
+    body.innerHTML = `
+      <section class="me-card">
+        <div class="me-avatar" aria-hidden="true">${state.avatarUrl ? `<img src="${escapeHtml(state.avatarUrl)}" alt="">` : escapeHtml(initials)}</div>
+        <div class="me-main">
+          <div class="me-name-row">
+            <h2>${escapeHtml(profile?.fullName || state.displayName || '')}</h2>
+            ${profile ? `<span class="callsign">${escapeHtml(profile.callsign)}</span>` : ''}
+            ${me.leave.active ? `<span class="absent-pill">Omluvenka do ${escapeHtml(czDay(me.leave.active.endsOn))}</span>` : '<span class="me-available">K dispozici</span>'}
+          </div>
+          <p class="me-meta">${[profile?.positionName, tenure ? `u EMS ${tenure}` : '', profile?.phone ? `tel. ${profile.phone}` : ''].filter(Boolean).map(escapeHtml).join(' · ')}</p>
+          ${me.departments.length ? `<div class="dept-tags">${me.departments.map((department) => `<a class="dept-tag${department.isChief ? ' is-chief' : ''}" href="#department/${escapeHtml(department.id)}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</a>`).join('')}</div>` : ''}
+        </div>
+      </section>
+      <div class="me-tiles">
+        ${tiles.map((tile) => `<a class="me-tile${tile.alert ? ' alert' : ''}" href="${tile.href}">
+          <span class="me-tile-icon">${icon(tile.icon)}</span>
+          <span class="me-tile-text"><b>${escapeHtml(tile.title)}</b><small>${escapeHtml(tile.text)}</small></span>
+          <span class="me-tile-arrow" aria-hidden="true">→</span>
+        </a>`).join('')}
+      </div>`;
+  }
+
+  // ---------- Administrace → Zálohy ----------
+  async function renderBackupsAdmin() {
+    const list = $('#adminList');
+    let result;
+    try {
+      const response = await fetch('/api/admin/backups', { credentials: 'same-origin', cache: 'no-store' });
+      result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst zálohy.');
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const sizeText = (bytes) => (bytes === null ? '—' : bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`);
+    const latest = result.backups[0];
+    list.innerHTML = `
+      <div class="backups">
+        ${!latest ? '<div class="leave-banner"><b>Zatím tu žádná záloha není.</b><span>První se udělá dnes v noci (mezi 2:00 a 5:00).</span></div>'
+          : latest.complete ? `<div class="leave-banner ok"><b>Poslední záloha: ${escapeHtml(czDay(latest.date))} — v pořádku.</b><span>${latest.tables} tabulek, ${sizeText(latest.bytes)}.</span></div>`
+            : `<div class="leave-banner warn"><b>Poslední záloha (${escapeHtml(czDay(latest.date))}) není kompletní.</b><span>${latest.missing ? `Chybí: ${escapeHtml(latest.missing.join(', '))}` : 'Ještě neproběhla celá.'}</span></div>`}
+        <p class="edit-note">Každou noc mezi 2:00 a 5:00 se celá databáze uloží do úložiště souborů. Drží se posledních ${result.keepDays} dní, starší se mažou samy. Navíc má Cloudflare vlastní historii databáze za posledních 7 dní. Fotky a přílohy leží v úložišti souborů trvale, zálohovat je není potřeba.</p>
+        <div class="backup-list">
+          ${result.backups.map((backup) => `
+            <div class="backup-row">
+              <span class="backup-date">${escapeHtml(czDay(backup.date))} ${escapeHtml(backup.date.slice(0, 4))}</span>
+              <span class="promo-status ${backup.complete ? 'approved' : 'pending'}">${backup.complete ? 'Kompletní' : 'Neúplná'}</span>
+              <span class="backup-size">${backup.tables ?? '—'} tabulek · ${sizeText(backup.bytes)}</span>
+              <a class="btn ghost small" href="/api/admin/backups/download?date=${encodeURIComponent(backup.date)}" download>Stáhnout</a>
+            </div>`).join('')}
+        </div>
+        <p class="edit-note">Obnovu ze zálohy dělá správce webu: stažený soubor se převede skriptem <code>scripts/restore-backup.mjs</code> na SQL a nahraje do databáze — jde obnovit i jen vybrané tabulky.</p>
+      </div>`;
   }
 
   // ---------- changelog ("Co je nového") ----------
@@ -4795,6 +4898,7 @@
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
     { key: 'notifications', label: 'Discord oznámení', desc: 'Co bot posílá na Discord a kam — soukromou zprávou, nebo do kanálu.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
+    { key: 'backups', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
     { key: 'bot', label: 'Discord bot', desc: 'Ověř, že bot umí načíst členy serveru a měnit přezdívky.', superOnly: true },
     { key: 'guide', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
   ];
@@ -4824,24 +4928,9 @@
     </div>`;
   }
 
-  const MY_NAV_ITEMS = [
-    { key: 'bookmarks', label: 'Uložené' },
-    { key: 'notes', label: 'Poznámky' },
-    { key: 'mytests', label: 'Moje testy' },
-    { key: 'myactivity', label: 'Moje historie' },
-    { key: 'leave', label: 'Omluvenky' },
-  ];
-
   function myNavHtml() {
-    const onMy = /^#\/?(bookmarks|notes|mytests|myactivity|leave)(\/|$)/.test(location.hash);
-    const open = onMy || Boolean(state.myNavOpen);
-    return `<div class="nav-group${open ? ' open' : ''}" id="myNavGroup">
-      <div class="nav-group-head">
-        <a class="nav-link" href="#" id="myNavToggle"><span>${icon('user')}</span>Moje</a>
-        <button class="nav-chevron" type="button" id="myNavChevron" aria-label="Rozbalit nebo sbalit moje" aria-expanded="${open}">${icon('chevron')}</button>
-      </div>
-      <div class="nav-sub">${MY_NAV_ITEMS.map((item) => `<a class="nav-sublink${location.hash === `#${item.key}` ? ' active' : ''}" href="#${item.key}" data-special="${item.key}">${escapeHtml(item.label)}</a>`).join('')}</div>
-    </div>`;
+    const onMe = /^#\/?(me|bookmarks|notes|mytests|myactivity|leave)(\/|$)/.test(location.hash);
+    return `<a class="nav-link${onMe ? ' active' : ''}" href="#me" data-special="me"><span>${icon('user')}</span>Moje</a>`;
   }
 
   function fieldToolsNavHtml() {
@@ -4909,6 +4998,7 @@
     else if (state.adminTab === 'inactive') await loadInactiveUsers();
     else if (state.adminTab === 'announcements') await renderAnnouncementsAdmin();
     else if (state.adminTab === 'bot') await renderBotTest();
+    else if (state.adminTab === 'backups') await renderBackupsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
     else if (state.adminTab === 'notifications') await renderBotSettings();
     else await loadAdminOverview();
@@ -5003,6 +5093,7 @@
       ['Přidávat, upravovat a mazat oddělení v seznamu zaměstnanců', 0, 0, 1],
       ['Ručně spustit synchronizaci seznamu zaměstnanců s Discordem', 0, 0, 1, 'Jinak běží sama každou noc. Vyžaduje nastaveného Discord bota.'],
       ['Nastavit, co Discord bot posílá a kam', 0, 0, 1, 'Administrace → Discord oznámení: DM, nebo vybraný kanál.'],
+      ['Zálohy databáze — přehled a stažení', 0, 0, 1, 'Záloha se dělá sama každou noc, drží se 14 dní.'],
       ['Zrušit a smazat hlasování o povýšení', 0, 0, 1],
     ] },
   ];
@@ -5103,6 +5194,7 @@
   let rosterFilterTag = '';
   let rosterFilterDept = '';
   let rosterFilterAbsent = false;
+  let rosterPendingQuery = '';
 
   async function renderStaffRoster() {
     document.title = 'Zaměstnanci · EMS Internal System';
@@ -5164,6 +5256,7 @@
     $('#rosterTagFilter').onchange = (event) => { rosterFilterTag = event.target.value; renderRosterGroups(); };
     $('#rosterDeptFilter').onchange = (event) => { rosterFilterDept = event.target.value; renderRosterGroups(); };
     $('#rosterSearchInput').oninput = renderRosterGroups;
+    if (rosterPendingQuery) { $('#rosterSearchInput').value = rosterPendingQuery; rosterPendingQuery = ''; }
     if (state.isAdmin) $('#rosterAbsentFilter').onchange = (event) => { rosterFilterAbsent = event.target.checked; renderRosterGroups(); };
     if (state.isAdmin) $('#rosterAddManualBtn').onclick = () => toggleRosterAddPanel();
     if (state.isSuperAdmin) $('#rosterManagePositionsBtn').onclick = () => toggleRosterManagePanel();
@@ -8547,26 +8640,69 @@
     state.searchIndex = -1;
     state.searchResults = [];
     $('#searchResults').innerHTML = '';
-    $('#searchMeta').textContent = 'Začni psát a prohledám všechny materiály.';
+    $('#searchMeta').textContent = 'Začni psát — hledám v materiálech, lidech, autech, akcích i stránkách oddělení.';
     setTimeout(() => $('#searchInput').focus(), 30);
   }
 
+  // Site pages you can jump to by name.
+  const SEARCH_PAGES = [
+    ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'],
+    ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
+  ];
+  let searchServer = { query: '', items: [] };
+  let searchServerTimer = null;
+
+  function serverSearchItems(result) {
+    return [
+      ...result.people.map((person) => ({ kind: 'person', title: person.name, sub: `${person.callsign} · Zaměstnanci`, iconName: 'users', open: () => { rosterPendingQuery = person.callsign; return 'staff'; } })),
+      ...result.vehicles.map((vehicle) => ({ kind: 'vehicle', title: vehicle.callsign, sub: `${vehicle.model ? `${vehicle.model} · ` : ''}Vozidla`, iconName: 'car', open: () => { vehicleFocusId = vehicle.id; vehicleFilter = { query: '', kind: '' }; return 'vehicles'; } })),
+      ...result.events.map((event) => ({ kind: 'event', title: event.title, sub: `${eventWhen(event.startsAt)}${event.departmentName ? ` · ${event.departmentName}` : ''} · Kalendář`, iconName: 'calendar', open: () => `calendar/${event.id}` })),
+      ...result.pages.map((page) => ({ kind: 'page', title: page.title, sub: `Oddělení ${page.departmentName}`, iconName: 'folder', open: () => `department/${page.departmentId}${page.nodeId ? `/${page.nodeId}` : ''}` })),
+    ];
+  }
+
   function renderSearchResults(query) {
-    state.searchResults = search(query);
-    state.searchIndex = state.searchResults.length ? 0 : -1;
+    const trimmed = query.trim();
     const words = normalize(query).split(' ').filter(Boolean);
-    $('#searchMeta').textContent = query.trim().length < 2
+    const pageItems = trimmed.length >= 2
+      ? SEARCH_PAGES.filter(([, label]) => words.every((word) => normalize(label).includes(word)))
+        .map(([hash, label, iconName]) => ({ kind: 'site', title: label, sub: 'Stránka webu', iconName, open: () => hash }))
+      : [];
+    const serverItems = searchServer.query === trimmed ? searchServer.items : [];
+    const topicItems = search(query).map(({ topic }) => ({ kind: 'topic', topic }));
+    state.searchResults = [...pageItems, ...serverItems, ...topicItems];
+    state.searchIndex = state.searchResults.length ? 0 : -1;
+    $('#searchMeta').textContent = trimmed.length < 2
       ? 'Napiš alespoň dva znaky.'
-      : `Nalezeno ${state.searchResults.length} výsledků`;
-    $('#searchResults').innerHTML = state.searchResults.length ? state.searchResults.map(({ topic }, index) => {
-      const snippet = findSnippet(topic, words) || topic.simple;
-      return `
+      : `Nalezeno ${state.searchResults.length} výsledků${searchServer.query !== trimmed ? ' · hledám i lidi, auta a akce…' : ''}`;
+    $('#searchResults').innerHTML = state.searchResults.length ? state.searchResults.map((item, index) => {
+      if (item.kind === 'topic') {
+        const snippet = findSnippet(item.topic, words) || item.topic.simple;
+        return `
       <button class="search-result${index === state.searchIndex ? ' selected' : ''}" data-search-index="${index}">
-        <span>${topicIcon(topic)}</span><span><b>${escapeHtml(topic.title)}</b><small>${escapeHtml(topic.categoryData.title)} · ${escapeHtml(snippet)}</small></span><i>→</i>
-      </button>
-    `;
-    }).join('') : query.trim().length >= 2 ? '<div class="search-empty">Nic jsem nenašel. Zkus kratší nebo obecnější výraz.</div>' : '';
+        <span>${topicIcon(item.topic)}</span><span><b>${escapeHtml(item.topic.title)}</b><small>${escapeHtml(item.topic.categoryData.title)} · ${escapeHtml(snippet)}</small></span><i>→</i>
+      </button>`;
+      }
+      return `
+      <button class="search-result search-result-${item.kind}${index === state.searchIndex ? ' selected' : ''}" data-search-index="${index}">
+        <span>${icon(item.iconName)}</span><span><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.sub)}</small></span><i>→</i>
+      </button>`;
+    }).join('') : trimmed.length >= 2 && searchServer.query === trimmed ? '<div class="search-empty">Nic jsem nenašel. Zkus kratší nebo obecnější výraz.</div>' : '';
     $$('[data-search-index]').forEach((button) => button.onclick = () => openSearchResult(Number(button.dataset.searchIndex)));
+
+    clearTimeout(searchServerTimer);
+    if (trimmed.length >= 2 && searchServer.query !== trimmed) {
+      searchServerTimer = setTimeout(async () => {
+        try {
+          const response = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, { credentials: 'same-origin', cache: 'no-store' });
+          const result = await response.json();
+          if (!response.ok || !result.ok) return;
+          searchServer = { query: trimmed, items: serverSearchItems(result) };
+          if ($('#searchDialog').open && $('#searchInput').value.trim() === trimmed) renderSearchResults($('#searchInput').value);
+        } catch { /* materials still show */ }
+      }, 220);
+    }
   }
 
   function updateSearchSelection(nextIndex) {
@@ -8580,7 +8716,9 @@
     const result = state.searchResults[index];
     if (!result) return;
     $('#searchDialog').close();
-    location.hash = `topic/${result.topic.id}`;
+    const target = result.kind === 'topic' ? `topic/${result.topic.id}` : result.open();
+    if (location.hash.replace(/^#\/?/, '') === target) route();
+    else location.hash = target;
   }
 
   function routeHome() {
@@ -8615,7 +8753,7 @@
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 
@@ -8871,6 +9009,7 @@
       $('#notificationsWrap').hidden = false;
       state.userId = session.user.id;
       state.displayName = name;
+      state.avatarUrl = session.user.avatarUrl || null;
       renderUserPanelName();
       if (session.needsProfile) {
         renderProfileGate();
