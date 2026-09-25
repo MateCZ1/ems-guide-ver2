@@ -3066,7 +3066,7 @@
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, roleSyncError = null } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, roleSyncError = null, departmentDividerRole = '' } = botSettingsCache;
     const roleOptions = (selected) => `<option value="">Bez pingu role</option>${roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === selected ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}${selected && !roles.some((role) => role.id === selected) ? `<option value="${escapeHtml(selected)}" selected>@neznámá role (${escapeHtml(selected)})</option>` : ''}`;
     const channelOptions = (selected) => {
       const known = channels.some((channel) => channel.id === selected);
@@ -3136,6 +3136,10 @@
               <select class="bot-setting-target" data-dept-member-role aria-label="Role oddělení ${escapeHtml(department.name)}">${roleOptions(department.discordRoleId).replace('Bez pingu role', '— bez role —')}</select>
               <select class="bot-setting-target" data-dept-chief-role aria-label="Role Chiefa ${escapeHtml(department.name)}">${roleOptions(department.discordChiefRoleId).replace('Bez pingu role', '— bez role —')}</select>
             </div>`).join('')}
+          <div class="bot-dept-row bot-divider-row">
+            <span>Oddělovací linka <small class="bot-rank-names">dostane každý s rolí oddělení nebo Chiefa (při synchronizaci rolí)</small></span>
+            <select class="bot-setting-target" id="deptDividerRole" aria-label="Oddělovací role oddělení">${roleOptions(departmentDividerRole).replace('Bez pingu role', '— bez role —')}</select>
+          </div>
         </section>
         <section class="bot-settings-group">
           <h2>Role hodností</h2>
@@ -3164,7 +3168,7 @@
         </div>
       </div>`;
     const status = $('#botSettingsStatus');
-    $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select, #roleSyncEnabled', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
+    $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select, #roleSyncEnabled, #deptDividerRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
     $('#roleSyncCheck').onclick = () => checkRoleSync();
     $('#botNotifyGuild').onchange = async (changeEvent) => {
       const select = changeEvent.currentTarget;
@@ -3222,7 +3226,7 @@
         const departmentRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-member-role]', row).value]));
         const departmentChiefRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-chief-role]', row).value]));
         const rankRoles = Object.fromEntries($$('[data-rank-role]', list).map((row) => [row.dataset.rankRole, $('select', row).value]));
-        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked });
+        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked, departmentDividerRole: $('#deptDividerRole').value });
         status.textContent = 'Uloženo';
         showToast('Nastavení oznámení uloženo.');
       } catch (error) {
