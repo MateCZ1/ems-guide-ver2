@@ -2363,3 +2363,37 @@ a.vehicle-topic:hover { text-decoration: underline; }
 :is(.dept-section-body, .uniform-body, .dept-widget-text, .changelog-entry-body, .board-posting-body) blockquote { margin: 12px 0; padding: 10px 14px; border-left: 3px solid var(--amber); border-radius: 0 9px 9px 0; background: var(--amber-soft); color: var(--muted); }
 :is(.dept-section-body, .uniform-body, .dept-widget-text, .changelog-entry-body, .board-posting-body) blockquote p { margin: 0; }
 :is(.dept-section-body, .uniform-body, .dept-widget-text, .changelog-entry-body, .board-posting-body) .discord-note { color: var(--subtle); font-size: 11.5px; }
+
+/* Administrace → Testy: zadání testu a skupiny podle stavu */
+.admin-group-title { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; color: var(--muted); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.admin-group-title:first-child { margin-top: 4px; }
+.admin-group-title span { padding: 1px 8px; border-radius: 999px; background: var(--panel-soft); color: var(--text); font-size: 11px; }
+.test-people-picker { display: grid; gap: 12px; margin-bottom: 18px; padding: 16px; border: 1px solid var(--accent); border-radius: 16px; background: var(--panel); }
+.test-people-head { display: grid; gap: 2px; }
+.test-people-head small { color: var(--subtle); font-size: 12px; }
+.test-people-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.test-people-filters .admin-search { flex: 1 1 200px; }
+.test-people-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.test-people-list { display: grid; gap: 4px; max-height: 360px; overflow-y: auto; padding-right: 4px; }
+.test-person { display: grid; grid-template-columns: 18px 86px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; cursor: pointer; }
+.test-person:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.test-person input { width: 16px; height: 16px; accent-color: var(--accent); }
+.test-person .callsign { font-size: 11.5px; }
+.test-person small { overflow: hidden; color: var(--subtle); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.test-people-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 560px) { .test-person { grid-template-columns: 18px 76px minmax(0, 1fr); } .test-person small { display: none; } }
+
+/* Čtenáři: ⋯ menu a nebezpečné akce dole */
+.row-menu { position: relative; }
+.row-menu > summary { list-style: none; min-width: 38px; text-align: center; cursor: pointer; }
+.row-menu > summary::-webkit-details-marker { display: none; }
+.row-menu-list { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; display: grid; min-width: 250px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel-solid); box-shadow: var(--shadow); }
+.row-menu-list button { padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.row-menu-list button:hover { background: var(--panel-soft); }
+.row-menu-list button.danger { color: #ff7a82; }
+.admin-danger-zone { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 24px; padding: 14px 16px; border: 1px dashed rgba(255, 90, 100, .45); border-radius: 14px; }
+.admin-danger-zone div { display: grid; gap: 2px; }
+.admin-danger-zone small { color: var(--subtle); font-size: 12px; }
+.btn.danger { color: #ff7a82; }
+.admin-row-wrap:has(.row-menu[open]) { position: relative; z-index: 30; }
+.admin-row:has(.row-menu[open]) { overflow: visible; }

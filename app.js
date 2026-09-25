@@ -5479,10 +5479,10 @@
 
   const ADMIN_SECTIONS = [
     { key: 'overview', label: 'Co čeká na vyřízení', desc: 'Co právě čeká na vyřízení.' },
-    { key: 'users', label: 'Uživatelská data', desc: 'Data uživatelů, zadávání testů a jejich správa.' },
+    { key: 'users', label: 'Čtenáři', desc: 'Kdo co na webu přečetl a uložil.' },
     { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
     { key: 'questions', label: 'Otázky ke kapitolám', desc: 'Otázky, ze kterých se skládají testy.' },
-    { key: 'tests', label: 'Testy', desc: 'Zadané testy a jejich vyhodnocení.' },
+    { key: 'tests', label: 'Testy', desc: 'Zadání testu, opravování a přehled výsledků.' },
     { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
     { key: 'progress', label: 'Postup', desc: 'Kolik lidí přečetlo které téma.' },
     { key: 'accuracy', label: 'Přesnost témat', desc: 'Ve kterých tématech čtenáři nejvíc chybují.' },
@@ -5736,10 +5736,10 @@
 
   const ADMIN_HOWTO = [
     ['overview', 'Karty ukazují nevyřešená hlášení, běžící testy, testy k obodování a počty uživatelů a situací.', 'Začni den tady. Kliknutím na kartu skočíš rovnou do příslušné sekce.'],
-    ['users', 'Uživatelé, kteří na webu něco uložili (postup, poznámky, série).', 'Otevři uživatele pro detail. Tady také zadáš test jednomu nebo více vybraným lidem. Uživateli se po zadání web přepne do testovacího režimu, dokud test neodešle.'],
+    ['users', 'Kdo co na webu přečetl a uložil (postup, oblíbené, poznámky).', '„Zobrazit přečtené“ ukáže, co má kdo přečteno. Smazání dat a (u super admina) nastavení šampiona najdeš v menu ⋯ u člověka.'],
     ['reports', 'Hlášení, která čtenáři posílají tlačítkem „Nahlásit“.', 'Stavy jsou Nové, Probíhá a Zpracováno. Přiřaď hlášení sobě, dopiš poznámku a po vyřízení ho označ jako Zpracováno (jde i u více hlášení najednou). Text materiálu opraví super admin, proto do poznámky napiš, co přesně a kde změnit.'],
     ['questions', 'Otázky, ze kterých se skládají testy ke každé kapitole.', 'Najdi téma, uprav nebo přidej otázky s odpověďmi a ulož. Změna se použije při dalším zadání testu.'],
-    ['tests', 'Zadané testy a jejich výsledky.', 'U odevzdaného testu projdi odpovědi, u každé označ, zda je správná, a uděl známku. Rozpracovaný test můžeš zrušit. Mazání testů je jen pro super admina.'],
+    ['tests', 'Zadání testu a přehled všech testů: čeká na vyplnění, čeká na opravu, hotové.', '„+ Zadat test“: vyber lidi (filtr podle oddělení a hodnosti, i celé oddělení najednou) a pak témata. Kdo test dostane, přepne se do testovacího režimu, dokud ho neodešle. U odevzdaného testu projdi odpovědi, označ správné a uděl známku. Rozpracovaný test můžeš zrušit, mazat může jen super admin.'],
     ['scenarios', 'Modelové situace, které si čtenáři procházejí krok za krokem.', 'Vytvoř novou nebo uprav existující situaci pro danou oblast a ulož. Smazání je nevratné.'],
     ['progress', 'Kolik procent lidí s přístupem přečetlo které téma.', 'Rozbal oblast a kapitolu. Hodí se, když hledáš témata, která nikdo nečte.'],
     ['accuracy', 'Témata, ve kterých čtenáři nejvíc chybují v testech.', 'Seřazeno od nejnižší úspěšnosti. Slabé téma je kandidát na srozumitelnější text, podnět předej super adminovi.'],
@@ -7647,13 +7647,95 @@
 
   let bulkAssignUsers = [];
 
+  // "+ Zadat test": pick people from the staff roster (callsign, department,
+  // rank), then continue to the usual topic picker.
+  async function openTestPeoplePicker() {
+    const panel = $('#testAssignPanel');
+    if (!panel) return;
+    if (panel.firstChild) { panel.innerHTML = ''; return; }
+    panel.innerHTML = `<div class="empty-card">${skeletonHtml(2)}</div>`;
+    let roster;
+    try {
+      const response = await fetch('/api/roster', { credentials: 'same-origin', cache: 'no-store' });
+      roster = await response.json();
+      if (!response.ok || !roster.ok) throw new Error(roster.error || 'Nepodařilo se načíst zaměstnance.');
+    } catch (error) {
+      panel.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const selected = new Set();
+    panel.innerHTML = `
+      <section class="test-people-picker">
+        <div class="test-people-head"><b>Komu zadat test</b><small>Vyber lidi, pak pokračuješ na výběr témat.</small></div>
+        <div class="test-people-filters">
+          <input type="search" class="admin-search" id="testPeopleSearch" placeholder="Jméno nebo volačka…">
+          <select class="roster-filter-select" id="testPeopleDept" aria-label="Oddělení">
+            <option value="">Všechna oddělení</option>
+            ${roster.departments.map((department) => `<option value="${escapeHtml(department.id)}">${escapeHtml(department.name)}</option>`).join('')}
+          </select>
+          <select class="roster-filter-select" id="testPeopleTag" aria-label="Hodnost">
+            <option value="">Všechny hodnosti</option>
+            ${roster.tags.map((tag) => `<option value="${escapeHtml(tag)}">${escapeHtml(tag)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="test-people-bar">
+          <label class="bulk-select-all"><input type="checkbox" id="testPeopleAll"> Vybrat všechny zobrazené</label>
+          <span class="bulk-count" id="testPeopleCount"></span>
+        </div>
+        <div class="test-people-list" id="testPeopleList"></div>
+        <div class="test-people-actions">
+          <button type="button" class="btn primary" id="testPeopleNext" disabled>Pokračovat na témata →</button>
+          <button type="button" class="btn ghost" id="testPeopleCancel">Zrušit</button>
+        </div>
+      </section>`;
+    const members = roster.members;
+    const visible = () => {
+      const query = normalize($('#testPeopleSearch').value);
+      const dept = $('#testPeopleDept').value;
+      const tag = $('#testPeopleTag').value;
+      return members.filter((member) => (!dept || member.departments.some((department) => department.id === dept))
+        && (!tag || member.tag === tag)
+        && (!query || normalize(`${member.callsign} ${member.fullName}`).includes(query)));
+    };
+    const refresh = () => {
+      const list = visible();
+      $('#testPeopleList').innerHTML = list.map((member) => `
+        <label class="test-person">
+          <input type="checkbox" value="${escapeHtml(member.discordId)}"${selected.has(member.discordId) ? ' checked' : ''}>
+          <span class="callsign">${escapeHtml(member.callsign)}</span>
+          <b>${escapeHtml(member.fullName)}</b>
+          <small>${escapeHtml(member.departments.map((department) => department.name).join(', '))}</small>
+        </label>`).join('') || '<p class="edit-note">Nikdo neodpovídá filtru.</p>';
+      $$('#testPeopleList input', panel).forEach((box) => box.onchange = () => {
+        if (box.checked) selected.add(box.value); else selected.delete(box.value);
+        updateCount();
+      });
+      $('#testPeopleAll').checked = list.length > 0 && list.every((member) => selected.has(member.discordId));
+      updateCount();
+    };
+    const updateCount = () => {
+      $('#testPeopleCount').textContent = selected.size ? `Vybráno: ${selected.size}` : '';
+      $('#testPeopleNext').disabled = !selected.size;
+    };
+    ['testPeopleSearch', 'testPeopleDept', 'testPeopleTag'].forEach((id) => $(`#${id}`).addEventListener('input', refresh));
+    $('#testPeopleAll').onchange = (event) => {
+      visible().forEach((member) => { if (event.target.checked) selected.add(member.discordId); else selected.delete(member.discordId); });
+      refresh();
+    };
+    $('#testPeopleCancel').onclick = () => { panel.innerHTML = ''; };
+    $('#testPeopleNext').onclick = () => openBulkAssignDialog(members
+      .filter((member) => selected.has(member.discordId))
+      .map((member) => `${member.discordId}::${encodeURIComponent(`${member.callsign} ${member.fullName}`)}`));
+    refresh();
+  }
+
   function openBulkAssignDialog(compositeValues) {
     bulkAssignUsers = compositeValues.map((value) => {
       const [discordId, encodedName] = value.split('::');
       return { discordId, userName: decodeURIComponent(encodedName || '') || null };
     });
     const dialog = $('#bulkAssignDialog');
-    $('#bulkAssignTitle').textContent = `Hromadné zadání testu (${bulkAssignUsers.length} uživatelů)`;
+    $('#bulkAssignTitle').textContent = `Zadání testu (${czechCount(bulkAssignUsers.length, 'člověk', 'lidé', 'lidí')})`;
     $('#bulkAssignHint').textContent = `Vybraní: ${bulkAssignUsers.map((u) => u.userName || u.discordId).join(', ')}. Témata se vybírají ze všech kapitol, ne jen z toho, co který uživatel přečetl.`;
     $('#bulkAssignMsg').textContent = '';
     setBulkTestType('questions');
@@ -7675,7 +7757,7 @@
                 ${realTopics.map((topic) => `
                   <label class="topic-row test-select-row" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
                     <span class="topic-row-icon">${topicIcon(topic)}</span>
-                    <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
+                    <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(category.title)}</span></span>
                     <input type="checkbox" class="test-select-checkbox bulk-test-select-checkbox" value="${topic.id}">
                   </label>`).join('')}
               </div>
@@ -7744,7 +7826,7 @@
     const scenarioMode = $('#bulkTestTypeToggle').dataset.mode === 'scenario';
     const scenarioId = scenarioMode ? $('#bulkTestScenarioSelect').value : null;
     if (scenarioMode && !scenarioId) return;
-    if (!confirm(`Zadat test ${bulkAssignUsers.length} uživatelům? Každý se přepne do testovacího režimu.`)) return;
+    if (!confirm(`Zadat test (${czechCount(bulkAssignUsers.length, 'člověk', 'lidé', 'lidí')})? Každý se přepne do testovacího režimu.`)) return;
 
     const btn = $('#bulkAssignBtn');
     btn.disabled = true;
@@ -7762,7 +7844,7 @@
       const skippedText = result.skipped.length ? ` Přeskočeno: ${result.skipped.map((s) => `${s.userName || s.discordId} (${s.reason})`).join('; ')}` : '';
       $('#bulkAssignMsg').textContent = `Zadáno ${result.assigned} uživatelům.${skippedText}`;
       updateBulkAssignButtonState();
-      if (state.adminTab === 'users') loadAdminUsers();
+      if (state.adminTab === 'tests') loadAdminTests();
     } catch (error) {
       $('#bulkAssignMsg').textContent = error.message || 'Hromadné zadání selhalo.';
       updateBulkAssignButtonState();
@@ -7810,17 +7892,10 @@
       }
       container.innerHTML = `
         <div class="admin-toolbar">
-          <input type="search" class="admin-search" id="userSearchInput" placeholder="Hledat uživatele…">
-          ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="resetStreaksBtn">🔄 Vynulovat streaky všem</button>' : ''}
-        </div>
-        <div class="bulk-bar" id="userBulkBar">
-          <label class="bulk-select-all"><input type="checkbox" id="userSelectAll"> Vybrat vše</label>
-          <span class="bulk-count" id="userBulkCount"></span>
-          <button class="btn ghost" type="button" id="userBulkAssignTest" disabled>📝 Zadat test vybraným</button>
+          <input type="search" class="admin-search" id="userSearchInput" placeholder="Hledat čtenáře…">
         </div>
         <div class="admin-list" id="userListBody">${result.users.map((user) => `
         <div class="admin-row-wrap">
-          <input type="checkbox" class="bulk-select-checkbox" value="${escapeHtml(user.discordId)}::${encodeURIComponent(user.displayName || user.username || '')}">
           <div class="admin-row" data-discord-id="${escapeHtml(user.discordId)}" data-is-test-champion="${user.isTestChampion ? '1' : '0'}">
             <div class="admin-row-info">
               <b>${crownedNameHtml(user.displayName || user.username || 'Neznámý uživatel', user.isChampion, user.isTestChampion, user.isLegendChampion)}</b>
@@ -7829,23 +7904,30 @@
             </div>
             <div class="admin-row-actions">
               <button class="btn ghost admin-view-read" type="button">Zobrazit přečtené</button>
-              ${state.isSuperAdmin ? `<button class="btn ghost admin-toggle-champion" type="button">${user.isTestChampion ? '🚫 Zrušit testovacího šampiona' : '🎯 Nastavit jako testovacího šampiona'}</button>` : ''}
-              <button class="btn ghost admin-delete" type="button">Smazat data</button>
+              <details class="row-menu">
+                <summary class="btn ghost" aria-label="Další akce">⋯</summary>
+                <div class="row-menu-list">
+                  ${state.isSuperAdmin ? `<button class="admin-toggle-champion" type="button">${user.isTestChampion ? '🚫 Zrušit testovacího šampiona' : '🎯 Nastavit jako testovacího šampiona'}</button>` : ''}
+                  <button class="admin-delete danger" type="button">Smazat data čtenáře</button>
+                </div>
+              </details>
             </div>
           </div>
-        </div>`).join('')}</div>`;
+        </div>`).join('')}</div>
+        ${state.isSuperAdmin ? `<section class="admin-danger-zone">
+          <div><b>Vynulovat streaky všem</b><small>Série denních otázek všech čtenářů začnou znovu od nuly. Nejde to vrátit.</small></div>
+          <button type="button" class="btn ghost danger" id="resetStreaksBtn">Vynulovat streaky</button>
+        </section>` : ''}`;
       $$('.admin-delete', container).forEach((button) => button.onclick = () => deleteAdminUser(button.closest('.admin-row').dataset.discordId, button));
       $$('.admin-view-read', container).forEach((button) => button.onclick = () => openReadDialog(button.closest('.admin-row').dataset.discordId));
       $$('.admin-toggle-champion', container).forEach((button) => button.onclick = () => toggleAdminChampion(button));
+      // Only one ⋯ menu open at a time.
+      $$('.row-menu', container).forEach((menu) => menu.addEventListener('toggle', () => {
+        if (menu.open) $$('.row-menu[open]', container).forEach((other) => { if (other !== menu) other.open = false; });
+      }));
       const resetStreaksBtn = $('#resetStreaksBtn');
       if (resetStreaksBtn) resetStreaksBtn.onclick = () => resetAllStreaks(resetStreaksBtn);
       bindSimpleAdminSearch('userSearchInput', '#userListBody', '.admin-row-wrap');
-      bindBulkSelect({
-        listSelector: '#userListBody',
-        selectAllId: 'userSelectAll',
-        countId: 'userBulkCount',
-        actionButtons: [{ id: 'userBulkAssignTest', handler: openBulkAssignDialog }],
-      });
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
     }
@@ -8636,19 +8718,7 @@
       const response = await fetch('/api/admin/tests', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst testy.');
-      if (!result.tests.length) {
-        container.innerHTML = '<div class="empty-card">Zatím žádný zadaný test.</div>';
-        return;
-      }
-      container.innerHTML = `
-        <div class="admin-toolbar"><input type="search" class="admin-search" id="testSearchInput" placeholder="Hledat test…"></div>
-        ${state.isSuperAdmin ? `
-        <div class="bulk-bar" id="testBulkBar">
-          <label class="bulk-select-all"><input type="checkbox" id="testSelectAll"> Vybrat vše</label>
-          <span class="bulk-count" id="testBulkCount"></span>
-          <button class="btn ghost admin-delete" type="button" id="testBulkDelete" disabled>🗑 Smazat vybrané</button>
-        </div>` : ''}
-        <div class="admin-list" id="testListBody">${result.tests.map((test) => `
+      const testRow = (test) => `
         <div class="admin-row-wrap">
           ${state.isSuperAdmin ? `<input type="checkbox" class="bulk-select-checkbox" value="${escapeHtml(test.discordId)}::${escapeHtml(test.id)}">` : ''}
           <button class="admin-row admin-report-row" type="button" data-discord-id="${escapeHtml(test.discordId)}" data-test-id="${escapeHtml(test.id)}">
@@ -8660,7 +8730,31 @@
             </div>
             <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
           </button>
-        </div>`).join('')}</div>`;
+        </div>`;
+      // What needs doing first: submitted tests waiting for a grade.
+      const groups = [
+        ['Čeká na opravu', result.tests.filter((test) => test.status !== 'in_progress' && test.status !== 'cancelled' && !test.grade)],
+        ['Čeká na vyplnění', result.tests.filter((test) => test.status === 'in_progress')],
+        ['Hotové', result.tests.filter((test) => test.grade || test.status === 'cancelled')],
+      ];
+      container.innerHTML = `
+        <div class="admin-toolbar">
+          <button type="button" class="btn primary" id="testAssignBtn">+ Zadat test</button>
+          ${result.tests.length ? '<input type="search" class="admin-search" id="testSearchInput" placeholder="Hledat test…">' : ''}
+        </div>
+        <div id="testAssignPanel"></div>
+        ${!result.tests.length ? '<div class="empty-card">Zatím žádný zadaný test.</div>' : `
+        ${state.isSuperAdmin ? `
+        <div class="bulk-bar" id="testBulkBar">
+          <label class="bulk-select-all"><input type="checkbox" id="testSelectAll"> Vybrat vše</label>
+          <span class="bulk-count" id="testBulkCount"></span>
+          <button class="btn ghost admin-delete" type="button" id="testBulkDelete" disabled>🗑 Smazat vybrané</button>
+        </div>` : ''}
+        <div class="admin-list" id="testListBody">${groups.filter(([, list]) => list.length).map(([title, list]) => `
+          <h3 class="admin-group-title">${title} <span>${list.length}</span></h3>
+          ${list.map(testRow).join('')}`).join('')}</div>`}`;
+      $('#testAssignBtn').onclick = () => openTestPeoplePicker();
+      if (!result.tests.length) return;
       $$('[data-test-id]', container).forEach((button) => button.onclick = () => openTestDetail(button.dataset.discordId, button.dataset.testId));
       bindSimpleAdminSearch('testSearchInput', '#testListBody', '.admin-row-wrap');
       if (state.isSuperAdmin) {
