@@ -3066,7 +3066,7 @@
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '' } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '' } = botSettingsCache;
     const roleOptions = (selected) => `<option value="">Bez pingu role</option>${roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === selected ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}${selected && !roles.some((role) => role.id === selected) ? `<option value="${escapeHtml(selected)}" selected>@neznámá role (${escapeHtml(selected)})</option>` : ''}`;
     const channelOptions = (selected) => {
       const known = channels.some((channel) => channel.id === selected);
@@ -3152,14 +3152,15 @@
             </div>`).join('')}
         </section>
         <section class="bot-settings-group">
-          <h2>Synchronizace rolí</h2>
-          <p class="bot-group-note">Když je zapnutá, bot na oznamovacím serveru sám přidá a odebere role hodností, oddělení a Chiefů přiřazené výše — při přidání do oddělení nebo odebrání z něj, schválení akreditace, jmenování Chiefa, povýšení a úpravě volačky. Role, které výše přiřazené nejsou, bot nikdy nemění, a lidí bez volačky na webu se nedotkne.</p>
-          <p class="bot-group-note">Bot potřebuje na serveru oprávnění „Spravovat role“ a jeho vlastní role musí být v seznamu rolí výš než všechny role, které přiděluje.</p>
+          <h2>Synchronizace rolí a přezdívek</h2>
+          <p class="bot-group-note">Bot na oznamovacím serveru sám přidá a odebere role hodností, oddělení, Chiefů a oddělovací linky přiřazené výše a nastaví přezdívku s volačkou, např. „[EMT-5] Jan Novák“. Stane se to hned při změně na webu (nová volačka, oddělení, akreditace, Chief, povýšení, úprava jména) a navíc každou noc v 6:00 se srovná, co se mezitím rozjelo — třeba když se někdo na server připojí až po tom, co dostal volačku.</p>
+          <p class="bot-group-note">Role, které výše přiřazené nejsou, bot nikdy nemění, a lidí bez volačky na webu se nedotkne. Potřebuje oprávnění „Spravovat role“ a „Spravovat přezdívky“ a jeho vlastní role musí být v seznamu rolí výš než role, které přiděluje, i než role lidí, které přejmenovává. Majiteli serveru přezdívku změnit nejde.</p>
           <label class="bot-role-check role-sync-toggle"><input type="checkbox" id="roleSyncEnabled"${roleSync ? ' checked' : ''}> Automaticky upravovat role na Discordu</label>
-          ${roleSyncError ? `<div class="leave-banner warn role-sync-error"><b>Poslední změna role se nepovedla (${escapeHtml(formatEditDate(roleSyncError.at))})</b><span>${escapeHtml(roleSyncError.message)}</span></div>` : ''}
+          <label class="bot-role-check role-sync-toggle"><input type="checkbox" id="nickSyncEnabled"${nickSync ? ' checked' : ''}> Nastavovat přezdívku s volačkou</label>
+          ${roleSyncError ? `<div class="leave-banner warn role-sync-error"><b>Poslední změna na Discordu se nepovedla (${escapeHtml(formatEditDate(roleSyncError.at))})</b><span>${escapeHtml(roleSyncError.message)}</span></div>` : ''}
           <div class="role-sync-actions">
             <button type="button" class="btn ghost small" id="roleSyncCheck">Zkontrolovat role</button>
-            <small>Porovná role všech lidí na serveru s webem — hodí se po prvním zapnutí a po změně přiřazení rolí výše (nejdřív ulož).</small>
+            <small>Porovná role (a zapnuté přezdívky) všech lidí na serveru s webem a ukáže rozdíly — hodí se po prvním zapnutí a po změně přiřazení rolí výše (nejdřív ulož).</small>
           </div>
           <div class="role-sync-plan" id="roleSyncPlan" hidden></div>
         </section>
@@ -3169,7 +3170,7 @@
         </div>
       </div>`;
     const status = $('#botSettingsStatus');
-    $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select, #roleSyncEnabled, #deptDividerRole, #chiefDividerRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
+    $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select, #roleSyncEnabled, #nickSyncEnabled, #deptDividerRole, #chiefDividerRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
     $('#roleSyncCheck').onclick = () => checkRoleSync();
     $('#botNotifyGuild').onchange = async (changeEvent) => {
       const select = changeEvent.currentTarget;
@@ -3227,7 +3228,7 @@
         const departmentRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-member-role]', row).value]));
         const departmentChiefRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-chief-role]', row).value]));
         const rankRoles = Object.fromEntries($$('[data-rank-role]', list).map((row) => [row.dataset.rankRole, $('select', row).value]));
-        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked, departmentDividerRole: $('#deptDividerRole').value, chiefDividerRole: $('#chiefDividerRole').value });
+        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked, nickSync: $('#nickSyncEnabled').checked, departmentDividerRole: $('#deptDividerRole').value, chiefDividerRole: $('#chiefDividerRole').value });
         status.textContent = 'Uloženo';
         showToast('Nastavení oznámení uloženo.');
       } catch (error) {
@@ -3256,19 +3257,19 @@
       return;
     }
     button.disabled = false;
-    const count = plan.changes.reduce((sum, change) => sum + change.add.length + change.remove.length, 0);
+    const count = plan.changes.reduce((sum, change) => sum + change.add.length + change.remove.length + (change.nick ? 1 : 0), 0);
     const chip = (role, add) => `<span class="role-sync-chip ${add ? 'add' : 'remove'}">${add ? '+' : '−'} @${escapeHtml(role.name)}</span>`;
     box.innerHTML = `
-      ${!plan.mappedRoles ? '<p class="bot-group-note">Výše zatím není přiřazená žádná role, takže není co synchronizovat.</p>' : ''}
-      ${plan.mappedRoles && !plan.changes.length ? '<p class="role-sync-ok">Všechno sedí — role na Discordu odpovídají webu.</p>' : ''}
+      ${!plan.mappedRoles && !plan.nickSync ? '<p class="bot-group-note">Výše zatím není přiřazená žádná role a přezdívky jsou vypnuté, takže není co synchronizovat.</p>' : ''}
+      ${(plan.mappedRoles || plan.nickSync) && !plan.changes.length ? '<p class="role-sync-ok">Všechno sedí — Discord odpovídá webu.</p>' : ''}
       ${plan.changes.length ? `<ul class="role-sync-list">${plan.changes.map((change) => `
-        <li><span><b>${escapeHtml(change.callsign)}</b> ${escapeHtml(change.name)}</span><span class="role-sync-chips">${change.add.map((role) => chip(role, true)).join('')}${change.remove.map((role) => chip(role, false)).join('')}</span></li>`).join('')}</ul>
+        <li><span><b>${escapeHtml(change.callsign)}</b> ${escapeHtml(change.name)}</span><span class="role-sync-chips">${change.add.map((role) => chip(role, true)).join('')}${change.remove.map((role) => chip(role, false)).join('')}${change.nick ? `<span class="role-sync-chip nick" title="Teď: ${escapeHtml(change.currentNick || 'bez přezdívky')}">přezdívka → ${escapeHtml(change.nick)}</span>` : ''}</span></li>`).join('')}</ul>
         <div class="role-sync-actions"><button type="button" class="btn primary small" id="roleSyncApply">Provést ${czechCount(count, 'změnu', 'změny', 'změn')}</button><small id="roleSyncProgress" role="status"></small></div>` : ''}
-      ${plan.notOnServer.length ? `<p class="bot-group-note">Nejsou na oznamovacím serveru, takže role nedostanou: ${escapeHtml(plan.notOnServer.join(', '))}.</p>` : ''}`;
+      ${plan.notOnServer.length ? `<p class="bot-group-note">Nejsou na oznamovacím serveru, takže role ani přezdívku nedostanou: ${escapeHtml(plan.notOnServer.join(', '))}.</p>` : ''}`;
     const apply = $('#roleSyncApply');
     if (!apply) return;
     apply.onclick = async () => {
-      if (!confirm(`Provést ${czechCount(count, 'změnu', 'změny', 'změn')} rolí na Discordu?`)) return;
+      if (!confirm(`Provést ${czechCount(count, 'změnu', 'změny', 'změn')} na Discordu?`)) return;
       apply.disabled = true;
       button.disabled = true;
       const progress = $('#roleSyncProgress');
@@ -3282,7 +3283,7 @@
           if (result.retryAfter) await new Promise((resolve) => setTimeout(resolve, result.retryAfter * 1000));
           else if (!result.applied) break;
         }
-        showToast(`Role na Discordu upravené (${done}).`);
+        showToast(`Discord upravený (${czechCount(done, 'změna', 'změny', 'změn')}).`);
         $('.role-sync-error')?.remove();
         await checkRoleSync();
       } catch (error) {
@@ -5371,7 +5372,7 @@
     ['accuracy', 'Témata, ve kterých čtenáři nejvíc chybují v testech.', 'Seřazeno od nejnižší úspěšnosti. Slabé téma je kandidát na srozumitelnější text, podnět předej super adminovi.'],
     ['inactive', 'Lidé, kteří se na webu dlouho neukázali.', 'Seřazeno od nejdéle neaktivních. Použij to, když chceš někoho připomenout nebo zkontrolovat, že zaostává.'],
     ['leaves', 'Aktuální a nadcházející omluvenky a ty, které skončily za posledních 14 dní.', 'Omluvenka platí hned; tlačítkem „Přijímám“ jen potvrdíš, že o ní vedení ví — dotyčnému přijde upozornění.'],
-    ['notifications', 'Co bot posílá na Discord a kam.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku. „Synchronizace rolí“ dole nechá bota tyhle role lidem na serveru sám přidávat a odebírat podle webu; „Zkontrolovat role“ ukáže rozdíly a srovná je.'],
+    ['notifications', 'Co bot posílá na Discord a kam.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku. „Synchronizace rolí a přezdívek“ dole nechá bota tyhle role lidem na serveru přidávat a odebírat podle webu a nastavovat přezdívku s volačkou (hned při změně i každou noc v 6:00); „Zkontrolovat role“ ukáže rozdíly a srovná je.'],
     ['backups', 'Noční zálohy databáze za posledních 14 dní.', 'Zkontroluj, že poslední záloha je „Kompletní“. Stažený soubor slouží k obnově — tu udělá správce webu.'],
     ['bot', 'Test Discord bota.', 'Vyber člověka a spusť test — ověří, že bot vidí členy serveru a umí měnit přezdívky.'],
     ['activity', 'Záznam změn, které admini na webu udělali.', 'Slouží ke kontrole a dohledání, kdo co změnil, včetně úprav textu materiálů. Vidí ho jen super admin.'],

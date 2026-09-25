@@ -2984,7 +2984,7 @@ async function syncRosterMember(env, discordId, nick, fallbackName, discordUsern
   if (!canonicalTag) return;
   const nowIso = new Date().toISOString();
   const username = discordUsername || '';
-  const existing = await env.DB.prepare('SELECT tag, number, active FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
+  const existing = await env.DB.prepare('SELECT tag, number, full_name, active FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
   // Someone returning after being deactivated only gets their old number back
   // if nobody else was given it in the meantime — freed numbers are reused.
   const numberTakenByOther = existing && !existing.active && existing.tag === canonicalTag
@@ -2994,6 +2994,7 @@ async function syncRosterMember(env, discordId, nick, fallbackName, discordUsern
   if (existing && existing.tag === canonicalTag && !numberTakenByOther) {
     await env.DB.prepare('UPDATE roster_members SET full_name = ?2, discord_username = ?3, active = 1, updated_at = ?4 WHERE discord_id = ?1')
       .bind(discordId, parsed.name || fallbackName, username, nowIso).run();
+    if (existing.full_name !== (parsed.name || fallbackName) || !existing.active) await syncDiscordRoles(env, [discordId]);
     return;
   }
   const number = await nextRosterNumber(env, canonicalTag, discordId);
@@ -4228,13 +4229,14 @@ const AUTHOR_PING_EVENTS = new Set(['event_created', 'posting_created', 'changel
 const MAX_PING_ROLES = 10;
 
 async function loadBotConfig(env) {
-  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, roleSyncError: null, dividerRole: '', chiefDividerRole: '' };
+  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, nickSync: false, roleSyncError: null, dividerRole: '', chiefDividerRole: '' };
   if (!env.DB) return config;
   try {
     const { results } = await env.DB.prepare('SELECT key, value FROM bot_config').all();
     for (const row of (results || [])) {
       if (row.key === 'notify_guild_id') config.notifyGuildId = String(row.value || '');
       if (row.key === 'role_sync') config.roleSync = row.value === '1';
+      if (row.key === 'nick_sync') config.nickSync = row.value === '1';
       if (row.key === 'department_divider_role') config.dividerRole = String(row.value || '');
       if (row.key === 'chief_divider_role') config.chiefDividerRole = String(row.value || '');
       if (row.key === 'role_sync_error') { try { config.roleSyncError = JSON.parse(row.value); } catch { /* ignore */ } }
@@ -4263,6 +4265,7 @@ function notifyGuildId(env, config) {
 // aren't mapped are never touched, and neither is anyone without an active
 // callsign.
 const ROLE_SYNC_BATCH = 40; // role changes per request, under the Worker's 50-subrequest limit
+const NIGHTLY_SYNC_BATCH = 30; // the 6:00 cron run shares its limit with the other hourly jobs
 
 async function roleSyncTargets(env, config) {
   const { results } = await env.DB.prepare('SELECT id, discord_role_id, discord_chief_role_id FROM roster_departments').all();
@@ -4344,13 +4347,63 @@ async function recordRoleSyncError(env, message) {
 // Called after anything on the web changes someone's rank, departments or
 // Chief status. Never throws — a Discord hiccup must not undo the web change;
 // a failure is kept for the settings page instead.
+// The nickname a member gets on the notification server: "[EMT-5] Jméno".
+function notifyNick(entry) {
+  return `[${entry.callsign}] ${entry.name}`.slice(0, DISCORD_NICK_MAX).trim();
+}
+
+// What should change for one member on the notification server. `roles` and
+// `nicks` say which half is switched on; the server owner's nickname is off
+// limits to every bot.
+function memberSyncChanges(member, entry, targets, { roles, nicks, ownerId = null }) {
+  const { add, remove } = roles ? roleDiff(member.roles, entry.roles, targets.managed) : { add: [], remove: [] };
+  const wantNick = notifyNick(entry);
+  const nick = nicks && String(member.user?.id || '') !== ownerId && (member.nick || '') !== wantNick ? wantNick : null;
+  return { add, remove, nick, currentNick: member.nick || '' };
+}
+
+function syncOps(discordId, changes) {
+  return [
+    ...changes.add.map((roleId) => ({ discordId, kind: 'role', roleId, add: true })),
+    ...changes.remove.map((roleId) => ({ discordId, kind: 'role', roleId, add: false })),
+    ...(changes.nick ? [{ discordId, kind: 'nick', nick: changes.nick }] : []),
+  ];
+}
+
+async function setNotifyNick(env, guildId, discordId, nick) {
+  try {
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordId)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bot ${botToken(env)}`, 'Content-Type': 'application/json', 'X-Audit-Log-Reason': 'EMS Internal System: přezdívka s volačkou' },
+      body: JSON.stringify({ nick }),
+    });
+    if (response.ok) return { ok: true };
+    if (response.status === 429) {
+      const body = await response.json().catch(() => ({}));
+      return { ok: false, retryAfter: Math.ceil(Number(body?.retry_after) || 2), error: 'Discord chvíli brzdí, pokračuje se za pár sekund.' };
+    }
+    if (response.status === 403) return { ok: false, error: 'Bot nemůže změnit přezdívku — potřebuje „Spravovat přezdívky“ a roli výš než dotyčný.' };
+    if (response.status === 404) return { ok: false, error: 'Tenhle člověk už na oznamovacím serveru není.' };
+    return { ok: false, error: `Discord přezdívku nepřijal (chyba ${response.status}).` };
+  } catch (error) {
+    console.error('notify nick change failed:', error?.message || error);
+    return { ok: false, error: 'Discord teď neodpovídá.' };
+  }
+}
+
+function runSyncOp(env, guildId, op) {
+  return op.kind === 'nick' ? setNotifyNick(env, guildId, op.discordId, op.nick) : changeMemberRole(env, guildId, op.discordId, op.roleId, op.add);
+}
+
+// Called after anything on the web changes someone's rank, callsign, name,
+// departments or Chief status. Never throws — a Discord hiccup must not undo
+// the web change; a failure is kept for the settings page instead.
 async function syncDiscordRoles(env, discordIds) {
   try {
     if (!env.DB || !botToken(env)) return;
     const config = await loadBotConfig(env);
-    if (!config.roleSync) return;
+    if (!config.roleSync && !config.nickSync) return;
     const targets = await roleSyncTargets(env, config);
-    if (!targets.managed.size) return;
     const ids = [...new Set(discordIds.map(String).filter(Boolean))];
     if (!ids.length) return;
     const guildId = notifyGuildId(env, config);
@@ -4360,12 +4413,15 @@ async function syncDiscordRoles(env, discordIds) {
       if (!entry) continue;
       const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(id)}`, { headers: { Authorization: `Bot ${botToken(env)}` } });
       if (response.status === 404) continue; // not on the notification server
-      if (!response.ok) { await recordRoleSyncError(env, `${entry.name}: role se nepodařilo načíst z Discordu (chyba ${response.status}).`); continue; }
+      if (!response.ok) { await recordRoleSyncError(env, `${entry.name}: údaje se nepodařilo načíst z Discordu (chyba ${response.status}).`); continue; }
       const member = await response.json();
-      const { add, remove } = roleDiff(member.roles, entry.roles, targets.managed);
-      for (const [roleId, isAdd] of [...add.map((r) => [r, true]), ...remove.map((r) => [r, false])]) {
-        const result = await changeMemberRole(env, guildId, id, roleId, isAdd);
-        if (!result.ok) { await recordRoleSyncError(env, `${entry.name}: ${result.error}`); break; }
+      const changes = memberSyncChanges(member, entry, targets, { roles: config.roleSync, nicks: config.nickSync });
+      for (const op of syncOps(id, changes)) {
+        const result = await runSyncOp(env, guildId, op);
+        if (!result.ok) {
+          await recordRoleSyncError(env, `${entry.name}: ${result.error}`);
+          if (result.retryAfter) return;
+        }
       }
     }
   } catch (error) {
@@ -4397,27 +4453,37 @@ async function dropDepartmentRoles(env, departmentId) {
   }
 }
 
-async function buildRoleSyncPlan(env, config) {
+// Every difference between the web and the notification server. Roles are
+// always compared (a manual check works before the switch is on); nicknames
+// only once that switch is on.
+async function buildRoleSyncPlan(env, config, { roles = true } = {}) {
   const guildId = notifyGuildId(env, config);
   const targets = await roleSyncTargets(env, config);
-  const [members, roles] = await Promise.all([fetchAllGuildMembers(env, guildId), fetchGuildRoles(env, guildId)]);
+  const nicks = config.nickSync;
+  const [members, guildRoles, guild] = await Promise.all([
+    fetchAllGuildMembers(env, guildId),
+    fetchGuildRoles(env, guildId),
+    nicks ? fetch(`${API}/guilds/${encodeURIComponent(guildId)}`, { headers: { Authorization: `Bot ${botToken(env)}` } }).then((response) => (response.ok ? response.json() : null)).catch(() => null) : null,
+  ]);
   if (members === null) return { error: 'Seznam členů oznamovacího serveru se nepodařilo načíst — je tam bot a má zapnutý „Server Members Intent“?' };
-  const roleNames = Object.fromEntries((roles || []).map((role) => [role.id, role.name]));
-  const onServer = new Map(members.map((member) => [String(member.user?.id || ''), member.roles || []]));
+  const ownerId = guild?.owner_id ? String(guild.owner_id) : null;
+  const roleNames = Object.fromEntries((guildRoles || []).map((role) => [role.id, role.name]));
+  const onServer = new Map(members.map((member) => [String(member.user?.id || ''), member]));
   const wanted = await desiredRoleMap(env, targets);
   const changes = [];
   const notOnServer = [];
   for (const [id, entry] of wanted) {
-    if (!onServer.has(id)) {
-      if (entry.roles.size) notOnServer.push(`${entry.callsign} ${entry.name}`);
+    const member = onServer.get(id);
+    if (!member) {
+      if (entry.roles.size || nicks) notOnServer.push(`${entry.callsign} ${entry.name}`);
       continue;
     }
-    const { add, remove } = roleDiff(onServer.get(id), entry.roles, targets.managed);
-    if (add.length || remove.length) changes.push({ discordId: id, name: entry.name, callsign: entry.callsign, add, remove });
+    const diff = memberSyncChanges(member, entry, targets, { roles, nicks, ownerId });
+    if (diff.add.length || diff.remove.length || diff.nick) changes.push({ discordId: id, name: entry.name, callsign: entry.callsign, ...diff });
   }
   changes.sort((a, b) => a.callsign.localeCompare(b.callsign, 'cs'));
   notOnServer.sort((a, b) => a.localeCompare(b, 'cs'));
-  return { guildId, changes, notOnServer, roleNames, mappedRoles: targets.managed.size };
+  return { guildId, changes, notOnServer, roleNames, mappedRoles: targets.managed.size, nickSync: nicks };
 }
 
 async function getRoleSyncPlan(env, session) {
@@ -4430,11 +4496,14 @@ async function getRoleSyncPlan(env, session) {
   return json({
     ok: true,
     mappedRoles: plan.mappedRoles,
+    nickSync: plan.nickSync,
     changes: plan.changes.map((change) => ({ ...change, add: named(change.add), remove: named(change.remove) })),
     notOnServer: plan.notOnServer,
   });
 }
 
+// Carries out the plan a batch at a time; the page calls it again until
+// nothing is left.
 // Carries out the plan a batch at a time; the page calls it again until
 // nothing is left.
 async function applyRoleSyncPlan(env, session) {
@@ -4443,24 +4512,42 @@ async function applyRoleSyncPlan(env, session) {
   if (!botToken(env)) return json({ ok: false, error: 'Discord bot není na serveru nastavený.' }, 400);
   const plan = await buildRoleSyncPlan(env, await loadBotConfig(env));
   if (plan.error) return json({ ok: false, error: plan.error }, 502);
-  const ops = plan.changes.flatMap((change) => [
-    ...change.add.map((roleId) => ({ change, roleId, add: true })),
-    ...change.remove.map((roleId) => ({ change, roleId, add: false })),
-  ]);
+  const ops = plan.changes.flatMap((change) => syncOps(change.discordId, change).map((op) => ({ ...op, change })));
   let applied = 0;
   for (const op of ops.slice(0, ROLE_SYNC_BATCH)) {
-    const result = await changeMemberRole(env, plan.guildId, op.change.discordId, op.roleId, op.add);
+    const result = await runSyncOp(env, plan.guildId, op);
     if (!result.ok) {
-      if (applied) await logActivity(env, session, 'roles.sync', `${applied} změn rolí`, null);
+      if (applied) await logActivity(env, session, 'roles.sync', `${applied} změn na Discordu`, null);
       if (result.retryAfter) return json({ ok: true, applied, remaining: ops.length - applied, retryAfter: result.retryAfter });
       return json({ ok: false, applied, error: `${op.change.callsign} ${op.change.name}: ${result.error}` }, 502);
     }
     applied += 1;
   }
-  if (applied) await logActivity(env, session, 'roles.sync', `${applied} změn rolí`, null);
+  if (applied) await logActivity(env, session, 'roles.sync', `${applied} změn na Discordu`, null);
   const remaining = ops.length - applied;
   if (!remaining) await env.DB.prepare("DELETE FROM bot_config WHERE key = 'role_sync_error'").run();
   return json({ ok: true, applied, remaining });
+}
+
+// Nightly catch-up for whatever the instant sync missed — e.g. someone who
+// joined the notification server only after getting a callsign. Only the
+// switched-on halves; a failed change is noted and the rest still go through.
+async function nightlyRoleSync(env) {
+  if (!botToken(env)) return;
+  const config = await loadBotConfig(env);
+  if (!config.roleSync && !config.nickSync) return;
+  const plan = await buildRoleSyncPlan(env, config, { roles: config.roleSync });
+  if (plan.error) { await recordRoleSyncError(env, plan.error); return; }
+  const ops = plan.changes.flatMap((change) => syncOps(change.discordId, change).map((op) => ({ ...op, change })));
+  let failed = null;
+  for (const op of ops.slice(0, NIGHTLY_SYNC_BATCH)) {
+    const result = await runSyncOp(env, plan.guildId, op);
+    if (result.ok) continue;
+    failed = failed || `${op.change.callsign} ${op.change.name}: ${result.error}`;
+    if (result.retryAfter) break;
+  }
+  if (failed) await recordRoleSyncError(env, failed);
+  else if (ops.length <= NIGHTLY_SYNC_BATCH) await env.DB.prepare("DELETE FROM bot_config WHERE key = 'role_sync_error'").run();
 }
 
 async function fetchBotGuilds(env) {
@@ -4680,6 +4767,7 @@ async function getBotSettings(env, session) {
     ok: true,
     botConfigured: Boolean(botToken(env)),
     roleSync: config.roleSync,
+    nickSync: config.nickSync,
     departmentDividerRole: config.dividerRole || '',
     chiefDividerRole: config.chiefDividerRole || '',
     roleSyncError: config.roleSyncError,
@@ -4752,9 +4840,10 @@ async function saveBotSettings(request, env, session) {
     const roleId = String(body[field] || '');
     statements.push(/^\d{5,25}$/.test(roleId) ? configUpsert(key, roleId) : env.DB.prepare('DELETE FROM bot_config WHERE key = ?1').bind(key));
   }
+  if (typeof body?.nickSync === 'boolean') statements.push(configUpsert('nick_sync', body.nickSync ? '1' : '0'));
   if (typeof body?.roleSync === 'boolean') {
     statements.push(configUpsert('role_sync', body.roleSync ? '1' : '0'));
-    if (!body.roleSync) statements.push(env.DB.prepare("DELETE FROM bot_config WHERE key = 'role_sync_error'"));
+    if (!body.roleSync && !body.nickSync) statements.push(env.DB.prepare("DELETE FROM bot_config WHERE key = 'role_sync_error'"));
   }
   if (Array.isArray(body?.pingableRoles)) {
     const ids = [...new Set(body.pingableRoles.map(String).filter((id) => /^\d{5,25}$/.test(id)))];
@@ -5439,6 +5528,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('event reminders', () => remindCalendarEvents(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
   await run('backup', () => backupSlot(env, now));
+  if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));
 }
 
 // ---------- promotion requests (hospital-wide, not department-scoped) ----------

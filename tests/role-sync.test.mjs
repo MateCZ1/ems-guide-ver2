@@ -16,11 +16,13 @@ const UNMAPPED = '1500000000000000099';
 // The main EMS server as the bot sees it; role changes land in ctx.ops.
 function emsServer(ctx, members) {
   ctx.members = new Map(Object.entries(members));
+  ctx.nicks = new Map();
   ctx.ops = [];
   ctx.deny = false;
   return async (url, init) => {
     const method = init?.method || 'GET';
-    if (url.includes(`/guilds/${EMS}/members?`)) return Response.json([...ctx.members].map(([id, roles]) => ({ user: { id }, roles })));
+    if (url.endsWith(`/guilds/${EMS}`)) return Response.json({ id: EMS, owner_id: '3' });
+    if (url.includes(`/guilds/${EMS}/members?`)) return Response.json([...ctx.members].map(([id, roles]) => ({ user: { id }, roles, nick: ctx.nicks.get(id) || null })));
     const roleChange = url.match(new RegExp(`/guilds/${EMS}/members/(\\d+)/roles/(\\d+)$`));
     if (roleChange) {
       if (ctx.deny) return new Response('{}', { status: 403 });
@@ -32,7 +34,13 @@ function emsServer(ctx, members) {
       return new Response(null, { status: 204 });
     }
     const member = url.match(new RegExp(`/guilds/${EMS}/members/(\\d+)$`));
-    if (member) return ctx.members.has(member[1]) ? Response.json({ user: { id: member[1] }, roles: ctx.members.get(member[1]) }) : new Response('{}', { status: 404 });
+    if (member && !ctx.members.has(member[1])) return new Response('{}', { status: 404 });
+    if (member && method === 'PATCH') {
+      ctx.nicks.set(member[1], JSON.parse(init.body).nick);
+      ctx.ops.push(`nick ${member[1]}: ${JSON.parse(init.body).nick}`);
+      return Response.json({});
+    }
+    if (member) return Response.json({ user: { id: member[1] }, roles: ctx.members.get(member[1]), nick: ctx.nicks.get(member[1]) || null });
     return null;
   };
 }
@@ -139,4 +147,35 @@ test('department members get the department divider, Chiefs the Chief divider, a
   await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'kardiotest', isChief: true });
   assert.deepEqual(ctx.members.get('4').sort(), [CARDIO, CARDIO_CHIEF, CHIEF_DIVIDER, DIVIDER, EMT].sort());
   assert.deepEqual(ctx.members.get('3').sort(), [CARDIO, DIVIDER].sort());
+});
+
+test('nickname sync gives "[EMT-2] Name" on the EMS server, never touching the owner', async () => {
+  const ctx = await setup({ roleSync: false });
+  await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', { nickSync: true });
+  // a department change is enough to trigger it for Olga
+  await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'chirurgtest' });
+  assert.deepEqual(ctx.ops, ['nick 4: [EMT-2] Olga Outsider']);
+
+  // the check lists Diego's missing nickname; Carla owns the server, so she's skipped
+  const plan = await send(ctx, ctx.superCookie, 'GET', '/api/admin/role-sync');
+  assert.deepEqual(plan.body.changes.filter((change) => change.nick).map((change) => [change.callsign, change.nick]), [['EMT-1', '[EMT-1] Diego Ramirez']]);
+});
+
+test('the 6:00 run catches up on roles and nicknames by itself', async () => {
+  const ctx = await setup({ members: { 2: [], 3: [CARDIO, CARDIO_CHIEF], 4: [EMT] } });
+  await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', { nickSync: true });
+  ctx.ops = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = discordFetch(ctx.sent, ctx.server);
+  const pending = [];
+  try {
+    // 04:00 UTC = 06:00 in Prague (summer time)
+    await worker.scheduled({ cron: '0 * * * *', scheduledTime: Date.parse('2026-07-01T04:00:00Z') }, ctx.env, { waitUntil: (p) => pending.push(p) });
+    await Promise.all(pending);
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.deepEqual(ctx.members.get('2').sort(), [CARDIO, EMT].sort());
+  assert.equal(ctx.nicks.get('2'), '[EMT-1] Diego Ramirez');
+  assert.equal(ctx.nicks.get('3'), undefined);
 });
