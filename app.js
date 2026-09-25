@@ -39,10 +39,7 @@
     dailyBonusStreak: 0,
     dailyBonusBestStreak: 0,
     dailyBonusCount: 0,
-    dailyBonusCorrectCount: 0,
     dailyBonusBestCorrectStreak: 0,
-    dailyBonusMonthlyBestStreak: 0,
-    dailyBonusLastDate: null,
     seenSecretBadges: null,
     isChampion: false,
     isTestChampion: false,
@@ -600,8 +597,6 @@
     };
     bindNavGroupToggle('departments', 'departmentsNavOpen');
     bindNavGroupToggle('fieldTools', 'fieldToolsNavOpen');
-    bindNavGroupToggle('training', 'trainingNavOpen');
-    bindNavGroupToggle('info', 'infoNavOpen');
 
     $('#realmNav').innerHTML = selectedRealm
       ? `<a class="nav-link active" href="#library" data-realm-link="${selectedRealm.key}">
@@ -649,12 +644,6 @@
 
   function renderHome() {
     renderHomeToday();
-    $('#heroStats').innerHTML = [
-      [data.stats.categories, 'kapitol'],
-      [data.stats.topics, 'témat'],
-      [data.stats.images, 'obrázků'],
-      [4, 'oblasti'],
-    ].map(([value, label]) => `<div class="hero-stat"><b>${value}</b><span>${label}</span></div>`).join('');
     $('#disclaimerText').textContent = data.disclaimer;
     loadDutyStrip();
     renderDailyQuestion();
@@ -1124,9 +1113,7 @@
                 state.dailyBonusStreak = answerResult.streak;
                 state.dailyBonusBestStreak = answerResult.bestStreak;
                 state.dailyBonusCount = answerResult.totalAnswered;
-                state.dailyBonusCorrectCount = answerResult.totalCorrect;
                 state.dailyBonusBestCorrectStreak = answerResult.bestCorrectStreak || 0;
-                state.dailyBonusMonthlyBestStreak = answerResult.monthlyBestStreak || 0;
                 $('#dailyQuestionOptionsWrap').innerHTML = dailyQuestionOptionsHtml(question.options, {
                   disabled: true,
                   selectedIndex,
@@ -1845,10 +1832,7 @@
       state.dailyBonusStreak = result.dailyBonusStreak || 0;
       state.dailyBonusBestStreak = result.dailyBonusBestStreak || 0;
       state.dailyBonusCount = result.dailyBonusCount || 0;
-      state.dailyBonusCorrectCount = result.dailyBonusCorrectCount || 0;
       state.dailyBonusBestCorrectStreak = result.dailyBonusBestCorrectStreak || 0;
-      state.dailyBonusMonthlyBestStreak = result.dailyBonusMonthlyBestMonthKey === new Date().toISOString().slice(0, 7) ? (result.dailyBonusMonthlyBestStreak || 0) : 0;
-      state.dailyBonusLastDate = result.dailyBonusLastDate || null;
       state.seenSecretBadges = Array.isArray(result.seenSecretBadges) ? new Set(result.seenSecretBadges) : null;
       state.isTestChampion = Boolean(result.isTestChampion);
       renderUserPanelName();
@@ -5590,36 +5574,7 @@
     </div>`;
   }
 
-  function trainingNavHtml() {
-    const onTraining = /^#\/?(practice|scenario|scenarios)(\/|$)/.test(location.hash);
-    const open = onTraining || Boolean(state.trainingNavOpen);
-    return `<div class="nav-group${open ? ' open' : ''}" id="trainingNavGroup">
-      <div class="nav-group-head">
-        <a class="nav-link" href="#" id="trainingNavToggle"><span>${icon('target')}</span>Výcvik</a>
-        <button class="nav-chevron" type="button" id="trainingNavChevron" aria-label="Rozbalit nebo sbalit výcvik" aria-expanded="${open}">${icon('chevron')}</button>
-      </div>
-      <div class="nav-sub">
-        <a class="nav-sublink${location.hash === '#practice' ? ' active' : ''}" href="#practice" data-special="practice">Procvičování</a>
-        <a class="nav-sublink${location.hash === '#scenarios' ? ' active' : ''}" href="#scenarios" data-special="scenarios">Modelové situace</a>
-      </div>
-    </div>`;
-  }
 
-  function infoNavHtml() {
-    const onInfo = /^#\/?(sources|help|changelog|calendar)(\/|$)/.test(location.hash);
-    const open = onInfo || Boolean(state.infoNavOpen);
-    return `<div class="nav-group${open ? ' open' : ''}" id="infoNavGroup">
-      <div class="nav-group-head">
-        <a class="nav-link" href="#" id="infoNavToggle"><span>${icon('book')}</span>Informace</a>
-        <button class="nav-chevron" type="button" id="infoNavChevron" aria-label="Rozbalit nebo sbalit informace" aria-expanded="${open}">${icon('chevron')}</button>
-      </div>
-      <div class="nav-sub">
-        <a class="nav-sublink${location.hash.startsWith('#calendar') ? ' active' : ''}" href="#calendar" data-special="calendar">Kalendář</a>
-        <a class="nav-sublink${location.hash === '#changelog' ? ' active' : ''}" href="#changelog" data-special="changelog">Co je nového</a>
-        <a class="nav-sublink${location.hash === '#help' ? ' active' : ''}" href="#help" data-special="help">Nápověda</a>
-      </div>
-    </div>`;
-  }
 
   async function renderAdmin() {
     const section = ADMIN_SECTIONS.find((item) => item.key === state.adminTab) || ADMIN_SECTIONS[0];
@@ -8720,9 +8675,6 @@
     return { in_progress: 'Probíhá', submitted: 'Odevzdáno', cancelled: 'Zrušeno' }[status] || status;
   }
 
-  function testStatusDotClass(status) {
-    return { in_progress: 'in_progress', submitted: 'done', cancelled: 'new' }[status] || 'new';
-  }
 
   async function loadAdminTests() {
     const container = $('#adminList');
@@ -9653,27 +9605,31 @@
     $('#mobileOverlay').onclick = closeSidebar;
     $('#searchTrigger').onclick = openSearch;
     $('#sidebarSearchTrigger').onclick = openSearch;
-    $('#heroSearchBtn').onclick = openSearch;
-    $('#browseBtn').onclick = () => { location.hash = 'library'; };
     $('#dashboardSettingsBtn').onclick = openDashboardSettings;
     $('#quickBtn').onclick = () => { location.hash = 'xabcde'; };
     $('#tabbarSearch')?.addEventListener('click', openSearch);
     $$('[data-home]').forEach((link) => link.addEventListener('click', closeSidebar));
     $$('[data-back-home]').forEach((button) => button.onclick = () => { location.hash = 'library'; });
 
-    $('#themeBtn').onclick = () => {
-      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-      document.documentElement.dataset.theme = next;
-      localStorage.setItem('ems-theme', next);
-    };
     $('#userPanel').addEventListener('click', (event) => {
       if (event.target.closest('.user-menu')) return;
       event.stopPropagation();
       $('#userMenu').hidden = !$('#userMenu').hidden;
     });
     document.addEventListener('click', () => { if ($('#userMenu')) $('#userMenu').hidden = true; });
-    $('#userMenuTheme').onclick = () => $('#themeBtn').click();
-    $('#userMenuLogout').onclick = () => $('#logoutBtn').click();
+    $('#userMenuTheme').onclick = () => {
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem('ems-theme', next);
+    };
+    $('#userMenuLogout').onclick = async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      } finally {
+        location.assign('/');
+      }
+    };
     const savedTheme = localStorage.getItem('ems-theme');
     if (savedTheme) document.documentElement.dataset.theme = savedTheme;
 
@@ -9887,7 +9843,6 @@
       decorateEditControls();
       if (state.isAdmin || state.myDepartments.length) renderSidebarNavigation();
       checkWelcomeSplash(name, session.user.avatarUrl);
-      state.sessionExpiresAt = session.expiresAt ? new Date(session.expiresAt).getTime() : null;
       if (session.activeTest) {
         state.testLocked = true;
         await loadActiveTest();
@@ -10014,10 +9969,7 @@
         renderTestView();
       }
       const expiresAt = session.expiresAt ? new Date(session.expiresAt).getTime() : null;
-      if (expiresAt) {
-        state.sessionExpiresAt = expiresAt;
-        if (expiresAt - Date.now() < 20 * 60 * 1000) await refreshSessionSilently();
-      }
+      if (expiresAt && expiresAt - Date.now() < 20 * 60 * 1000) await refreshSessionSilently();
       loadNotifications();
     } catch {
       // Best effort — appka to zkusí znovu při dalším tiku.
@@ -10079,10 +10031,7 @@
 
   async function refreshSessionSilently() {
     try {
-      const response = await fetch('/api/session/refresh', { method: 'POST', credentials: 'same-origin' });
-      if (!response.ok) return;
-      const result = await response.json();
-      if (result.ok && result.expiresAt) state.sessionExpiresAt = new Date(result.expiresAt).getTime();
+      await fetch('/api/session/refresh', { method: 'POST', credentials: 'same-origin' });
     } catch {
       // Best effort — appka to zkusí znovu při dalším tiku.
     }
@@ -10137,15 +10086,6 @@
     el.classList.add('hiding');
     setTimeout(() => { el.hidden = true; el.classList.remove('hiding'); }, 500);
   }
-
-  $('#logoutBtn').onclick = async () => {
-    $('#logoutBtn').disabled = true;
-    try {
-      await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
-    } finally {
-      location.assign('/');
-    }
-  };
 
   // Collapsed by default: only the badge icon + title show; the holder name
   // unfolds on hover or keyboard focus (and is always in the accessible name).

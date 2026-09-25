@@ -1522,7 +1522,7 @@ async function computeCategoryTestStatsAll(env) {
 // Requires SPECIALIST_REALM_MIN_MARKED graded questions in the realm so a
 // single lucky answer can't win it.
 async function getRealmSpecialists(env) {
-  if (!env.USER_DATA) return {};
+  if (!env.DB) return {};
   const byUser = await computeCategoryTestStatsAll(env);
   const displayNames = await buildDisplayNameMap(env);
   const best = {};
@@ -3992,7 +3992,7 @@ async function deleteDepartmentSectionAttachment(request, env, session) {
 }
 
 // ---------- department recruitment board ----------
-// A site-wide "nástěnka": any Chief (or admin) can post a recruitment
+// The site-wide "Nábory" board (formerly "Nástěnka"): any Chief (or admin) can post a recruitment
 // notice for a department they manage, and any logged-in reader can send
 // an accreditation request from a posting. Requests are department-scoped,
 // not tied to one specific posting, and are approved/rejected by that
