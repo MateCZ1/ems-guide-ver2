@@ -2265,8 +2265,6 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .role-sync-chip.add { background: rgba(71, 224, 150, .14); color: #3fcf8e; }
 .role-sync-chip.remove { background: rgba(255, 90, 100, .14); color: #ff6b75; }
 .bot-divider-row { border-top-style: dashed; }
-.bot-divider-row > span { grid-column: span 2; }
 @media (max-width: 720px) {
   .bot-settings-group .bot-dept-row { grid-template-columns: 1fr; }
-  .bot-divider-row > span { grid-column: auto; }
 }

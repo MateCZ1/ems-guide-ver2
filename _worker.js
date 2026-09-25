@@ -4228,7 +4228,7 @@ const AUTHOR_PING_EVENTS = new Set(['event_created', 'posting_created', 'changel
 const MAX_PING_ROLES = 10;
 
 async function loadBotConfig(env) {
-  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, roleSyncError: null, dividerRole: '' };
+  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, roleSyncError: null, dividerRole: '', chiefDividerRole: '' };
   if (!env.DB) return config;
   try {
     const { results } = await env.DB.prepare('SELECT key, value FROM bot_config').all();
@@ -4236,6 +4236,7 @@ async function loadBotConfig(env) {
       if (row.key === 'notify_guild_id') config.notifyGuildId = String(row.value || '');
       if (row.key === 'role_sync') config.roleSync = row.value === '1';
       if (row.key === 'department_divider_role') config.dividerRole = String(row.value || '');
+      if (row.key === 'chief_divider_role') config.chiefDividerRole = String(row.value || '');
       if (row.key === 'role_sync_error') { try { config.roleSyncError = JSON.parse(row.value); } catch { /* ignore */ } }
       if (row.key === 'pingable_roles') config.pingableRoles = parseJsonList(row.value);
       if (row.key === 'rank_roles') {
@@ -4272,11 +4273,13 @@ async function roleSyncTargets(env, config) {
     if (row.discord_chief_role_id) chiefRoles.set(row.id, String(row.discord_chief_role_id));
   }
   const rankRoles = config.rankRoles || {};
-  // The divider line above the department roles on Discord: everyone with a
-  // department or Chief role gets it.
-  const dividerRole = /^\d{5,25}$/.test(config.dividerRole || '') ? config.dividerRole : '';
-  const managed = new Set([...Object.values(rankRoles), ...departmentRoles.values(), ...chiefRoles.values(), ...(dividerRole ? [dividerRole] : [])].map(String));
-  return { rankRoles, departmentRoles, chiefRoles, dividerRole, managed };
+  // The divider lines above the role groups on Discord: one for everyone with
+  // a department role, one for everyone with a Chief role.
+  const validRole = (id) => (/^\d{5,25}$/.test(id || '') ? id : '');
+  const dividerRole = validRole(config.dividerRole);
+  const chiefDividerRole = validRole(config.chiefDividerRole);
+  const managed = new Set([...Object.values(rankRoles), ...departmentRoles.values(), ...chiefRoles.values(), dividerRole, chiefDividerRole].filter(Boolean).map(String));
+  return { rankRoles, departmentRoles, chiefRoles, dividerRole, chiefDividerRole, managed };
 }
 
 // discordId → { name, callsign, roles } for active members (all, or just `ids`).
@@ -4297,7 +4300,8 @@ async function desiredRoleMap(env, targets, ids = null) {
     if (!entry) continue;
     if (targets.departmentRoles.has(row.department_id)) entry.roles.add(targets.departmentRoles.get(row.department_id));
     if (row.is_chief && targets.chiefRoles.has(row.department_id)) entry.roles.add(targets.chiefRoles.get(row.department_id));
-    if (targets.dividerRole && (targets.departmentRoles.has(row.department_id) || (row.is_chief && targets.chiefRoles.has(row.department_id)))) entry.roles.add(targets.dividerRole);
+    if (targets.dividerRole && targets.departmentRoles.has(row.department_id)) entry.roles.add(targets.dividerRole);
+    if (targets.chiefDividerRole && row.is_chief && targets.chiefRoles.has(row.department_id)) entry.roles.add(targets.chiefDividerRole);
   }
   return map;
 }
@@ -4677,6 +4681,7 @@ async function getBotSettings(env, session) {
     botConfigured: Boolean(botToken(env)),
     roleSync: config.roleSync,
     departmentDividerRole: config.dividerRole || '',
+    chiefDividerRole: config.chiefDividerRole || '',
     roleSyncError: config.roleSyncError,
     accessGuildId: env.DISCORD_GUILD_ID.trim(),
     notifyGuildId: guildId,
@@ -4717,7 +4722,7 @@ async function saveBotSettings(request, env, session) {
     if (guildId === notifyGuildId(env, config)) return json({ ok: true, changed: false });
     await env.DB.batch([
       configUpsert('notify_guild_id', guildId),
-      env.DB.prepare("DELETE FROM bot_config WHERE key IN ('pingable_roles', 'rank_roles', 'role_sync_error', 'department_divider_role')"),
+      env.DB.prepare("DELETE FROM bot_config WHERE key IN ('pingable_roles', 'rank_roles', 'role_sync_error', 'department_divider_role', 'chief_divider_role')"),
       env.DB.prepare("UPDATE bot_settings SET enabled = CASE WHEN target = 'dm' THEN enabled ELSE 0 END, target = CASE WHEN target = 'dm' THEN 'dm' ELSE '' END, mention_role = ''"),
       env.DB.prepare('UPDATE roster_departments SET discord_role_id = NULL, discord_chief_role_id = NULL'),
     ]);
@@ -4742,9 +4747,10 @@ async function saveBotSettings(request, env, session) {
        ON CONFLICT(event_key) DO UPDATE SET enabled = ?2, target = ?3, mention_role = ?4, updated_at = ?5, updated_by_name = ?6`
     ).bind(event.key, enabled ? 1 : 0, validTarget ? target : '', storedRole, nowIso, session.displayName || null));
   }
-  if (body?.departmentDividerRole !== undefined) {
-    const roleId = String(body.departmentDividerRole || '');
-    statements.push(/^\d{5,25}$/.test(roleId) ? configUpsert('department_divider_role', roleId) : env.DB.prepare("DELETE FROM bot_config WHERE key = 'department_divider_role'"));
+  for (const [field, key] of [['departmentDividerRole', 'department_divider_role'], ['chiefDividerRole', 'chief_divider_role']]) {
+    if (body?.[field] === undefined) continue;
+    const roleId = String(body[field] || '');
+    statements.push(/^\d{5,25}$/.test(roleId) ? configUpsert(key, roleId) : env.DB.prepare('DELETE FROM bot_config WHERE key = ?1').bind(key));
   }
   if (typeof body?.roleSync === 'boolean') {
     statements.push(configUpsert('role_sync', body.roleSync ? '1' : '0'));

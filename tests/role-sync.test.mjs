@@ -118,23 +118,25 @@ test('a refused role change keeps the web change and shows the error in settings
 
 const DIVIDER = '1500000000000000050';
 
-test('anyone with a department or Chief role also gets the divider line, and loses it with the last one', async () => {
+const CHIEF_DIVIDER = '1500000000000000051';
+
+test('department members get the department divider, Chiefs the Chief divider, and lose them with the last role', async () => {
   const ctx = await setup({ members: { 2: [CARDIO], 3: [CARDIO, CARDIO_CHIEF], 4: [EMT] } });
-  await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', { departmentDividerRole: DIVIDER });
-  assert.equal((await send(ctx, ctx.superCookie, 'GET', '/api/admin/bot-settings')).body.departmentDividerRole, DIVIDER);
+  await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', { departmentDividerRole: DIVIDER, chiefDividerRole: CHIEF_DIVIDER });
+  const saved = (await send(ctx, ctx.superCookie, 'GET', '/api/admin/bot-settings')).body;
+  assert.deepEqual([saved.departmentDividerRole, saved.chiefDividerRole], [DIVIDER, CHIEF_DIVIDER]);
 
   // Diego and Carla are in Cardiology, so the check wants the divider for both (Diego also misses his EMT role)
   const plan = await send(ctx, ctx.superCookie, 'GET', '/api/admin/role-sync');
-  assert.deepEqual(plan.body.changes.map((change) => [change.callsign, change.add.map((role) => role.id)]), [['EMT-1', [EMT, DIVIDER]], ['PM-1', [DIVIDER]]]);
+  assert.deepEqual(plan.body.changes.map((change) => [change.callsign, change.add.map((role) => role.id)]), [['EMT-1', [EMT, DIVIDER]], ['PM-1', [DIVIDER, CHIEF_DIVIDER]]]);
 
   await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'chirurgtest' });
   assert.deepEqual(ctx.members.get('4').sort(), [DIVIDER, EMT, SURGERY].sort());
   await send(ctx, ctx.adminCookie, 'DELETE', '/api/admin/roster/department', { discordId: '4', departmentId: 'chirurgtest' });
   assert.deepEqual(ctx.members.get('4'), [EMT]);
 
-  // Chief only (no department role mapped) still counts
-  await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', { departmentRoles: { kardiotest: '', chirurgtest: SURGERY } });
-  ctx.members.set('3', [CARDIO_CHIEF]);
-  await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '3', departmentId: 'kardiotest', isChief: true });
-  assert.deepEqual(ctx.members.get('3').sort(), [CARDIO_CHIEF, DIVIDER].sort());
+  // Olga becomes Chief of Cardiology: both dividers; Carla keeps only the department one
+  await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'kardiotest', isChief: true });
+  assert.deepEqual(ctx.members.get('4').sort(), [CARDIO, CARDIO_CHIEF, CHIEF_DIVIDER, DIVIDER, EMT].sort());
+  assert.deepEqual(ctx.members.get('3').sort(), [CARDIO, DIVIDER].sort());
 });
