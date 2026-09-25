@@ -2248,3 +2248,19 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .library-progress .realm-rings { margin-bottom: 20px; }
 .library-progress .specialists-grid { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
 @media (max-width: 900px) { .library-progress { grid-template-columns: 1fr; gap: 20px; } }
+
+/* Administrace → Discord oznámení → Synchronizace rolí */
+.role-sync-toggle { padding: 12px 18px 0; font-weight: 600; }
+.bot-settings-group > .role-sync-error { margin: 12px 18px 0; }
+.role-sync-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 18px; }
+.role-sync-actions small { color: var(--subtle); font-size: 12px; line-height: 1.5; flex: 1 1 260px; }
+.role-sync-plan { border-top: 1px solid var(--line); padding-bottom: 12px; }
+.role-sync-plan > .leave-banner { margin: 12px 18px 0; }
+.role-sync-ok { margin: 12px 18px 0; color: var(--accent); font-size: 13px; font-weight: 600; }
+.role-sync-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.role-sync-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 9px 18px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.role-sync-list li b { font-variant-numeric: tabular-nums; }
+.role-sync-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.role-sync-chip { padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.role-sync-chip.add { background: rgba(71, 224, 150, .14); color: #3fcf8e; }
+.role-sync-chip.remove { background: rgba(255, 90, 100, .14); color: #ff6b75; }

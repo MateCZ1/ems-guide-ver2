@@ -278,6 +278,8 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'GET') return getBotSettings(env, session);
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'POST') return saveBotSettings(request, env, session);
   if (url.pathname === '/api/admin/bot-settings/test' && request.method === 'POST') return testBotSetting(request, env, session);
+  if (url.pathname === '/api/admin/role-sync' && request.method === 'GET') return getRoleSyncPlan(env, session);
+  if (url.pathname === '/api/admin/role-sync' && request.method === 'POST') return applyRoleSyncPlan(env, session);
   if (url.pathname === '/api/discord/ping-options' && request.method === 'GET') return getPingOptions(request, env, session);
   if (url.pathname === '/api/vehicles' && request.method === 'GET') return getVehicles(env, session);
   if (url.pathname === '/api/vehicles' && request.method === 'POST') return saveVehicle(request, env, session);
@@ -3000,6 +3002,8 @@ async function syncRosterMember(env, discordId, nick, fallbackName, discordUsern
      VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?6)
      ON CONFLICT(discord_id) DO UPDATE SET tag = ?2, number = ?3, full_name = ?4, discord_username = ?5, active = 1, updated_at = ?6`
   ).bind(discordId, canonicalTag, number, parsed.name || fallbackName, username, nowIso).run();
+  // New to the roster or a different rank (renamed on Discord by hand).
+  await syncDiscordRoles(env, [discordId]);
 }
 
 async function getRoster(env, session) {
@@ -3105,6 +3109,7 @@ async function overrideRosterMember(request, env, session) {
      VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)
      ON CONFLICT(discord_id) DO UPDATE SET tag = ?2, number = ?3, full_name = ?4, active = 1, updated_at = ?5`
   ).bind(discordId, canonicalTag, number, fullName, nowIso).run();
+  await syncDiscordRoles(env, [discordId]);
   await logActivity(env, session, 'roster.override', `${fullName} → ${canonicalTag}-${number}`, { discordId, nick: skipDiscord ? null : nick });
   return json({ ok: true, callsign: `${canonicalTag}-${number}`, nick: skipDiscord ? null : nick, discordUpdated: !skipDiscord });
 }
@@ -3194,6 +3199,10 @@ async function assignRosterDepartment(request, env, session) {
 // this department", the only difference is who's allowed to call it and why.
 async function upsertMemberDepartment(env, discordId, departmentId, isChief) {
   const nowIso = new Date().toISOString();
+  // A new Chief replaces the old one, whose Chief role then has to go too.
+  const { results: previousChiefs } = isChief
+    ? await env.DB.prepare('SELECT discord_id FROM roster_member_departments WHERE department_id = ?1 AND is_chief = 1 AND discord_id != ?2').bind(departmentId, discordId).all()
+    : { results: [] };
   if (isChief) {
     await env.DB.prepare('UPDATE roster_member_departments SET is_chief = 0 WHERE department_id = ?1 AND discord_id != ?2')
       .bind(departmentId, discordId).run();
@@ -3203,6 +3212,7 @@ async function upsertMemberDepartment(env, discordId, departmentId, isChief) {
      VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT(discord_id, department_id) DO UPDATE SET is_chief = ?3`
   ).bind(discordId, departmentId, isChief ? 1 : 0, nowIso).run();
+  await syncDiscordRoles(env, [discordId, ...(previousChiefs || []).map((row) => row.discord_id)]);
 }
 
 async function removeRosterDepartment(request, env, session) {
@@ -3222,6 +3232,7 @@ async function removeRosterDepartment(request, env, session) {
     env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first(),
   ]);
   await env.DB.prepare('DELETE FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).run();
+  await syncDiscordRoles(env, [discordId]);
   await logActivity(env, session, 'roster.department_remove',
     `${member?.full_name || discordId} ⟵ ${department?.name || departmentId}`, { discordId, departmentId });
   return json({ ok: true });
@@ -3274,6 +3285,7 @@ async function deleteRosterDepartment(request, env, session) {
   if (!id) return json({ ok: false, error: 'Chybí ID oddělení.' }, 400);
   const row = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(id).first();
   const { results: attachmentRows } = await env.DB.prepare('SELECT r2_key FROM department_section_attachments WHERE department_id = ?1').bind(id).all();
+  await dropDepartmentRoles(env, id);
   // Everything that only exists for this department goes with it — nothing
   // else can reach these rows (or the R2 files) once the department is gone.
   await env.DB.batch([
@@ -3391,10 +3403,9 @@ async function setupProfile(request, env, session) {
 // nickname, which Discord only hands out to a bot with the privileged
 // "Server Members Intent" — env.DISCORD_BOT_TOKEN. Until that's set up,
 // this quietly no-ops instead of failing the whole cron run.
-async function fetchAllGuildMembers(env) {
+async function fetchAllGuildMembers(env, guildId = env.DISCORD_GUILD_ID.trim()) {
   const token = String(env.DISCORD_BOT_TOKEN || '').trim();
   if (!token) return null;
-  const guildId = env.DISCORD_GUILD_ID.trim();
   const members = [];
   let after = '0';
   for (;;) {
@@ -4215,12 +4226,14 @@ const AUTHOR_PING_EVENTS = new Set(['event_created', 'posting_created', 'changel
 const MAX_PING_ROLES = 10;
 
 async function loadBotConfig(env) {
-  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {} };
+  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, roleSyncError: null };
   if (!env.DB) return config;
   try {
     const { results } = await env.DB.prepare('SELECT key, value FROM bot_config').all();
     for (const row of (results || [])) {
       if (row.key === 'notify_guild_id') config.notifyGuildId = String(row.value || '');
+      if (row.key === 'role_sync') config.roleSync = row.value === '1';
+      if (row.key === 'role_sync_error') { try { config.roleSyncError = JSON.parse(row.value); } catch { /* ignore */ } }
       if (row.key === 'pingable_roles') config.pingableRoles = parseJsonList(row.value);
       if (row.key === 'rank_roles') {
         try {
@@ -4237,6 +4250,205 @@ async function loadBotConfig(env) {
 
 function notifyGuildId(env, config) {
   return config?.notifyGuildId || env.DISCORD_GUILD_ID.trim();
+}
+
+// ---------- role sync on the notification server ----------
+// When switched on, the web decides who has the roles mapped in Administrace →
+// Discord oznámení (rank, department, department Chief): the bot adds the ones
+// a person should have and takes away mapped ones they shouldn't. Roles that
+// aren't mapped are never touched, and neither is anyone without an active
+// callsign.
+const ROLE_SYNC_BATCH = 40; // role changes per request, under the Worker's 50-subrequest limit
+
+async function roleSyncTargets(env, config) {
+  const { results } = await env.DB.prepare('SELECT id, discord_role_id, discord_chief_role_id FROM roster_departments').all();
+  const departmentRoles = new Map();
+  const chiefRoles = new Map();
+  for (const row of (results || [])) {
+    if (row.discord_role_id) departmentRoles.set(row.id, String(row.discord_role_id));
+    if (row.discord_chief_role_id) chiefRoles.set(row.id, String(row.discord_chief_role_id));
+  }
+  const rankRoles = config.rankRoles || {};
+  const managed = new Set([...Object.values(rankRoles), ...departmentRoles.values(), ...chiefRoles.values()].map(String));
+  return { rankRoles, departmentRoles, chiefRoles, managed };
+}
+
+// discordId → { name, callsign, roles } for active members (all, or just `ids`).
+async function desiredRoleMap(env, targets, ids = null) {
+  const filter = ids ? ` AND discord_id IN (${ids.map((_, i) => `?${i + 1}`).join(',')})` : '';
+  const [{ results: members }, { results: memberships }] = await Promise.all([
+    env.DB.prepare(`SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1${filter}`).bind(...(ids || [])).all(),
+    env.DB.prepare(`SELECT discord_id, department_id, is_chief FROM roster_member_departments WHERE 1 = 1${filter}`).bind(...(ids || [])).all(),
+  ]);
+  const map = new Map();
+  for (const row of (members || [])) {
+    const roles = new Set();
+    if (targets.rankRoles[row.tag]) roles.add(String(targets.rankRoles[row.tag]));
+    map.set(String(row.discord_id), { name: row.full_name, callsign: `${row.tag}-${row.number}`, roles });
+  }
+  for (const row of (memberships || [])) {
+    const entry = map.get(String(row.discord_id));
+    if (!entry) continue;
+    if (targets.departmentRoles.has(row.department_id)) entry.roles.add(targets.departmentRoles.get(row.department_id));
+    if (row.is_chief && targets.chiefRoles.has(row.department_id)) entry.roles.add(targets.chiefRoles.get(row.department_id));
+  }
+  return map;
+}
+
+function roleDiff(current, wanted, managed) {
+  const has = new Set((current || []).map(String));
+  return {
+    add: [...wanted].filter((id) => !has.has(id)),
+    remove: [...has].filter((id) => managed.has(id) && !wanted.has(id)),
+  };
+}
+
+async function changeMemberRole(env, guildId, discordId, roleId, add) {
+  try {
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordId)}/roles/${encodeURIComponent(roleId)}`, {
+      method: add ? 'PUT' : 'DELETE',
+      headers: { Authorization: `Bot ${botToken(env)}`, 'X-Audit-Log-Reason': 'EMS Internal System: synchronizace rolí' },
+    });
+    if (response.ok) return { ok: true };
+    if (response.status === 429) {
+      const body = await response.json().catch(() => ({}));
+      return { ok: false, retryAfter: Math.ceil(Number(body?.retry_after) || 2), error: 'Discord chvíli brzdí, pokračuje se za pár sekund.' };
+    }
+    if (response.status === 403) return { ok: false, error: 'Bot nemá oprávnění měnit tuhle roli — potřebuje „Spravovat role“ a jeho role musí být v seznamu výš než role, kterou přiděluje.' };
+    if (response.status === 404) return { ok: false, error: 'Role nebo člověk už na oznamovacím serveru není.' };
+    return { ok: false, error: `Discord změnu role nepřijal (chyba ${response.status}).` };
+  } catch (error) {
+    console.error('discord role change failed:', error?.message || error);
+    return { ok: false, error: 'Discord teď neodpovídá.' };
+  }
+}
+
+async function recordRoleSyncError(env, message) {
+  await env.DB.prepare(
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('role_sync_error', ?1, ?2, NULL)
+     ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2`
+  ).bind(JSON.stringify({ at: new Date().toISOString(), message: String(message).slice(0, 300) }), new Date().toISOString()).run();
+}
+
+// Called after anything on the web changes someone's rank, departments or
+// Chief status. Never throws — a Discord hiccup must not undo the web change;
+// a failure is kept for the settings page instead.
+async function syncDiscordRoles(env, discordIds) {
+  try {
+    if (!env.DB || !botToken(env)) return;
+    const config = await loadBotConfig(env);
+    if (!config.roleSync) return;
+    const targets = await roleSyncTargets(env, config);
+    if (!targets.managed.size) return;
+    const ids = [...new Set(discordIds.map(String).filter(Boolean))];
+    if (!ids.length) return;
+    const guildId = notifyGuildId(env, config);
+    const wanted = await desiredRoleMap(env, targets, ids);
+    for (const id of ids) {
+      const entry = wanted.get(id);
+      if (!entry) continue;
+      const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(id)}`, { headers: { Authorization: `Bot ${botToken(env)}` } });
+      if (response.status === 404) continue; // not on the notification server
+      if (!response.ok) { await recordRoleSyncError(env, `${entry.name}: role se nepodařilo načíst z Discordu (chyba ${response.status}).`); continue; }
+      const member = await response.json();
+      const { add, remove } = roleDiff(member.roles, entry.roles, targets.managed);
+      for (const [roleId, isAdd] of [...add.map((r) => [r, true]), ...remove.map((r) => [r, false])]) {
+        const result = await changeMemberRole(env, guildId, id, roleId, isAdd);
+        if (!result.ok) { await recordRoleSyncError(env, `${entry.name}: ${result.error}`); break; }
+      }
+    }
+  } catch (error) {
+    console.error('role sync failed:', error?.message || error);
+  }
+}
+
+// A department about to be deleted: its members lose its roles first (after
+// the delete the roles aren't mapped any more, so a later sync wouldn't).
+async function dropDepartmentRoles(env, departmentId) {
+  try {
+    if (!env.DB || !botToken(env)) return;
+    const config = await loadBotConfig(env);
+    if (!config.roleSync) return;
+    const department = await env.DB.prepare('SELECT discord_role_id, discord_chief_role_id FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+    if (!department?.discord_role_id && !department?.discord_chief_role_id) return;
+    const { results } = await env.DB.prepare('SELECT discord_id, is_chief FROM roster_member_departments WHERE department_id = ?1').bind(departmentId).all();
+    const guildId = notifyGuildId(env, config);
+    let budget = ROLE_SYNC_BATCH;
+    for (const row of (results || [])) {
+      for (const roleId of [department.discord_role_id, row.is_chief ? department.discord_chief_role_id : null].filter(Boolean)) {
+        if (budget-- <= 0) return;
+        await changeMemberRole(env, guildId, String(row.discord_id), String(roleId), false);
+      }
+    }
+  } catch (error) {
+    console.error('department role cleanup failed:', error?.message || error);
+  }
+}
+
+async function buildRoleSyncPlan(env, config) {
+  const guildId = notifyGuildId(env, config);
+  const targets = await roleSyncTargets(env, config);
+  const [members, roles] = await Promise.all([fetchAllGuildMembers(env, guildId), fetchGuildRoles(env, guildId)]);
+  if (members === null) return { error: 'Seznam členů oznamovacího serveru se nepodařilo načíst — je tam bot a má zapnutý „Server Members Intent“?' };
+  const roleNames = Object.fromEntries((roles || []).map((role) => [role.id, role.name]));
+  const onServer = new Map(members.map((member) => [String(member.user?.id || ''), member.roles || []]));
+  const wanted = await desiredRoleMap(env, targets);
+  const changes = [];
+  const notOnServer = [];
+  for (const [id, entry] of wanted) {
+    if (!onServer.has(id)) {
+      if (entry.roles.size) notOnServer.push(`${entry.callsign} ${entry.name}`);
+      continue;
+    }
+    const { add, remove } = roleDiff(onServer.get(id), entry.roles, targets.managed);
+    if (add.length || remove.length) changes.push({ discordId: id, name: entry.name, callsign: entry.callsign, add, remove });
+  }
+  changes.sort((a, b) => a.callsign.localeCompare(b.callsign, 'cs'));
+  notOnServer.sort((a, b) => a.localeCompare(b, 'cs'));
+  return { guildId, changes, notOnServer, roleNames, mappedRoles: targets.managed.size };
+}
+
+async function getRoleSyncPlan(env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!botToken(env)) return json({ ok: false, error: 'Discord bot není na serveru nastavený.' }, 400);
+  const plan = await buildRoleSyncPlan(env, await loadBotConfig(env));
+  if (plan.error) return json({ ok: false, error: plan.error }, 502);
+  const named = (ids) => ids.map((id) => ({ id, name: plan.roleNames[id] || 'neznámá role' }));
+  return json({
+    ok: true,
+    mappedRoles: plan.mappedRoles,
+    changes: plan.changes.map((change) => ({ ...change, add: named(change.add), remove: named(change.remove) })),
+    notOnServer: plan.notOnServer,
+  });
+}
+
+// Carries out the plan a batch at a time; the page calls it again until
+// nothing is left.
+async function applyRoleSyncPlan(env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!botToken(env)) return json({ ok: false, error: 'Discord bot není na serveru nastavený.' }, 400);
+  const plan = await buildRoleSyncPlan(env, await loadBotConfig(env));
+  if (plan.error) return json({ ok: false, error: plan.error }, 502);
+  const ops = plan.changes.flatMap((change) => [
+    ...change.add.map((roleId) => ({ change, roleId, add: true })),
+    ...change.remove.map((roleId) => ({ change, roleId, add: false })),
+  ]);
+  let applied = 0;
+  for (const op of ops.slice(0, ROLE_SYNC_BATCH)) {
+    const result = await changeMemberRole(env, plan.guildId, op.change.discordId, op.roleId, op.add);
+    if (!result.ok) {
+      if (applied) await logActivity(env, session, 'roles.sync', `${applied} změn rolí`, null);
+      if (result.retryAfter) return json({ ok: true, applied, remaining: ops.length - applied, retryAfter: result.retryAfter });
+      return json({ ok: false, applied, error: `${op.change.callsign} ${op.change.name}: ${result.error}` }, 502);
+    }
+    applied += 1;
+  }
+  if (applied) await logActivity(env, session, 'roles.sync', `${applied} změn rolí`, null);
+  const remaining = ops.length - applied;
+  if (!remaining) await env.DB.prepare("DELETE FROM bot_config WHERE key = 'role_sync_error'").run();
+  return json({ ok: true, applied, remaining });
 }
 
 async function fetchBotGuilds(env) {
@@ -4455,6 +4667,8 @@ async function getBotSettings(env, session) {
   return json({
     ok: true,
     botConfigured: Boolean(botToken(env)),
+    roleSync: config.roleSync,
+    roleSyncError: config.roleSyncError,
     accessGuildId: env.DISCORD_GUILD_ID.trim(),
     notifyGuildId: guildId,
     guilds: guilds || [],
@@ -4494,7 +4708,7 @@ async function saveBotSettings(request, env, session) {
     if (guildId === notifyGuildId(env, config)) return json({ ok: true, changed: false });
     await env.DB.batch([
       configUpsert('notify_guild_id', guildId),
-      env.DB.prepare("DELETE FROM bot_config WHERE key IN ('pingable_roles', 'rank_roles')"),
+      env.DB.prepare("DELETE FROM bot_config WHERE key IN ('pingable_roles', 'rank_roles', 'role_sync_error')"),
       env.DB.prepare("UPDATE bot_settings SET enabled = CASE WHEN target = 'dm' THEN enabled ELSE 0 END, target = CASE WHEN target = 'dm' THEN 'dm' ELSE '' END, mention_role = ''"),
       env.DB.prepare('UPDATE roster_departments SET discord_role_id = NULL, discord_chief_role_id = NULL'),
     ]);
@@ -4518,6 +4732,10 @@ async function saveBotSettings(request, env, session) {
       `INSERT INTO bot_settings (event_key, enabled, target, mention_role, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
        ON CONFLICT(event_key) DO UPDATE SET enabled = ?2, target = ?3, mention_role = ?4, updated_at = ?5, updated_by_name = ?6`
     ).bind(event.key, enabled ? 1 : 0, validTarget ? target : '', storedRole, nowIso, session.displayName || null));
+  }
+  if (typeof body?.roleSync === 'boolean') {
+    statements.push(configUpsert('role_sync', body.roleSync ? '1' : '0'));
+    if (!body.roleSync) statements.push(env.DB.prepare("DELETE FROM bot_config WHERE key = 'role_sync_error'"));
   }
   if (Array.isArray(body?.pingableRoles)) {
     const ids = [...new Set(body.pingableRoles.map(String).filter((id) => /^\d{5,25}$/.test(id)))];
@@ -5508,6 +5726,7 @@ async function executePromotionRequest(request, env, session) {
     .bind(id, nowIso, session.sub, session.displayName || null, callsign).run();
   if (!marked?.meta?.changes) return json({ ok: false, error: 'Tohle povýšení mezitím provedl někdo jiný.' }, 409);
   await env.DB.prepare('UPDATE roster_members SET tag = ?2, number = ?3, updated_at = ?4 WHERE discord_id = ?1').bind(reqRow.discord_id, position.tag, number, nowIso).run();
+  await syncDiscordRoles(env, [reqRow.discord_id]);
 
   await notify(env, reqRow.discord_id, 'promotion_executed', `Tvoje povýšení na ${reqRow.desired_position} bylo provedeno. Nová volačka: ${callsign}.`, 'promotions');
   const botSettings = await loadBotSettings(env);

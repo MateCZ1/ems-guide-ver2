@@ -1,0 +1,117 @@
+// Role sync on the notification server — against real SQLite (see tests/support/real-worker.mjs).
+// Roster: 100 admin (Head), 101 super admin (Director), 2 Diego (EMT, Cardiology),
+// 3 Carla (PM, Chief of Cardiology), 4 Olga (EMT, no department).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+import { ADMIN, SUPER, makeEnv, login, discordFetch } from './support/real-worker.mjs';
+
+const EMS = '1600000000000000888';
+const CARDIO = '1500000000000000001';
+const SURGERY = '1500000000000000002';
+const CARDIO_CHIEF = '1500000000000000003';
+const EMT = '1500000000000000004';
+const UNMAPPED = '1500000000000000099';
+
+// The main EMS server as the bot sees it; role changes land in ctx.ops.
+function emsServer(ctx, members) {
+  ctx.members = new Map(Object.entries(members));
+  ctx.ops = [];
+  ctx.deny = false;
+  return async (url, init) => {
+    const method = init?.method || 'GET';
+    if (url.includes(`/guilds/${EMS}/members?`)) return Response.json([...ctx.members].map(([id, roles]) => ({ user: { id }, roles })));
+    const roleChange = url.match(new RegExp(`/guilds/${EMS}/members/(\\d+)/roles/(\\d+)$`));
+    if (roleChange) {
+      if (ctx.deny) return new Response('{}', { status: 403 });
+      const [, id, role] = roleChange;
+      const roles = new Set(ctx.members.get(id));
+      if (method === 'PUT') roles.add(role); else roles.delete(role);
+      ctx.members.set(id, [...roles]);
+      ctx.ops.push(`${method === 'PUT' ? '+' : '-'}${id}:${role}`);
+      return new Response(null, { status: 204 });
+    }
+    const member = url.match(new RegExp(`/guilds/${EMS}/members/(\\d+)$`));
+    if (member) return ctx.members.has(member[1]) ? Response.json({ user: { id: member[1] }, roles: ctx.members.get(member[1]) }) : new Response('{}', { status: 404 });
+    return null;
+  };
+}
+
+async function send(ctx, cookie, method, path, body) {
+  const original = globalThis.fetch;
+  globalThis.fetch = discordFetch(ctx.sent, ctx.server);
+  try {
+    const response = await worker.fetch(new Request(`https://ems.test${path}`, {
+      method, headers: { Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
+    }), ctx.env);
+    return { status: response.status, body: await response.json() };
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+async function setup({ roleSync = true, members = { 2: [], 3: [CARDIO, CARDIO_CHIEF], 4: [EMT, UNMAPPED] } } = {}) {
+  const ctx = makeEnv();
+  ctx.server = emsServer(ctx, members);
+  ctx.superCookie = await login(ctx, '101', SUPER);
+  ctx.adminCookie = await login(ctx, '100', ADMIN);
+  assert.equal((await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', { notifyGuildId: EMS })).status, 200);
+  const saved = await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', {
+    roleSync,
+    departmentRoles: { kardiotest: CARDIO, chirurgtest: SURGERY },
+    departmentChiefRoles: { kardiotest: CARDIO_CHIEF },
+    rankRoles: { EMT },
+  });
+  assert.equal(saved.status, 200);
+  ctx.ops = [];
+  return ctx;
+}
+
+test('assigning and removing a department adds and takes away its role', async () => {
+  const ctx = await setup();
+  assert.equal((await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'chirurgtest' })).status, 200);
+  assert.deepEqual(ctx.ops, [`+4:${SURGERY}`]);
+  ctx.ops = [];
+  assert.equal((await send(ctx, ctx.adminCookie, 'DELETE', '/api/admin/roster/department', { discordId: '4', departmentId: 'chirurgtest' })).status, 200);
+  assert.deepEqual(ctx.ops, [`-4:${SURGERY}`]);
+  // roles that aren't mapped are never touched
+  assert.ok(ctx.members.get('4').includes(UNMAPPED));
+});
+
+test('a new Chief gets the Chief role and the previous Chief loses it', async () => {
+  const ctx = await setup();
+  await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'kardiotest', isChief: true });
+  assert.deepEqual(ctx.members.get('4').sort(), [CARDIO, CARDIO_CHIEF, EMT, UNMAPPED].sort());
+  assert.deepEqual(ctx.members.get('3'), [CARDIO]);
+});
+
+test('with the switch off nothing on Discord changes', async () => {
+  const ctx = await setup({ roleSync: false });
+  assert.equal((await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'chirurgtest' })).status, 200);
+  assert.deepEqual(ctx.ops, []);
+});
+
+test('check lists the differences and apply fixes them', async () => {
+  const ctx = await setup({ members: { 3: [CARDIO, CARDIO_CHIEF, SURGERY], 4: [EMT] } });
+  const plan = await send(ctx, ctx.superCookie, 'GET', '/api/admin/role-sync');
+  assert.equal(plan.status, 200);
+  assert.deepEqual(plan.body.changes.map((change) => [change.callsign, change.add.map((role) => role.id), change.remove.map((role) => role.id)]), [
+    ['PM-1', [], [SURGERY]],
+  ]);
+  // Diego should have EMT + Cardiology but isn't on the EMS server
+  assert.deepEqual(plan.body.notOnServer, ['EMT-1 Diego Ramirez']);
+  assert.equal((await send(ctx, ctx.adminCookie, 'GET', '/api/admin/role-sync')).status, 403);
+
+  const applied = await send(ctx, ctx.superCookie, 'POST', '/api/admin/role-sync', {});
+  assert.deepEqual([applied.body.applied, applied.body.remaining], [1, 0]);
+  assert.deepEqual((await send(ctx, ctx.superCookie, 'GET', '/api/admin/role-sync')).body.changes, []);
+});
+
+test('a refused role change keeps the web change and shows the error in settings', async () => {
+  const ctx = await setup();
+  ctx.deny = true;
+  assert.equal((await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'chirurgtest' })).status, 200);
+  assert.ok(ctx.db.prepare("SELECT 1 FROM roster_member_departments WHERE discord_id = '4' AND department_id = 'chirurgtest'").get());
+  const settings = await send(ctx, ctx.superCookie, 'GET', '/api/admin/bot-settings');
+  assert.match(settings.body.roleSyncError.message, /Olga Outsider: Bot nemá oprávnění/);
+});
