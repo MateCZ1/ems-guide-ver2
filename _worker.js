@@ -91,8 +91,15 @@ async function route(request, env) {
     if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405, headers: { ...securityHeaders('text/plain; charset=utf-8'), Allow: 'POST' } });
     // A cross-site form could still POST here (the response just clears the
     // cookie, it needs none), so only accept requests from this site itself.
+    // Our own plain <form> posts (e.g. on the "no section" page) arrive with
+    // "Origin: null" because every page sets Referrer-Policy: no-referrer, so
+    // the browser's Sec-Fetch-Site decides when it's there.
     const origin = request.headers.get('Origin');
-    if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403, headers: securityHeaders('text/plain; charset=utf-8') });
+    const fetchSite = request.headers.get('Sec-Fetch-Site');
+    const crossSite = fetchSite
+      ? !['same-origin', 'none'].includes(fetchSite)
+      : Boolean(origin && origin !== 'null' && origin !== url.origin);
+    if (crossSite) return new Response('Forbidden', { status: 403, headers: securityHeaders('text/plain; charset=utf-8') });
     return logout(request);
   }
 

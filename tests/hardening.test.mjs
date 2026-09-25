@@ -121,4 +121,12 @@ test('odhlásit jde jen přes POST z tohoto webu, ne odkazem ani z cizí stránk
   const sameSite = await call(env, cookie, 'POST', '/auth/logout', null, { Origin: 'https://ems.test' });
   assert.equal(sameSite.status, 303);
   assert.match(sameSite.headers.getSetCookie().find((v) => v.startsWith('ems_session=')), /Max-Age=0/);
+  // a cross-site form that the browser labels with Origin: null
+  const crossNull = await call(env, cookie, 'POST', '/auth/logout', null, { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' });
+  assert.equal(crossNull.status, 403);
+
+  // our own <form> on the "no section" page: Referrer-Policy no-referrer makes it Origin: null
+  const ownForm = await call(env, cookie, 'POST', '/auth/logout', null, { Origin: 'null', 'Sec-Fetch-Site': 'same-origin' });
+  assert.equal(ownForm.status, 303);
+  assert.match(ownForm.headers.getSetCookie().find((v) => v.startsWith('ems_session=')), /Max-Age=0/);
 });
