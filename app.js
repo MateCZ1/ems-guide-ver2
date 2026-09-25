@@ -164,6 +164,9 @@
     let output = escapeHtml(value);
     output = output.replace(/\[([^\]]+)]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
     output = output.replace(/`([^`]+)`/g, '<code>$1</code>');
+    // Discord's underline / strikethrough, so the same text works there too.
+    output = output.replace(/__([^_]+)__/g, '<u>$1</u>');
+    output = output.replace(/~~([^~]+)~~/g, '<s>$1</s>');
     output = output.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     output = output.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
     return output;
@@ -243,6 +246,262 @@
     }
     closeList();
     return html.join('\n');
+  }
+
+  // ---------- rich text editor ----------
+  // A click-to-format editor laid over the markdown textareas. People see and
+  // format the text directly (sizes, bold, underline, lists…); underneath it
+  // is still the same small markdown dialect markdownToHtml renders — so
+  // storage, rendering and Discord messages don't change. The textarea stays
+  // in the DOM (hidden) and is kept in sync, so the forms keep reading
+  // textarea.value; it is only rewritten once the person actually edits.
+  const RICH_BLOCKS = [
+    ['p', 'Normální text'],
+    ['h2', 'Velký nadpis'],
+    ['h3', 'Menší nadpis'],
+    ['note', 'Malá poznámka'],
+  ];
+
+  function richInlineToMarkdown(node) {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent.replace(/[\s ]+/g, ' ');
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const tag = node.tagName;
+    if (tag === 'BR') return ' ';
+    const inner = [...node.childNodes].map(richInlineToMarkdown).join('');
+    // Markers go around the text, never around its edge spaces ("**a** b", not "**a **b").
+    const wrapIn = (text, marker) => {
+      const [, lead, core, trail] = text.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      return core ? `${lead}${marker}${core}${marker}${trail}` : text;
+    };
+    if (tag === 'A') {
+      const href = node.getAttribute('href') || '';
+      return /^https?:\/\//i.test(href) && inner.trim() ? `[${inner.trim()}](${href})` : inner;
+    }
+    const style = node.style || {};
+    const decoration = `${style.textDecoration || ''} ${style.textDecorationLine || ''}`;
+    let out = inner;
+    if (tag === 'CODE') out = wrapIn(out, '`');
+    if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL' || /line-through/.test(decoration)) out = wrapIn(out, '~~');
+    if (tag === 'U' || /underline/.test(decoration)) out = wrapIn(out, '__');
+    if (tag === 'I' || tag === 'EM' || style.fontStyle === 'italic') out = wrapIn(out, '*');
+    if (tag === 'B' || tag === 'STRONG' || /^(bold|[6-9]00)$/.test(style.fontWeight || '')) out = wrapIn(out, '**');
+    return out;
+  }
+
+  function richToMarkdown(root) {
+    const blocks = [];
+    let loose = [];
+    const flushLoose = () => {
+      const text = loose.map(richInlineToMarkdown).join('').trim();
+      if (text) blocks.push(text);
+      loose = [];
+    };
+    // A paragraph-like element: its <br>s split it into separate paragraphs.
+    const paragraphs = (element, prefix = '') => {
+      const out = [];
+      let current = [];
+      const flush = () => {
+        const text = current.map(richInlineToMarkdown).join('').trim();
+        if (text) out.push(`${prefix}${text}`);
+        current = [];
+      };
+      for (const child of element.childNodes) {
+        if (child.nodeName === 'BR') flush();
+        else if (child.nodeType === Node.ELEMENT_NODE && /^(P|DIV|H[1-6]|UL|OL|BLOCKQUOTE)$/.test(child.tagName)) { flush(); out.push(...blockToMarkdown(child)); }
+        else current.push(child);
+      }
+      flush();
+      return out;
+    };
+    const listItems = (list, depthPrefix = '') => {
+      const ordered = list.tagName === 'OL';
+      let number = Number(list.getAttribute('start')) || 1;
+      const lines = [];
+      for (const item of list.children) {
+        if (item.tagName !== 'LI') continue;
+        const nested = [...item.children].filter((child) => child.tagName === 'UL' || child.tagName === 'OL');
+        const text = [...item.childNodes].filter((child) => !nested.includes(child)).map(richInlineToMarkdown).join('').trim();
+        if (text) lines.push(`${depthPrefix}${ordered ? `${number}.` : '-'} ${text}`);
+        number += 1;
+        nested.forEach((sub) => lines.push(...listItems(sub, depthPrefix)));
+      }
+      return lines;
+    };
+    const blockToMarkdown = (element) => {
+      const tag = element.tagName;
+      if (/^H[1-6]$/.test(tag)) {
+        const text = richInlineToMarkdown(element).trim();
+        return text ? [`${'#'.repeat(Math.min(3, Number(tag[1])))} ${text}`] : [];
+      }
+      if (tag === 'UL' || tag === 'OL') { const lines = listItems(element); return lines.length ? [lines.join('\n')] : []; }
+      if (tag === 'BLOCKQUOTE') {
+        const lines = paragraphs(element).map((line) => line.replace(/^(> |-# |#+ )/, ''));
+        return lines.length ? [lines.map((line) => `> ${line}`).join('\n')] : [];
+      }
+      if (tag === 'P' && element.classList.contains('discord-note')) return paragraphs(element, '-# ');
+      return paragraphs(element);
+    };
+    for (const child of root.childNodes) {
+      if (child.nodeType === Node.ELEMENT_NODE && /^(P|DIV|H[1-6]|UL|OL|BLOCKQUOTE)$/.test(child.tagName)) {
+        flushLoose();
+        blocks.push(...blockToMarkdown(child));
+      } else if (child.nodeName === 'BR') {
+        flushLoose();
+      } else {
+        loose.push(child);
+      }
+    }
+    flushLoose();
+    return blocks.join('\n\n');
+  }
+
+  function attachRichEditor(textarea, { compact = false } = {}) {
+    if (!textarea || textarea.dataset.rich) return;
+    textarea.dataset.rich = '1';
+    const wrapper = document.createElement('div');
+    wrapper.className = `rte${compact ? ' rte-compact' : ''}`;
+    wrapper.innerHTML = `
+      <div class="rte-toolbar" role="toolbar" aria-label="Formátování textu">
+        <select class="rte-block" aria-label="Velikost a styl textu">${RICH_BLOCKS.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select>
+        <span class="rte-sep" aria-hidden="true"></span>
+        <button type="button" data-rte="bold" title="Tučně (Ctrl+B)" aria-label="Tučně"><b>B</b></button>
+        <button type="button" data-rte="italic" title="Kurzíva (Ctrl+I)" aria-label="Kurzíva"><i>I</i></button>
+        <button type="button" data-rte="underline" title="Podtržení (Ctrl+U)" aria-label="Podtržení"><u>U</u></button>
+        <button type="button" data-rte="strikeThrough" title="Přeškrtnutí" aria-label="Přeškrtnutí"><s>S</s></button>
+        <span class="rte-sep" aria-hidden="true"></span>
+        <button type="button" data-rte="insertUnorderedList" title="Odrážky" aria-label="Odrážky"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="7" r="1.4"/><circle cx="5" cy="12" r="1.4"/><circle cx="5" cy="17" r="1.4"/><path d="M9.5 7H20M9.5 12H20M9.5 17H20"/></svg></button>
+        <button type="button" data-rte="insertOrderedList" title="Číslovaný seznam" aria-label="Číslovaný seznam"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 7H20M9.5 12H20M9.5 17H20"/><text x="2.5" y="9">1</text><text x="2.5" y="14.5">2</text><text x="2.5" y="20">3</text></svg></button>
+        <button type="button" data-rte="quote" title="Zvýrazněný blok (citace)" aria-label="Citace"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M9 8h10M9 12h10M9 16h7"/></svg></button>
+        <button type="button" data-rte="link" title="Vložit odkaz" aria-label="Odkaz"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/></svg></button>
+        <span class="rte-sep" aria-hidden="true"></span>
+        <button type="button" data-rte="removeFormat" title="Zrušit formátování vybraného textu" aria-label="Zrušit formátování"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12M12 5l-3 14M15 14l5 5M20 14l-5 5"/></svg></button>
+      </div>
+      <div class="rte-area" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true" lang="cs"></div>`;
+    const area = $('.rte-area', wrapper);
+    const blockSelect = $('.rte-block', wrapper);
+    area.setAttribute('aria-label', textarea.getAttribute('aria-label') || 'Text');
+    if (textarea.placeholder) area.dataset.placeholder = textarea.placeholder;
+    textarea.before(wrapper);
+    textarea.hidden = true;
+
+    const load = () => {
+      area.innerHTML = markdownToHtml(textarea.value, 'rte');
+      area.classList.toggle('is-empty', !area.textContent.trim());
+    };
+    load();
+    // Something else put new markdown in (e.g. restoring an older version).
+    textarea.richRefresh = load;
+    textarea.focus = () => area.focus();
+
+    const sync = () => {
+      textarea.value = richToMarkdown(area);
+      area.classList.toggle('is-empty', !area.textContent.trim());
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    area.addEventListener('input', sync);
+    area.addEventListener('focus', () => {
+      try { document.execCommand('defaultParagraphSeparator', false, 'p'); document.execCommand('styleWithCSS', false, false); } catch { /* old browser */ }
+    });
+    // Pasted text comes in plain — no fonts/colours from Word or other sites.
+    area.addEventListener('paste', (event) => {
+      event.preventDefault();
+      const text = event.clipboardData?.getData('text/plain') || '';
+      document.execCommand('insertText', false, text);
+    });
+    // Ctrl/⌘+S still saves where the form supports it.
+    area.addEventListener('keydown', (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        textarea.dispatchEvent(new KeyboardEvent('keydown', { key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, bubbles: true }));
+      }
+    });
+
+    let savedRange = null;
+    const inArea = (node) => node && area.contains(node.nodeType === Node.ELEMENT_NODE ? node : node.parentNode);
+    const currentBlock = () => {
+      const selection = getSelection();
+      let node = selection && selection.rangeCount ? selection.getRangeAt(0).startContainer : null;
+      if (!inArea(node)) return null;
+      if (node.nodeType !== Node.ELEMENT_NODE) node = node.parentNode;
+      while (node && node !== area && !/^(P|DIV|H[1-6]|LI|BLOCKQUOTE)$/.test(node.tagName)) node = node.parentNode;
+      return node && node !== area ? node : null;
+    };
+    const restore = () => {
+      area.focus();
+      if (savedRange) { const selection = getSelection(); selection.removeAllRanges(); selection.addRange(savedRange); }
+    };
+    const refreshToolbar = () => {
+      const selection = getSelection();
+      if (!selection || !selection.rangeCount || !inArea(selection.anchorNode)) return;
+      savedRange = selection.getRangeAt(0).cloneRange();
+      $$('[data-rte]', wrapper).forEach((button) => {
+        let on = false;
+        try { on = ['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList', 'insertOrderedList'].includes(button.dataset.rte) && document.queryCommandState(button.dataset.rte); } catch { on = false; }
+        if (button.dataset.rte === 'quote') on = Boolean(currentBlock()?.closest('blockquote'));
+        button.classList.toggle('on', on);
+        button.setAttribute('aria-pressed', String(on));
+      });
+      const block = currentBlock();
+      const tag = block?.tagName;
+      blockSelect.value = tag === 'H1' || tag === 'H2' ? 'h2' : tag === 'H3' ? 'h3' : block?.classList?.contains('discord-note') ? 'note' : 'p';
+    };
+    const onSelectionChange = () => {
+      if (!wrapper.isConnected) { document.removeEventListener('selectionchange', onSelectionChange); return; }
+      refreshToolbar();
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+
+    const setBlock = (value) => {
+      restore();
+      const quote = currentBlock()?.closest('blockquote');
+      if (quote && value === 'p') {
+        // Leaving a quote: its lines become plain paragraphs again.
+        const paragraphsFromQuote = [...quote.childNodes];
+        quote.replaceWith(...(paragraphsFromQuote.length ? paragraphsFromQuote : [document.createElement('p')]));
+      }
+      document.execCommand('formatBlock', false, value === 'note' ? 'p' : value);
+      const block = currentBlock();
+      if (block && block.tagName === 'P') block.classList.toggle('discord-note', value === 'note');
+      sync();
+      refreshToolbar();
+    };
+    blockSelect.addEventListener('change', () => setBlock(blockSelect.value));
+
+    $$('[data-rte]', wrapper).forEach((button) => {
+      // Keep the text selection when clicking a toolbar button.
+      button.addEventListener('mousedown', (event) => event.preventDefault());
+      button.addEventListener('click', () => {
+        const command = button.dataset.rte;
+        restore();
+        if (command === 'quote') {
+          const quote = currentBlock()?.closest('blockquote');
+          if (quote) setBlock('p'); else { document.execCommand('formatBlock', false, 'blockquote'); sync(); }
+        } else if (command === 'link') {
+          const url = prompt('Adresa odkazu (začíná https://):', 'https://');
+          if (!url || !/^https?:\/\/\S+$/i.test(url.trim())) return;
+          const selection = getSelection();
+          if (selection && !selection.isCollapsed) document.execCommand('createLink', false, url.trim());
+          else document.execCommand('insertHTML', false, `<a href="${escapeHtml(url.trim())}">${escapeHtml(url.trim())}</a>`);
+          sync();
+        } else if (command === 'removeFormat') {
+          document.execCommand('removeFormat');
+          document.execCommand('unlink');
+          sync();
+        } else {
+          document.execCommand(command);
+          sync();
+        }
+        refreshToolbar();
+      });
+    });
+    return area;
+  }
+
+  // Swap every markdown textarea in a freshly opened editor for the rich one
+  // and hide the raw-markdown preview, which it makes pointless.
+  function enhanceMarkdownEditor(editor, selector = 'textarea.content-editor-text', options) {
+    $$(selector, editor).forEach((textarea) => attachRichEditor(textarea, options));
+    $$('[data-ce="preview"], .content-editor-preview, [data-preview]', editor).forEach((element) => { element.hidden = true; element.style.display = 'none'; });
   }
 
   function topicIcon(topic) {
@@ -1216,7 +1475,6 @@
     editor.innerHTML = `
       <div class="content-editor-head">
         <b>${simple ? 'Úprava krátkého popisu' : 'Úprava textu bloku'}</b>
-        ${simple ? '' : '<span>Markdown: <code>## nadpis</code> <code>### podnadpis</code> <code>**tučně**</code> <code>- odrážka</code> <code>&gt; citace</code> <code>-# poznámka</code></span>'}
       </div>
       <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text k úpravě"></textarea>
       <div class="content-editor-preview" hidden></div>
@@ -1239,6 +1497,7 @@
     const historyBox = $('.content-editor-history', editor);
     const buttons = $$('[data-ce]', editor);
     textarea.value = initial;
+    if (!simple) enhanceMarkdownEditor(editor);
     const autosize = () => {
       textarea.style.height = 'auto';
       textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`;
@@ -1316,6 +1575,7 @@
         $$('[data-ce-load]', historyBox).forEach((button) => button.onclick = () => {
           const key = button.dataset.ceLoad;
           textarea.value = key === 'orig' ? result.original : result.entries[Number(key.slice(1))].value;
+          textarea.richRefresh?.();
           autosize();
           textarea.focus();
         });
@@ -3908,7 +4168,6 @@
     editor.innerHTML = `
       <div class="content-editor-head">
         <b>Nový záznam</b>
-        <span>Markdown: <code>## nadpis</code> <code>**tučně**</code> <code>- odrážka</code></span>
       </div>
       <input type="text" class="content-editor-title" placeholder="Nadpis" maxlength="140">
       <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text záznamu"></textarea>
@@ -3921,6 +4180,7 @@
         <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
       </div>`;
     anchor.appendChild(editor);
+    enhanceMarkdownEditor(editor);
 
     const titleInput = $('.content-editor-title', editor);
     const textarea = $('.content-editor-text', editor);
@@ -4166,7 +4426,6 @@
     editor.innerHTML = `
       <div class="content-editor-head">
         <b>${uniform ? 'Upravit oblečení' : 'Nové oblečení'}</b>
-        <span>Markdown: <code>**tučně**</code> <code>- odrážka</code> <code>## nadpis</code></span>
       </div>
       <input type="text" class="content-editor-title" id="uniformTitleInput" placeholder="Název, např. Služební uniforma" maxlength="120" value="${escapeHtml(uniform?.title || '')}">
       <input type="text" class="content-editor-title uniform-variant-input" id="uniformVariantInput" placeholder="Varianta (nepovinné), např. Letní / Zimní" maxlength="60" value="${escapeHtml(uniform?.variant || '')}">
@@ -4199,6 +4458,7 @@
       </div>
       ${uniform ? '' : '<p class="edit-note">Obrázky přidáš po uložení přímo na kartě oblečení.</p>'}`;
     if (card) { card.hidden = true; card.after(editor); } else { $('#uniformEditorPanel').appendChild(editor); }
+    enhanceMarkdownEditor(editor, 'textarea[data-side]', { compact: true });
 
     // Clothing parts: the uniform's own list, or the default template for a
     // new uniform (and for older ones saved before parts existed).
@@ -6454,7 +6714,6 @@
     editor.innerHTML = `
       <div class="content-editor-head">
         <b>${escapeHtml(heading)}</b>
-        <span>Markdown: <code>## nadpis</code> <code>**tučně**</code> <code>- odrážka</code> <code>&gt; citace</code></span>
       </div>
       <input type="text" class="content-editor-title" placeholder="${isSection ? 'Název sekce, např. Protokoly' : 'Název stránky, např. STEMI'}" value="${node ? escapeHtml(node.title) : ''}" maxlength="100">
       <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="${isSection ? 'Úvodní text sekce' : 'Text stránky'}" placeholder="${isSection ? 'Úvodní text sekce (nepovinné) — zobrazí se nad seznamem stránek.' : ''}"></textarea>
@@ -6475,6 +6734,7 @@
     const errorBox = $('.content-editor-error', editor);
     const buttons = $$('[data-ce]', editor);
     textarea.value = node ? node.content : '';
+    enhanceMarkdownEditor(editor);
     const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`; };
     autosize();
     textarea.addEventListener('input', autosize);
@@ -6578,6 +6838,7 @@
         <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
       </div>`;
     anchor.appendChild(editor);
+    enhanceMarkdownEditor(editor, '#deptAnnouncementInput', { compact: true });
 
     const picker = $('#deptWidgetPicker', editor);
     const renderPicker = () => {
@@ -6724,7 +6985,6 @@
     editor.innerHTML = `
       <div class="content-editor-head">
         <b>Nové oznámení o náboru</b>
-        <span>Markdown: <code>## nadpis</code> <code>**tučně**</code> <code>- odrážka</code> <code>&gt; citace</code></span>
       </div>
       <select class="content-editor-title" aria-label="Oddělení">${departments.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`).join('')}</select>
       <input type="text" class="content-editor-title" placeholder="Nadpis oznámení" maxlength="120">
@@ -6738,6 +6998,7 @@
         <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
       </div>`;
     anchor.appendChild(editor);
+    enhanceMarkdownEditor(editor);
 
     const deptSelect = $('select.content-editor-title', editor);
     const titleInput = $('input.content-editor-title', editor);

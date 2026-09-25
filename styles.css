@@ -2331,3 +2331,35 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .dept-uniforms .uniform-toolbar { margin-bottom: 14px; }
 .dept-uniforms-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .dept-uniforms-toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+
+/* Rich text editor (formatting toolbar over the markdown textareas) */
+.rte { display: grid; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg-deep); }
+.rte:focus-within { border-color: var(--accent); }
+.rte-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--panel-soft); }
+.rte-toolbar button { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 7px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.rte-toolbar button:hover { background: var(--panel); color: var(--text); }
+.rte-toolbar button:focus-visible { outline: 0; border-color: var(--accent); }
+.rte-toolbar button.on { border-color: rgba(71, 224, 188, .45); background: var(--accent-soft); color: var(--text); }
+.rte-toolbar svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rte-toolbar svg circle { fill: currentColor; stroke: none; }
+.rte-toolbar svg text { fill: currentColor; stroke: none; font-size: 6.5px; font-weight: 800; font-family: inherit; }
+.rte-block { height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600; }
+.rte-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--line-strong); }
+.rte-area { position: relative; min-height: 220px; max-height: 60vh; overflow-y: auto; padding: 12px 14px; color: var(--text); font-size: 14px; line-height: 1.6; outline: 0; }
+.rte-compact .rte-area { min-height: 110px; }
+.rte-area.is-empty::before { content: attr(data-placeholder); position: absolute; color: var(--subtle); pointer-events: none; }
+.rte-area > :first-child { margin-top: 0; }
+.rte-area p { margin: 0 0 10px; }
+.rte-area h1, .rte-area h2 { margin: 16px 0 8px; font-size: 20px; line-height: 1.3; }
+.rte-area h3 { margin: 14px 0 6px; font-size: 16px; line-height: 1.35; }
+.rte-area ul, .rte-area ol { margin: 0 0 10px; padding-left: 22px; }
+.rte-area blockquote { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid var(--amber); border-radius: 0 8px 8px 0; background: var(--amber-soft); color: var(--muted); }
+.rte-area blockquote p { margin: 0; }
+.rte-area .discord-note { color: var(--subtle); font-size: 11.5px; }
+.rte-area a { color: var(--accent); }
+.rte-area code { padding: 1px 5px; border-radius: 5px; background: var(--panel-soft); font-size: .92em; }
+
+/* the same notes and highlighted blocks wherever this text is shown */
+:is(.dept-section-body, .uniform-body, .dept-widget-text, .changelog-entry-body, .board-posting-body) blockquote { margin: 12px 0; padding: 10px 14px; border-left: 3px solid var(--amber); border-radius: 0 9px 9px 0; background: var(--amber-soft); color: var(--muted); }
+:is(.dept-section-body, .uniform-body, .dept-widget-text, .changelog-entry-body, .board-posting-body) blockquote p { margin: 0; }
+:is(.dept-section-body, .uniform-body, .dept-widget-text, .changelog-entry-body, .board-posting-body) .discord-note { color: var(--subtle); font-size: 11.5px; }
