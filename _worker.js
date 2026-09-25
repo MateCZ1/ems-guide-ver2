@@ -266,6 +266,12 @@ async function route(request, env) {
   if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
   if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
+  if (url.pathname === '/api/pricing' && request.method === 'GET') return getPricing(env, session);
+  if (url.pathname === '/api/admin/pricing/section' && request.method === 'POST') return savePriceSection(request, env, session);
+  if (url.pathname === '/api/admin/pricing/section' && request.method === 'DELETE') return deletePriceSection(request, env, session);
+  if (url.pathname === '/api/admin/pricing/item' && request.method === 'POST') return savePriceItem(request, env, session);
+  if (url.pathname === '/api/admin/pricing/item' && request.method === 'DELETE') return deletePriceItem(request, env, session);
+  if (url.pathname === '/api/admin/pricing/move' && request.method === 'POST') return movePriceEntry(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'GET') return getUniforms(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'POST') return saveUniform(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'DELETE') return deleteUniform(request, env, session);
@@ -6090,6 +6096,125 @@ async function deleteChangelogEntry(request, env, session) {
   await env.DB.prepare('DELETE FROM changelog_entries WHERE id = ?1').bind(id).run();
   if (row) await logActivity(env, session, 'changelog.delete', row.title, {});
   return json({ ok: true });
+}
+
+// ---------- ceník ošetření a úkonů ----------
+// Sections (Zlomeniny, Střelné rány…) with items at a fixed price in whole
+// dollars. Everyone logged in reads it (the invoice calculator); only admins
+// change it.
+const PRICE_MAX = 10_000_000;
+
+async function readJsonBody(request) {
+  try { return await request.json(); } catch { return null; }
+}
+
+async function getPricing(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const [{ results: sections }, { results: items }] = await Promise.all([
+    env.DB.prepare('SELECT id, name FROM price_sections ORDER BY sort_order ASC, name ASC').all(),
+    env.DB.prepare('SELECT id, section_id, name, price, note, updated_by_name, updated_at FROM price_items ORDER BY sort_order ASC, name ASC').all(),
+  ]);
+  const bySection = new Map((sections || []).map((section) => [section.id, { id: section.id, name: section.name, items: [] }]));
+  for (const item of (items || [])) {
+    bySection.get(item.section_id)?.items.push({ id: item.id, name: item.name, price: item.price, note: item.note || '', updatedBy: item.updated_by_name || '', updatedAt: item.updated_at });
+  }
+  return json({ ok: true, canManage: isAdmin(session), sections: [...bySection.values()] });
+}
+
+async function savePriceSection(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readJsonBody(request);
+  const name = String(body?.name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!name) return json({ ok: false, error: 'Vyplň název sekce.' }, 400);
+  const nowIso = new Date().toISOString();
+  let id = body?.id ? String(body.id) : null;
+  if (id) {
+    const result = await env.DB.prepare('UPDATE price_sections SET name = ?2 WHERE id = ?1').bind(id, name).run();
+    if (!result?.meta?.changes) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  } else {
+    id = crypto.randomUUID();
+    const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM price_sections').first();
+    await env.DB.prepare('INSERT INTO price_sections (id, name, sort_order, created_at) VALUES (?1, ?2, ?3, ?4)').bind(id, name, (max?.m || 0) + 10, nowIso).run();
+  }
+  await logActivity(env, session, 'pricing.section_save', name, { id });
+  return json({ ok: true, id });
+}
+
+async function deletePriceSection(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const id = String((await readJsonBody(request))?.id || '');
+  const row = await env.DB.prepare('SELECT name FROM price_sections WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM price_items WHERE section_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM price_sections WHERE id = ?1').bind(id),
+  ]);
+  await logActivity(env, session, 'pricing.section_delete', row.name, { id });
+  return json({ ok: true });
+}
+
+async function savePriceItem(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readJsonBody(request);
+  const name = String(body?.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const note = String(body?.note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const price = Number(body?.price);
+  const sectionId = String(body?.sectionId || '');
+  if (!name) return json({ ok: false, error: 'Vyplň název úkonu.' }, 400);
+  if (!Number.isInteger(price) || price < 0 || price > PRICE_MAX) return json({ ok: false, error: 'Cena musí být celé číslo v dolarech (0 až 10 000 000).' }, 400);
+  if (!(await env.DB.prepare('SELECT 1 AS x FROM price_sections WHERE id = ?1').bind(sectionId).first())) return json({ ok: false, error: 'Vyber sekci.' }, 400);
+  const nowIso = new Date().toISOString();
+  let id = body?.id ? String(body.id) : null;
+  if (id) {
+    const result = await env.DB.prepare('UPDATE price_items SET section_id = ?2, name = ?3, price = ?4, note = ?5, updated_by_name = ?6, updated_at = ?7 WHERE id = ?1')
+      .bind(id, sectionId, name, price, note, session.displayName || null, nowIso).run();
+    if (!result?.meta?.changes) return json({ ok: false, error: 'Úkon nenalezen.' }, 404);
+  } else {
+    id = crypto.randomUUID();
+    const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM price_items WHERE section_id = ?1').bind(sectionId).first();
+    await env.DB.prepare('INSERT INTO price_items (id, section_id, name, price, note, sort_order, updated_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
+      .bind(id, sectionId, name, price, note, (max?.m || 0) + 10, session.displayName || null, nowIso).run();
+  }
+  await logActivity(env, session, 'pricing.item_save', `${name} — $${price}`, { id, sectionId });
+  return json({ ok: true, id });
+}
+
+async function deletePriceItem(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const id = String((await readJsonBody(request))?.id || '');
+  const row = await env.DB.prepare('SELECT name FROM price_items WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Úkon nenalezen.' }, 404);
+  await env.DB.prepare('DELETE FROM price_items WHERE id = ?1').bind(id).run();
+  await logActivity(env, session, 'pricing.item_delete', row.name, { id });
+  return json({ ok: true });
+}
+
+// Moves a section, or an item within its section, one place up or down.
+async function movePriceEntry(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readJsonBody(request);
+  const isSection = body?.kind === 'section';
+  const dir = Number(body?.dir) < 0 ? -1 : 1;
+  const id = String(body?.id || '');
+  const table = isSection ? 'price_sections' : 'price_items';
+  const current = await env.DB.prepare(`SELECT id, sort_order${isSection ? '' : ', section_id'} FROM ${table} WHERE id = ?1`).bind(id).first();
+  if (!current) return json({ ok: false, error: 'Nenalezeno.' }, 404);
+  const { results } = isSection
+    ? await env.DB.prepare('SELECT id, sort_order FROM price_sections ORDER BY sort_order ASC, name ASC').all()
+    : await env.DB.prepare('SELECT id, sort_order FROM price_items WHERE section_id = ?1 ORDER BY sort_order ASC, name ASC').bind(current.section_id).all();
+  const list = results || [];
+  const index = list.findIndex((row) => row.id === id);
+  const other = list[index + dir];
+  if (!other) return json({ ok: true, moved: false });
+  // Renumber so equal sort_orders can't make the swap a no-op.
+  [list[index], list[index + dir]] = [list[index + dir], list[index]];
+  await env.DB.batch(list.map((row, position) => env.DB.prepare(`UPDATE ${table} SET sort_order = ?2 WHERE id = ?1`).bind(row.id, (position + 1) * 10)));
+  return json({ ok: true, moved: true });
 }
 
 // ---------- uniforms ("Oblečení") ----------

@@ -119,6 +119,7 @@
   ICON_PATHS.shirt ='<path d="M9 4 4.5 6.5 6 11l2-.8V20h8v-9.8l2 .8 1.5-4.5L15 4c-.4 1.4-1.6 2.3-3 2.3S9.4 5.4 9 4z"/>';
   ICON_PATHS.calendar = '<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>';
   ICON_PATHS.car = '<path d="M4 16.5V12l2-5h12l2 5v4.5"/><path d="M3.5 16.5h17"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/><path d="M6 12h12"/>';
+  ICON_PATHS.receipt = '<path d="M6 3.5h12v17l-2.5-1.5-2 1.5-1.5-1.5-1.5 1.5-2-1.5L6 20.5z"/><path d="M9 8h6M9 11.5h6M9 15h3.5"/>';
   ICON_PATHS.shield = '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>';
   ICON_PATHS.logout = '<path d="M10 5H6a1.5 1.5 0 0 0-1.5 1.5v11A1.5 1.5 0 0 0 6 19h4"/><path d="m14.5 8 4 4-4 4"/><path d="M18.5 12H9.5"/>';
   function icon(name) {
@@ -557,6 +558,7 @@
       <a class="nav-link" href="#calendar" data-special="calendar"><span>${icon('calendar')}</span>Kalendář</a>
       <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla<em class="nav-badge" data-nav-badge="vehicles" hidden></em></a>
       <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
+      <a class="nav-link" href="#pricing" data-special="pricing"><span>${icon('receipt')}</span>Ceník</a>
       <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nábory</a>
       <div class="nav-heading">Tým</div>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
@@ -2077,6 +2079,7 @@
     else if (type === 'promotions') renderPromotions();
     else if (type === 'changelog') renderChangelog();
     else if (type === 'uniforms') renderUniforms();
+    else if (type === 'pricing') renderPricing();
     else if (type === 'leave') renderLeave();
     else if (type === 'vehicles') renderVehicles();
     else if (type === 'me') renderMe();
@@ -4244,6 +4247,266 @@
     }
   }
 
+  // ---------- ceník a kalkulačka faktury ----------
+  // The price list (sections → items at a fixed price in whole dollars) is
+  // edited in Administrace → Ceník; everyone uses it here to add up an
+  // invoice: quantities, a % discount, and a copy-as-text button.
+  const formatDollars = (value) => `$${Math.round(value).toLocaleString('cs-CZ')}`;
+  let pricingCache = null;
+  // Kept while moving around the site, so a half-made invoice isn't lost.
+  const invoiceDraft = { qty: new Map(), discount: 0, patient: '', search: '' };
+
+  async function loadPricing() {
+    const response = await fetch('/api/pricing', { credentials: 'same-origin', cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst ceník.');
+    pricingCache = result;
+    return result;
+  }
+
+  async function renderPricing() {
+    document.title = 'Ceník a faktura · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Ceník a faktura</h1><p>Vyber úkony, které jsi pacientovi poskytl/a, a kalkulačka spočítá, kolik zaplatí.</p></header>
+      <div id="pricingBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    try {
+      await loadPricing();
+    } catch (error) {
+      $('#pricingBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    renderPricingBody();
+  }
+
+  function renderPricingBody() {
+    const body = $('#pricingBody');
+    if (!body || !pricingCache) return;
+    const { sections, canManage } = pricingCache;
+    const known = new Set(sections.flatMap((section) => section.items.map((item) => item.id)));
+    [...invoiceDraft.qty.keys()].forEach((id) => { if (!known.has(id)) invoiceDraft.qty.delete(id); });
+    if (!sections.some((section) => section.items.length)) {
+      body.innerHTML = `<div class="empty-card">Ceník je zatím prázdný.${canManage ? ' Úkony a jejich ceny přidáš v <a href="#admin/pricing">Administrace → Ceník</a>.' : ''}</div>`;
+      return;
+    }
+    body.innerHTML = `
+      <div class="pricing-layout">
+        <div class="pricing-list">
+          <div class="pricing-toolbar">
+            <input type="search" class="admin-search" id="pricingSearch" placeholder="Hledat úkon…" value="${escapeHtml(invoiceDraft.search)}">
+            ${canManage ? '<a class="btn ghost small" href="#admin/pricing">Upravit ceník</a>' : ''}
+          </div>
+          ${sections.filter((section) => section.items.length).map((section) => `
+            <section class="pricing-section" data-price-section>
+              <h2>${escapeHtml(section.name)}</h2>
+              ${section.items.map((item) => `
+                <div class="pricing-item" data-price-item="${escapeHtml(item.id)}" data-search="${escapeHtml(normalize(`${section.name} ${item.name} ${item.note}`))}">
+                  <div class="pricing-item-copy"><b>${escapeHtml(item.name)}</b>${item.note ? `<small>${escapeHtml(item.note)}</small>` : ''}</div>
+                  <span class="pricing-item-price">${formatDollars(item.price)}</span>
+                  <div class="qty-stepper" role="group" aria-label="Počet: ${escapeHtml(item.name)}">
+                    <button type="button" data-qty="-1" aria-label="Ubrat">−</button>
+                    <input type="text" inputmode="numeric" maxlength="3" value="${invoiceDraft.qty.get(item.id) || 0}" data-qty-input aria-label="Počet">
+                    <button type="button" data-qty="1" aria-label="Přidat">+</button>
+                  </div>
+                </div>`).join('')}
+            </section>`).join('')}
+          <p class="edit-note pricing-empty-search" hidden>Nic neodpovídá hledání.</p>
+        </div>
+        <aside class="invoice-card" aria-label="Faktura">
+          <h2>Faktura</h2>
+          <label class="invoice-field"><span>Pacient (nepovinné)</span><input type="text" id="invoicePatient" maxlength="80" value="${escapeHtml(invoiceDraft.patient)}" placeholder="Jméno pacienta"></label>
+          <div id="invoiceLines"></div>
+          <div class="invoice-totals" id="invoiceTotals"></div>
+          <div class="invoice-actions">
+            <button type="button" class="btn primary" id="invoiceCopy">Kopírovat fakturu</button>
+            <button type="button" class="btn ghost" id="invoiceClear">Vymazat</button>
+          </div>
+          <small class="invoice-copied" id="invoiceCopied" role="status"></small>
+        </aside>
+        <button type="button" class="invoice-jump" id="invoiceJump" hidden></button>
+      </div>`;
+
+    const items = new Map(sections.flatMap((section) => section.items.map((item) => [item.id, item])));
+    const setQty = (id, qty) => {
+      const value = Math.max(0, Math.min(999, Number.isFinite(qty) ? Math.round(qty) : 0));
+      if (value) invoiceDraft.qty.set(id, value); else invoiceDraft.qty.delete(id);
+      const row = $(`[data-price-item="${CSS.escape(id)}"]`, body);
+      if (row) {
+        const input = $('[data-qty-input]', row);
+        if (document.activeElement !== input) input.value = value;
+        row.classList.toggle('picked', value > 0);
+      }
+      renderInvoice();
+    };
+    const renderInvoice = () => {
+      const lines = [...invoiceDraft.qty].map(([id, qty]) => ({ item: items.get(id), qty })).filter((line) => line.item);
+      const subtotal = lines.reduce((sum, line) => sum + line.item.price * line.qty, 0);
+      const discount = Math.round(subtotal * invoiceDraft.discount / 100);
+      $('#invoiceLines').innerHTML = lines.length
+        ? `<ul class="invoice-lines">${lines.map(({ item, qty }) => `
+            <li><span>${escapeHtml(item.name)}<small>${qty}× ${formatDollars(item.price)}</small></span><b>${formatDollars(item.price * qty)}</b><button type="button" data-invoice-remove="${escapeHtml(item.id)}" aria-label="Odebrat ${escapeHtml(item.name)}">×</button></li>`).join('')}</ul>`
+        : '<p class="edit-note">Zatím nic — přidej úkony tlačítkem + v ceníku.</p>';
+      $('#invoiceTotals').innerHTML = `
+        <div><span>Mezisoučet</span><b>${formatDollars(subtotal)}</b></div>
+        <div class="invoice-discount"><label for="invoiceDiscount">Sleva</label><span><input type="text" inputmode="numeric" maxlength="3" id="invoiceDiscount" value="${invoiceDraft.discount}"> %</span><b>${discount ? `−${formatDollars(discount)}` : '—'}</b></div>
+        <div class="invoice-total"><span>Celkem</span><b>${formatDollars(subtotal - discount)}</b></div>`;
+      $$('[data-invoice-remove]', body).forEach((button) => button.onclick = () => setQty(button.dataset.invoiceRemove, 0));
+      const discountInput = $('#invoiceDiscount');
+      discountInput.onchange = () => {
+        invoiceDraft.discount = Math.max(0, Math.min(100, Number(discountInput.value.replace(/[^0-9]/g, '')) || 0));
+        renderInvoice();
+      };
+      $('#invoiceCopy').disabled = !lines.length;
+      // On a phone the invoice sits under the whole list: keep the total in reach.
+      const jump = $('#invoiceJump');
+      jump.hidden = !lines.length;
+      jump.innerHTML = `<span>${czechCount(lines.reduce((sum, line) => sum + line.qty, 0), 'úkon', 'úkony', 'úkonů')}</span><b>${formatDollars(subtotal - discount)}</b><span>Faktura ↓</span>`;
+      return { lines, subtotal, discount };
+    };
+
+    $$('[data-price-item]', body).forEach((row) => {
+      const id = row.dataset.priceItem;
+      row.classList.toggle('picked', invoiceDraft.qty.has(id));
+      $$('[data-qty]', row).forEach((button) => button.onclick = () => setQty(id, (invoiceDraft.qty.get(id) || 0) + Number(button.dataset.qty)));
+      const input = $('[data-qty-input]', row);
+      input.oninput = () => { input.value = input.value.replace(/[^0-9]/g, ''); };
+      input.onchange = () => setQty(id, Number(input.value) || 0);
+    });
+    $('#pricingSearch').oninput = (event) => {
+      invoiceDraft.search = event.target.value;
+      const query = normalize(invoiceDraft.search);
+      let any = false;
+      $$('[data-price-section]', body).forEach((section) => {
+        let shown = 0;
+        $$('[data-price-item]', section).forEach((row) => { const match = !query || row.dataset.search.includes(query); row.hidden = !match; if (match) shown += 1; });
+        section.hidden = !shown;
+        any = any || shown > 0;
+      });
+      $('.pricing-empty-search', body).hidden = any;
+    };
+    if (invoiceDraft.search) $('#pricingSearch').oninput({ target: $('#pricingSearch') });
+    $('#invoicePatient').oninput = (event) => { invoiceDraft.patient = event.target.value; };
+    $('#invoiceJump').onclick = () => scrollTo({ top: $('.invoice-card', body).getBoundingClientRect().top + scrollY - 80, behavior: 'smooth' });
+    $('#invoiceClear').onclick = () => {
+      if (invoiceDraft.qty.size && !confirm('Vymazat celou fakturu?')) return;
+      invoiceDraft.qty.clear();
+      invoiceDraft.discount = 0;
+      invoiceDraft.patient = '';
+      renderPricingBody();
+    };
+    $('#invoiceCopy').onclick = async () => {
+      const { lines, subtotal, discount } = renderInvoice();
+      const out = ['🧾 Faktura — EMS'];
+      if (invoiceDraft.patient.trim()) out.push(`Pacient: ${invoiceDraft.patient.trim()}`);
+      out.push('', ...lines.map(({ item, qty }) => `• ${item.name} — ${qty}× ${formatDollars(item.price)} = ${formatDollars(item.price * qty)}`), '');
+      if (discount) out.push(`Mezisoučet: ${formatDollars(subtotal)}`, `Sleva ${invoiceDraft.discount} %: −${formatDollars(discount)}`);
+      out.push(`Celkem k úhradě: ${formatDollars(subtotal - discount)}`, `Vystavil/a: ${state.displayName || ''} · ${new Date().toLocaleDateString('cs-CZ')}`);
+      // Plain spaces, so the thousands separator survives Discord and the game chat.
+      const text = out.join('\n').replace(/[\u00a0\u202f]/g, ' ');
+      try {
+        await navigator.clipboard.writeText(text);
+        $('#invoiceCopied').textContent = 'Zkopírováno — můžeš vložit na Discord nebo do hry.';
+      } catch {
+        prompt('Zkopíruj fakturu (Ctrl+C):', text);
+      }
+    };
+    renderInvoice();
+  }
+
+  // Administrace → Ceník: sections and items edited in place; every field
+  // saves itself when you leave it.
+  async function renderPricingAdmin() {
+    const list = $('#adminList');
+    try {
+      await loadPricing();
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const { sections } = pricingCache;
+    const itemRow = (item) => `
+      <div class="price-edit-row" data-item-id="${escapeHtml(item.id)}">
+        <input type="text" data-field="name" maxlength="120" value="${escapeHtml(item.name)}" aria-label="Název úkonu">
+        <label class="price-input"><span>$</span><input type="text" inputmode="numeric" data-field="price" maxlength="8" value="${item.price}" aria-label="Cena v dolarech"></label>
+        <input type="text" data-field="note" maxlength="200" value="${escapeHtml(item.note)}" placeholder="Poznámka (nepovinné)" aria-label="Poznámka">
+        <span class="price-row-tools">
+          <button type="button" class="btn ghost small" data-move-item="-1" aria-label="Posunout výš">↑</button>
+          <button type="button" class="btn ghost small" data-move-item="1" aria-label="Posunout níž">↓</button>
+          <button type="button" class="btn ghost small danger" data-delete-item aria-label="Smazat úkon">×</button>
+        </span>
+      </div>`;
+    list.innerHTML = `
+      <p class="edit-note pricing-admin-note">Úpravy se ukládají samy, jakmile opustíš pole. Ceny jsou celé dolary. Kalkulačku faktury najdou všichni v menu <a href="#pricing">Ceník</a>.</p>
+      <div class="pricing-admin">
+        ${sections.map((section) => `
+          <section class="price-edit-section" data-section-id="${escapeHtml(section.id)}">
+            <div class="price-edit-head">
+              <input type="text" class="price-section-name" maxlength="80" value="${escapeHtml(section.name)}" aria-label="Název sekce">
+              <span class="price-row-tools">
+                <button type="button" class="btn ghost small" data-move-section="-1" aria-label="Posunout sekci výš">↑</button>
+                <button type="button" class="btn ghost small" data-move-section="1" aria-label="Posunout sekci níž">↓</button>
+                <button type="button" class="btn ghost small danger" data-delete-section>Smazat sekci</button>
+              </span>
+            </div>
+            <div class="price-edit-rows">${section.items.map(itemRow).join('') || '<p class="edit-note">Sekce zatím nemá žádný úkon.</p>'}</div>
+            <form class="price-edit-row price-add-row" data-add-item>
+              <input type="text" name="name" maxlength="120" placeholder="Nový úkon, např. Dlaha na zlomeninu" aria-label="Název nového úkonu" required>
+              <label class="price-input"><span>$</span><input type="text" inputmode="numeric" name="price" maxlength="8" placeholder="0" aria-label="Cena v dolarech" required></label>
+              <input type="text" name="note" maxlength="200" placeholder="Poznámka (nepovinné)" aria-label="Poznámka">
+              <button type="submit" class="btn primary small">+ Přidat</button>
+            </form>
+          </section>`).join('')}
+        <form class="price-new-section" id="priceNewSection">
+          <input type="text" name="name" maxlength="80" placeholder="Nová sekce, např. Zlomeniny, Střelné rány…" aria-label="Název nové sekce" required>
+          <button type="submit" class="btn primary">+ Přidat sekci</button>
+        </form>
+      </div>`;
+
+    const reload = () => renderPricingAdmin();
+    const fail = (error) => alert(error.message || 'Uložení se nepovedlo.');
+    const digits = (input) => input.addEventListener('input', () => { input.value = input.value.replace(/[^0-9]/g, ''); });
+    $$('input[data-field="price"], input[name="price"]', list).forEach(digits);
+
+    $$('.price-edit-section', list).forEach((sectionEl) => {
+      const sectionId = sectionEl.dataset.sectionId;
+      const nameInput = $('.price-section-name', sectionEl);
+      nameInput.onchange = () => postJson('/api/admin/pricing/section', { id: sectionId, name: nameInput.value }).then(() => showToast('Sekce uložena.')).catch(fail);
+      $$('[data-move-section]', sectionEl).forEach((button) => button.onclick = () => postJson('/api/admin/pricing/move', { kind: 'section', id: sectionId, dir: Number(button.dataset.moveSection) }).then(reload).catch(fail));
+      $('[data-delete-section]', sectionEl).onclick = () => {
+        const count = $$('.price-edit-row[data-item-id]', sectionEl).length;
+        if (!confirm(`Smazat sekci „${nameInput.value}“${count ? ` i s ${czechCount(count, 'úkonem', 'úkony', 'úkony')}` : ''}?`)) return;
+        postJson('/api/admin/pricing/section', { id: sectionId }, 'DELETE').then(reload).catch(fail);
+      };
+      $$('.price-edit-row[data-item-id]', sectionEl).forEach((row) => {
+        const save = () => {
+          const value = (field) => $(`[data-field="${field}"]`, row).value;
+          postJson('/api/admin/pricing/item', { id: row.dataset.itemId, sectionId, name: value('name'), price: Number(value('price')), note: value('note') })
+            .then(() => showToast('Úkon uložen.'))
+            .catch(fail);
+        };
+        $$('[data-field]', row).forEach((input) => { input.onchange = save; });
+        $$('[data-move-item]', row).forEach((button) => button.onclick = () => postJson('/api/admin/pricing/move', { kind: 'item', id: row.dataset.itemId, dir: Number(button.dataset.moveItem) }).then(reload).catch(fail));
+        $('[data-delete-item]', row).onclick = () => {
+          if (!confirm(`Smazat úkon „${$('[data-field="name"]', row).value}“?`)) return;
+          postJson('/api/admin/pricing/item', { id: row.dataset.itemId }, 'DELETE').then(reload).catch(fail);
+        };
+      });
+      $('[data-add-item]', sectionEl).onsubmit = (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const field = (name) => form.elements.namedItem(name).value;
+        postJson('/api/admin/pricing/item', { sectionId, name: field('name'), price: Number(field('price')), note: field('note') })
+          .then(async () => { await reload(); $(`.price-edit-section[data-section-id="${CSS.escape(sectionId)}"] [data-add-item] input[name="name"]`)?.focus(); })
+          .catch(fail);
+      };
+    });
+    $('#priceNewSection').onsubmit = (event) => {
+      event.preventDefault();
+      postJson('/api/admin/pricing/section', { name: event.currentTarget.elements.namedItem('name').value })
+        .then(async () => { await reload(); $$('[data-add-item] input[name="name"]', list).pop()?.focus(); })
+        .catch(fail);
+    };
+  }
+
   // ---------- uniforms ("Oblečení") ----------
   // Members get only their own rank's uniforms from the server; admins get all
   // of them plus the rank list, and can filter/edit here.
@@ -5480,6 +5743,7 @@
     { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
     { key: 'stats', label: 'Statistiky materiálů', desc: 'Kolik lidí co přečetlo a ve kterých tématech v testech nejvíc chybují.', tabs: [['progress', 'Přečtenost'], ['accuracy', 'Přesnost v testech']] },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
+    { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
     { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
     { key: 'backups', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
@@ -5525,6 +5789,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['users', 'leaves']],
+    ['Služba', ['pricing']],
     ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
     ['Systém', ['notifications', 'backups', 'activity', 'guide']],
   ];
@@ -5593,6 +5858,7 @@
     else if (state.adminTab === 'activity') await loadActivityLog();
     else if (state.adminTab === 'backups') await renderBackupsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
+    else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'notifications') {
       await renderBotSettings();
       // The bot test sits at the bottom of the same page.
@@ -5712,6 +5978,7 @@
     ['tests', 'Zadání testu a přehled všech testů: čeká na vyplnění, čeká na opravu, hotové.', '„+ Zadat test“: vyber lidi (filtr podle oddělení a hodnosti, i celé oddělení najednou) a pak témata. Kdo test dostane, přepne se do testovacího režimu, dokud ho neodešle. U odevzdaného testu projdi odpovědi, označ správné a uděl známku. Rozpracovaný test můžeš zrušit, mazat může jen super admin.'],
     ['scenarios', 'Modelové situace, které si čtenáři procházejí krok za krokem.', 'Vytvoř novou nebo uprav existující situaci pro danou oblast a ulož. Smazání je nevratné.'],
     ['stats', 'Přečtenost témat a přesnost v testech, každé na své záložce.', 'Přečtenost: rozbal oblast a kapitolu — najdeš témata, která nikdo nečte. Přesnost: seřazeno od nejnižší úspěšnosti; slabé téma je kandidát na srozumitelnější text.'],
+    ['pricing', 'Ceník ošetření a úkonů, ze kterého počítá kalkulačka faktury (menu Ceník).', 'Přidej sekci (např. Zlomeniny, Střelné rány) a do ní úkony s cenou v celých dolarech a případnou poznámkou. Každé pole se uloží samo, jakmile ho opustíš; šipkami měníš pořadí. Smazání sekce smaže i její úkony.'],
     ['leaves', 'Aktuální a nadcházející omluvenky a ty, které skončily za posledních 14 dní.', 'Omluvenka platí hned; tlačítkem „Přijímám“ jen potvrdíš, že o ní vedení ví — dotyčnému přijde upozornění.'],
     ['notifications', 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku. „Synchronizace rolí a přezdívek“ dole nechá bota tyhle role lidem na serveru přidávat a odebírat podle webu a nastavovat přezdívku s volačkou (hned při změně i každou noc v 6:00); „Zkontrolovat role“ ukáže rozdíly a srovná je. Úplně dole je test bota: vyber člověka a ověř, že bot vidí členy serveru a umí měnit přezdívky.'],
     ['backups', 'Noční zálohy databáze za posledních 14 dní.', 'Zkontroluj, že poslední záloha je „Kompletní“. Stažený soubor slouží k obnově — tu udělá správce webu.'],
@@ -9285,6 +9552,7 @@
         ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce, zhruba hodinu předem ti přijde připomínka.'],
         ['🕒', 'Omluvenky', 'Moje → Omluvenky: vyplň od–do a případně důvod (vidí ho jen vedení). Platí hned; „Jsem zpět“ ji ukončí dřív.'],
         ['🚑', 'Vozidla', 'Vidíš auta, ke kterým jsi přiřazený/á. Závadu nahlásíš tlačítkem „Nahlásit závadu“, kdo ji opraví, klikne na „Opraveno“. Kdo za vůz odpovídá, může všem přiřazeným poslat oznámení.'],
+        ['🧾', 'Ceník a faktura', 'Ceny ošetření a úkonů po sekcích. Tlačítky + a − přidáš, co jsi pacientovi poskytl/a, případně zadáš slevu v %; kalkulačka spočítá celkovou částku a „Kopírovat fakturu“ ji zkopíruje jako text na Discord nebo do hry.'],
         ['👕', 'Oblečení', 'Uniformy pro tvoji hodnost — zvlášť pro ženy a pro muže, s fotkami. Oddělení může mít navíc vlastní uniformy v sekci „Oblečení“ na své stránce (zapíná ji Chief v „Upravit hlavní stranu“).'],
         ['👥', 'Zaměstnanci', 'Seznam všech s volačkou a oddělením. Volačka a jméno se berou z přezdívky na Discordu, telefon si vyplníš sám/sama u svého řádku.'],
         ['📌', 'Nábory', 'Oddělení tu vyvěšují nábory; o přijetí požádáš tlačítkem „Žádost o akreditaci“ a výsledek ti přijde do zvonečku.'],
@@ -9449,7 +9717,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -9559,7 +9827,7 @@
         state.adminSub = sub;
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 
