@@ -2397,3 +2397,11 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .btn.danger { color: #ff7a82; }
 .admin-row-wrap:has(.row-menu[open]) { position: relative; z-index: 30; }
 .admin-row:has(.row-menu[open]) { overflow: visible; }
+
+/* Administrace: záložky u sloučených stránek */
+.admin-subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 18px; }
+.admin-subtab { padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 700; text-decoration: none; }
+.admin-subtab:hover { color: var(--text); border-color: var(--line-strong); }
+.admin-subtab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.bot-test-group { margin-top: 18px; }
+.bot-test-body { padding: 14px 18px; }

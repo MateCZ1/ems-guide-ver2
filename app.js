@@ -574,7 +574,6 @@
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
       <div class="nav-heading">Ostatní</div>
       <a class="nav-link" href="#changelog" data-special="changelog"><span>${icon('star')}</span>Co je nového</a>
-      <a class="nav-link" href="#sources" data-special="sources"><span>${icon('book')}</span>Zdroje</a>
       <a class="nav-link" href="#help" data-special="help"><span>${icon('help')}</span>Nápověda</a>
       ${state.isAdmin ? adminNavHtml() : ''}
     `;
@@ -1236,7 +1235,18 @@
     // material they're about.
     renderHomeProgress();
     renderSpecialists();
+    renderLibrarySources();
     setActiveNav('special', 'library');
+    if (scrollToSourcesPending) {
+      // After this page's own scroll to the top has finished (and survives the
+      // page being rendered again once the session loads).
+      clearTimeout(renderLibraryPage.sourcesTimer);
+      renderLibraryPage.sourcesTimer = setTimeout(() => {
+        scrollToSourcesPending = false;
+        const sources = $('#librarySources');
+        if (sources && !$('#libraryView').hidden) scrollTo({ top: sources.getBoundingClientRect().top + scrollY - 80, behavior: 'smooth' });
+      }, 700);
+    }
   }
 
   function renderLibrary() {
@@ -5479,19 +5489,16 @@
 
   const ADMIN_SECTIONS = [
     { key: 'overview', label: 'Co čeká na vyřízení', desc: 'Co právě čeká na vyřízení.' },
-    { key: 'users', label: 'Čtenáři', desc: 'Kdo co na webu přečetl a uložil.' },
+    { key: 'users', label: 'Čtenáři', desc: 'Kdo co na webu přečetl a uložil — a kdo se dlouho neukázal.', tabs: [['all', 'Všichni'], ['inactive', 'Neaktivní']] },
     { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
-    { key: 'questions', label: 'Otázky ke kapitolám', desc: 'Otázky, ze kterých se skládají testy.' },
     { key: 'tests', label: 'Testy', desc: 'Zadání testu, opravování a přehled výsledků.' },
+    { key: 'questions', label: 'Otázky do testů', desc: 'Otázky ke kapitolám, ze kterých se skládají testy a procvičování.' },
     { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
-    { key: 'progress', label: 'Postup', desc: 'Kolik lidí přečetlo které téma.' },
-    { key: 'accuracy', label: 'Přesnost témat', desc: 'Ve kterých tématech čtenáři nejvíc chybují.' },
-    { key: 'inactive', label: 'Neaktivní', desc: 'Kdo se na webu dlouho neukázal.' },
+    { key: 'stats', label: 'Statistiky materiálů', desc: 'Kolik lidí co přečetlo a ve kterých tématech v testech nejvíc chybují.', tabs: [['progress', 'Přečtenost'], ['accuracy', 'Přesnost v testech']] },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
-    { key: 'notifications', label: 'Discord oznámení', desc: 'Co bot posílá na Discord a kam — soukromou zprávou, nebo do kanálu.', superOnly: true },
+    { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
     { key: 'backups', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
-    { key: 'bot', label: 'Discord bot', desc: 'Ověř, že bot umí načíst členy serveru a měnit přezdívky.', superOnly: true },
     { key: 'guide', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
   ];
 
@@ -5533,9 +5540,9 @@
   // Admin menu split into three blocks instead of 15 items in a row.
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
-    ['Lidé', ['users', 'inactive', 'leaves']],
-    ['Obsah a výuka', ['reports', 'questions', 'tests', 'scenarios', 'progress', 'accuracy']],
-    ['Systém', ['notifications', 'bot', 'backups', 'activity', 'guide']],
+    ['Lidé', ['users', 'leaves']],
+    ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
+    ['Systém', ['notifications', 'backups', 'activity', 'guide']],
   ];
 
   function adminNavHtml() {
@@ -5608,7 +5615,6 @@
       </div>
       <div class="nav-sub">
         <a class="nav-sublink${location.hash.startsWith('#calendar') ? ' active' : ''}" href="#calendar" data-special="calendar">Kalendář</a>
-        <a class="nav-sublink${location.hash === '#sources' ? ' active' : ''}" href="#sources" data-special="sources">Zdroje</a>
         <a class="nav-sublink${location.hash === '#changelog' ? ' active' : ''}" href="#changelog" data-special="changelog">Co je nového</a>
         <a class="nav-sublink${location.hash === '#help' ? ' active' : ''}" href="#help" data-special="help">Nápověda</a>
       </div>
@@ -5620,26 +5626,35 @@
     document.title = `${section.label} · Administrace · EMS Internal System`;
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>ADMINISTRACE</div><h1>${escapeHtml(section.label)}</h1><p>${escapeHtml(section.desc)}</p></header>
+      ${section.tabs ? `<div class="admin-subtabs" role="tablist">${section.tabs.map(([key, label]) => `<a role="tab" class="admin-subtab${adminSubTab(section) === key ? ' active' : ''}" aria-selected="${adminSubTab(section) === key}" href="#admin/${section.key}/${key}">${escapeHtml(label)}</a>`).join('')}</div>` : ''}
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     if (state.adminTab === 'guide') { renderAdminGuide(); return; }
     if (state.adminTab === 'reports') await loadAdminReports();
     else if (state.adminTab === 'questions') await loadAdminQuestions();
     else if (state.adminTab === 'tests') await loadAdminTests();
     else if (state.adminTab === 'scenarios') await loadAdminScenarios();
-    else if (state.adminTab === 'progress') await loadAdminProgress();
-    else if (state.adminTab === 'accuracy') await loadTopicAccuracy();
-    else if (state.adminTab === 'users') await loadAdminUsers();
+    else if (state.adminTab === 'stats') await (adminSubTab(section) === 'accuracy' ? loadTopicAccuracy() : loadAdminProgress());
+    else if (state.adminTab === 'users') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : loadAdminUsers());
     else if (state.adminTab === 'activity') await loadActivityLog();
-    else if (state.adminTab === 'inactive') await loadInactiveUsers();
-    else if (state.adminTab === 'bot') await renderBotTest();
     else if (state.adminTab === 'backups') await renderBackupsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
-    else if (state.adminTab === 'notifications') await renderBotSettings();
+    else if (state.adminTab === 'notifications') {
+      await renderBotSettings();
+      // The bot test sits at the bottom of the same page.
+      const testBox = document.createElement('section');
+      testBox.className = 'bot-settings-group bot-test-group';
+      testBox.innerHTML = '<h2>Test bota</h2><div class="bot-test-body"></div>';
+      $('#adminList').appendChild(testBox);
+      await renderBotTest($('.bot-test-body', testBox));
+    }
     else await loadAdminOverview();
   }
 
-  async function renderBotTest() {
-    const list = $('#adminList');
+  function adminSubTab(section) {
+    return section.tabs?.some(([key]) => key === state.adminSub) ? state.adminSub : section.tabs?.[0][0];
+  }
+
+  async function renderBotTest(list = $('#adminList')) {
     let members = [];
     try {
       const response = await fetch('/api/roster', { credentials: 'same-origin', cache: 'no-store' });
@@ -5703,7 +5718,7 @@
     ] },
     { title: 'Správa webu', rows: [
       ['Vidět sekci Administrace', 0, 1, 1],
-      ['Přehled, Postup, Přesnost témat a Neaktivní', 0, 1, 1],
+      ['Přehled, Čtenáři (i neaktivní) a Statistiky materiálů', 0, 1, 1],
       ['Zobrazit data uživatelů a smazat je', 0, 1, 1, 'Smazání je nevratné.'],
       ['Vyřizovat hlášení nepřesností', 0, 1, 1, 'Přiřadit, změnit stav, dopsat poznámku, i hromadně.'],
       ['Zadat test (i více lidem), zrušit ho a obodovat', 0, 1, 1, 'Zadaný test přepne uživatele do testovacího režimu.'],
@@ -5736,18 +5751,15 @@
 
   const ADMIN_HOWTO = [
     ['overview', 'Karty ukazují nevyřešená hlášení, běžící testy, testy k obodování a počty uživatelů a situací.', 'Začni den tady. Kliknutím na kartu skočíš rovnou do příslušné sekce.'],
-    ['users', 'Kdo co na webu přečetl a uložil (postup, oblíbené, poznámky).', '„Zobrazit přečtené“ ukáže, co má kdo přečteno. Smazání dat a (u super admina) nastavení šampiona najdeš v menu ⋯ u člověka.'],
+    ['users', 'Kdo co na webu přečetl a uložil; záložka Neaktivní ukáže, kdo se nejdéle neukázal.', '„Zobrazit přečtené“ ukáže, co má kdo přečteno. Smazání dat a (u super admina) nastavení šampiona najdeš v menu ⋯ u člověka. V Neaktivních je seřazeno od nejdéle neaktivních — hodí se, když chceš někoho připomenout.'],
     ['reports', 'Hlášení, která čtenáři posílají tlačítkem „Nahlásit“.', 'Stavy jsou Nové, Probíhá a Zpracováno. Přiřaď hlášení sobě, dopiš poznámku a po vyřízení ho označ jako Zpracováno (jde i u více hlášení najednou). Text materiálu opraví super admin, proto do poznámky napiš, co přesně a kde změnit.'],
-    ['questions', 'Otázky, ze kterých se skládají testy ke každé kapitole.', 'Najdi téma, uprav nebo přidej otázky s odpověďmi a ulož. Změna se použije při dalším zadání testu.'],
+    ['questions', 'Otázky ke kapitolám, ze kterých se skládají testy a procvičování.', 'Najdi téma, uprav nebo přidej otázky s odpověďmi a ulož. Změna se použije při dalším zadání testu.'],
     ['tests', 'Zadání testu a přehled všech testů: čeká na vyplnění, čeká na opravu, hotové.', '„+ Zadat test“: vyber lidi (filtr podle oddělení a hodnosti, i celé oddělení najednou) a pak témata. Kdo test dostane, přepne se do testovacího režimu, dokud ho neodešle. U odevzdaného testu projdi odpovědi, označ správné a uděl známku. Rozpracovaný test můžeš zrušit, mazat může jen super admin.'],
     ['scenarios', 'Modelové situace, které si čtenáři procházejí krok za krokem.', 'Vytvoř novou nebo uprav existující situaci pro danou oblast a ulož. Smazání je nevratné.'],
-    ['progress', 'Kolik procent lidí s přístupem přečetlo které téma.', 'Rozbal oblast a kapitolu. Hodí se, když hledáš témata, která nikdo nečte.'],
-    ['accuracy', 'Témata, ve kterých čtenáři nejvíc chybují v testech.', 'Seřazeno od nejnižší úspěšnosti. Slabé téma je kandidát na srozumitelnější text, podnět předej super adminovi.'],
-    ['inactive', 'Lidé, kteří se na webu dlouho neukázali.', 'Seřazeno od nejdéle neaktivních. Použij to, když chceš někoho připomenout nebo zkontrolovat, že zaostává.'],
+    ['stats', 'Přečtenost témat a přesnost v testech, každé na své záložce.', 'Přečtenost: rozbal oblast a kapitolu — najdeš témata, která nikdo nečte. Přesnost: seřazeno od nejnižší úspěšnosti; slabé téma je kandidát na srozumitelnější text.'],
     ['leaves', 'Aktuální a nadcházející omluvenky a ty, které skončily za posledních 14 dní.', 'Omluvenka platí hned; tlačítkem „Přijímám“ jen potvrdíš, že o ní vedení ví — dotyčnému přijde upozornění.'],
-    ['notifications', 'Co bot posílá na Discord a kam.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku. „Synchronizace rolí a přezdívek“ dole nechá bota tyhle role lidem na serveru přidávat a odebírat podle webu a nastavovat přezdívku s volačkou (hned při změně i každou noc v 6:00); „Zkontrolovat role“ ukáže rozdíly a srovná je.'],
+    ['notifications', 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku. „Synchronizace rolí a přezdívek“ dole nechá bota tyhle role lidem na serveru přidávat a odebírat podle webu a nastavovat přezdívku s volačkou (hned při změně i každou noc v 6:00); „Zkontrolovat role“ ukáže rozdíly a srovná je. Úplně dole je test bota: vyber člověka a ověř, že bot vidí členy serveru a umí měnit přezdívky.'],
     ['backups', 'Noční zálohy databáze za posledních 14 dní.', 'Zkontroluj, že poslední záloha je „Kompletní“. Stažený soubor slouží k obnově — tu udělá správce webu.'],
-    ['bot', 'Test Discord bota.', 'Vyber člověka a spusť test — ověří, že bot vidí členy serveru a umí měnit přezdívky.'],
     ['activity', 'Záznam změn, které admini na webu udělali.', 'Slouží ke kontrole a dohledání, kdo co změnil, včetně úprav textu materiálů. Vidí ho jen super admin.'],
   ];
 
@@ -9249,8 +9261,15 @@
     }
   }
 
+  // Old #sources links land on the sources at the bottom of Materiály.
+  let scrollToSourcesPending = false;
   function renderSources() {
-    document.title = 'Ověřovací zdroje · EMS Internal System';
+    history.replaceState(null, '', '#library');
+    scrollToSourcesPending = true;
+    renderLibraryPage();
+  }
+
+  function renderLibrarySources() {
     const groups = [
       ['Kalifornský EMS a kompetence', [
         ['California EMSA — Scope of Practice', 'https://emsa.ca.gov/scope_of_practice/'],
@@ -9284,8 +9303,11 @@
         ['NIDDK — Low Blood Glucose', 'https://www.niddk.nih.gov/health-information/diabetes/overview/preventing-problems/low-blood-glucose-hypoglycemia'],
       ]],
     ];
-    $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>VĚCNÁ KONTROLA</div><h1>Ověřovací zdroje</h1><p>Materiály jsou zjednodušené pro FiveM roleplay. Níže jsou hlavní oficiální zdroje použité při kontrole rozšířených kapitol. Stav ověření: ${escapeHtml(data.updated)}.</p></header>
+    $('#librarySources').innerHTML = `
+      <div class="section-intro">
+        <div><span class="kicker">VĚCNÁ KONTROLA</span><h2>Ověřovací zdroje</h2></div>
+        <p>Materiály jsou zjednodušené pro FiveM roleplay. Níže jsou hlavní oficiální zdroje použité při kontrole rozšířených kapitol. Stav ověření: ${escapeHtml(data.updated)}.</p>
+      </div>
       <div class="source-grid">${groups.map(([title, links]) => `
         <section class="source-card"><h2>${escapeHtml(title)}</h2>${links.map(([label, url]) => `<a href="${url}" target="_blank" rel="noopener noreferrer"><span>${escapeHtml(label)}</span><i>↗</i></a>`).join('')}</section>
       `).join('')}</div>
@@ -9577,8 +9599,12 @@
       }
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/')) {
-        const key = hash.split('/')[1] || 'overview';
+        // Pages that were merged keep their old links working.
+        const moved = { inactive: ['users', 'inactive'], progress: ['stats', 'progress'], accuracy: ['stats', 'accuracy'], bot: ['notifications', null] };
+        let [, key = 'overview', sub = null] = hash.split('/');
+        if (moved[key]) [key, sub] = moved[key];
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
+        state.adminSub = sub;
         return renderSpecial('admin');
       }
       if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'me') return renderSpecial(hash);
