@@ -566,7 +566,11 @@ test('plný resync s botem aktualizuje podle Discordu a uvolní ty, co zmizeli',
     if (url.includes('/guilds/999/members')) {
       const after = new URL(url).searchParams.get('after');
       if (after === '0') {
-        return Response.json([{ user: { id: '160', username: 'nova', global_name: 'Nová Osoba' }, nick: '[EMT] Nová Osoba' }]);
+        return Response.json([
+          { user: { id: '160', username: 'nova', global_name: 'Nová Osoba' }, nick: '[EMT] Nová Osoba', roles: ['555'] },
+          // still on the server with a [TAG] nickname, but without the web-access role
+          { user: { id: '161', username: 'odesel', global_name: 'Odešlý' }, nick: '[EMT] Odešlý', roles: [] },
+        ]);
       }
       return Response.json([]);
     }
@@ -586,6 +590,7 @@ test('plný resync s botem aktualizuje podle Discordu a uvolní ty, co zmizeli',
   assert.equal(db.members.get('150').active, 0, 'osoba, co zmizela z Discordu, je teď neaktivní');
   assert.equal(db.members.get('160').tag, 'EMT');
   assert.equal(db.members.get('160').number, 1, 'uvolněné EMT-1 dostala nová osoba');
+  assert.equal(db.members.get('161'), undefined, 'bez role pro přístup se do zaměstnanců nepočítá');
 });
 
 test('ruční spuštění resyncu je jen pro super admina', async () => {

@@ -123,6 +123,7 @@
   ICON_PATHS.calendar = '<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>';
   ICON_PATHS.car = '<path d="M4 16.5V12l2-5h12l2 5v4.5"/><path d="M3.5 16.5h17"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/><path d="M6 12h12"/>';
   ICON_PATHS.shield = '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>';
+  ICON_PATHS.logout = '<path d="M10 5H6a1.5 1.5 0 0 0-1.5 1.5v11A1.5 1.5 0 0 0 6 19h4"/><path d="m14.5 8 4 4-4 4"/><path d="M18.5 12H9.5"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -5346,6 +5347,7 @@
       ['Přiřadit oddělení a nastavit Chiefa oddělení', 0, 1, 1, 'V oddělení může být Chief jen jeden — nastavením se odebere předchozímu.'],
       ['Přijímat omluvenky', 0, 1, 1, 'Omluvenka platí i bez toho — „Přijímám“ jen potvrdí, že o ní vedení ví.'],
       ['Záznamy a pochvaly (Zaměstnanci → Záznamy)', 0, 1, 1, 'Dotyčný je nevidí; platí, dokud je správce ručně nezruší. U hlasování o povýšení je vidíte v zeleném a červeném poli.'],
+      ['Ukončit člověka u EMS (Zaměstnanci → Ukončit)', 0, 1, 1, 'Bot mu na tvém serveru sebere roli pro přístup, na EMS serveru role a přezdívku, které spravuje web, a web ho odebere z oddělení, vozidel a akcí. Správce nebo super admina může ukončit jen super admin.'],
       ['Hlasovat o povýšení a provést schválené', 0, 1, 1, 'Vlastní povýšení provést nejde. Provedení změní volačku v tabulce i na Discordu.'],
       ['Vytvářet akce v kalendáři pro celou nemocnici', 0, 1, 1, 'Chief oddělení může vytvářet akce svého oddělení.'],
       ['Spravovat vozidla a přiřazovat k nim lidi', 0, 1, 1, 'Jednotlivě, celé oddělení nebo hodnost; vidí i kdo žádné auto nemá.'],
@@ -5635,12 +5637,36 @@
     $$('[data-dept-remove]', groupsEl).forEach((button) => button.onclick = () => removeRosterDepartmentAssignment(button));
     $$('[data-dept-chief]', groupsEl).forEach((checkbox) => checkbox.onchange = () => toggleRosterDepartmentChief(checkbox));
     $$('[data-dept-add]', groupsEl).forEach((button) => button.onclick = () => addRosterDepartmentAssignment(button));
+    $$('[data-roster-offboard]', groupsEl).forEach((button) => button.onclick = () => button.closest('.roster-row').classList.toggle('offboarding'));
+    $$('[data-offboard-cancel]', groupsEl).forEach((button) => button.onclick = () => button.closest('.roster-row').classList.remove('offboarding'));
+    $$('[data-offboard-confirm]', groupsEl).forEach((button) => button.onclick = () => offboardRosterMember(button));
     $$('[data-roster-discipline]', groupsEl).forEach((button) => button.onclick = () => {
       const row = button.closest('.roster-row');
       const open = !row.classList.contains('discipline-open');
       row.classList.toggle('discipline-open', open);
       if (open) loadDisciplinePanel(row);
     });
+  }
+
+  async function offboardRosterMember(button) {
+    const row = button.closest('.roster-row');
+    const name = $('.roster-name b', row)?.textContent || '';
+    if (!confirm(`Opravdu ukončit ${name} u EMS? Přijde o přístup na web i o role na Discordu.`)) return;
+    button.disabled = true;
+    try {
+      const result = await postJson('/api/admin/roster/offboard', { discordId: row.dataset.discordId, reason: $('[data-offboard-reason]', row).value.trim() });
+      // The web part always goes through; say plainly which Discord step needs doing by hand.
+      const problems = [
+        result.discord.access && !result.discord.access.ok ? `Roli pro přístup na tvém Discordu se nepodařilo odebrat: ${result.discord.access.error} Odeber ji ručně.` : '',
+        result.discord.notify && !result.discord.notify.ok ? `Na EMS Discordu se nepodařilo dokončit úklid: ${result.discord.notify.error}` : '',
+      ].filter(Boolean);
+      if (problems.length) alert(`${result.name} je ukončen/a na webu, ale:\n\n${problems.join('\n\n')}`);
+      else showToast(`${result.name}: ukončeno — přístup i role odebrány.`);
+      await loadStaffRoster();
+    } catch (error) {
+      alert(error.message);
+      button.disabled = false;
+    }
   }
 
   function rosterAvailableDepartmentOptionsHtml(member, restrictToIds) {
@@ -5681,9 +5707,25 @@
           ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
           ${canManageDepts ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
           ${state.isAdmin && !member.isYou ? (() => { const total = member.discipline ? member.discipline.note + member.discipline.reprimand + member.discipline.warning : 0; return `<button type="button" class="edit-btn${member.discipline?.warning ? ' has-warning' : ''}" data-roster-discipline title="${escapeHtml([commendationSummary(member.discipline), disciplineSummary(member.discipline)].filter(Boolean).join(' · ') || 'Záznamy a pochvaly')}">${icon('shield')}Záznamy${member.discipline?.commendation ? `<span class="count-badge good">+${member.discipline.commendation}</span>` : ''}${total ? `<span class="count-badge">${total}</span>` : ''}</button>`; })() : ''}
+          ${state.isAdmin && !member.isYou ? `<button type="button" class="edit-btn danger" data-roster-offboard title="Odchod z EMS: odebrat přístup a role">${icon('logout')}Ukončit</button>` : ''}
         </div>
       </div>
       ${state.isAdmin && !member.isYou ? '<div class="roster-edit roster-discipline-edit"></div>' : ''}
+      ${state.isAdmin && !member.isYou ? `
+      <div class="roster-edit roster-offboard-edit">
+        <p class="offboard-title">Ukončit ${escapeHtml(member.callsign)} ${escapeHtml(member.fullName)} u EMS</p>
+        <ul class="offboard-list">
+          <li>na tvém Discordu mu bot sebere roli pro přístup na web — do webu se už nedostane,</li>
+          <li>na EMS Discordu mu sebere role, které spravuje web (hodnost, oddělení, Chief, linky, obecná EMS), a přezdívku s volačkou,</li>
+          <li>na webu ho odebere z oddělení, vozidel a nadcházejících akcí, zruší rozpracované žádosti a uvolní volačku.</li>
+        </ul>
+        <p class="edit-note">Záznamy, omluvenky a výsledky testů zůstanou. Kdyby se vrátil, stačí mu znovu ručně dát roli pro přístup.</p>
+        <div class="edit-fields"><div class="edit-field"><label>Důvod (jen do záznamu změn)</label><input type="text" data-offboard-reason maxlength="500" placeholder="např. odchod ze serveru"></div></div>
+        <div class="edit-actions">
+          <button type="button" class="btn-save danger" data-offboard-confirm>Ukončit u EMS</button>
+          <button type="button" class="btn-cancel" data-offboard-cancel>Zrušit</button>
+        </div>
+      </div>` : ''}
       ${member.isYou ? `
       <div class="roster-edit roster-self-edit">
         <div class="edit-fields">

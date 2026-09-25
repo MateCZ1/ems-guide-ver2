@@ -229,6 +229,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/roster/positions' && request.method === 'POST') return saveRosterPosition(request, env, session);
   if (url.pathname === '/api/admin/roster/positions' && request.method === 'DELETE') return deleteRosterPosition(request, env, session);
   if (url.pathname === '/api/admin/roster/department' && request.method === 'POST') return assignRosterDepartment(request, env, session);
+  if (url.pathname === '/api/admin/roster/offboard' && request.method === 'POST') return offboardRosterMember(request, env, session);
   if (url.pathname === '/api/admin/roster/department' && request.method === 'DELETE') return removeRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'GET') return listRosterDepartments(env, session);
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'POST') return saveRosterDepartment(request, env, session);
@@ -3239,6 +3240,96 @@ async function removeRosterDepartment(request, env, session) {
   return json({ ok: true });
 }
 
+// ---------- "Ukončit u EMS": one click when someone leaves ----------
+// Takes away the web-access role on the access server (granting it stays
+// manual), every role the web manages on the notification server plus the
+// callsign nickname there, and clears them out of departments, vehicles,
+// upcoming events and open requests. History (records, leaves, tests) stays.
+async function offboardRosterMember(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const reason = String(body?.reason || '').slice(0, 500).trim();
+  if (!discordId) return json({ ok: false, error: 'Chybí Discord ID.' }, 400);
+  if (discordId === session.sub) return json({ ok: false, error: 'Sám sebe ukončit nemůžeš.' }, 400);
+  const member = await env.DB.prepare('SELECT tag, number, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(discordId).first();
+  if (!member) return json({ ok: false, error: 'Tenhle člověk už mezi zaměstnanci není.' }, 404);
+
+  // An admin can't remove another admin — that's for a super admin.
+  const live = await fetchLiveGuildMember(env, discordId);
+  const liveRoles = live.status === 'ok' ? (live.member.roles || []).map(String) : [];
+  if (!isSuperAdmin(session) && (liveRoles.includes(ALL_ACCESS_ROLE) || liveRoles.includes(SUPER_ADMIN_ROLE))) {
+    return json({ ok: false, error: 'Správce nebo super admina může ukončit jen super admin.' }, 403);
+  }
+
+  const discord = { access: null, notify: null };
+  const token = botToken(env);
+  // 1) access server: the web-access role
+  const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
+  if (!token) discord.access = { ok: false, error: 'Discord bot není nastavený — roli pro přístup odeber ručně.' };
+  else if (!requiredRole) discord.access = { ok: true, skipped: true };
+  else if (live.status === 'gone') discord.access = { ok: true, note: 'Na serveru už není.' };
+  else if (live.status === 'ok' && !liveRoles.includes(requiredRole)) discord.access = { ok: true, note: 'Roli pro přístup už neměl/a.' };
+  else {
+    const removed = await changeMemberRole(env, env.DISCORD_GUILD_ID.trim(), discordId, requiredRole, false);
+    discord.access = removed.ok ? { ok: true } : { ok: false, error: removed.error };
+  }
+
+  // 2) notification server: every role the web manages + the callsign nickname
+  if (token) {
+    const config = await loadBotConfig(env);
+    const guildId = notifyGuildId(env, config);
+    const targets = await roleSyncTargets(env, config);
+    try {
+      const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordId)}`, { headers: { Authorization: `Bot ${token}` } });
+      if (response.status === 404) discord.notify = { ok: true, note: 'Na oznamovacím serveru není.' };
+      else if (!response.ok) discord.notify = { ok: false, error: `Údaje se nepodařilo načíst z Discordu (chyba ${response.status}).` };
+      else {
+        const notifyMember = await response.json();
+        const toRemove = (notifyMember.roles || []).map(String).filter((roleId) => targets.managed.has(roleId));
+        let removedCount = 0;
+        let error = null;
+        for (const roleId of toRemove) {
+          const result = await changeMemberRole(env, guildId, discordId, roleId, false);
+          if (result.ok) removedCount += 1; else { error = result.error; break; }
+        }
+        const ourNick = String(notifyMember.nick || '').startsWith(`[${member.tag}-${member.number}]`);
+        if (!error && ourNick) {
+          const reset = await setNotifyNick(env, guildId, discordId, null);
+          if (!reset.ok) error = reset.error;
+        }
+        discord.notify = error ? { ok: false, error, removed: removedCount } : { ok: true, removed: removedCount, nickReset: ourNick };
+      }
+    } catch (error) {
+      console.error('offboard notify server failed:', error?.message || error);
+      discord.notify = { ok: false, error: 'Discord teď neodpovídá.' };
+    }
+  }
+
+  // 3) the web
+  const nowIso = new Date().toISOString();
+  const { results: openPromotions } = await env.DB.prepare('SELECT id FROM promotion_requests WHERE discord_id = ?1 AND executed_at IS NULL').bind(discordId).all();
+  await env.DB.batch([
+    env.DB.prepare('UPDATE roster_members SET active = 0, updated_at = ?2 WHERE discord_id = ?1').bind(discordId, nowIso),
+    env.DB.prepare('DELETE FROM roster_member_departments WHERE discord_id = ?1').bind(discordId),
+    env.DB.prepare("DELETE FROM vehicle_assignments WHERE scope = 'person' AND ref = ?1").bind(discordId),
+    env.DB.prepare('DELETE FROM calendar_signups WHERE discord_id = ?1 AND event_id IN (SELECT id FROM calendar_events WHERE starts_at > ?2)').bind(discordId, nowIso),
+    env.DB.prepare("UPDATE department_accreditation_requests SET status = 'rejected', decided_at = ?2, decided_by_id = ?3, decided_by_name = ?4 WHERE discord_id = ?1 AND status = 'pending'").bind(discordId, nowIso, session.sub, session.displayName || null),
+    ...(openPromotions || []).flatMap((row) => [
+      env.DB.prepare('DELETE FROM promotion_votes WHERE request_id = ?1').bind(row.id),
+      env.DB.prepare('DELETE FROM promotion_requests WHERE id = ?1').bind(row.id),
+    ]),
+  ]);
+  await logActivity(env, session, 'roster.offboard', `${member.tag}-${member.number} ${member.full_name}${reason ? ` — ${reason}` : ''}`, { discordId, discord });
+  return json({ ok: true, name: member.full_name, discord });
+}
+
 async function listRosterDepartments(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   const departments = await loadRosterDepartments(env);
@@ -3436,10 +3527,15 @@ async function fullRosterResync(env) {
     return { ok: false, error: 'Discord bot ještě není nastavený (chybí DISCORD_BOT_TOKEN), nebo se seznam členů nepodařilo načíst.' };
   }
 
+  // Only people who still have the web-access role count as staff — someone
+  // whose access was taken away (e.g. "Ukončit u EMS") keeps their [TAG]
+  // nickname on the server but must not come back into the roster.
+  const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
   const seenIds = new Set();
   for (const member of members) {
     const discordId = String(member.user?.id || '');
     if (!discordId) continue;
+    if (requiredRole && !(member.roles || []).map(String).includes(requiredRole)) continue;
     const parsed = parseRosterNick(member.nick);
     if (!parsed) continue;
     const canonicalTag = await canonicalRosterTag(env, parsed.tag);

@@ -289,6 +289,7 @@ button { color: inherit; }
 .roster-row.editing .roster-self-edit { display: grid; }
 .roster-row.fixing .roster-fix-edit { display: grid; }
 .roster-row.assigning-dept .roster-dept-edit { display: grid; }
+.roster-row.offboarding .roster-offboard-edit { display: grid; }
 .roster-edit .edit-field-checkbox { display: flex; align-items: center; }
 .roster-edit .edit-field-checkbox label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: 12.5px; font-weight: 600; text-transform: none; letter-spacing: 0; }
 .roster-edit .edit-field-checkbox input { width: 16px; height: 16px; accent-color: var(--accent); }
@@ -2271,3 +2272,11 @@ a.vehicle-topic:hover { text-decoration: underline; }
   .bot-settings-group .bot-dept-row { grid-template-columns: 1fr; }
 }
 .bot-employee-row { grid-template-columns: minmax(0, 1fr) minmax(0, 240px); border-top-style: solid; }
+
+/* Zaměstnanci → Ukončit u EMS */
+.roster-row-main .edit-btn.danger { color: #ff7a82; }
+.roster-row-main .edit-btn.danger:hover { border-color: rgba(255, 90, 100, .5); }
+.roster-offboard-edit { border-top-color: rgba(255, 90, 100, .35) !important; }
+.offboard-title { margin: 8px 0 0; color: #ff7a82; font-size: 13.5px; font-weight: 800; }
+.offboard-list { display: grid; gap: 4px; margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.roster-edit .btn-save.danger { background: #e5484d; color: #fff; }

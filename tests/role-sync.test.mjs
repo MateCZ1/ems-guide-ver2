@@ -33,6 +33,12 @@ function emsServer(ctx, members) {
       ctx.ops.push(`${method === 'PUT' ? '+' : '-'}${id}:${role}`);
       return new Response(null, { status: 204 });
     }
+    // the web-access server: only the access role is ever taken away
+    const access = url.match(/\/guilds\/999\/members\/(\d+)\/roles\/(\d+)$/);
+    if (access) {
+      ctx.ops.push(`access -${access[1]}:${access[2]}`);
+      return new Response(null, { status: 204 });
+    }
     const member = url.match(new RegExp(`/guilds/${EMS}/members/(\\d+)$`));
     if (member && !ctx.members.has(member[1])) return new Response('{}', { status: 404 });
     if (member && method === 'PATCH') {
@@ -192,4 +198,35 @@ test('the general EMS role goes to everyone with a callsign', async () => {
   // leaving a department doesn't take it away
   await send(ctx, ctx.adminCookie, 'DELETE', '/api/admin/roster/department', { discordId: '3', departmentId: 'kardiotest' });
   assert.deepEqual(ctx.members.get('3'), [ALL]);
+});
+
+test('"Ukončit u EMS" takes the access role, the managed EMS roles and nickname, and clears them off the web', async () => {
+  const ctx = await setup({ roleSync: false });
+  await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', { nickSync: true });
+  await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/department', { discordId: '4', departmentId: 'chirurgtest' });
+  ctx.members.set('4', [EMT, SURGERY, UNMAPPED]);
+  const now = '2026-01-01T00:00:00.000Z';
+  ctx.db.prepare("INSERT INTO vehicle_assignments (vehicle_id, scope, ref, role, created_at) VALUES ('v1', 'person', '4', 'user', ?)").run(now);
+  ctx.db.prepare("INSERT INTO calendar_events (id, title, starts_at, created_at) VALUES ('future', 'Výcvik', '2099-01-01T10:00:00Z', ?), ('past', 'Starý', '2020-01-01T10:00:00Z', ?)").run(now, now);
+  ctx.db.prepare("INSERT INTO calendar_signups (event_id, discord_id, created_at) VALUES ('future', '4', ?), ('past', '4', ?)").run(now, now);
+  ctx.db.prepare("INSERT INTO promotion_requests (id, discord_id, current_position, desired_position, status, created_at) VALUES ('p1', '4', 'EMT', 'AEMT', 'pending', ?)").run(now);
+  ctx.ops = [];
+
+  // not yourself, and an admin can't remove another admin
+  assert.equal((await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/offboard', { discordId: '100' })).status, 400);
+  assert.equal((await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/offboard', { discordId: '101' })).status, 403);
+
+  const done = await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/offboard', { discordId: '4', reason: 'Odchod z města' });
+  assert.equal(done.status, 200);
+  assert.deepEqual([done.body.discord.access.ok, done.body.discord.notify.ok, done.body.discord.notify.removed], [true, true, 2]);
+  assert.deepEqual(ctx.ops.sort(), ['access -4:555', `-4:${EMT}`, `-4:${SURGERY}`, 'nick 4: null'].sort());
+  assert.deepEqual(ctx.members.get('4'), [UNMAPPED]);
+
+  const row = (sql) => ctx.db.prepare(sql).all();
+  assert.equal(ctx.db.prepare("SELECT active FROM roster_members WHERE discord_id = '4'").get().active, 0);
+  assert.deepEqual(row("SELECT * FROM roster_member_departments WHERE discord_id = '4'"), []);
+  assert.deepEqual(row("SELECT * FROM vehicle_assignments WHERE ref = '4'"), []);
+  assert.deepEqual(row("SELECT event_id FROM calendar_signups WHERE discord_id = '4'").map((r) => r.event_id), ['past']);
+  assert.deepEqual(row("SELECT * FROM promotion_requests WHERE discord_id = '4'"), []);
+  assert.equal((await send(ctx, ctx.adminCookie, 'POST', '/api/admin/roster/offboard', { discordId: '4' })).status, 404);
 });
