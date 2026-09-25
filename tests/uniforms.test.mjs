@@ -47,11 +47,12 @@ function makeEnv() {
         return m && m.active ? { tag: m.tag } : null;
       }
       if (sql.startsWith('SELECT 1 AS x FROM uniform_ranks')) return ranks.has(`${args[0]}|${args[1]}`) ? { x: 1 } : null;
-      if (sql.startsWith('SELECT id FROM uniforms WHERE id')) return uniforms.has(args[0]) ? { id: args[0] } : null;
+      if (sql.startsWith('SELECT id, department_id FROM uniforms WHERE id')) return uniforms.has(args[0]) ? { id: args[0], department_id: null } : null;
+      if (sql.startsWith('SELECT department_id FROM uniforms WHERE id')) return uniforms.has(args[0]) ? { department_id: null } : null;
       if (sql.startsWith('SELECT title FROM uniforms WHERE id')) return uniforms.has(args[0]) ? { title: uniforms.get(args[0]).title } : null;
       if (sql.startsWith('SELECT MAX(sort_order) AS m FROM uniforms')) return { m: Math.max(0, ...[...uniforms.values()].map((u) => u.sort_order)) };
       if (sql.startsWith('SELECT uniform_id, filename, content_type, r2_key FROM uniform_images')) return images.get(args[0]) || null;
-      if (sql.startsWith('SELECT filename, r2_key FROM uniform_images')) return images.get(args[0]) || null;
+      if (sql.startsWith('SELECT filename, r2_key, uniform_id FROM uniform_images')) return images.get(args[0]) || null;
       if (sql.startsWith('SELECT COUNT(*) AS n FROM uniform_images WHERE uniform_id')) return { n: [...images.values()].filter((i) => i.uniform_id === args[0] && i.gender === args[1]).length };
       return null;
     },

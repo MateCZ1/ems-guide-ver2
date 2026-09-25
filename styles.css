@@ -2322,3 +2322,12 @@ a.vehicle-topic:hover { text-decoration: underline; }
   .uniform-part-head > span:nth-child(3) { display: none; }
 }
 .uniform-parts + .uniform-body { margin-top: 12px; }
+
+/* Oddělení → Oblečení */
+.dept-tree-uniforms { display: flex !important; align-items: center; gap: 7px; }
+.dept-tree-uniforms .ico, .dept-uniforms-tile b .ico { width: 15px; height: 15px; flex: 0 0 auto; }
+.dept-uniforms-tile b { display: flex; align-items: center; gap: 8px; }
+.dept-uniforms-intro { margin: 4px 0 16px; color: var(--muted); font-size: 13px; }
+.dept-uniforms .uniform-toolbar { margin-bottom: 14px; }
+.dept-uniforms-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.dept-uniforms-toggle input { width: 16px; height: 16px; accent-color: var(--accent); }

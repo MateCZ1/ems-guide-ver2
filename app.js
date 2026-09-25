@@ -3995,8 +3995,12 @@
   // of them plus the rank list, and can filter/edit here.
   let uniformsCache = null;
   let uniformsFilter = 'all';
+  // null = the rank-based "Oblečení" page; a department id = that
+  // department's own uniforms (its optional "Oblečení" section).
+  let uniformsDepartmentId = null;
 
   async function renderUniforms() {
+    uniformsDepartmentId = null;
     document.title = 'Oblečení · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>DRESS CODE</div><h1>Oblečení</h1><p id="uniformsIntro">Předepsané oblečení pro tvou hodnost.</p></header>
@@ -4005,10 +4009,13 @@
   }
 
   async function loadUniforms() {
+    const departmentId = uniformsDepartmentId;
     try {
-      const response = await fetch('/api/uniforms', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch(`/api/uniforms${departmentId ? `?department=${encodeURIComponent(departmentId)}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst oblečení.');
+      // Switched between a department's uniforms and the rank page meanwhile.
+      if (departmentId !== uniformsDepartmentId) return;
       uniformsCache = result;
       renderUniformsBody();
     } catch (error) {
@@ -4092,6 +4099,17 @@
     const { canManage, myTag, ranks, uniforms } = uniformsCache;
     const intro = $('#uniformsIntro');
 
+    if (uniformsDepartmentId) {
+      container.innerHTML = `
+        ${canManage ? '<div class="uniform-toolbar"><button type="button" class="btn primary" id="uniformAddBtn">+ Přidat oblečení</button></div>' : ''}
+        <div id="uniformEditorPanel"></div>
+        <div class="uniform-list">
+          ${uniforms.map((uniform) => uniformCardHtml(uniform, canManage)).join('') || `<div class="empty-card">${canManage ? 'Oddělení zatím nemá žádné oblečení — přidej první.' : 'Oddělení zatím nemá žádné oblečení zadané.'}</div>`}
+        </div>`;
+      if (canManage) bindUniformActions(container, uniforms);
+      return;
+    }
+
     if (!canManage && !myTag) {
       if (intro) intro.textContent = 'Oblečení se zobrazuje podle hodnosti z tvé volačky.';
       container.innerHTML = '<div class="empty-card">Zatím nemáš v systému volačku, takže nevíme, jakou máš hodnost. Přihlas se znovu s přezdívkou ve tvaru „[Hodnost] Jméno“ na Discordu.</div>';
@@ -4127,6 +4145,10 @@
 
     if (!canManage) return;
     $('#uniformRankFilter').onchange = (event) => { uniformsFilter = event.target.value; renderUniformsBody(); };
+    bindUniformActions(container, uniforms);
+  }
+
+  function bindUniformActions(container, uniforms) {
     $('#uniformAddBtn').onclick = () => openUniformEditor(null);
     $$('[data-uniform-edit]', container).forEach((button) => button.onclick = () => openUniformEditor(uniforms.find((u) => u.id === button.dataset.uniformEdit)));
     $$('[data-uniform-delete]', container).forEach((button) => button.onclick = () => deleteUniformFor(button.dataset.uniformDelete));
@@ -4148,10 +4170,10 @@
       </div>
       <input type="text" class="content-editor-title" id="uniformTitleInput" placeholder="Název, např. Služební uniforma" maxlength="120" value="${escapeHtml(uniform?.title || '')}">
       <input type="text" class="content-editor-title uniform-variant-input" id="uniformVariantInput" placeholder="Varianta (nepovinné), např. Letní / Zimní" maxlength="60" value="${escapeHtml(uniform?.variant || '')}">
-      <fieldset class="uniform-rank-picker">
+      ${uniformsDepartmentId ? '' : `<fieldset class="uniform-rank-picker">
         <legend>Pro které hodnosti platí</legend>
         ${ranks.map((rank) => `<label><input type="checkbox" value="${escapeHtml(rank.tag)}"${selectedTags.has(rank.tag) ? ' checked' : ''}> <b>${escapeHtml(rank.tag)}</b> <small>${escapeHtml(rank.names.join(', '))}</small></label>`).join('')}
-      </fieldset>
+      </fieldset>`}
       <div class="uniform-sides">
         ${UNIFORM_SIDES.map((side) => `<div class="uniform-side">
           <h3 class="uniform-side-head">${icon(side.icon)}${side.label}</h3>
@@ -4247,7 +4269,7 @@
       const title = $('#uniformTitleInput', editor).value.trim();
       const tags = $$('.uniform-rank-picker input:checked', editor).map((input) => input.value);
       if (!title) { showError('Vyplň název oblečení.'); return; }
-      if (!tags.length) { showError('Vyber aspoň jednu hodnost.'); return; }
+      if (!tags.length && !uniformsDepartmentId) { showError('Vyber aspoň jednu hodnost.'); return; }
       buttons.forEach((button) => { button.disabled = true; });
       try {
         const response = await fetch('/api/uniforms', {
@@ -4256,6 +4278,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             id: uniform?.id,
+            departmentId: uniformsDepartmentId || undefined,
             title,
             variant: $('#uniformVariantInput', editor).value.trim(),
             bodyFemale: $('#uniformBody-female', editor).value.trim(),
@@ -6155,6 +6178,7 @@
   function renderDepartmentView() {
     const { nodeId, sections, department } = departmentPageCache;
     if (!nodeId) return renderDepartmentHome();
+    if (nodeId === 'uniforms' && department.uniformsEnabled) return renderDepartmentUniforms();
     const node = sections.find((item) => item.id === nodeId);
     if (!node) {
       document.title = `${department.name} · EMS Internal System`;
@@ -6242,6 +6266,10 @@
       ${widgets ? `<div class="dept-widgets">${widgets}</div>` : ''}
       <h2 class="dept-block-title">Sekce</h2>
       <div class="dept-section-tiles">
+        ${department.uniformsEnabled ? `<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('uniforms')}">
+          <b>${icon('shirt')}Oblečení</b>
+          <span>Uniformy oddělení</span>
+        </a>` : ''}
         ${tree.map((section) => `<a class="dept-section-tile tilt-card" data-tilt-strength="7" href="${departmentHref(section.id)}">
           <b>${escapeHtml(section.title)}</b>
           <span>${czechCount(section.pages.length, 'stránka', 'stránky', 'stránek')}</span>
@@ -6253,11 +6281,30 @@
     $('#departmentLogsBtn').onclick = toggleDepartmentLogs;
   }
 
+  // ----- the optional "Oblečení" section: the department's own uniforms -----
+  function renderDepartmentUniforms() {
+    const { department } = departmentPageCache;
+    document.title = `Oblečení · ${department.name} · EMS Internal System`;
+    $('#specialView').innerHTML = `
+      <div class="dept-node-layout">
+        ${departmentTreeNavHtml('uniforms')}
+        <article class="dept-node dept-uniforms">
+          <p class="dept-crumb"><a href="${departmentHref(null)}">${escapeHtml(department.name)}</a></p>
+          <div class="dept-node-head"><h1>Oblečení</h1></div>
+          <p class="dept-uniforms-intro">Uniformy oddělení — vidí je všichni jeho členové.</p>
+          <div id="uniformsBody"><div class="empty-card">${skeletonHtml()}</div></div>
+        </article>
+      </div>`;
+    uniformsDepartmentId = department.id;
+    loadUniforms();
+  }
+
   // ----- section / page view with the tree on the side -----
   function departmentTreeNavHtml(activeId) {
     const { department } = departmentPageCache;
     return `<nav class="dept-tree" aria-label="Obsah oddělení">
       <a class="dept-tree-home" href="${departmentHref(null)}">${icon('home')}${escapeHtml(department.name)}</a>
+      ${department.uniformsEnabled ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'uniforms' ? ' active' : ''}" href="${departmentHref('uniforms')}">${icon('shirt')}Oblečení</a></div>` : ''}
       ${departmentTree().map((section) => `<div class="dept-tree-group">
         <a class="dept-tree-section${section.id === activeId ? ' active' : ''}" href="${departmentHref(section.id)}">${escapeHtml(section.title)}</a>
         ${section.pages.map((page) => `<a class="dept-tree-page${page.id === activeId ? ' active' : ''}" href="${departmentHref(page.id)}">${escapeHtml(page.title)}</a>`).join('')}
@@ -6516,6 +6563,10 @@
         <textarea class="content-editor-text dept-announcement-input" id="deptAnnouncementInput" maxlength="500" placeholder="Např. Od pondělí platí nový postup u STEMI — viz Protokoly.">${escapeHtml(department.announcement)}</textarea>
       </fieldset>
       <fieldset class="dept-settings-group">
+        <legend>Oblečení</legend>
+        <label class="dept-uniforms-toggle"><input type="checkbox" id="deptUniformsEnabled"${department.uniformsEnabled ? ' checked' : ''}> Zobrazit sekci „Oblečení“ s uniformami oddělení</label>
+      </fieldset>
+      <fieldset class="dept-settings-group">
         <legend>Rychlé odkazy — připnuté stránky (nejvýš 8)</legend>
         ${departmentTree().filter((section) => section.pages.length).map((section) => `<div class="dept-pin-group"><b>${escapeHtml(section.title)}</b>
           ${section.pages.map((page) => `<label><input type="checkbox" value="${escapeHtml(page.id)}"${pinned.has(page.id) ? ' checked' : ''}> ${escapeHtml(page.title)}</label>`).join('')}
@@ -6571,6 +6622,7 @@
             widgets: order.filter((key) => enabled.has(key)),
             announcement: $('#deptAnnouncementInput', editor).value.trim(),
             pinned: pinnedIds,
+            uniformsEnabled: $('#deptUniformsEnabled', editor).checked,
           }),
         });
         const result = await response.json();
@@ -8904,7 +8956,7 @@
         ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce, zhruba hodinu předem ti přijde připomínka.'],
         ['🕒', 'Omluvenky', 'Moje → Omluvenky: vyplň od–do a případně důvod (vidí ho jen vedení). Platí hned; „Jsem zpět“ ji ukončí dřív.'],
         ['🚑', 'Vozidla', 'Vidíš auta, ke kterým jsi přiřazený/á. Závadu nahlásíš tlačítkem „Nahlásit závadu“, kdo ji opraví, klikne na „Opraveno“. Kdo za vůz odpovídá, může všem přiřazeným poslat oznámení.'],
-        ['👕', 'Oblečení', 'Uniformy pro tvoji hodnost — zvlášť pro ženy a pro muže, s fotkami.'],
+        ['👕', 'Oblečení', 'Uniformy pro tvoji hodnost — zvlášť pro ženy a pro muže, s fotkami. Oddělení může mít navíc vlastní uniformy v sekci „Oblečení“ na své stránce (zapíná ji Chief v „Upravit hlavní stranu“).'],
         ['👥', 'Zaměstnanci', 'Seznam všech s volačkou a oddělením. Volačka a jméno se berou z přezdívky na Discordu, telefon si vyplníš sám/sama u svého řádku.'],
         ['📌', 'Nábory', 'Oddělení tu vyvěšují nábory; o přijetí požádáš tlačítkem „Žádost o akreditaci“ a výsledek ti přijde do zvonečku.'],
         ['🏥', 'Stránky oddělení', 'Každé oddělení, kam patříš, má v menu vlastní stránku s informacemi a postupy, kterou spravuje jeho Chief.'],
