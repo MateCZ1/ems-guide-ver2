@@ -2938,6 +2938,13 @@ async function getContentHistory(request, env, session) {
 // a number is kept for as long as the person keeps that tag — it is never
 // reshuffled to "fill gaps" left by someone who moved on or left; a freed
 // number just becomes available for the next new person in that tag.
+// What the web shows as a person's name: their Discord nickname without the
+// "[EMT]" callsign prefix — "Jan Novák", not "[EMT] Jan Novák".
+function nameFromNick(nick, fallback) {
+  const name = String(nick || '').replace(/^\[[^\]]*\]\s*/, '').trim();
+  return name || String(fallback || '').trim() || 'Discord uživatel';
+}
+
 function parseRosterNick(nick) {
   if (!nick) return null;
   const match = String(nick).match(/^\[([^\]]+)\]\s*(.+)$/);
@@ -3464,7 +3471,7 @@ function isStartingTag(tag) {
 
 async function getProfileOptions(env, session) {
   const positions = (await loadRosterPositions(env)).filter((position) => isStartingTag(position.tag));
-  const suggestedName = String(session.displayName || '').replace(/^\[[^\]]*\]\s*/, '').trim();
+  const suggestedName = nameFromNick(session.displayName, '');
   return json({ ok: true, ranks: rankOptionsFromPositions(positions), suggestedName, maxNickLength: DISCORD_NICK_MAX });
 }
 
@@ -3490,7 +3497,7 @@ async function setupProfile(request, env, session) {
   if (!(await hasActiveRosterRow(env, session.sub))) return json({ ok: false, error: 'Volačku se nepodařilo uložit, zkus to prosím znovu.' }, 500);
 
   const hours = sessionHours(env.SESSION_TTL_HOURS);
-  const payload = { ...session, displayName: nick, needsProfile: false, exp: now() + hours * 3600 };
+  const payload = { ...session, displayName: nameFromNick(nick, session.displayName), needsProfile: false, exp: now() + hours * 3600 };
   const token = await sign(payload, env.SESSION_SECRET);
   await logActivity(env, payload, 'profile.setup', nick, null);
   const headers = new Headers(securityHeaders('application/json; charset=utf-8'));
@@ -6999,7 +7006,7 @@ async function finishLogin(request, env) {
     kind: 'session',
     sub: String(user.id),
     username: String(user.username || 'Discord uživatel'),
-    displayName: String(member.nick || user.global_name || user.username || 'Discord uživatel'),
+    displayName: nameFromNick(member.nick, user.global_name || user.username),
     avatar: member.avatar ? `guild:${member.avatar}` : (user.avatar ? `user:${user.avatar}` : null),
     guild: env.DISCORD_GUILD_ID.trim(),
     requiredRole,
@@ -7114,7 +7121,7 @@ async function refreshSession(request, env, session) {
     if (requiredRole && !roles.includes(requiredRole)) return endSession(request, 'Na Discordu už nemáš roli potřebnou pro přístup.');
     payload = {
       ...session,
-      displayName: String(live.member.nick || live.member.user?.global_name || session.displayName),
+      displayName: nameFromNick(live.member.nick, live.member.user?.global_name || session.displayName),
       realms: resolveRealms(roles),
       superAdmin: roles.includes(SUPER_ADMIN_ROLE),
       verifiedAt: now(),

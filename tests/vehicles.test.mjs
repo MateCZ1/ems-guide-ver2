@@ -206,7 +206,7 @@ test('závadu nahlásí kdokoli z přiřazených: auto jde do servisu a ostatní
   view = (await call(ctx, diego, 'GET', '/api/vehicles')).body.vehicles.find((v) => v.id === med);
   assert.equal(view.openDefects.length, 0);
   assert.equal(view.defectHistory.length, 2);
-  assert.ok(view.defectHistory.some((d) => d.fixNote === 'Vyměněná žárovka' && d.fixedBy === '[PM] Carla Chief'));
+  assert.ok(view.defectHistory.some((d) => d.fixNote === 'Vyměněná žárovka' && d.fixedBy === 'Carla Chief'));
 
   await call(ctx, admin, 'DELETE', '/api/vehicles', { id: med });
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM vehicle_defects').get().n, 0);

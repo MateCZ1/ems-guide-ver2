@@ -128,7 +128,7 @@ test('vyplnění formuláře nastaví přezdívku [volačka] jméno přes bota, 
   const renewed = response.headers.getSetCookie().find((v) => v.startsWith('ems_session=')).split(';')[0];
   const session = await (await call(env, renewed, 'GET', '/api/session')).json();
   assert.equal(session.needsProfile, false);
-  assert.equal(session.user.displayName, '[EMT] Jan Novák');
+  assert.equal(session.user.displayName, 'Jan Novák', 'na webu jméno bez volačky');
   assert.equal((await call(env, renewed, 'GET', '/api/changelog')).status, 200);
 });
 

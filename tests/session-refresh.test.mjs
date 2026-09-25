@@ -75,7 +75,7 @@ test('obnovení přihlášení načte role znovu z Discordu — odebraný admin 
   const info = await sessionInfo(env, renewed);
   assert.equal(info.isAdmin, false);
   assert.equal(info.isSuperAdmin, false);
-  assert.equal(info.user.displayName, '[EMT] Přejmenovaný');
+  assert.equal(info.user.displayName, 'Přejmenovaný', 'na webu jméno bez volačky');
 });
 
 test('kdo na Discordu přišel o přístupovou roli, obnovení neprojde a cookie se smaže', async () => {
