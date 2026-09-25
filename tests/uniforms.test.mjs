@@ -26,7 +26,7 @@ function makeEnv() {
   const statement = (sql, args) => ({
     async all() {
       if (sql.includes('FROM roster_positions')) return { results: [...SEED_POSITIONS].sort((a, b) => a.sort_order - b.sort_order) };
-      if (sql.startsWith('SELECT id, title, variant, body_female, body_male, updated_by_name, updated_at FROM uniforms')) {
+      if (sql.startsWith('SELECT id, title, variant, body_female, body_male, parts_female, parts_male, updated_by_name, updated_at FROM uniforms')) {
         return { results: [...uniforms.values()] };
       }
       if (sql.includes('FROM uniforms u JOIN uniform_ranks r')) {
@@ -56,9 +56,9 @@ function makeEnv() {
     },
     async run() {
       if (sql.startsWith('INSERT INTO uniforms')) {
-        uniforms.set(args[0], { id: args[0], title: args[1], variant: args[2], body_female: args[3], body_male: args[4], sort_order: args[5], updated_by_name: args[7], updated_at: args[8] });
+        uniforms.set(args[0], { id: args[0], title: args[1], variant: args[2], body_female: args[3], body_male: args[4], sort_order: args[5], updated_by_name: args[7], updated_at: args[8], parts_female: args[9], parts_male: args[10] });
       } else if (sql.startsWith('UPDATE uniforms SET')) {
-        Object.assign(uniforms.get(args[0]), { title: args[1], variant: args[2], body_female: args[3], body_male: args[4], updated_by_name: args[6], updated_at: args[7] });
+        Object.assign(uniforms.get(args[0]), { title: args[1], variant: args[2], body_female: args[3], body_male: args[4], updated_by_name: args[6], updated_at: args[7], parts_female: args[8], parts_male: args[9] });
       } else if (sql.startsWith('DELETE FROM uniforms WHERE id')) {
         uniforms.delete(args[0]);
       } else if (sql.startsWith('DELETE FROM uniform_ranks WHERE uniform_id')) {
@@ -275,4 +275,19 @@ test('každé oblečení má zvlášť popis i obrázky pro ženy a pro muže', 
   assert.equal(edited.status, 200);
   assert.equal(db.uniforms.get(emtId).body_female, 'jen ženy');
   assert.equal(db.uniforms.get(emtId).body_male, '', 'jedna strana smí zůstat prázdná');
+});
+
+test('každá strana má FiveM části: model a víc textur; nesmysly se zahodí', async () => {
+  const { env } = makeEnv();
+  const admin = await loginCookie(env, PLAIN_ADMIN_ROLES, { id: 'parts-admin' });
+  const saved = await (await call(env, admin, 'POST', '/api/uniforms', {
+    title: 'Služební', tags: ['PM'],
+    partsFemale: [{ label: 'Jackets', model: '250', textures: ['0', '3', '3', 'x7'] }, { label: 'Shoes', model: '', textures: [] }, { label: '', model: '5' }],
+    partsMale: [{ label: 'Legs', model: '96a', textures: [2] }],
+  })).json();
+  assert.equal(saved.ok, true);
+  const view = await (await call(env, admin, 'GET', '/api/uniforms')).json();
+  const uniform = view.uniforms.find((u) => u.id === saved.id);
+  assert.deepEqual(uniform.female.parts, [{ label: 'Jackets', model: '250', textures: ['0', '3', '7'] }, { label: 'Shoes', model: '', textures: [] }]);
+  assert.deepEqual(uniform.male.parts, [{ label: 'Legs', model: '96', textures: ['2'] }]);
 });

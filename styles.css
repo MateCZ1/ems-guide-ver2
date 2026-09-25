@@ -2280,3 +2280,42 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .offboard-title { margin: 8px 0 0; color: #ff7a82; font-size: 13.5px; font-weight: 800; }
 .offboard-list { display: grid; gap: 4px; margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .roster-edit .btn-save.danger { background: #e5484d; color: #fff; }
+
+/* Oblečení: FiveM části (model + textury) */
+.uniform-parts { width: 100%; border-collapse: collapse; font-size: 13px; }
+.uniform-parts th, .uniform-parts td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.uniform-parts thead th { color: var(--subtle); font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.uniform-parts tbody th { font-weight: 700; }
+.uniform-parts tbody tr:last-child > * { border-bottom: 0; }
+.uniform-parts .uniform-num { font-variant-numeric: tabular-nums; font-weight: 800; }
+.uniform-texture { display: inline-block; min-width: 26px; padding: 2px 7px; border-radius: 7px; background: var(--accent-soft); color: var(--text); font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; }
+.uniform-texture-or { margin: 0 5px; color: var(--subtle); font-size: 11px; }
+
+.uniform-parts-editor { display: grid; gap: 6px; }
+.uniform-part-row { display: grid; grid-template-columns: minmax(110px, 170px) 70px minmax(0, 1fr) 28px; align-items: center; gap: 10px; }
+/* the editor needs the room: women and men one below the other unless the screen is really wide */
+@media (max-width: 1399px) { .uniform-editor .uniform-sides { grid-template-columns: 1fr; } }
+.uniform-part-head { color: var(--subtle); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.uniform-part-head small { text-transform: none; letter-spacing: 0; font-weight: 600; }
+[data-part-rows] { display: grid; gap: 6px; }
+.uniform-part-label { overflow: hidden; font-size: 12.5px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.uniform-num-input, .uniform-texture-input input, .uniform-part-add input { min-height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; }
+.uniform-num-input { width: 100%; }
+.uniform-num-input:focus, .uniform-texture-input input:focus, .uniform-part-add input:focus { outline: 0; border-color: var(--accent); }
+.uniform-textures { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.uniform-texture-input { display: inline-flex; align-items: center; }
+.uniform-texture-input input { width: 46px; border-radius: 8px 0 0 8px; }
+.uniform-texture-input button, .uniform-texture-add, .uniform-part-remove { display: grid; place-items: center; min-width: 24px; height: 32px; border: 1px solid var(--line-strong); background: var(--panel-soft); color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.uniform-texture-input button { border-left: 0; border-radius: 0 8px 8px 0; }
+.uniform-texture-add { width: 28px; border-style: dashed; border-radius: 8px; color: var(--accent); }
+.uniform-part-remove { width: 26px; border-radius: 8px; }
+.uniform-texture-input button:hover, .uniform-part-remove:hover { color: #ff6b75; }
+.uniform-part-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.uniform-part-add input { flex: 1 1 140px; }
+.uniform-notes-label { margin-top: 10px; color: var(--subtle); font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+@media (max-width: 520px) {
+  .uniform-part-row { grid-template-columns: minmax(0, 1fr) 64px 28px; }
+  .uniform-part-row .uniform-textures { grid-column: 1 / -1; grid-row: 2; }
+  .uniform-part-head > span:nth-child(3) { display: none; }
+}
+.uniform-parts + .uniform-body { margin-top: 12px; }

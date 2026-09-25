@@ -6077,6 +6077,24 @@ async function deleteChangelogEntry(request, env, session) {
 // per ped model), each with its own markdown description and photos.
 // Images live in the same R2 bucket as department attachments, under "uniforms/".
 const UNIFORM_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const UNIFORM_PART_LIMIT = 30;
+const UNIFORM_TEXTURE_LIMIT = 12;
+
+// FiveM clothing parts: a label, the drawable (model) number and one or more
+// texture numbers that are all allowed. Anything malformed is dropped.
+function cleanUniformParts(raw) {
+  if (!Array.isArray(raw)) return [];
+  const number = (value) => String(value ?? '').trim().replace(/[^0-9]/g, '').slice(0, 5);
+  return raw.slice(0, UNIFORM_PART_LIMIT).map((part) => ({
+    label: String(part?.label || '').replace(/\s+/g, ' ').trim().slice(0, 40),
+    model: number(part?.model),
+    textures: [...new Set((Array.isArray(part?.textures) ? part.textures : []).map(number).filter(Boolean))].slice(0, UNIFORM_TEXTURE_LIMIT),
+  })).filter((part) => part.label);
+}
+
+function parseUniformParts(value) {
+  try { return cleanUniformParts(JSON.parse(value || '[]')); } catch { return []; }
+}
 const UNIFORM_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 async function currentRosterTag(env, session) {
@@ -6111,9 +6129,9 @@ async function getUniforms(env, session) {
 
   const [uniformResult, rankResult, imageResult, positions] = await Promise.all([
     admin
-      ? env.DB.prepare('SELECT id, title, variant, body_female, body_male, updated_by_name, updated_at FROM uniforms ORDER BY sort_order ASC, title ASC').all()
+      ? env.DB.prepare('SELECT id, title, variant, body_female, body_male, parts_female, parts_male, updated_by_name, updated_at FROM uniforms ORDER BY sort_order ASC, title ASC').all()
       : env.DB.prepare(
-          `SELECT u.id, u.title, u.variant, u.body_female, u.body_male, u.updated_by_name, u.updated_at
+          `SELECT u.id, u.title, u.variant, u.body_female, u.body_male, u.parts_female, u.parts_male, u.updated_by_name, u.updated_at
            FROM uniforms u JOIN uniform_ranks r ON r.uniform_id = u.id
            WHERE r.tag = ?1 ORDER BY u.sort_order ASC, u.title ASC`
         ).bind(myTag).all(),
@@ -6146,8 +6164,8 @@ async function getUniforms(env, session) {
       id: row.id,
       title: row.title,
       variant: row.variant || '',
-      female: { body: row.body_female || '', images: imagesByUniform.get(row.id)?.female || [] },
-      male: { body: row.body_male || '', images: imagesByUniform.get(row.id)?.male || [] },
+      female: { body: row.body_female || '', parts: parseUniformParts(row.parts_female), images: imagesByUniform.get(row.id)?.female || [] },
+      male: { body: row.body_male || '', parts: parseUniformParts(row.parts_male), images: imagesByUniform.get(row.id)?.male || [] },
       updatedBy: row.updated_by_name || '',
       updatedAt: row.updated_at,
       ...(admin ? { tags: tagsByUniform.get(row.id) || [] } : {}),
@@ -6168,6 +6186,8 @@ async function saveUniform(request, env, session) {
   const variant = String(body?.variant || '').slice(0, 60).trim();
   const bodyFemale = String(body?.bodyFemale || '').slice(0, 8000).trim();
   const bodyMale = String(body?.bodyMale || '').slice(0, 8000).trim();
+  const partsFemale = JSON.stringify(cleanUniformParts(body?.partsFemale));
+  const partsMale = JSON.stringify(cleanUniformParts(body?.partsMale));
   const requestedTags = Array.isArray(body?.tags) ? [...new Set(body.tags.map((tag) => String(tag).trim()).filter(Boolean))] : [];
   if (!title) return json({ ok: false, error: 'Vyplň název oblečení.' }, 400);
   if (!requestedTags.length) return json({ ok: false, error: 'Vyber aspoň jednu hodnost, pro kterou oblečení platí.' }, 400);
@@ -6181,13 +6201,13 @@ async function saveUniform(request, env, session) {
   if (id) {
     const existing = await env.DB.prepare('SELECT id FROM uniforms WHERE id = ?1').bind(id).first();
     if (!existing) return json({ ok: false, error: 'Oblečení nenalezeno.' }, 404);
-    upsert = env.DB.prepare('UPDATE uniforms SET title = ?2, variant = ?3, body_female = ?4, body_male = ?5, updated_by_id = ?6, updated_by_name = ?7, updated_at = ?8 WHERE id = ?1')
-      .bind(id, title, variant, bodyFemale, bodyMale, session.sub, session.displayName || null, nowIso);
+    upsert = env.DB.prepare('UPDATE uniforms SET title = ?2, variant = ?3, body_female = ?4, body_male = ?5, updated_by_id = ?6, updated_by_name = ?7, updated_at = ?8, parts_female = ?9, parts_male = ?10 WHERE id = ?1')
+      .bind(id, title, variant, bodyFemale, bodyMale, session.sub, session.displayName || null, nowIso, partsFemale, partsMale);
   } else {
     id = crypto.randomUUID();
     const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM uniforms').first();
-    upsert = env.DB.prepare('INSERT INTO uniforms (id, title, variant, body_female, body_male, sort_order, updated_by_id, updated_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)')
-      .bind(id, title, variant, bodyFemale, bodyMale, (max?.m || 0) + 10, session.sub, session.displayName || null, nowIso);
+    upsert = env.DB.prepare('INSERT INTO uniforms (id, title, variant, body_female, body_male, sort_order, updated_by_id, updated_by_name, updated_at, parts_female, parts_male) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)')
+      .bind(id, title, variant, bodyFemale, bodyMale, (max?.m || 0) + 10, session.sub, session.displayName || null, nowIso, partsFemale, partsMale);
   }
   await env.DB.batch([
     upsert,

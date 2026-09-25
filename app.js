@@ -4030,9 +4030,27 @@
     { key: 'male', label: 'Muži', icon: 'male' },
   ];
 
+  // FiveM clothing parts every new uniform starts with (order matters); an
+  // admin can drop any of them or add others.
+  const UNIFORM_PART_TEMPLATE = ['Scarf and chains', 'Jackets', 'Shirt', 'Body Armor', 'Bags and Parachute', 'Hands', 'Legs', 'Shoes', 'Decals', 'Masks'];
+
+  function uniformPartsTableHtml(parts) {
+    const filled = (parts || []).filter((part) => part.model || part.textures.length);
+    if (!filled.length) return '';
+    return `<table class="uniform-parts">
+      <thead><tr><th scope="col">Část</th><th scope="col">Model</th><th scope="col">Textura</th></tr></thead>
+      <tbody>${filled.map((part) => `<tr>
+        <th scope="row">${escapeHtml(part.label)}</th>
+        <td class="uniform-num">${escapeHtml(part.model) || '–'}</td>
+        <td>${part.textures.length ? part.textures.map((texture) => `<span class="uniform-texture">${escapeHtml(texture)}</span>`).join('<span class="uniform-texture-or">nebo</span>') : '–'}</td>
+      </tr>`).join('')}</tbody>
+    </table>`;
+  }
+
   function uniformSideHtml(uniform, side, canManage) {
-    const { body, images } = uniform[side.key] || { body: '', images: [] };
-    const isEmpty = !body && !images.length;
+    const { body, images, parts = [] } = uniform[side.key] || { body: '', images: [] };
+    const partsHtml = uniformPartsTableHtml(parts);
+    const isEmpty = !body && !images.length && !partsHtml;
     const hasGallery = images.length || canManage;
     return `<section class="uniform-side" aria-label="${side.label}">
       <h3 class="uniform-side-head">${icon(side.icon)}${side.label}</h3>
@@ -4044,6 +4062,7 @@
           <span>+ Obrázek</span>
         </label>` : ''}
       </div>` : ''}
+      ${partsHtml}
       ${body ? `<div class="uniform-body">${markdownToHtml(body, `uniform-${uniform.id}-${side.key}`)}</div>` : ''}
       ${isEmpty && !canManage ? '<p class="uniform-side-empty">Zatím nezadáno.</p>' : ''}
       </div>
@@ -4135,11 +4154,21 @@
       </fieldset>
       <div class="uniform-sides">
         ${UNIFORM_SIDES.map((side) => `<div class="uniform-side">
-          <label class="uniform-side-head" for="uniformBody-${side.key}">${icon(side.icon)}${side.label}</label>
-          <textarea class="content-editor-text" id="uniformBody-${side.key}" data-side="${side.key}" spellcheck="true" lang="cs" placeholder="- **Tričko:** 250, textura 3&#10;- **Kalhoty:** 96, textura 0&#10;- **Boty:** 25, textura 0">${escapeHtml(uniform?.[side.key]?.body || '')}</textarea>
+          <h3 class="uniform-side-head">${icon(side.icon)}${side.label}</h3>
+          <div class="uniform-parts-editor" data-parts="${side.key}">
+            <div class="uniform-part-row uniform-part-head" aria-hidden="true"><span>Část</span><span>Model</span><span>Textura <small>(víc = kterákoli z nich)</small></span><span></span></div>
+            <div data-part-rows></div>
+            <div class="uniform-part-add">
+              <input type="text" data-part-new maxlength="40" placeholder="Další část, např. Hats" list="uniformPartNames" aria-label="Název další části (${side.label})">
+              <button type="button" class="btn ghost small" data-part-add>+ Přidat část</button>
+            </div>
+          </div>
+          <label class="uniform-notes-label" for="uniformBody-${side.key}">Poznámky (nepovinné)</label>
+          <textarea class="content-editor-text" id="uniformBody-${side.key}" data-side="${side.key}" spellcheck="true" lang="cs" placeholder="Např. doplňky, kdy se nosí, na co si dát pozor…">${escapeHtml(uniform?.[side.key]?.body || '')}</textarea>
           <div class="content-editor-preview" data-preview="${side.key}" hidden></div>
         </div>`).join('')}
       </div>
+      <datalist id="uniformPartNames">${UNIFORM_PART_TEMPLATE.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('')}</datalist>
       <p class="content-editor-error" role="alert" hidden></p>
       <div class="content-editor-actions">
         <button class="btn primary small" type="button" data-ce="save">${uniform ? 'Uložit' : 'Přidat'}</button>
@@ -4148,6 +4177,59 @@
       </div>
       ${uniform ? '' : '<p class="edit-note">Obrázky přidáš po uložení přímo na kartě oblečení.</p>'}`;
     if (card) { card.hidden = true; card.after(editor); } else { $('#uniformEditorPanel').appendChild(editor); }
+
+    // Clothing parts: the uniform's own list, or the default template for a
+    // new uniform (and for older ones saved before parts existed).
+    const digitsOnly = (input) => input.addEventListener('input', () => { input.value = input.value.replace(/[^0-9]/g, ''); });
+    const textureInput = (value = '') => {
+      const wrap = document.createElement('span');
+      wrap.className = 'uniform-texture-input';
+      wrap.innerHTML = `<input type="text" inputmode="numeric" maxlength="5" data-texture value="${escapeHtml(value)}" aria-label="Textura"><button type="button" data-texture-remove aria-label="Odebrat texturu">×</button>`;
+      digitsOnly($('input', wrap));
+      $('[data-texture-remove]', wrap).onclick = () => {
+        const list = wrap.parentElement;
+        if ($$('[data-texture]', list).length > 1) wrap.remove(); else $('input', wrap).value = '';
+      };
+      return wrap;
+    };
+    const partRow = (part) => {
+      const row = document.createElement('div');
+      row.className = 'uniform-part-row';
+      row.dataset.partRow = '';
+      row.innerHTML = `
+        <span class="uniform-part-label" data-label>${escapeHtml(part.label)}</span>
+        <input type="text" inputmode="numeric" maxlength="5" class="uniform-num-input" data-model value="${escapeHtml(part.model || '')}" aria-label="Model: ${escapeHtml(part.label)}">
+        <div class="uniform-textures"><button type="button" class="uniform-texture-add" data-texture-add title="Přidat další texturu" aria-label="Přidat texturu">+</button></div>
+        <button type="button" class="uniform-part-remove" data-part-remove aria-label="Odebrat část ${escapeHtml(part.label)}">×</button>`;
+      digitsOnly($('[data-model]', row));
+      const textures = $('.uniform-textures', row);
+      const addButton = $('[data-texture-add]', row);
+      (part.textures?.length ? part.textures : ['']).forEach((value) => textures.insertBefore(textureInput(value), addButton));
+      addButton.onclick = () => { const input = textureInput(); textures.insertBefore(input, addButton); $('input', input).focus(); };
+      $('[data-part-remove]', row).onclick = () => row.remove();
+      return row;
+    };
+    $$('[data-parts]', editor).forEach((box) => {
+      const saved = uniform?.[box.dataset.parts]?.parts || [];
+      const rows = $('[data-part-rows]', box);
+      (saved.length ? saved : UNIFORM_PART_TEMPLATE.map((label) => ({ label, model: '', textures: [] }))).forEach((part) => rows.appendChild(partRow(part)));
+      const nameInput = $('[data-part-new]', box);
+      const addPart = () => {
+        const label = nameInput.value.replace(/\s+/g, ' ').trim();
+        if (!label) { nameInput.focus(); return; }
+        const row = partRow({ label, model: '', textures: [] });
+        rows.appendChild(row);
+        nameInput.value = '';
+        $('[data-model]', row).focus();
+      };
+      $('[data-part-add]', box).onclick = addPart;
+      nameInput.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); addPart(); } });
+    });
+    const readParts = (key) => $$(`[data-parts="${key}"] [data-part-row]`, editor).map((row) => ({
+      label: $('[data-label]', row).textContent,
+      model: $('[data-model]', row).value.trim(),
+      textures: $$('[data-texture]', row).map((input) => input.value.trim()).filter(Boolean),
+    }));
 
     const textareas = $$('textarea[data-side]', editor);
     const previews = $$('[data-preview]', editor);
@@ -4178,6 +4260,8 @@
             variant: $('#uniformVariantInput', editor).value.trim(),
             bodyFemale: $('#uniformBody-female', editor).value.trim(),
             bodyMale: $('#uniformBody-male', editor).value.trim(),
+            partsFemale: readParts('female'),
+            partsMale: readParts('male'),
             tags,
           }),
         });
