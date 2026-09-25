@@ -90,6 +90,7 @@ export function discordFetch(sent, extra) {
       { id: '1600000000000000888', name: '@everyone', position: 0, managed: false },
       { id: '1500000000000000001', name: 'Cardiology', position: 3, managed: false },
       { id: '1500000000000000002', name: 'Surgery', position: 2, managed: false },
+      { id: '1500000000000000070', name: 'SAMS', position: 1, managed: false },
     ]);
     if (url.includes('/guilds/999/roles')) return Response.json([
       { id: '999', name: '@everyone', position: 0, managed: false, mentionable: false },

@@ -4072,7 +4072,7 @@ async function createDepartmentPosting(request, env, session) {
   if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
-  const ping = await resolveAuthorPing(env, session, body?.discordPing);
+  const ping = await resolveAuthorPing(env, session, body?.discordPing, RECRUITMENT_EVENT);
   if (ping?.error) return json({ ok: false, error: ping.error }, 403);
 
   const id = crypto.randomUUID();
@@ -4720,9 +4720,25 @@ async function fetchGuildRoles(env, guildId = env.DISCORD_GUILD_ID.trim()) {
 
 // Roles this person may ping from a form: admins any role on the "may be
 // pinged" list, a Chief only the roles mapped to departments they lead.
-async function allowedPingRoles(env, session, config) {
+// A recruitment notice is for people NOT yet in the department: its Chief
+// pings the general EMS role ("Všichni zaměstnanci") and/or the role set for
+// "Nový nábor" in the settings — never their own department or its members.
+const RECRUITMENT_EVENT = 'posting_created';
+
+function recruitmentPingRoleIds(config, setting) {
+  return [...new Set([config.employeeRole, setting?.mentionRole].filter((id) => /^\d{5,25}$/.test(id || '')))];
+}
+
+async function allowedPingRoles(env, session, config, eventKey = null) {
   const guildRoles = await fetchGuildRoles(env, notifyGuildId(env, config)) || [];
   const pingable = config.pingableRoles ? guildRoles.filter((role) => config.pingableRoles.includes(role.id)) : guildRoles;
+  if (eventKey === RECRUITMENT_EVENT) {
+    const recruitment = new Set(recruitmentPingRoleIds(config, (await loadBotSettings(env)).get(RECRUITMENT_EVENT)));
+    const roles = isAdmin(session)
+      ? guildRoles.filter((role) => recruitment.has(role.id) || pingable.some((item) => item.id === role.id))
+      : guildRoles.filter((role) => recruitment.has(role.id));
+    return { roles: roles.map((role) => ({ id: role.id, name: role.name })), departmentRoles: {} };
+  }
   const { results } = await env.DB.prepare('SELECT id, discord_role_id FROM roster_departments WHERE discord_role_id IS NOT NULL').all();
   const departmentRoles = new Map((results || []).map((row) => [row.id, String(row.discord_role_id)]));
   let roles = pingable;
@@ -4744,7 +4760,8 @@ async function allowedPingRoles(env, session, config) {
 // members of the departments they lead.
 const MAX_PING_PEOPLE = 20;
 
-async function allowedPingPeople(env, session) {
+async function allowedPingPeople(env, session, eventKey = null) {
+  if (eventKey === RECRUITMENT_EVENT) return [];
   if (isAdmin(session)) {
     const { results } = await env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC').all();
     return results || [];
@@ -4759,7 +4776,7 @@ async function allowedPingPeople(env, session) {
   return results || [];
 }
 
-async function resolveAuthorPing(env, session, raw) {
+async function resolveAuthorPing(env, session, raw, eventKey = null) {
   if (!raw || typeof raw !== 'object') return null;
   // The picks also decide who sees an announcement on the web, so they're
   // validated even when nothing is posted to Discord (send: false).
@@ -4767,7 +4784,7 @@ async function resolveAuthorPing(env, session, raw) {
   const people = [...new Set((Array.isArray(raw.users) ? raw.users : []).map(String))];
   if (people.length > MAX_PING_PEOPLE) return { error: `Najednou jde označit nejvýš ${MAX_PING_PEOPLE} lidí.` };
   if (people.length) {
-    const allowedPeople = new Set((await allowedPingPeople(env, session)).map((row) => row.discord_id));
+    const allowedPeople = new Set((await allowedPingPeople(env, session, eventKey)).map((row) => row.discord_id));
     if (people.some((id) => !allowedPeople.has(id))) return { error: 'Tohohle člověka na Discordu označit nemůžeš.' };
   }
   const everyone = raw.everyone === 'everyone' || raw.everyone === 'here' ? raw.everyone : null;
@@ -4775,7 +4792,7 @@ async function resolveAuthorPing(env, session, raw) {
   const requested = [...new Set((Array.isArray(raw.roles) ? raw.roles : []).map(String))];
   if (requested.length > MAX_PING_ROLES) return { error: `Najednou jde označit nejvýš ${MAX_PING_ROLES} rolí.` };
   if (requested.length) {
-    const { roles } = await allowedPingRoles(env, session, await loadBotConfig(env));
+    const { roles } = await allowedPingRoles(env, session, await loadBotConfig(env), eventKey);
     const allowed = new Set(roles.map((role) => role.id));
     if (requested.some((roleId) => !allowed.has(roleId))) return { error: 'Tuhle roli na Discordu označit nemůžeš.' };
   }
@@ -4850,9 +4867,9 @@ async function getPingOptions(request, env, session) {
   const hasBot = Boolean(botToken(env));
   const posting = hasBot && setting.enabled && /^\d{5,25}$/.test(setting.target);
   const [allowed, channels, people, audienceMap] = await Promise.all([
-    hasBot ? allowedPingRoles(env, session, config) : { roles: [], departmentRoles: {} },
+    hasBot ? allowedPingRoles(env, session, config, key) : { roles: [], departmentRoles: {} },
     posting ? fetchGuildTextChannels(env, notifyGuildId(env, config)) : null,
-    allowedPingPeople(env, session),
+    allowedPingPeople(env, session, key),
     roleAudienceMap(env, config),
   ]);
   const channel = (channels || []).find((item) => item.id === setting.target);
@@ -4867,7 +4884,9 @@ async function getPingOptions(request, env, session) {
     channelName: channel ? channel.name : null,
     roles: allowed.roles,
     departmentRoles: allowed.departmentRoles,
-    defaultRoleId: allowed.roles.some((role) => role.id === setting.mentionRole) ? setting.mentionRole : '',
+    defaultRoleId: key === RECRUITMENT_EVENT
+      ? (recruitmentPingRoleIds(config, setting).find((id) => allowed.roles.some((role) => role.id === id)) || '')
+      : (allowed.roles.some((role) => role.id === setting.mentionRole) ? setting.mentionRole : ''),
     canEveryone: isSuperAdmin(session),
     people: people.map((row) => ({ id: row.discord_id, name: row.full_name, callsign: `${row.tag}-${row.number}` })),
   });

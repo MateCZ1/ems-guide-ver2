@@ -354,6 +354,7 @@ test('ping role: výběr z rolí serveru, jen u kanálu (ne DM), zpráva roli oz
 
 const CARDIO_ROLE = '1500000000000000001';
 const SURGERY_ROLE = '1500000000000000002';
+const SAMS_ROLE = '1500000000000000070';
 const EMS_EVENTS_CHANNEL = '1500000000000000010';
 
 async function notifyServerSetup(ctx) {
@@ -378,7 +379,7 @@ test('oznamovací server jde přepnout na jiný server s botem; kanály a role s
   assert.equal(view.accessGuildId, '999');
   assert.deepEqual(view.guilds.map((g) => g.name), ['Přístup na web', 'EMS hlavní']);
   assert.deepEqual(view.channels.map((c) => c.name), ['akce']);
-  assert.deepEqual(view.roles.map((r) => r.name), ['Cardiology', 'Surgery']);
+  assert.deepEqual(view.roles.map((r) => r.name), ['Cardiology', 'Surgery', 'SAMS']);
   const event = view.events.find((e) => e.key === 'event_created');
   assert.deepEqual([event.enabled, event.target, event.mentionRole], [false, '', ''], 'kanál ze starého serveru neplatí');
   assert.equal(view.events.find((e) => e.key === 'promotion_vote').target, 'dm', 'DM zůstávají');
@@ -406,7 +407,7 @@ test('Chief může pingnout jen roli svého oddělení, správce kteroukoli povo
   assert.deepEqual(ctx.sent[0].roles, [CARDIO_ROLE]);
 
   const admin = await login(ctx, '100', ADMIN);
-  assert.deepEqual((await call(ctx, admin, 'GET', '/api/discord/ping-options?event=event_created')).body.roles.map((r) => r.name), ['Cardiology', 'Surgery']);
+  assert.deepEqual((await call(ctx, admin, 'GET', '/api/discord/ping-options?event=event_created')).body.roles.map((r) => r.name), ['Cardiology', 'Surgery', 'SAMS']);
   assert.equal((await call(ctx, admin, 'POST', '/api/calendar', { title: 'Porada', startsAt: inHours(30), discordPing: { send: true, roles: [], everyone: 'everyone' } })).status, 403);
 
   ctx.sent.length = 0;
@@ -443,14 +444,21 @@ test('výběr role funguje i u náboru, novinek a oznámení', async () => {
     { key: 'changelog_created', enabled: true, target: EMS_EVENTS_CHANNEL },
     { key: 'announcement_created', enabled: true, target: EMS_EVENTS_CHANNEL },
   ] });
+  // A recruitment notice is for people not yet in the department: the Chief
+  // pings the general EMS role (SAMS), not their own department or its members.
+  await call(ctx, superAdmin, 'POST', '/api/admin/bot-settings', { employeeRole: SAMS_ROLE });
   const chief = await login(ctx, '3', READER);
+  const options = (await call(ctx, chief, 'GET', '/api/discord/ping-options?event=posting_created')).body;
+  assert.deepEqual([options.roles.map((r) => r.name), options.defaultRoleId, options.people, options.departmentRoles], [['SAMS'], SAMS_ROLE, [], {}]);
   ctx.sent.length = 0;
-  assert.equal((await call(ctx, chief, 'POST', '/api/department-board/postings', { departmentId: 'kardiotest', title: 'Hledáme', content: 'Text', discordPing: { send: true, roles: [SURGERY_ROLE] } })).status, 403);
-  assert.equal((await call(ctx, chief, 'POST', '/api/department-board/postings', { departmentId: 'kardiotest', title: 'Hledáme', content: 'Text', discordPing: { send: true, roles: [CARDIO_ROLE] } })).status, 200);
+  const post = (ping) => call(ctx, chief, 'POST', '/api/department-board/postings', { departmentId: 'kardiotest', title: 'Hledáme', content: 'Text', discordPing: ping });
+  assert.equal((await post({ send: true, roles: [CARDIO_ROLE] })).status, 403, 'vlastní oddělení u náboru ne');
+  assert.equal((await post({ send: true, roles: [SAMS_ROLE], users: ['2'] })).status, 403, 'lidi z oddělení u náboru ne');
+  assert.equal((await post({ send: true, roles: [SAMS_ROLE] })).status, 200);
   const admin = await login(ctx, '100', ADMIN);
   await call(ctx, admin, 'POST', '/api/changelog', { title: 'Novinka', body: 'x', discordPing: { send: true, roles: [SURGERY_ROLE] } });
   await call(ctx, admin, 'POST', '/api/admin/announcements', { message: 'Údržba', expiresAt: inHours(5), discordPing: { send: false } });
-  assert.deepEqual(ctx.sent.map((m) => m.roles), [[CARDIO_ROLE], [SURGERY_ROLE]]);
+  assert.deepEqual(ctx.sent.map((m) => m.roles), [[SAMS_ROLE], [SURGERY_ROLE]]);
 });
 
 test('osobní zpráva v DM začíná označením toho, koho se týká', async () => {
