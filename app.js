@@ -5644,7 +5644,7 @@
       const testBox = document.createElement('section');
       testBox.className = 'bot-settings-group bot-test-group';
       testBox.innerHTML = '<h2>Test bota</h2><div class="bot-test-body"></div>';
-      $('#adminList').appendChild(testBox);
+      ($('.bot-settings') || $('#adminList')).appendChild(testBox);
       await renderBotTest($('.bot-test-body', testBox));
     }
     else await loadAdminOverview();

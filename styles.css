@@ -2403,5 +2403,8 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .admin-subtab { padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 700; text-decoration: none; }
 .admin-subtab:hover { color: var(--text); border-color: var(--line-strong); }
 .admin-subtab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
-.bot-test-group { margin-top: 18px; }
-.bot-test-body { padding: 14px 18px; }
+.bot-test-body { padding: 14px 18px 18px; }
+/* inside the Discord page the test is one more group, not a card in a card */
+.bot-test-group .bot-test-card { max-width: none; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.bot-test-group .bot-test-card p { margin-top: 0; color: var(--subtle); font-size: 12.5px; line-height: 1.55; }
+.bot-test-group select { width: 100%; max-width: 420px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13px; }
