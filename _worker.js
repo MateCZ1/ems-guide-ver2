@@ -308,8 +308,8 @@ async function route(request, env) {
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method Not Allowed', { status: 405, headers: securityHeaders('text/plain; charset=utf-8') });
   }
-  if (url.pathname === '/data.js') return secure(await personalizedData(request, env, session, activeTestId), true);
-  return secure(await env.ASSETS.fetch(request), true);
+  if (url.pathname === '/data.js') return secure(await personalizedData(request, env, session, activeTestId), true, 'revalidate');
+  return secure(await env.ASSETS.fetch(request), true, /\.(webp|png|jpe?g|gif|svg|ico)$/i.test(url.pathname) ? 'images' : 'revalidate');
 }
 
 const ROLE_NAMES = {
@@ -6983,8 +6983,34 @@ async function searchEverything(request, env, session) {
   return json({ ok: true, people, vehicles, events, pages });
 }
 
+// data.js is different per person (their realms, content edits, a running
+// test), so its ETag is built from exactly those inputs. When nothing changed
+// the browser gets a 304 and keeps its copy — and the ~1 MB file isn't parsed
+// and rebuilt here at all.
+async function dataEtag(env, session, assetEtag, locked) {
+  if (!assetEtag) return null;
+  let overrides = 'none';
+  if (!locked && env.DB) {
+    const row = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS t FROM content_overrides').first();
+    overrides = `${row?.n || 0}:${row?.t || ''}`;
+  }
+  const realms = [...(Array.isArray(session.realms) ? session.realms : [])].sort().join(',');
+  const input = [assetEtag, locked ? 'locked' : 'open', realms, isSuperAdmin(session) ? 'super' : '', overrides].join('|');
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(input));
+  return `W/"d-${[...new Uint8Array(digest)].slice(0, 10).map((byte) => byte.toString(16).padStart(2, '0')).join('')}"`;
+}
+
 async function personalizedData(request, env, session, activeTestId) {
-  const assetResponse = await env.ASSETS.fetch(request);
+  // Fetch the file itself unconditionally; the browser's If-None-Match is
+  // for our per-person ETag, not the file's.
+  const assetResponse = await env.ASSETS.fetch(new Request(request.url));
+  const locked = Boolean(activeTestId || session.needsProfile);
+  const etag = await dataEtag(env, session, assetResponse.headers.get('etag'), locked);
+  if (etag && request.headers.get('If-None-Match') === etag) {
+    await assetResponse.body?.cancel();
+    return new Response(null, { status: 304, headers: { ETag: etag } });
+  }
+  const withEtag = (response) => { if (etag) response.headers.set('ETag', etag); return response; };
   const raw = await assetResponse.text();
   const jsonText = raw.replace(/^window\.EMS_DATA\s*=\s*/, '').replace(/;\s*$/, '');
 
@@ -6996,11 +7022,11 @@ async function personalizedData(request, env, session, activeTestId) {
     return new Response(raw, { headers: { 'Content-Type': 'application/javascript; charset=utf-8' } });
   }
 
-  if (activeTestId || session.needsProfile) {
-    const locked = { ...data, categories: [], stats: { categories: 0, topics: 0, searchableEntries: 0, images: 0 } };
-    return new Response(`window.EMS_DATA = ${JSON.stringify(locked)};`, {
+  if (locked) {
+    const empty = { ...data, categories: [], stats: { categories: 0, topics: 0, searchableEntries: 0, images: 0 } };
+    return withEtag(new Response(`window.EMS_DATA = ${JSON.stringify(empty)};`, {
       headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
-    });
+    }));
   }
 
   applyContentOverrides(data, await loadContentOverrides(env), isSuperAdmin(session));
@@ -7028,9 +7054,9 @@ async function personalizedData(request, env, session, activeTestId) {
     stats: { categories: categories.length, topics, searchableEntries, images },
   };
 
-  return new Response(`window.EMS_DATA = ${JSON.stringify(filtered)};`, {
+  return withEtag(new Response(`window.EMS_DATA = ${JSON.stringify(filtered)};`, {
     headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
-  });
+  }));
 }
 
 async function beginLogin(request, env) {
@@ -7392,9 +7418,18 @@ function json(value, status = 200) {
 function securityHeaders(type) {
   return { 'Content-Type': type, 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'", 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow' };
 }
-function secure(response, protectedContent) {
+// How long the browser may keep a file. Everything behind the login stays
+// "private" (never in a shared cache). Images are kept for a day; the app
+// itself and data.js are kept but re-checked on every load (a cheap 304 when
+// nothing changed), so a new deploy shows up immediately.
+const CACHE_POLICIES = {
+  images: 'private, max-age=86400',
+  revalidate: 'private, no-cache',
+};
+
+function secure(response, protectedContent, cache = null) {
   const result = new Response(response.body, response);
-  result.headers.set('Cache-Control', protectedContent ? 'private, no-store' : 'public, max-age=3600');
+  result.headers.set('Cache-Control', protectedContent ? (CACHE_POLICIES[cache] || 'private, no-store') : 'public, max-age=3600');
   result.headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
   result.headers.set('Referrer-Policy', 'no-referrer');
   result.headers.set('X-Content-Type-Options', 'nosniff');
