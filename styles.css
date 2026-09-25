@@ -1361,6 +1361,12 @@ dialog[open]::backdrop { opacity: 1; }
   backface-visibility: hidden; -webkit-backface-visibility: hidden;
 }
 .flashcard-face-back { transform: rotateY(180deg); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent); }
+/* Don't rely on backface-visibility alone: some browsers ignore it (e.g. Chrome
+   without hardware acceleration) and draw both faces on top of each other,
+   one mirrored. The hidden face is switched off exactly halfway through the
+   .55 s flip, when the card is edge-on and neither face can be seen. */
+.flashcard-face { transition: visibility 0s linear .275s; }
+.flashcard-flipper:not(.flipped) .flashcard-face-back, .flashcard-flipper.flipped .flashcard-face-front { visibility: hidden; }
 .flashcard-info { text-align: center; }
 .test-form > .btn { justify-self: start; }
 
