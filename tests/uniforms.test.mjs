@@ -52,6 +52,7 @@ function makeEnv() {
       if (sql.startsWith('SELECT MAX(sort_order) AS m FROM uniforms')) return { m: Math.max(0, ...[...uniforms.values()].map((u) => u.sort_order)) };
       if (sql.startsWith('SELECT uniform_id, filename, content_type, r2_key FROM uniform_images')) return images.get(args[0]) || null;
       if (sql.startsWith('SELECT filename, r2_key FROM uniform_images')) return images.get(args[0]) || null;
+      if (sql.startsWith('SELECT COUNT(*) AS n FROM uniform_images WHERE uniform_id')) return { n: [...images.values()].filter((i) => i.uniform_id === args[0] && i.gender === args[1]).length };
       return null;
     },
     async run() {
@@ -241,8 +242,8 @@ test('obrázek oblečení stáhne jen člen dané hodnosti nebo admin; nahrát j
 test('smazání oblečení odstraní i jeho hodnosti, obrázky a soubory v R2', async () => {
   const { env, db, r2Objects } = makeEnv();
   const { admin, emtId, pmId } = await seedTwoUniforms(env);
-  await uploadImage(env, admin, emtId);
-  await uploadImage(env, admin, emtId);
+  await uploadImage(env, admin, emtId, { gender: 'male' });
+  await uploadImage(env, admin, emtId, { gender: 'female' });
   await uploadImage(env, admin, pmId);
   assert.equal(r2Objects.size, 3);
 
@@ -259,7 +260,7 @@ test('každé oblečení má zvlášť popis i obrázky pro ženy a pro muže', 
   const { admin, emtId } = await seedTwoUniforms(env);
   assert.equal((await uploadImage(env, admin, emtId, { filename: 'zena.png', gender: 'female' })).status, 200);
   assert.equal((await uploadImage(env, admin, emtId, { filename: 'muz-predek.png', gender: 'male' })).status, 200);
-  assert.equal((await uploadImage(env, admin, emtId, { filename: 'muz-zada.png', gender: 'male' })).status, 200);
+  assert.equal((await uploadImage(env, admin, emtId, { filename: 'muz-zada.png', gender: 'male' })).status, 409, 'na každé straně je jen jeden obrázek');
   assert.equal((await uploadImage(env, admin, emtId, { filename: 'bez.png', gender: null })).status, 400, 'bez určení ženy/muži se obrázek nenahraje');
   assert.equal((await uploadImage(env, admin, emtId, { filename: 'jine.png', gender: 'other' })).status, 400);
 
@@ -269,7 +270,7 @@ test('každé oblečení má zvlášť popis i obrázky pro ženy a pro muže', 
   assert.equal(uniform.female.body, '- **Tričko:** 188');
   assert.equal(uniform.male.body, '- **Tričko:** 250');
   assert.deepEqual(uniform.female.images.map((i) => i.filename), ['zena.png']);
-  assert.deepEqual(uniform.male.images.map((i) => i.filename), ['muz-predek.png', 'muz-zada.png']);
+  assert.deepEqual(uniform.male.images.map((i) => i.filename), ['muz-predek.png']);
 
   const edited = await call(env, admin, 'POST', '/api/uniforms', { id: emtId, title: 'EMT uniforma', bodyFemale: 'jen ženy', bodyMale: '', tags: ['EMT'] });
   assert.equal(edited.status, 200);

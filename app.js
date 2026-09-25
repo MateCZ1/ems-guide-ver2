@@ -4057,7 +4057,7 @@
       <div class="uniform-side-content${hasGallery ? ' has-gallery' : ''}">
       ${hasGallery ? `<div class="uniform-gallery">
         ${images.map((image) => uniformImageHtml(image, canManage)).join('')}
-        ${canManage ? `<label class="uniform-photo-add">
+        ${canManage && !images.length ? `<label class="uniform-photo-add">
           <input type="file" data-uniform-image-upload="${escapeHtml(uniform.id)}" data-gender="${side.key}" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
           <span>+ Obrázek</span>
         </label>` : ''}

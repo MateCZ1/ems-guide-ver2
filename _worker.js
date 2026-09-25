@@ -6263,6 +6263,9 @@ async function uploadUniformImage(request, env, session) {
   if (!uniform) return json({ ok: false, error: 'Oblečení nenalezeno.' }, 404);
   if (!UNIFORM_IMAGE_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen obrázky (PNG/JPEG/WEBP/GIF).' }, 400);
   if (file.size > UNIFORM_IMAGE_MAX_BYTES) return json({ ok: false, error: 'Obrázek je moc velký (max 5 MB).' }, 400);
+  // One photo per side (women / men).
+  const taken = await env.DB.prepare('SELECT COUNT(*) AS n FROM uniform_images WHERE uniform_id = ?1 AND gender = ?2').bind(uniformId, gender).first();
+  if (taken?.n) return json({ ok: false, error: 'Tahle strana už obrázek má — nejdřív ho smaž, pak nahraj nový.' }, 409);
 
   const id = crypto.randomUUID();
   const filename = String(file.name || 'obrazek').slice(0, 180);
