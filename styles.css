@@ -537,8 +537,11 @@ button { color: inherit; }
 }
 .uniform-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin-top: 18px; }
 .uniform-photo { position: relative; }
-.uniform-photo a { display: block; overflow: hidden; aspect-ratio: 3 / 4; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-soft); }
-.uniform-photo img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .2s ease; }
+/* The 3:4 box is only the minimum: a taller photo makes the box taller so it's
+   never cropped (the width stays as it is); a shorter one sits centred in it. */
+.uniform-photo a { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-soft); }
+.uniform-photo a::before { content: ''; grid-area: 1 / 1; padding-top: calc(100% * 4 / 3); }
+.uniform-photo img { display: block; grid-area: 1 / 1; align-self: center; width: 100%; height: auto; transition: transform .2s ease; }
 .uniform-photo a:hover img { transform: scale(1.03); }
 .uniform-photo-add { display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 4; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; transition: .15s ease; }
 .uniform-photo-add:hover { border-color: var(--accent); color: var(--accent); }
