@@ -179,3 +179,17 @@ test('the 6:00 run catches up on roles and nicknames by itself', async () => {
   assert.equal(ctx.nicks.get('2'), '[EMT-1] Diego Ramirez');
   assert.equal(ctx.nicks.get('3'), undefined);
 });
+
+test('the general EMS role goes to everyone with a callsign', async () => {
+  const ctx = await setup({ members: { 2: [], 3: [CARDIO, CARDIO_CHIEF], 4: [EMT, UNMAPPED] } });
+  const ALL = '1500000000000000060';
+  await send(ctx, ctx.superCookie, 'POST', '/api/admin/bot-settings', { employeeRole: ALL });
+  assert.equal((await send(ctx, ctx.superCookie, 'GET', '/api/admin/bot-settings')).body.employeeRole, ALL);
+  const plan = await send(ctx, ctx.superCookie, 'GET', '/api/admin/role-sync');
+  assert.deepEqual(plan.body.changes.map((change) => [change.callsign, change.add.map((role) => role.id)]), [
+    ['EMT-1', [ALL, EMT, CARDIO]], ['EMT-2', [ALL]], ['PM-1', [ALL]],
+  ]);
+  // leaving a department doesn't take it away
+  await send(ctx, ctx.adminCookie, 'DELETE', '/api/admin/roster/department', { discordId: '3', departmentId: 'kardiotest' });
+  assert.deepEqual(ctx.members.get('3'), [ALL]);
+});

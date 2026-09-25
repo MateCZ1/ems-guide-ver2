@@ -2270,3 +2270,4 @@ a.vehicle-topic:hover { text-decoration: underline; }
 @media (max-width: 720px) {
   .bot-settings-group .bot-dept-row { grid-template-columns: 1fr; }
 }
+.bot-employee-row { grid-template-columns: minmax(0, 1fr) minmax(0, 240px); border-top-style: solid; }
