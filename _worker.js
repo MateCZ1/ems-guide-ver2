@@ -4236,7 +4236,7 @@ const BOT_EVENTS = [
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
   { key: 'vehicle_fixed', audience: 'person', label: 'Závada vozidla opravena', who: 'Kdo za vozidlo odpovídá a kdo závadu nahlásil.' },
-  { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba pošle zprávu (např. že je rozbité).' },
+  { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba ručně pošle zprávu. Nahlášené závady mají vlastní položku níž.' },
   { key: 'promotion_congrats', audience: 'channel', label: 'Gratulace k povýšení', who: 'Po provedení povýšení.' },
   { key: 'event_created', audience: 'channel', label: 'Nová akce v kalendáři', who: 'Když někdo vytvoří akci.' },
   { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor.' },
