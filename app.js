@@ -2369,6 +2369,14 @@
   // XABCDE: the interactive field guide (field-guide.js + field-guide-data.js,
   // loaded only when this page opens).
   let fieldGuideLoading = null;
+  const XABCDE_CHAPTERS = {
+    X: 'procedures/x-masivni-krvaceni',
+    A: 'procedures/a-dychaci-cesty',
+    B: 'procedures/b-dychani',
+    C: 'procedures/c-krevni-obeh',
+    D: 'procedures/d-neurologicky-stav',
+    E: 'procedures/e-celkove-vysetreni',
+  };
   function loadFieldGuide() {
     if (window.FieldGuide && window.FIELD_GUIDE_DATA) return Promise.resolve();
     fieldGuideLoading = fieldGuideLoading || Promise.all(['/field-guide-data.js', '/field-guide.js'].map((src) => new Promise((resolve, reject) => {
@@ -2398,9 +2406,11 @@
     const host = $('#fieldGuideHost');
     if (!host) return; // someone navigated away meanwhile
     window.FieldGuide.mount(host, {
-      user: { callsign: me?.profile?.callsign || '', name: me?.profile?.fullName || state.displayName || '' },
+      user: { id: state.userId, callsign: me?.profile?.callsign || '', name: me?.profile?.fullName || state.displayName || '' },
       save: (record) => postJson('/api/call-records', record),
       recordsHref: '#calls',
+      // the chapter behind each letter, opened in a new tab so the call stays put
+      chapterLinks: Object.fromEntries(Object.entries(XABCDE_CHAPTERS).filter(([, id]) => topicById.has(id)).map(([phase, id]) => [phase, `${location.pathname}#topic/${id}`])),
     });
   }
 

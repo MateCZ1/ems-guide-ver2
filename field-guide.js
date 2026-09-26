@@ -8,6 +8,8 @@
 // režimu. Stav výjezdu drží modul, takže přežije přechod na jinou stránku webu.
 (() => {
   const DATA = () => window.FIELD_GUIDE_DATA;
+  const CALL_KEY = 'field-call-v1';
+  const CALL_MAX_AGE_MS = 24 * 3600 * 1000;
   const CONFIRM_MS = 1600;
   const LEAVE_MS = 180;
   const GLOVE_KEY = 'field-glove-mode';
@@ -90,6 +92,41 @@
   };
   try { S.gloveMode = localStorage.getItem(GLOVE_KEY) === 'enabled'; } catch { /* volitelné */ }
 
+  // The running call is kept in this browser (per person), so a refresh,
+  // a closed tab or a crashed browser mid-call doesn't lose the timeline.
+  let restoredFor = null;
+  function persistCall() {
+    const userId = options.user?.id;
+    if (!userId) return;
+    try {
+      if (!S.callStartedAt) { localStorage.removeItem(CALL_KEY); return; }
+      const { currentId, history, records, riskFlags, callStartedAt, cpr, report } = S;
+      localStorage.setItem(CALL_KEY, JSON.stringify({ userId, savedAt: Date.now(), currentId, history, records, riskFlags, callStartedAt, cpr, report: { ...report, copied: false } }));
+    } catch { /* plný nebo zakázaný storage: výjezd běží dál jen v paměti */ }
+  }
+  function restoreCall() {
+    const userId = options.user?.id;
+    if (!userId || restoredFor === userId) return;
+    restoredFor = userId;
+    if (S.callStartedAt) return; // a call is already open in this page
+    try {
+      const saved = JSON.parse(localStorage.getItem(CALL_KEY) || 'null');
+      if (!saved || saved.userId !== userId || !saved.callStartedAt || Date.now() - saved.savedAt > CALL_MAX_AGE_MS || !DATA().nodes[saved.currentId]) return;
+      Object.assign(S, {
+        currentId: saved.currentId,
+        history: Array.isArray(saved.history) ? saved.history : [],
+        records: Array.isArray(saved.records) ? saved.records : [],
+        riskFlags: Array.isArray(saved.riskFlags) ? saved.riskFlags : [],
+        callStartedAt: saved.callStartedAt,
+        cpr: { ...freshCpr(), ...saved.cpr },
+        report: { ...freshReport(), ...saved.report, saveStatus: saved.report?.saveStatus === 'saved' ? 'saved' : 'idle', saveError: '' },
+        // a running resuscitation stays on screen
+        modal: saved.cpr?.startedAt ? 'cpr' : null,
+        restored: true,
+      });
+    } catch { /* poškozený záznam: začne se načisto */ }
+  }
+
   let root = null;
   // Panels and the floating "Osoba se zhoršila" button live directly in
   // <body>: the page content is animated with a transform, which would make
@@ -99,6 +136,8 @@
   let tickTimer = null;
 
   const node = () => DATA().nodes[S.currentId];
+  // Something worth keeping that hasn't been saved to Záznamy výjezdů yet.
+  const hasUnsavedCall = () => Boolean(S.callStartedAt) && S.records.length > 1 && S.report.saveStatus !== 'saved';
   const isDeceased = () => S.currentId === 'deceased';
   const phaseIndex = (phase) => DATA().phases.findIndex((item) => item.id === phase);
 
@@ -129,6 +168,7 @@
     S.death = null;
     S.cpr = freshCpr();
     S.report = freshReport();
+    S.restored = false;
     render({ focusCard: true });
   }
 
@@ -154,6 +194,7 @@
     S.leaving = false;
     S.cpr = freshCpr();
     S.report = freshReport();
+    S.restored = false;
     render({ focusCard: true });
   }
 
@@ -278,12 +319,13 @@
           }).join('')}
         </nav>
 
+        ${S.restored && S.callStartedAt ? `<div class="fg-restored" role="status"><span>↺</span><p>Pokračuješ v rozpracovaném výjezdu z ${esc(formatReportDate(S.callStartedAt))}.</p><button type="button" class="btn ghost small" data-fg="restored-ok">OK</button></div>` : ''}
         ${tips.length ? `<aside class="fg-context" aria-label="Aktivní rizikový kontext">${tips.map((item) => `<div><b>${esc(item.label)}</b><span>${esc(item.tip)}</span></div>`).join('')}</aside>` : ''}
 
         <article class="fg-card${S.leaving ? ' fg-leaving' : ''}${current.complete ? ' fg-complete' : ''}${isDeceased() ? ' fg-deceased' : ''}" tabindex="-1" aria-live="polite">
           ${current.complete ? `<div class="fg-orbit" aria-hidden="true"><span>${isDeceased() ? '—' : '✓'}</span></div>` : ''}
           <div class="fg-card-head">
-            <div class="fg-kicker"><span class="fg-phase-chip">${esc(current.phase)}</span><p>${esc(current.kicker)}</p></div>
+            <div class="fg-kicker"><span class="fg-phase-chip">${esc(current.phase)}</span><p>${esc(current.kicker)}</p>${options.chapterLinks?.[current.phase] ? `<a class="fg-chapter" href="${esc(options.chapterLinks[current.phase])}" target="_blank" rel="noopener" title="Otevřít kapitolu v nové záložce">Kapitola ↗</a>` : ''}</div>
             <h1>${esc(current.title)}</h1>
             ${current.description ? `<p class="fg-description">${esc(current.description)}</p>` : ''}
           </div>
@@ -327,6 +369,7 @@
     portal.className = `fg-portal${S.gloveMode ? ' fg-glove' : ''}`;
     portal.innerHTML = `${onCall ? '<button type="button" class="fg-deteriorate" data-fg="deteriorate"><span aria-hidden="true">!</span><b>Osoba se zhoršila</b><small>Okamžitě znovu od X</small></button>' : ''}${renderModal()}`;
     bind();
+    persistCall();
     if (focusCard) {
       $one('.fg-card')?.focus({ preventScroll: true });
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -363,11 +406,20 @@
         </div>` });
     }
     if (S.modal === 'newcall') {
+      const unsaved = hasUnsavedCall();
+      const readyToSave = unsaved && S.report.generatedAt && S.report.sex && S.report.location && options.save;
       return modalShell({ kicker: 'NOVÝ VÝJEZD', title: 'Začít nový výjezd?', className: 'fg-confirm', body: `
-        <div class="fg-confirm-body"><span class="fg-confirm-symbol" aria-hidden="true">↻</span>
+        <div class="fg-confirm-body"><span class="fg-confirm-symbol${unsaved ? ' danger' : ''}" aria-hidden="true">${unsaved ? '!' : '↻'}</span>
+          ${unsaved ? '<p class="fg-unsaved"><b>Záznam tohoto výjezdu ještě není uložený.</b></p>' : ''}
           <p>Dosavadní časová osa, provedené kroky a podané léky budou odstraněny.</p>
-          <small>Pokud potřebujete současný průběh uchovat, nejdříve z něj vytvořte a uložte závěrečný záznam.</small>
-          <div class="fg-confirm-actions"><button type="button" class="btn ghost" data-fg="newcall-cancel">Pokračovat ve výjezdu</button><button type="button" class="btn primary" data-fg="newcall-confirm">Ano, začít nový výjezd</button></div>
+          ${unsaved ? '' : '<small>Záznam tohoto výjezdu je uložený v Záznamech výjezdů.</small>'}
+          <div class="fg-confirm-actions">
+            <button type="button" class="btn ghost" data-fg="newcall-cancel">Pokračovat ve výjezdu</button>
+            ${unsaved && options.save ? (readyToSave
+              ? '<button type="button" class="btn primary" data-fg="newcall-save">Uložit a začít nový</button>'
+              : '<button type="button" class="btn primary" data-fg="newcall-fill">Vyplnit a uložit záznam</button>') : ''}
+            <button type="button" class="btn ${unsaved ? 'ghost danger' : 'primary'}" data-fg="newcall-confirm">${unsaved ? 'Začít nový bez uložení' : 'Ano, začít nový výjezd'}</button>
+          </div>
         </div>` });
     }
     return '';
@@ -622,6 +674,13 @@
       'death-confirm': confirmDeath,
       'newcall-cancel': () => { S.modal = S.returnToReportAfterNewCall ? 'report' : null; S.returnToReportAfterNewCall = false; render(); },
       'newcall-confirm': startNewCall,
+      'newcall-fill': () => { S.returnToReportAfterNewCall = false; S.modal = 'report'; render(); },
+      'newcall-save': async () => {
+        await saveReport();
+        if (S.report.saveStatus === 'saved') startNewCall();
+        else { S.modal = 'report'; render(); }
+      },
+      'restored-ok': () => { S.restored = false; render(); },
       'custom-event': () => {
         const label = S.customEvent.label.trim();
         if (!label || !S.customEvent.at) return;
@@ -632,7 +691,7 @@
       },
       'tools-death': () => requestDeath(false, 'tools'),
       'end-call': () => {
-        if (!confirm('Ukončit tento výjezd a odstranit jeho časovou osu a provedené kroky?')) return;
+        if (!confirm(`${hasUnsavedCall() ? 'Záznam tohoto výjezdu ještě není uložený! ' : ''}Ukončit tento výjezd a odstranit jeho časovou osu a provedené kroky?`)) return;
         endCall();
       },
       'cpr-start': () => {
@@ -785,6 +844,7 @@
         document.body.appendChild(portal);
       }
       options = { ...options, ...mountOptions };
+      restoreCall();
       document.removeEventListener('keydown', onKeydown);
       document.addEventListener('keydown', onKeydown);
       render();
