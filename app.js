@@ -2223,21 +2223,40 @@
     }
   }
 
-  function renderXabcde() {
+  // XABCDE: the interactive field guide (field-guide.js + field-guide-data.js,
+  // loaded only when this page opens).
+  let fieldGuideLoading = null;
+  function loadFieldGuide() {
+    if (window.FieldGuide && window.FIELD_GUIDE_DATA) return Promise.resolve();
+    fieldGuideLoading = fieldGuideLoading || Promise.all(['/field-guide-data.js', '/field-guide.js'].map((src) => new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('Průvodce XABCDE se nepodařilo načíst. Zkus stránku obnovit.'));
+      document.head.appendChild(script);
+    }))).catch((error) => { fieldGuideLoading = null; throw error; });
+    return fieldGuideLoading;
+  }
+
+  async function renderXabcde() {
     document.title = 'XABCDE · EMS Internal System';
-    const steps = [
-      ['X', 'Masivní krvácení', 'Najdi a okamžitě zastav život ohrožující zevní krvácení. Ověř účinek a poznamenej čas turniketu.', 'procedures/x-masivni-krvaceni'],
-      ['A', 'Dýchací cesty', 'Ověř, zda pacient mluví a zda jsou dýchací cesty průchodné. Při problému je zprůchodni v rozsahu kompetencí.', 'procedures/a-dychaci-cesty'],
-      ['B', 'Dýchání', 'Zkontroluj frekvenci, symetrii hrudníku, okysličení a známky poranění hrudníku.', 'procedures/b-dychani'],
-      ['C', 'Krevní oběh', 'Hodnoť puls, tlak, prokrvení a známky šoku. Pokračuj v hledání skrytého krvácení.', 'procedures/c-krevni-obeh'],
-      ['D', 'Neurologický stav', 'Rychle zhodnoť vědomí, zornice, pohyb a glykémii podle situace.', 'procedures/d-neurologicky-stav'],
-      ['E', 'Celkové vyšetření', 'Odhal další poranění, potom pacienta znovu zakryj a chraň před podchlazením.', 'procedures/e-celkove-vysetreni'],
-    ];
-    $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>RYCHLÝ ALGORITMUS</div><h1>XABCDE bez zaváhání</h1><p>Postupuj v pořadí a řeš první nalezený život ohrožující problém. Kliknutím otevřeš podrobnou kapitolu.</p></header>
-      <div class="xabcde-grid">${steps.map(([letter, title, text, id]) => `
-        <a class="xabcde-step" href="#topic/${id}"><strong>${letter}</strong><div><h2>${title}</h2><p>${text}</p></div></a>
-      `).join('')}</div>`;
+    $('#specialView').innerHTML = `<div id="fieldGuideHost"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let me = null;
+    try {
+      [me] = await Promise.all([
+        fetch('/api/me', { credentials: 'same-origin', cache: 'no-store' }).then((response) => response.json()).catch(() => null),
+        loadFieldGuide(),
+      ]);
+    } catch (error) {
+      const host = $('#fieldGuideHost');
+      if (host) host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const host = $('#fieldGuideHost');
+    if (!host) return; // someone navigated away meanwhile
+    window.FieldGuide.mount(host, {
+      user: { callsign: me?.profile?.callsign || '', name: me?.profile?.fullName || state.displayName || '' },
+    });
   }
 
   function renderAls() {
