@@ -266,6 +266,10 @@ async function route(request, env) {
   if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
   if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
+  if (url.pathname === '/api/call-records' && request.method === 'GET') return listCallRecords(request, env, session);
+  if (url.pathname === '/api/call-records' && request.method === 'POST') return saveCallRecord(request, env, session);
+  if (url.pathname === '/api/call-records' && request.method === 'DELETE') return deleteCallRecord(request, env, session);
+  if (url.pathname === '/api/call-records/detail' && request.method === 'GET') return getCallRecord(request, env, session);
   if (url.pathname === '/api/pricing' && request.method === 'GET') return getPricing(env, session);
   if (url.pathname === '/api/admin/pricing/section' && request.method === 'POST') return savePriceSection(request, env, session);
   if (url.pathname === '/api/admin/pricing/section' && request.method === 'DELETE') return deletePriceSection(request, env, session);
@@ -6095,6 +6099,143 @@ async function deleteChangelogEntry(request, env, session) {
   const row = await env.DB.prepare('SELECT title FROM changelog_entries WHERE id = ?1').bind(id).first();
   await env.DB.prepare('DELETE FROM changelog_entries WHERE id = ?1').bind(id).run();
   if (row) await logActivity(env, session, 'changelog.delete', row.title, {});
+  return json({ ok: true });
+}
+
+// ---------- záznamy výjezdů (průvodce XABCDE) ----------
+// The final report of a call in the XABCDE guide. The responder is always the
+// logged-in member (taken from the roster here, never from the client).
+// Everyone with web access can read and search them; a saved record can't be
+// edited, only deleted by an admin.
+const CALL_SEXES = new Set(['Muž', 'Žena', 'Nezjištěno']);
+const CALL_TIMELINE_MAX = 600;
+const CALL_REPORT_MAX = 60_000;
+
+const cleanLine = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+async function saveCallRecord(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const member = await env.DB.prepare('SELECT tag, number, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  if (!member) return json({ ok: false, error: 'Záznam může uložit jen člen EMS s volačkou.' }, 403);
+  const body = await readJsonBody(request);
+  if (!body) return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  const sex = String(body.sex || '');
+  const location = cleanLine(body.location, 60);
+  const report = String(body.report || '').slice(0, CALL_REPORT_MAX);
+  if (!CALL_SEXES.has(sex) || !location) return json({ ok: false, error: 'Vyplň pohlaví a místo převzetí.' }, 400);
+  if (!report.trim()) return json({ ok: false, error: 'Záznam je prázdný.' }, 400);
+  if (!Array.isArray(body.records) || body.records.length > CALL_TIMELINE_MAX) return json({ ok: false, error: 'Časová osa má nesprávný formát.' }, 400);
+  const timeline = body.records.map((record) => ({
+    at: Number(record?.at) || 0,
+    category: cleanLine(record?.category, 20),
+    title: cleanLine(record?.title, 200),
+    detail: cleanLine(record?.detail, 300),
+    phase: cleanLine(record?.phase, 2),
+  })).filter((record) => record.at && record.title);
+  const assessment = (Array.isArray(body.assessment) ? body.assessment : []).slice(0, 12)
+    .map((item) => ({ label: cleanLine(item?.label, 60), value: cleanLine(item?.value, 300) })).filter((item) => item.label && item.value);
+  const riskFlags = (Array.isArray(body.riskFlags) ? body.riskFlags : []).slice(0, 10).map((flag) => cleanLine(flag, 60)).filter(Boolean);
+  const patientName = cleanLine(body.patientName, 120);
+  const startedAt = Number(body.startedAt) > 0 ? new Date(Number(body.startedAt)).toISOString() : null;
+  const callsign = `${member.tag}-${member.number}`;
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO call_records (id, patient_name, patient_sex, location, responder_id, responder_name, responder_callsign, started_at, created_at,
+       deceased, outcome, risk_flags, assessment, timeline, report, search_patient, search_responder)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)`
+  ).bind(
+    id, patientName, sex, location, session.sub, member.full_name, callsign, startedAt, new Date().toISOString(),
+    body.deceased === true ? 1 : 0, cleanLine(body.outcome, 200), JSON.stringify(riskFlags), JSON.stringify(assessment), JSON.stringify(timeline), report,
+    foldText(patientName), foldText(`${callsign} ${member.full_name}`),
+  ).run();
+  return json({ ok: true, id });
+}
+
+// Newest first, 30 at a time. `q` searches the patient, the responder or both
+// (`in`), without accents or case; `from`/`to` are YYYY-MM-DD (Prague days are
+// close enough to UTC dates for a filter); `before` pages further back.
+async function listCallRecords(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const params = new URL(request.url).searchParams;
+  const where = [];
+  const binds = [];
+  const add = (sql, value) => { binds.push(value); where.push(sql.replace('?', `?${binds.length}`)); };
+  const query = foldText(params.get('q') || '').trim().slice(0, 80);
+  if (query) {
+    const field = params.get('in');
+    const like = `%${query.replace(/[%_]/g, '')}%`;
+    if (field === 'patient') add('search_patient LIKE ?', like);
+    else if (field === 'responder') add('search_responder LIKE ?', like);
+    else { binds.push(like); where.push(`(search_patient LIKE ?${binds.length} OR search_responder LIKE ?${binds.length})`); }
+  }
+  if (params.get('mine') === '1') add('responder_id = ?', session.sub);
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (day.test(params.get('from') || '')) add('created_at >= ?', `${params.get('from')}T00:00:00.000Z`);
+  if (day.test(params.get('to') || '')) add('created_at <= ?', `${params.get('to')}T23:59:59.999Z`);
+  // Cursor "created_at|id": records saved in the same millisecond still page correctly.
+  const [beforeAt, beforeId] = String(params.get('before') || '').slice(0, 90).split('|');
+  if (beforeAt && beforeId) {
+    binds.push(beforeAt, beforeId);
+    where.push(`(created_at < ?${binds.length - 1} OR (created_at = ?${binds.length - 1} AND id < ?${binds.length}))`);
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT id, patient_name, patient_sex, location, responder_id, responder_name, responder_callsign, started_at, created_at, deceased, outcome
+     FROM call_records ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, id DESC LIMIT 31`
+  ).bind(...binds).all();
+  const rows = results || [];
+  return json({
+    ok: true,
+    canDelete: isAdmin(session),
+    records: rows.slice(0, 30).map((row) => ({
+      id: row.id,
+      patientName: row.patient_name,
+      sex: row.patient_sex,
+      location: row.location,
+      responder: { id: row.responder_id, name: row.responder_name, callsign: row.responder_callsign },
+      startedAt: row.started_at,
+      createdAt: row.created_at,
+      deceased: Boolean(row.deceased),
+      outcome: row.outcome,
+    })),
+    nextBefore: rows.length > 30 ? `${rows[29].created_at}|${rows[29].id}` : null,
+  });
+}
+
+async function getCallRecord(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const id = String(new URL(request.url).searchParams.get('id') || '');
+  const row = await env.DB.prepare('SELECT * FROM call_records WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
+  const parse = (value) => { try { return JSON.parse(value); } catch { return []; } };
+  return json({
+    ok: true,
+    canDelete: isAdmin(session),
+    record: {
+      id: row.id,
+      patientName: row.patient_name,
+      sex: row.patient_sex,
+      location: row.location,
+      responder: { id: row.responder_id, name: row.responder_name, callsign: row.responder_callsign },
+      startedAt: row.started_at,
+      createdAt: row.created_at,
+      deceased: Boolean(row.deceased),
+      outcome: row.outcome,
+      riskFlags: parse(row.risk_flags),
+      assessment: parse(row.assessment),
+      timeline: parse(row.timeline),
+      report: row.report,
+    },
+  });
+}
+
+async function deleteCallRecord(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Záznam může smazat jen správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const id = String((await readJsonBody(request))?.id || '');
+  const row = await env.DB.prepare('SELECT patient_name, responder_callsign, responder_name, created_at FROM call_records WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
+  await env.DB.prepare('DELETE FROM call_records WHERE id = ?1').bind(id).run();
+  await logActivity(env, session, 'call_record.delete', `${row.patient_name || 'Neznámá osoba'} — ${row.responder_callsign} ${row.responder_name} (${row.created_at.slice(0, 10)})`, { id });
   return json({ ok: true });
 }
 

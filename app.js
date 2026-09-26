@@ -559,6 +559,7 @@
       <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla<em class="nav-badge" data-nav-badge="vehicles" hidden></em></a>
       <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
       <a class="nav-link" href="#pricing" data-special="pricing"><span>${icon('receipt')}</span>Ceník</a>
+      <a class="nav-link" href="#calls" data-special="calls"><span>${icon('clipboard')}</span>Záznamy výjezdů</a>
       <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nábory</a>
       <div class="nav-heading">Tým</div>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
@@ -2080,6 +2081,7 @@
     else if (type === 'changelog') renderChangelog();
     else if (type === 'uniforms') renderUniforms();
     else if (type === 'pricing') renderPricing();
+    else if (type === 'calls') renderCalls(arg);
     else if (type === 'leave') renderLeave();
     else if (type === 'vehicles') renderVehicles();
     else if (type === 'me') renderMe();
@@ -2223,6 +2225,147 @@
     }
   }
 
+  // ---------- záznamy výjezdů ----------
+  // Final reports saved from the XABCDE guide. Everyone can browse and search
+  // them (patient, responder or both, without accents), filter by date and
+  // "jen moje"; admins can delete one. A record opens at #calls/<id>.
+  const callsFilter = { q: '', in: 'all', from: '', to: '', mine: false };
+  let callsList = [];
+  let callsNextBefore = null;
+  let callsCanDelete = false;
+
+  const callDateTime = (iso) => (iso ? new Date(iso).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+
+  function renderCalls(recordId) {
+    if (recordId) { renderCallDetail(recordId); return; }
+    document.title = 'Záznamy výjezdů · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Záznamy výjezdů</h1><p>Uložené závěrečné záznamy z průvodce XABCDE. Hledej podle pacienta i ošetřujícího.</p></header>
+      <div class="calls-toolbar">
+        <input type="search" class="admin-search" id="callsSearch" placeholder="Jméno pacienta nebo ošetřujícího, volačka…" value="${escapeHtml(callsFilter.q)}">
+        <select class="roster-filter-select" id="callsIn" aria-label="Hledat v">
+          <option value="all"${callsFilter.in === 'all' ? ' selected' : ''}>Pacient i ošetřující</option>
+          <option value="patient"${callsFilter.in === 'patient' ? ' selected' : ''}>Jen pacient</option>
+          <option value="responder"${callsFilter.in === 'responder' ? ' selected' : ''}>Jen ošetřující</option>
+        </select>
+        <label class="calls-date">Od<input type="date" id="callsFrom" value="${escapeHtml(callsFilter.from)}"></label>
+        <label class="calls-date">Do<input type="date" id="callsTo" value="${escapeHtml(callsFilter.to)}"></label>
+        <label class="calls-mine"><input type="checkbox" id="callsMine"${callsFilter.mine ? ' checked' : ''}> Jen moje</label>
+        <a class="btn primary small" href="#xabcde">+ Nový výjezd</a>
+      </div>
+      <div id="callsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let timer = null;
+    const reload = () => { clearTimeout(timer); timer = setTimeout(() => loadCalls(), 250); };
+    $('#callsSearch').oninput = (event) => { callsFilter.q = event.target.value; reload(); };
+    $('#callsIn').onchange = (event) => { callsFilter.in = event.target.value; loadCalls(); };
+    $('#callsFrom').onchange = (event) => { callsFilter.from = event.target.value; loadCalls(); };
+    $('#callsTo').onchange = (event) => { callsFilter.to = event.target.value; loadCalls(); };
+    $('#callsMine').onchange = (event) => { callsFilter.mine = event.target.checked; loadCalls(); };
+    loadCalls();
+  }
+
+  async function loadCalls(more = false) {
+    const params = new URLSearchParams();
+    if (callsFilter.q.trim()) { params.set('q', callsFilter.q.trim()); params.set('in', callsFilter.in); }
+    if (callsFilter.from) params.set('from', callsFilter.from);
+    if (callsFilter.to) params.set('to', callsFilter.to);
+    if (callsFilter.mine) params.set('mine', '1');
+    if (more && callsNextBefore) params.set('before', callsNextBefore);
+    const requested = params.toString();
+    try {
+      const response = await fetch(`/api/call-records?${requested}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Záznamy se nepodařilo načíst.');
+      callsList = more ? [...callsList, ...result.records] : result.records;
+      callsNextBefore = result.nextBefore;
+      callsCanDelete = result.canDelete;
+      renderCallsList();
+    } catch (error) {
+      const body = $('#callsBody');
+      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function renderCallsList() {
+    const body = $('#callsBody');
+    if (!body) return;
+    const filtered = callsFilter.q.trim() || callsFilter.from || callsFilter.to || callsFilter.mine;
+    body.innerHTML = callsList.length ? `
+      <div class="calls-list">${callsList.map((record) => `
+        <a class="call-row" href="#calls/${encodeURIComponent(record.id)}">
+          <span class="call-when">${escapeHtml(callDateTime(record.createdAt))}</span>
+          <span class="call-patient"><b>${escapeHtml(record.patientName || 'Neznámá osoba')}</b><small>${escapeHtml([record.sex, record.location].filter(Boolean).join(' · '))}</small></span>
+          <span class="call-outcome${record.deceased ? ' deceased' : ''}">${escapeHtml(record.outcome || '—')}</span>
+          <span class="call-responder"><em>${escapeHtml(record.responder.callsign)}</em>${escapeHtml(record.responder.name)}</span>
+        </a>`).join('')}</div>
+      ${callsNextBefore ? '<button type="button" class="btn ghost calls-more" id="callsMore">Načíst starší</button>' : ''}`
+      : `<div class="empty-card">${filtered ? 'Hledání nic nenašlo.' : 'Zatím tu není žádný záznam. Uloží se z průvodce XABCDE po dokončení výjezdu.'}</div>`;
+    const more = $('#callsMore');
+    if (more) more.onclick = () => { more.disabled = true; loadCalls(true); };
+  }
+
+  async function renderCallDetail(recordId) {
+    document.title = 'Záznam výjezdu · EMS Internal System';
+    $('#specialView').innerHTML = `<div id="callDetail"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let result;
+    try {
+      const response = await fetch(`/api/call-records/detail?id=${encodeURIComponent(recordId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Záznam se nepodařilo načíst.');
+    } catch (error) {
+      const box = $('#callDetail');
+      if (box) box.innerHTML = `<p><a class="back-link" href="#calls">← Záznamy výjezdů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const box = $('#callDetail');
+    if (!box) return;
+    const record = result.record;
+    const clock = (at) => new Date(at).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const medications = record.timeline.filter((item) => item.category === 'Lék');
+    document.title = `${record.patientName || 'Neznámá osoba'} · Záznam výjezdu · EMS Internal System`;
+    box.innerHTML = `
+      <a class="back-link" href="#calls">← Záznamy výjezdů</a>
+      <header class="special-head call-head">
+        <div class="eyebrow"><span></span>ZÁZNAM VÝJEZDU · ${escapeHtml(callDateTime(record.createdAt))}</div>
+        <h1>${escapeHtml(record.patientName || 'Neznámá osoba')}</h1>
+        <p>${escapeHtml([record.sex, record.location].filter(Boolean).join(' · '))}${record.startedAt ? ` · výjezd zahájen ${escapeHtml(callDateTime(record.startedAt))}` : ''}</p>
+      </header>
+      <div class="call-meta">
+        <div><span>Ošetřující</span><b><em class="callsign">${escapeHtml(record.responder.callsign)}</em> ${escapeHtml(record.responder.name)} · EMS</b></div>
+        <div><span>Výsledek</span><b class="${record.deceased ? 'call-deceased' : ''}">${escapeHtml(record.outcome || '—')}</b></div>
+        ${record.riskFlags.length ? `<div><span>Zvláštní okolnosti</span><b>${record.riskFlags.map((flag) => `<span class="call-flag">${escapeHtml(flag)}</span>`).join('')}</b></div>` : ''}
+      </div>
+      ${record.assessment.length ? `<section class="call-section"><h2>Konečný stav osoby</h2><dl class="call-assessment">${record.assessment.map((item) => `<div><dt>${escapeHtml(item.label)}</dt><dd>${escapeHtml(item.value)}</dd></div>`).join('')}</dl></section>` : ''}
+      ${medications.length ? `<section class="call-section"><h2>Podané léky</h2><ul class="call-timeline">${medications.map((item) => `<li><time>${clock(item.at)}</time><span><b>${escapeHtml(item.title)}</b>${item.detail ? ` — ${escapeHtml(item.detail)}` : ''}</span></li>`).join('')}</ul></section>` : ''}
+      <section class="call-section"><h2>Průběh vyšetření a ošetření</h2>
+        <ul class="call-timeline">${record.timeline.map((item) => `<li class="cat-${escapeHtml(normalize(item.category))}"><time>${clock(item.at)}</time><span>${item.phase ? `<em class="call-phase">${escapeHtml(item.phase)}</em>` : ''}<b>${escapeHtml(item.title)}</b>${item.detail ? ` — ${escapeHtml(item.detail)}` : ''}</span><small>${escapeHtml(item.category)}</small></li>`).join('')}</ul>
+      </section>
+      <details class="call-section call-report"><summary>Úplný textový záznam</summary><pre>${escapeHtml(record.report)}</pre></details>
+      <div class="call-actions">
+        <button type="button" class="btn primary" id="callCopy">Zkopírovat záznam</button>
+        ${result.canDelete ? '<button type="button" class="btn ghost danger" id="callDelete">Smazat záznam</button>' : ''}
+      </div>`;
+    $('#callCopy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(record.report);
+        showToast('Záznam zkopírován.');
+      } catch {
+        prompt('Zkopíruj záznam (Ctrl+C):', record.report);
+      }
+    };
+    const remove = $('#callDelete');
+    if (remove) remove.onclick = async () => {
+      if (!confirm(`Smazat záznam výjezdu „${record.patientName || 'Neznámá osoba'}“ (${callDateTime(record.createdAt)})? Nejde to vzít zpátky.`)) return;
+      try {
+        await postJson('/api/call-records', { id: record.id }, 'DELETE');
+        showToast('Záznam smazán.');
+        location.hash = 'calls';
+      } catch (error) {
+        alert(error.message);
+      }
+    };
+  }
+
   // XABCDE: the interactive field guide (field-guide.js + field-guide-data.js,
   // loaded only when this page opens).
   let fieldGuideLoading = null;
@@ -2256,6 +2399,8 @@
     if (!host) return; // someone navigated away meanwhile
     window.FieldGuide.mount(host, {
       user: { callsign: me?.profile?.callsign || '', name: me?.profile?.fullName || state.displayName || '' },
+      save: (record) => postJson('/api/call-records', record),
+      recordsHref: '#calls',
     });
   }
 
@@ -9571,6 +9716,8 @@
         ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce, zhruba hodinu předem ti přijde připomínka.'],
         ['🕒', 'Omluvenky', 'Moje → Omluvenky: vyplň od–do a případně důvod (vidí ho jen vedení). Platí hned; „Jsem zpět“ ji ukončí dřív.'],
         ['🚑', 'Vozidla', 'Vidíš auta, ke kterým jsi přiřazený/á. Závadu nahlásíš tlačítkem „Nahlásit závadu“, kdo ji opraví, klikne na „Opraveno“. Kdo za vůz odpovídá, může všem přiřazeným poslat oznámení.'],
+        ['🚑', 'Průvodce XABCDE', 'Tlačítko XABCDE nahoře tě provede vyšetřením krok za krokem: vždy jen jedna otázka nebo zásah, podle odpovědi pokračuje dál. Zapisuje časovou osu, podané léky a úkony, umí resuscitační režim a „Osoba se zhoršila“ (znovu od X). Na konci vygeneruje záznam a uloží ho do Záznamů výjezdů.'],
+        ['📋', 'Záznamy výjezdů', 'Uložené záznamy z průvodce XABCDE. Hledat jde podle pacienta i ošetřujícího (i bez diakritiky), podle data nebo jen tvoje. Uložený záznam už nejde upravit, chybný smaže správce.'],
         ['🧾', 'Ceník a faktura', 'Ceny ošetření a úkonů po sekcích. Tlačítky + a − přidáš, co jsi pacientovi poskytl/a, případně zadáš slevu v %; kalkulačka spočítá celkovou částku a „Kopírovat fakturu“ ji zkopíruje jako text na Discord nebo do hry.'],
         ['👕', 'Oblečení', 'Uniformy pro tvoji hodnost — zvlášť pro ženy a pro muže, s fotkami. Oddělení může mít navíc vlastní uniformy v sekci „Oblečení“ na své stránce (zapíná ji Chief v „Upravit hlavní stranu“).'],
         ['👥', 'Zaměstnanci', 'Seznam všech s volačkou a oddělením. Volačka a jméno se berou z přezdívky na Discordu, telefon si vyplníš sám/sama u svého řádku.'],
@@ -9736,7 +9883,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -9836,6 +9983,7 @@
         const [departmentId, nodeId] = hash.slice('department/'.length).split('/').map((part) => decodeURIComponent(part));
         return renderDepartmentPage(departmentId, nodeId || null);
       }
+      if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/')) {
         // Pages that were merged keep their old links working.

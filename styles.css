@@ -2630,3 +2630,54 @@ a.vehicle-topic:hover { text-decoration: underline; }
   .fg-below p { margin-left: 0; flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .fg-card, .fg-alert-pulse, .fg-cpr-lock span { animation: none; } .fg-card.fg-leaving { transition: none; } }
+
+/* Záznamy výjezdů */
+.calls-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.calls-toolbar .admin-search { flex: 1 1 260px; }
+.calls-date { display: inline-flex; align-items: center; gap: 6px; color: var(--subtle); font-size: 12px; font-weight: 700; }
+.calls-date input { min-height: 38px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13px; }
+.calls-mine { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.calls-mine input { width: 16px; height: 16px; accent-color: var(--accent); }
+.calls-list { display: grid; gap: 6px; }
+.call-row { display: grid; grid-template-columns: 130px minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1fr); align-items: center; gap: 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); text-decoration: none; }
+.call-row:hover { border-color: var(--accent); }
+.call-when { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.call-patient { display: grid; gap: 2px; min-width: 0; }
+.call-patient small { color: var(--subtle); font-size: 12px; }
+.call-outcome { overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.call-outcome.deceased, .call-deceased { color: #ff7a82; }
+.call-responder { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.call-responder em { margin-right: 6px; color: var(--accent); font-style: normal; font-weight: 800; }
+.calls-more { margin-top: 12px; }
+.call-head { padding-top: 12px; }
+.call-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.call-meta > div { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.call-meta span { color: var(--subtle); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+.call-meta b { font-size: 14px; }
+.call-meta em.callsign { font-style: normal; }
+.call-flag { display: inline-block; margin: 2px 6px 2px 0; padding: 2px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 12px; }
+.call-section { margin-bottom: 18px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.call-section h2 { margin: 0 0 10px; font-size: 16px; }
+.call-assessment { display: grid; gap: 8px; margin: 0; }
+.call-assessment div { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px; font-size: 13.5px; }
+.call-assessment dt { color: var(--muted); font-weight: 700; }
+.call-assessment dd { margin: 0; }
+.call-timeline { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.call-timeline li { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.call-timeline time { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.call-timeline small { color: var(--subtle); font-size: 11px; }
+.call-timeline li.cat-lek b { color: var(--amber); }
+.call-timeline li.cat-udalost b { color: var(--accent); }
+.call-phase { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-style: normal; font-weight: 800; }
+.call-report summary { cursor: pointer; font-weight: 700; }
+.call-report pre { max-height: 420px; overflow: auto; margin: 12px 0 0; color: var(--muted); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
+.call-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 820px) {
+  .call-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+  .call-when { grid-column: 2; grid-row: 1; }
+  .call-patient { grid-column: 1; grid-row: 1; }
+  .call-outcome, .call-responder { grid-column: 1 / -1; }
+  .call-assessment div { grid-template-columns: 1fr; gap: 2px; }
+  .call-timeline li { grid-template-columns: 64px minmax(0, 1fr); }
+  .call-timeline small { display: none; }
+}
