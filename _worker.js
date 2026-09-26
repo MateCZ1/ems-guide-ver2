@@ -4245,7 +4245,7 @@ const BOT_EVENTS = [
   { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor.' },
   { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
   { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku).' },
-  { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Kdo tu roli má, potvrdí opravu tlačítkem „Opraveno“ přímo v Discordu.' },
+  { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
@@ -7232,6 +7232,16 @@ async function discordInteraction(request, env) {
   }
 }
 
+async function isWebAdminOnDiscord(env, userId) {
+  if (!/^\d+$/.test(String(userId || '')) || !botToken(env)) return false;
+  try {
+    const response = await fetch(`${API}/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID)}/members/${encodeURIComponent(userId)}`, { headers: { Authorization: `Bot ${botToken(env)}` } });
+    return response.ok && isPromotionVoterMember(await response.json());
+  } catch {
+    return false;
+  }
+}
+
 async function handleDiscordInteraction(request, env) {
   const signature = request.headers.get('X-Signature-Ed25519') || '';
   const timestamp = request.headers.get('X-Signature-Timestamp') || '';
@@ -7259,15 +7269,20 @@ async function handleDiscordInteraction(request, env) {
   const setting = (await loadBotSettings(env)).get('vehicle_defect');
   const mechanicsRole = /^\d+$/.test(setting?.mentionRole || '') ? setting.mentionRole : null;
   const roles = interaction.member?.roles || [];
-  console.log('discord interaction: click', { customId, mechanicsRole: Boolean(mechanicsRole), hasRole: roles.includes(mechanicsRole) });
-  if (!mechanicsRole || !roles.includes(mechanicsRole)) return whisper('Opravu může potvrdit jen údržba (role, která se u závad označuje).');
+  const user = interaction.member?.user || interaction.user || {};
+  const isMechanic = Boolean(mechanicsRole) && roles.includes(mechanicsRole);
+  // Web admins may confirm it too — checked on the web-access server, where
+  // the admin roles live (the click comes from the notification server).
+  const isWebAdmin = !isMechanic && await isWebAdminOnDiscord(env, user.id);
+  console.log('discord interaction: click', { customId, isMechanic, isWebAdmin });
+  if (!isMechanic && !isWebAdmin) return whisper('Opravu může potvrdit jen údržba (role, která se u závad označuje) nebo správce webu.');
 
   const defect = await env.DB.prepare('SELECT * FROM vehicle_defects WHERE id = ?1').bind(customId.slice(DEFECT_FIX_PREFIX.length)).first();
   if (!defect) return reply({ type: 7, data: { components: [] } }); // vehicle or defect deleted on the web
   const loaded = await loadVehicle(env, defect.vehicle_id);
   if (!loaded) return reply({ type: 7, data: { components: [] } });
-  const user = interaction.member?.user || interaction.user || {};
-  const fixerName = String(interaction.member?.nick || user.global_name || user.username || 'údržba').slice(0, 80);
+  const rosterName = (await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(String(user.id || '')).first())?.full_name;
+  const fixerName = String(rosterName || interaction.member?.nick || user.global_name || user.username || 'údržba').slice(0, 80);
   const result = await applyDefectFix(env, defect, loaded, { id: String(user.id || ''), name: fixerName }, '');
   const label = `${loaded.vehicle.callsign}${loaded.vehicle.model ? ` (${loaded.vehicle.model})` : ''}`;
   const fixedAt = result?.fixedAt || defect.fixed_at;

@@ -258,7 +258,7 @@ test('údržba označí závadu jako opravenou tlačítkem v Discordu — bez p�
   assert.equal(button.label, 'Opraveno');
 
   const press = (roles) => click({ type: 3, data: { custom_id: button.custom_id }, member: { roles, nick: 'Mechanik Franta', user: { id: '777', username: 'franta' } } });
-  const denied = await press(['1400000000000000001']);
+  const denied = await press(['1400000000000000001']); // '777' není na webu vůbec
   assert.equal(denied.body.type, 4);
   assert.equal(denied.body.data.flags, 64, 'odmítnutí vidí jen ten, kdo klikl');
   assert.equal(ctx.db.prepare('SELECT status FROM vehicles WHERE id = ?').get(med).status, 'service');
@@ -271,6 +271,13 @@ test('údržba označí závadu jako opravenou tlačítkem v Discordu — bez p�
   assert.equal(ctx.db.prepare('SELECT fixed_by_name FROM vehicle_defects').get().fixed_by_name, 'Mechanik Franta');
   assert.ok(notificationsOf(ctx, '2').some((n) => n.kind === 'vehicle_fixed'), 'kdo nahlásil, ví že je opraveno');
   assert.match((await press([MECHANICS])).body.data.content, /Mechanik Franta/, 'druhé kliknutí nic nezmění');
+
+  // a web admin without the mechanics role may confirm it from Discord too
+  await call(ctx, diego, 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'Bliká kontrolka.' });
+  const adminPost = ctx.sent.filter((m) => m.channel === CHANNEL && m.components).at(-1);
+  const byAdmin = await click({ type: 3, data: { custom_id: adminPost.components[0].components[0].custom_id }, member: { roles: [], nick: '[Head-1] Emily Admin', user: { id: '100', username: 'emily' } } });
+  assert.equal(byAdmin.body.type, 7, 'správce webu potvrdí opravu z Discordu');
+  assert.match(byAdmin.body.data.content, /Opraveno\*\* — Emily Admin/, 'jméno ze seznamu zaměstnanců, bez volačky');
 
   // fixed on the web instead → the Discord post loses its button too
   ctx.sent.length = 0;
