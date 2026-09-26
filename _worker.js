@@ -4232,7 +4232,7 @@ const BOT_EVENTS = [
   { key: 'leave_created', audience: 'person', label: 'Nová omluvenka', who: 'Správcům a Chiefům oddělení, kam člověk patří.' },
   { key: 'leave_acknowledged', audience: 'person', label: 'Omluvenka přijata', who: 'Omluvenému.' },
   { key: 'leave_ending', audience: 'person', label: 'Omluvenka zítra končí', who: 'Omluvenému, ráno v 8:00.' },
-  { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Přihlášeným, zhruba hodinu před začátkem.' },
+  { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Zhruba hodinu před začátkem: u akce pro celé EMS všem, u akce oddělení přihlášeným.' },
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
   { key: 'vehicle_fixed', audience: 'person', label: 'Závada vozidla opravena', who: 'Kdo za vozidlo odpovídá a kdo závadu nahlásil.' },
@@ -5503,17 +5503,28 @@ async function remindPromotionVoters(env, now = new Date()) {
 
 async function remindCalendarEvents(env, now = new Date()) {
   const { results } = await env.DB.prepare(
-    'SELECT id, title, starts_at, location FROM calendar_events WHERE reminded_at IS NULL AND starts_at > ?1 AND starts_at <= ?2'
+    'SELECT id, title, starts_at, location, department_id FROM calendar_events WHERE reminded_at IS NULL AND starts_at > ?1 AND starts_at <= ?2'
   ).bind(now.toISOString(), new Date(now.getTime() + EVENT_REMINDER_MINUTES * 60e3).toISOString()).all();
   for (const event of (results || [])) {
     const claimed = await env.DB.prepare('UPDATE calendar_events SET reminded_at = ?2 WHERE id = ?1 AND reminded_at IS NULL').bind(event.id, now.toISOString()).run();
     if (!claimed?.meta?.changes) continue;
-    const { results: signed } = await env.DB.prepare('SELECT discord_id FROM calendar_signups WHERE event_id = ?1').bind(event.id).all();
-    const ids = (signed || []).map((row) => row.discord_id);
+    // An event for the whole EMS reminds every active member, signed up or
+    // not; a department event only the people who signed up.
+    const wholeEms = !event.department_id;
+    const { results: people } = wholeEms
+      ? await env.DB.prepare('SELECT discord_id FROM roster_members WHERE active = 1').all()
+      : await env.DB.prepare('SELECT discord_id FROM calendar_signups WHERE event_id = ?1').bind(event.id).all();
+    const ids = [...new Set((people || []).map((row) => row.discord_id))];
     if (!ids.length) continue;
     const text = `Připomínka: „${event.title}“ začíná ${czDateTime(event.starts_at)}${event.location ? `, ${event.location}` : ''}.`;
-    for (const discordId of ids) await notify(env, discordId, 'event_reminder', text, 'calendar');
-    await botNotify(env, 'event_reminder', ids, `⏰ ${text}`);
+    await env.DB.batch(ids.map((discordId) => env.DB.prepare(
+      'INSERT INTO notifications (id, discord_id, kind, message, link, read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)'
+    ).bind(crypto.randomUUID(), discordId, 'event_reminder', text, `calendar/${event.id}`, now.toISOString())));
+    // Posted to a channel, the whole-EMS reminder pings the general EMS role
+    // instead of tagging every member one by one.
+    const employeeRole = wholeEms ? (await loadBotConfig(env)).employeeRole : '';
+    const ping = /^\d{5,25}$/.test(employeeRole || '') ? { send: true, roles: [employeeRole], users: [], everyone: null } : null;
+    await botNotify(env, 'event_reminder', ids, `⏰ ${text}\n${siteLink(env, `calendar/${event.id}`)}`, null, ping);
   }
 }
 

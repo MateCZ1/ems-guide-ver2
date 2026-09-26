@@ -189,6 +189,23 @@ test('přihlášeným přijde připomínka zhruba hodinu před akcí — jen jed
   await cron(ctx, new Date(start.getTime() - 10 * 60e3));
   assert.equal(notificationsOf(ctx, '2').filter((n) => n.kind === 'event_reminder').length, 1);
   assert.equal(ctx.sent.filter((m) => m.channel === 'dm-2').length, 1);
+  // an event for the whole EMS reminds everyone, signed up or not
+  assert.equal(notificationsOf(ctx, '3').filter((n) => n.kind === 'event_reminder').length, 1, 'i nepřihlášený');
+  assert.equal(ctx.sent.filter((m) => m.channel === 'dm-3').length, 1);
+});
+
+test('akce oddělení připomíná jen přihlášeným', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const departmentId = ctx.db.prepare('SELECT id FROM roster_departments LIMIT 1').get()?.id;
+  assert.ok(departmentId, 'v testovacích datech je oddělení');
+  ctx.db.prepare('INSERT OR IGNORE INTO roster_member_departments (discord_id, department_id, is_chief, assigned_at) VALUES (?, ?, 0, ?)').run('2', departmentId, new Date().toISOString());
+  const start = new Date(Date.now() + 5 * 3600e3);
+  const { body: { id } } = await call(ctx, admin, 'POST', '/api/calendar', { title: 'Výcvik oddělení', startsAt: start.toISOString(), departmentId });
+  assert.equal((await call(ctx, await login(ctx, '2', READER), 'POST', '/api/calendar/signup', { id })).status, 200);
+  await cron(ctx, new Date(start.getTime() - 50 * 60e3));
+  assert.equal(notificationsOf(ctx, '2').filter((n) => n.kind === 'event_reminder').length, 1);
+  assert.equal(notificationsOf(ctx, '3').filter((n) => n.kind === 'event_reminder').length, 0);
 });
 
 // ---------- nastavení Discord oznámení ----------

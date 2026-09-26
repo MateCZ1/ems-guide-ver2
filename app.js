@@ -3116,7 +3116,7 @@
       calendarMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     }
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>AKCE A ŠKOLENÍ</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení. Přihlas se a bot ti zhruba hodinu před začátkem pošle připomínku.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>AKCE A ŠKOLENÍ</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení. Zhruba hodinu před začátkem pošle bot připomínku — u akce pro celé EMS všem, u akce oddělení přihlášeným.</p></header>
       <div id="calendarBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadCalendar();
   }
@@ -9723,7 +9723,7 @@
         ['🔗', 'Související témata', 'Na konci každého tématu najdeš odkazy na pár podobných témat ze stejné kapitoly, ať se snadno dostaneš k navazujícím postupům.'],
       ]],
       ['Služba a tým', [
-        ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce, zhruba hodinu předem ti přijde připomínka.'],
+        ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce. Zhruba hodinu předem přijde připomínka — u akce pro celé EMS všem, u akce oddělení přihlášeným.'],
         ['🕒', 'Omluvenky', 'Moje → Omluvenky: vyplň od–do a případně důvod (vidí ho jen vedení). Platí hned; „Jsem zpět“ ji ukončí dřív.'],
         ['🚑', 'Vozidla', 'Vidíš auta, ke kterým jsi přiřazený/á. Závadu nahlásíš tlačítkem „Nahlásit závadu“, kdo ji opraví, klikne na „Opraveno“. Kdo za vůz odpovídá, může všem přiřazeným poslat oznámení.'],
         ['🚑', 'Průvodce XABCDE', 'Tlačítko XABCDE nahoře tě provede vyšetřením krok za krokem: vždy jen jedna otázka nebo zásah, podle odpovědi pokračuje dál. Zapisuje časovou osu, podané léky a úkony, umí resuscitační režim a „Osoba se zhoršila“ (znovu od X). Na konci vygeneruje záznam a uloží ho do Záznamů výjezdů.'],
