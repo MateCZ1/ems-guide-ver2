@@ -7224,13 +7224,25 @@ async function interactionPublicKey(env) {
 }
 
 async function discordInteraction(request, env) {
+  try {
+    return await handleDiscordInteraction(request, env);
+  } catch (error) {
+    console.error('discord interaction failed:', error?.stack || error?.message || error);
+    return new Response(JSON.stringify({ type: 4, data: { content: 'Na webu se něco pokazilo, zkus to prosím znovu nebo to označ na webu.', flags: 64 } }), { headers: { 'Content-Type': 'application/json' } });
+  }
+}
+
+async function handleDiscordInteraction(request, env) {
   const signature = request.headers.get('X-Signature-Ed25519') || '';
   const timestamp = request.headers.get('X-Signature-Timestamp') || '';
   const raw = await request.text();
   const key = await interactionPublicKey(env);
   const valid = key && /^[0-9a-f]{128}$/i.test(signature) && timestamp
     && await crypto.subtle.verify('Ed25519', key, hexBytes(signature), new TextEncoder().encode(timestamp + raw)).catch(() => false);
-  if (!valid) return new Response('invalid request signature', { status: 401 });
+  if (!valid) {
+    console.log('discord interaction: rejected', { key: Boolean(key), signature: Boolean(signature), timestamp: Boolean(timestamp) });
+    return new Response('invalid request signature', { status: 401 });
+  }
   let interaction;
   try {
     interaction = JSON.parse(raw);
@@ -7247,6 +7259,7 @@ async function discordInteraction(request, env) {
   const setting = (await loadBotSettings(env)).get('vehicle_defect');
   const mechanicsRole = /^\d+$/.test(setting?.mentionRole || '') ? setting.mentionRole : null;
   const roles = interaction.member?.roles || [];
+  console.log('discord interaction: click', { customId, mechanicsRole: Boolean(mechanicsRole), hasRole: roles.includes(mechanicsRole) });
   if (!mechanicsRole || !roles.includes(mechanicsRole)) return whisper('Opravu může potvrdit jen údržba (role, která se u závad označuje).');
 
   const defect = await env.DB.prepare('SELECT * FROM vehicle_defects WHERE id = ?1').bind(customId.slice(DEFECT_FIX_PREFIX.length)).first();
