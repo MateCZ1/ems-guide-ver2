@@ -181,6 +181,9 @@ test('závadu nahlásí kdokoli z přiřazených: auto jde do servisu a ostatní
   await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest' });
   const diego = await login(ctx, '2', READER);
   assert.equal((await call(ctx, await login(ctx, '4', READER), 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'x' })).status, 403, 'kdo k autu nepatří, závadu nenahlásí');
+  const CHANNEL = '1200000000000000901';
+  const MECHANICS = '1400000000000000002'; // role údržbářů
+  await call(ctx, await login(ctx, '101', SUPER), 'POST', '/api/admin/bot-settings', { settings: [{ key: 'vehicle_defect', enabled: true, target: CHANNEL, mentionRole: MECHANICS }] });
 
   ctx.sent.length = 0;
   const first = await call(ctx, diego, 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'Nefunguje maják.' });
@@ -188,7 +191,10 @@ test('závadu nahlásí kdokoli z přiřazených: auto jde do servisu a ostatní
   await call(ctx, diego, 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'Prázdná kyslíková lahev.' });
   assert.equal(ctx.db.prepare('SELECT status FROM vehicles WHERE id = ?').get(med).status, 'service');
   assert.ok(notificationsOf(ctx, '3').some((n) => n.kind === 'vehicle_defect' && n.message.includes('maják')));
-  assert.ok(ctx.sent.some((m) => m.channel === 'dm-3' && m.content.includes('🔧 **Závada na MED-12')));
+  const posted = ctx.sent.filter((m) => m.content.includes('🔧 **Závada na MED-12'));
+  assert.deepEqual(posted.map((m) => m.channel), [CHANNEL, CHANNEL], 'jen do kanálu závad, žádné DM přiřazeným');
+  assert.ok(posted[0].content.startsWith(`<@&${MECHANICS}>`), 'označí jen roli údržbářů');
+  assert.ok(!/<@\d/.test(posted[0].content), 'lidi s autem neoznačí');
 
   let view = (await call(ctx, diego, 'GET', '/api/vehicles')).body.vehicles.find((v) => v.id === med);
   assert.deepEqual(view.openDefects.map((d) => d.description).sort(), ['Nefunguje maják.', 'Prázdná kyslíková lahev.']);

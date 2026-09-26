@@ -4242,6 +4242,7 @@ const BOT_EVENTS = [
   { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor.' },
   { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
   { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku).' },
+  { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
@@ -7113,7 +7114,9 @@ async function reportVehicleDefect(request, env, session) {
   const recipients = (await vehicleAudience(env, assignments)).filter((discordId) => discordId !== session.sub);
   const label = `${vehicle.callsign}${vehicle.model ? ` (${vehicle.model})` : ''}`;
   for (const discordId of recipients) await notify(env, discordId, 'vehicle_defect', `Závada na ${label}: ${description}`, 'vehicles');
-  await botNotify(env, 'vehicle_notice', recipients, `🔧 **Závada na ${label}** — ${description}\nNahlásil/a: ${session.displayName || 'člen posádky'}. Kdo ho opraví, ať to označí na webu: ${siteLink(env, 'vehicles')}`, null, await vehicleChannelPing(env, assignments, recipients));
+  // On Discord a defect goes to the channel set for it and pings only the role
+  // picked there (the mechanics) — never the people the vehicle is assigned to.
+  await botNotify(env, 'vehicle_defect', [], `🔧 **Závada na ${label}** — ${description}\nNahlásil/a: ${session.displayName || 'člen posádky'}. Kdo ho opraví, ať to označí na webu: ${siteLink(env, 'vehicles')}`);
   await logActivity(env, session, 'vehicle.defect', `${vehicle.callsign}: ${description.slice(0, 80)}`, { vehicleId: vehicle.id, defectId: id });
   return json({ ok: true, id, recipients: recipients.length });
 }

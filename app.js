@@ -3989,7 +3989,7 @@
         <label class="ping-label" for="vehicleDefect-${escapeHtml(vehicle.id)}">Co je s ${escapeHtml(vehicle.callsign)} špatně?</label>
         <textarea id="vehicleDefect-${escapeHtml(vehicle.id)}" maxlength="800" placeholder="Např. nefunguje maják, prázdná kyslíková lahev…"></textarea>
         <div class="vehicle-notice-row"><button type="button" class="btn primary small" data-defect-send>Nahlásit závadu</button></div>
-        <small class="edit-note">Vozidlo se přepne na „V servisu“ a všichni přiřazení dostanou upozornění. Kdo ho opraví, klikne u závady na „Opraveno“.</small>
+        <small class="edit-note">Vozidlo se přepne na „V servisu“, přiřazení to uvidí na webu a na Discordu se označí údržba. Kdo ho opraví, klikne u závady na „Opraveno“.</small>
       </div>`;
     const textarea = $('textarea', panel);
     textarea.focus();
