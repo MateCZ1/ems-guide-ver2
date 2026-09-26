@@ -103,6 +103,9 @@ async function route(request, env) {
     return logout(request);
   }
 
+  // Button clicks from Discord: signed by Discord, no web login involved.
+  if (url.pathname === '/discord/interactions' && request.method === 'POST') return discordInteraction(request, env);
+
   const session = await readSession(request, env);
   if (!session) {
     if (url.pathname === '/api/session') return json({ authenticated: false }, 401);
@@ -4242,7 +4245,7 @@ const BOT_EVENTS = [
   { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor.' },
   { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
   { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku).' },
-  { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají.' },
+  { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Kdo tu roli má, potvrdí opravu tlačítkem „Opraveno“ přímo v Discordu.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
@@ -4276,7 +4279,7 @@ function discordErrorText(status, code) {
   return `Discord zprávu nepřijal (chyba ${status}).`;
 }
 
-async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds = [], mentionRoleIds = [], mentionEveryone = false) {
+async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds = [], mentionRoleIds = [], mentionEveryone = false, components = null) {
   const token = botToken(env);
   if (!token) return { ok: false, error: 'Discord bot není na serveru nastavený.' };
   try {
@@ -4286,9 +4289,10 @@ async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds
       body: JSON.stringify({
         content: String(content).slice(0, 2000),
         allowed_mentions: { parse: mentionEveryone ? ['everyone'] : [], users: mentionUserIds.slice(0, 100), roles: mentionRoleIds.slice(0, 100) },
+        ...(components ? { components } : {}),
       }),
     });
-    if (response.ok) return { ok: true };
+    if (response.ok) return { ok: true, id: (await response.json().catch(() => ({})))?.id || null };
     const body = await response.json().catch(() => ({}));
     return { ok: false, error: discordErrorText(response.status, body?.code) };
   } catch (error) {
@@ -4319,13 +4323,13 @@ async function sendDiscordDm(env, discordId, content) {
 // hiccup must not break the action that triggered it (the bell still works).
 // `ping` is what the author picked in the form ({ send, roles, everyone });
 // without it the event's default role from the settings is used.
-async function botNotify(env, key, recipients, text, preloadedSettings, ping = null) {
+async function botNotify(env, key, recipients, text, preloadedSettings, ping = null, components = null) {
   try {
     const event = BOT_EVENT_BY_KEY.get(key);
-    if (!event || !botToken(env)) return;
-    if (ping && !ping.send) return;
+    if (!event || !botToken(env)) return null;
+    if (ping && !ping.send) return null;
     const setting = (preloadedSettings || await loadBotSettings(env)).get(key);
-    if (!setting?.enabled) return;
+    if (!setting?.enabled) return null;
     const ids = [...new Set((recipients || []).map(String).filter(Boolean))];
     if (event.audience === 'person') {
       if (!ids.length) return;
@@ -4342,10 +4346,12 @@ async function botNotify(env, key, recipients, text, preloadedSettings, ping = n
     const everyone = ping?.everyone ? `@${ping.everyone}` : '';
     const pings = [everyone, ...roles.map((id) => `<@&${id}>`), ...mentioned.map((id) => `<@${id}>`)].filter(Boolean).join(' ');
     const content = pings ? `${pings}\n${text}` : text;
-    const sent = await sendDiscordChannelMessage(env, setting.target, content, mentioned, roles, Boolean(everyone));
+    const sent = await sendDiscordChannelMessage(env, setting.target, content, mentioned, roles, Boolean(everyone), components);
     if (!sent.ok) console.error(`bot notify ${key} failed:`, sent.error);
+    return sent.ok ? { channelId: setting.target, messageId: sent.id } : null;
   } catch (error) {
     console.error(`bot notify ${key} failed:`, error?.message || error);
+    return null;
   }
 }
 
@@ -7116,7 +7122,10 @@ async function reportVehicleDefect(request, env, session) {
   for (const discordId of recipients) await notify(env, discordId, 'vehicle_defect', `Závada na ${label}: ${description}`, 'vehicles');
   // On Discord a defect goes to the channel set for it and pings only the role
   // picked there (the mechanics) — never the people the vehicle is assigned to.
-  await botNotify(env, 'vehicle_defect', [], `🔧 **Závada na ${label}** — ${description}\nNahlásil/a: ${session.displayName || 'člen posádky'}. Kdo ho opraví, ať to označí na webu: ${siteLink(env, 'vehicles')}`);
+  const posted = await botNotify(env, 'vehicle_defect', [], defectDiscordText(label, description, session.displayName), null, null, defectFixButton(id));
+  if (posted?.messageId) {
+    await env.DB.prepare('UPDATE vehicle_defects SET discord_channel_id = ?2, discord_message_id = ?3 WHERE id = ?1').bind(id, posted.channelId, posted.messageId).run();
+  }
   await logActivity(env, session, 'vehicle.defect', `${vehicle.callsign}: ${description.slice(0, 80)}`, { vehicleId: vehicle.id, defectId: id });
   return json({ ok: true, id, recipients: recipients.length });
 }
@@ -7133,13 +7142,21 @@ async function fixVehicleDefect(request, env, session) {
   if (!defect) return json({ ok: false, error: 'Závada nenalezena.' }, 404);
   const loaded = await loadVehicle(env, defect.vehicle_id);
   if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
-  const { vehicle, assignments } = loaded;
-  if (!isAdmin(session) && !vehicleRoleFor(assignments, await vehicleViewer(env, session))) return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
-  const note = String(body?.note || '').slice(0, 500).trim();
+  if (!isAdmin(session) && !vehicleRoleFor(loaded.assignments, await vehicleViewer(env, session))) return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
+  const result = await applyDefectFix(env, defect, loaded, { id: session.sub, name: session.displayName || null }, String(body?.note || '').slice(0, 500).trim());
+  if (!result) return json({ ok: false, error: 'Tahle závada už je opravená.' }, 409);
+  // the button under the Discord post isn't needed any more
+  await closeDefectDiscordPost(env, defect, loaded.vehicle, result.fixedAt, session.displayName);
+  return json({ ok: true, backInService: result.backInService });
+}
+
+// Marks a defect fixed (once) — puts the vehicle back in service when nothing
+// else is open and tells the lead and whoever reported it. null = already fixed.
+async function applyDefectFix(env, defect, { vehicle, assignments }, fixer, note) {
   const nowIso = new Date().toISOString();
   const fixed = await env.DB.prepare('UPDATE vehicle_defects SET fixed_at = ?2, fixed_by_id = ?3, fixed_by_name = ?4, fix_note = ?5 WHERE id = ?1 AND fixed_at IS NULL')
-    .bind(defect.id, nowIso, session.sub, session.displayName || null, note || null).run();
-  if (!fixed?.meta?.changes) return json({ ok: false, error: 'Tahle závada už je opravená.' }, 409);
+    .bind(defect.id, nowIso, fixer.id, fixer.name, note || null).run();
+  if (!fixed?.meta?.changes) return null;
   const stillOpen = await env.DB.prepare('SELECT COUNT(*) AS n FROM vehicle_defects WHERE vehicle_id = ?1 AND fixed_at IS NULL').bind(vehicle.id).first();
   let backInService = false;
   if (!stillOpen?.n && vehicle.status === 'service') {
@@ -7147,13 +7164,106 @@ async function fixVehicleDefect(request, env, session) {
     backInService = true;
   }
   const leads = assignments.filter((a) => a.scope === 'person' && a.role === 'lead').map((a) => a.ref);
-  const recipients = [...new Set([...leads, defect.reported_by_id].filter(Boolean))].filter((discordId) => discordId !== session.sub);
+  const recipients = [...new Set([...leads, defect.reported_by_id].filter(Boolean))].filter((discordId) => discordId !== fixer.id);
   const label = `${vehicle.callsign}${vehicle.model ? ` (${vehicle.model})` : ''}`;
-  const text = `Závada na ${label} je opravená (${session.displayName || 'posádka'}): ${defect.description}${note ? ` — ${note}` : ''}${backInService ? ' Vozidlo je zpět v provozu.' : ''}`;
+  const text = `Závada na ${label} je opravená (${fixer.name || 'posádka'}): ${defect.description}${note ? ` — ${note}` : ''}${backInService ? ' Vozidlo je zpět v provozu.' : ''}`;
   for (const discordId of recipients) await notify(env, discordId, 'vehicle_fixed', text, 'vehicles');
   await botNotify(env, 'vehicle_fixed', recipients, `✅ ${text}`);
-  await logActivity(env, session, 'vehicle.defect_fixed', `${vehicle.callsign}: ${defect.description.slice(0, 80)}`, { vehicleId: vehicle.id, defectId: defect.id });
-  return json({ ok: true, backInService });
+  await logActivity(env, { sub: fixer.id, displayName: fixer.name }, 'vehicle.defect_fixed', `${vehicle.callsign}: ${defect.description.slice(0, 80)}`, { vehicleId: vehicle.id, defectId: defect.id });
+  return { backInService, fixedAt: nowIso };
+}
+
+// ---------- závada z Discordu: tlačítko „Opraveno“ ----------
+// A mechanic doesn't need the web: the defect post carries a button, Discord
+// sends the click to /discord/interactions, and whoever has the role picked for
+// "Nahlášená závada vozidla" can mark it fixed from there.
+const DEFECT_FIX_PREFIX = 'defect_fix:';
+
+function defectDiscordText(label, description, reporter) {
+  return `🔧 **Závada na ${label}** — ${description}\nNahlásil/a: ${reporter || 'člen posádky'}. Po opravě klikni na tlačítko níž (nebo to označ na webu).`;
+}
+
+function defectFixButton(defectId) {
+  return [{ type: 1, components: [{ type: 2, style: 3, label: 'Opraveno', emoji: { name: '✅' }, custom_id: `${DEFECT_FIX_PREFIX}${defectId}` }] }];
+}
+
+function defectFixedLine(fixedAt, fixerName) {
+  const when = new Date(fixedAt).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `✅ **Opraveno** — ${fixerName || 'údržba'}, ${when}`;
+}
+
+async function closeDefectDiscordPost(env, defect, vehicle, fixedAt, fixerName) {
+  if (!defect.discord_message_id || !defect.discord_channel_id || !botToken(env)) return;
+  const label = `${vehicle.callsign}${vehicle.model ? ` (${vehicle.model})` : ''}`;
+  try {
+    await fetch(`${API}/channels/${encodeURIComponent(defect.discord_channel_id)}/messages/${encodeURIComponent(defect.discord_message_id)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bot ${botToken(env)}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: `${defectDiscordText(label, defect.description, defect.reported_by_name)}\n${defectFixedLine(fixedAt, fixerName)}`, components: [], allowed_mentions: { parse: [] } }),
+    });
+  } catch (error) {
+    console.error('defect post update failed:', error?.message || error);
+  }
+}
+
+const hexBytes = (hex) => new Uint8Array((String(hex).match(/../g) || []).map((pair) => parseInt(pair, 16)));
+let interactionKeyCache = null;
+
+// The application's public key: DISCORD_PUBLIC_KEY if set, otherwise asked
+// from Discord once with the bot token (it's the app's "verify_key").
+async function interactionPublicKey(env) {
+  if (interactionKeyCache) return interactionKeyCache;
+  let hex = String(env.DISCORD_PUBLIC_KEY || '').trim();
+  if (!hex && botToken(env)) {
+    const response = await fetch(`${API}/applications/@me`, { headers: { Authorization: `Bot ${botToken(env)}` } });
+    if (response.ok) hex = String((await response.json())?.verify_key || '');
+  }
+  if (!/^[0-9a-f]{64}$/i.test(hex)) return null;
+  interactionKeyCache = await crypto.subtle.importKey('raw', hexBytes(hex), { name: 'Ed25519' }, false, ['verify']);
+  return interactionKeyCache;
+}
+
+async function discordInteraction(request, env) {
+  const signature = request.headers.get('X-Signature-Ed25519') || '';
+  const timestamp = request.headers.get('X-Signature-Timestamp') || '';
+  const raw = await request.text();
+  const key = await interactionPublicKey(env);
+  const valid = key && /^[0-9a-f]{128}$/i.test(signature) && timestamp
+    && await crypto.subtle.verify('Ed25519', key, hexBytes(signature), new TextEncoder().encode(timestamp + raw)).catch(() => false);
+  if (!valid) return new Response('invalid request signature', { status: 401 });
+  let interaction;
+  try {
+    interaction = JSON.parse(raw);
+  } catch {
+    return new Response('bad request', { status: 400 });
+  }
+  const reply = (body) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  const whisper = (content) => reply({ type: 4, data: { content, flags: 64 } });
+  if (interaction.type === 1) return reply({ type: 1 }); // Discord's endpoint check
+  const customId = String(interaction.data?.custom_id || '');
+  if (interaction.type !== 3 || !customId.startsWith(DEFECT_FIX_PREFIX)) return whisper('Tohle tlačítko už nefunguje.');
+  if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
+
+  const setting = (await loadBotSettings(env)).get('vehicle_defect');
+  const mechanicsRole = /^\d+$/.test(setting?.mentionRole || '') ? setting.mentionRole : null;
+  const roles = interaction.member?.roles || [];
+  if (!mechanicsRole || !roles.includes(mechanicsRole)) return whisper('Opravu může potvrdit jen údržba (role, která se u závad označuje).');
+
+  const defect = await env.DB.prepare('SELECT * FROM vehicle_defects WHERE id = ?1').bind(customId.slice(DEFECT_FIX_PREFIX.length)).first();
+  if (!defect) return reply({ type: 7, data: { components: [] } }); // vehicle or defect deleted on the web
+  const loaded = await loadVehicle(env, defect.vehicle_id);
+  if (!loaded) return reply({ type: 7, data: { components: [] } });
+  const user = interaction.member?.user || interaction.user || {};
+  const fixerName = String(interaction.member?.nick || user.global_name || user.username || 'údržba').slice(0, 80);
+  const result = await applyDefectFix(env, defect, loaded, { id: String(user.id || ''), name: fixerName }, '');
+  const label = `${loaded.vehicle.callsign}${loaded.vehicle.model ? ` (${loaded.vehicle.model})` : ''}`;
+  const fixedAt = result?.fixedAt || defect.fixed_at;
+  const byName = result ? fixerName : defect.fixed_by_name;
+  return reply({ type: 7, data: {
+    content: `${defectDiscordText(label, defect.description, defect.reported_by_name)}\n${defectFixedLine(fixedAt, byName)}${result?.backInService ? ' · vozidlo je zpět v provozu' : ''}`,
+    components: [],
+    allowed_mentions: { parse: [] },
+  } });
 }
 
 // ---------- Moje: personal overview ----------

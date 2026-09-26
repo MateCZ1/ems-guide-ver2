@@ -207,7 +207,8 @@ test('závadu nahlásí kdokoli z přiřazených: auto jde do servisu a ostatní
   assert.equal((await call(ctx, carla, 'POST', '/api/vehicles/defects/fix', { id: ids[1] })).body.backInService, true);
   assert.equal(ctx.db.prepare('SELECT status FROM vehicles WHERE id = ?').get(med).status, 'active');
   assert.ok(notificationsOf(ctx, '2').some((n) => n.kind === 'vehicle_fixed'), 'kdo nahlásil, ví že je opraveno');
-  assert.deepEqual(ctx.sent.map((m) => m.channel), ['dm-2'], 'odpovědná osoba opravovala sama, tak jen nahlašovatel');
+  assert.deepEqual(ctx.sent.filter((m) => !m.edit).map((m) => m.channel), ['dm-2'], 'odpovědná osoba opravovala sama, tak jen nahlašovatel');
+  assert.ok(ctx.sent.some((m) => m.edit && m.channel === CHANNEL && m.components.length === 0), 'u příspěvku v Discordu zmizí tlačítko');
 
   view = (await call(ctx, diego, 'GET', '/api/vehicles')).body.vehicles.find((v) => v.id === med);
   assert.equal(view.openDefects.length, 0);
@@ -216,4 +217,67 @@ test('závadu nahlásí kdokoli z přiřazených: auto jde do servisu a ostatní
 
   await call(ctx, admin, 'DELETE', '/api/vehicles', { id: med });
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM vehicle_defects').get().n, 0);
+});
+
+// ---------- tlačítko „Opraveno“ v Discordu ----------
+test('údržba označí závadu jako opravenou tlačítkem v Discordu — bez přístupu na web; podpis se ověřuje', async () => {
+  const ctx = makeEnv();
+  const { admin, med } = await fleet(ctx);
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '2' });
+  const CHANNEL = '1200000000000000901';
+  const MECHANICS = '1400000000000000002';
+  await call(ctx, await login(ctx, '101', SUPER), 'POST', '/api/admin/bot-settings', { settings: [{ key: 'vehicle_defect', enabled: true, target: CHANNEL, mentionRole: MECHANICS }] });
+
+  const keys = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
+  ctx.env.DISCORD_PUBLIC_KEY = Buffer.from(raw).toString('hex');
+  const click = async (payload, { sign = true } = {}) => {
+    const body = JSON.stringify(payload);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = Buffer.from(await crypto.subtle.sign('Ed25519', keys.privateKey, new TextEncoder().encode(timestamp + body))).toString('hex');
+    const original = globalThis.fetch;
+    globalThis.fetch = discordFetch(ctx.sent);
+    try {
+      const response = await worker.fetch(new Request('https://ems.test/discord/interactions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Signature-Ed25519': sign ? signature : '0'.repeat(128), 'X-Signature-Timestamp': timestamp }, body,
+      }), ctx.env);
+      return { status: response.status, body: response.status === 200 ? await response.json() : null };
+    } finally {
+      globalThis.fetch = original;
+    }
+  };
+
+  assert.deepEqual((await click({ type: 1 })).body, { type: 1 }, 'Discord si ověří adresu');
+  assert.equal((await click({ type: 1 }, { sign: false })).status, 401, 'nepodepsaný požadavek neprojde');
+
+  ctx.sent.length = 0;
+  const diego = await login(ctx, '2', READER);
+  await call(ctx, diego, 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'Nefunguje maják.' });
+  const post = ctx.sent.find((m) => m.channel === CHANNEL);
+  const button = post.components[0].components[0];
+  assert.equal(button.label, 'Opraveno');
+
+  const press = (roles) => click({ type: 3, data: { custom_id: button.custom_id }, member: { roles, nick: 'Mechanik Franta', user: { id: '777', username: 'franta' } } });
+  const denied = await press(['1400000000000000001']);
+  assert.equal(denied.body.type, 4);
+  assert.equal(denied.body.data.flags, 64, 'odmítnutí vidí jen ten, kdo klikl');
+  assert.equal(ctx.db.prepare('SELECT status FROM vehicles WHERE id = ?').get(med).status, 'service');
+
+  const done = await press([MECHANICS]);
+  assert.equal(done.body.type, 7, 'zpráva se upraví');
+  assert.deepEqual(done.body.data.components, [], 'tlačítko zmizí');
+  assert.match(done.body.data.content, /Opraveno\*\* — Mechanik Franta/);
+  assert.equal(ctx.db.prepare('SELECT status FROM vehicles WHERE id = ?').get(med).status, 'active');
+  assert.equal(ctx.db.prepare('SELECT fixed_by_name FROM vehicle_defects').get().fixed_by_name, 'Mechanik Franta');
+  assert.ok(notificationsOf(ctx, '2').some((n) => n.kind === 'vehicle_fixed'), 'kdo nahlásil, ví že je opraveno');
+  assert.match((await press([MECHANICS])).body.data.content, /Mechanik Franta/, 'druhé kliknutí nic nezmění');
+
+  // fixed on the web instead → the Discord post loses its button too
+  ctx.sent.length = 0;
+  await call(ctx, diego, 'POST', '/api/vehicles/defects', { vehicleId: med, description: 'Prázdná lahev.' });
+  const second = ctx.sent.find((m) => m.channel === CHANNEL && !m.edit);
+  const open = (await call(ctx, diego, 'GET', '/api/vehicles')).body.vehicles.find((v) => v.id === med).openDefects[0];
+  await call(ctx, admin, 'POST', '/api/vehicles/defects/fix', { id: open.id });
+  const edit = ctx.sent.find((m) => m.edit);
+  assert.ok(edit && edit.channel === CHANNEL && edit.components.length === 0 && /Opraveno/.test(edit.content), `upravena zpráva ${second && 'z kanálu'}`);
 });

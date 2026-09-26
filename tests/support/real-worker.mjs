@@ -107,8 +107,14 @@ export function discordFetch(sent, extra) {
     const posted = url.match(/\/channels\/([^/]+)\/messages$/);
     if (posted) {
       const body = JSON.parse(init.body);
-      sent.push({ channel: posted[1], content: body.content, mentions: body.allowed_mentions?.users || [], roles: body.allowed_mentions?.roles || [], parse: body.allowed_mentions?.parse || [] });
-      return Response.json({ id: 'm' });
+      sent.push({ channel: posted[1], content: body.content, mentions: body.allowed_mentions?.users || [], roles: body.allowed_mentions?.roles || [], parse: body.allowed_mentions?.parse || [], components: body.components || null });
+      return Response.json({ id: `m${sent.length}` });
+    }
+    const edited = url.match(/\/channels\/([^/]+)\/messages\/([^/]+)$/);
+    if (edited && init?.method === 'PATCH') {
+      const body = JSON.parse(init.body);
+      sent.push({ channel: edited[1], edit: edited[2], content: body.content, components: body.components });
+      return Response.json({ id: edited[2] });
     }
     throw new Error(`Unexpected request: ${url}`);
   };
