@@ -3916,7 +3916,8 @@ async function saveDepartmentSettings(request, env, session) {
 
   const current = await env.DB.prepare('SELECT uniforms_enabled, coroner_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   const uniformsEnabled = typeof body?.uniformsEnabled === 'boolean' ? body.uniformsEnabled : Boolean(current?.uniforms_enabled);
-  const coronerEnabled = typeof body?.coronerEnabled === 'boolean' ? body.coronerEnabled : Boolean(current?.coroner_enabled);
+  // Death records are sensitive: only an admin decides which department keeps them.
+  const coronerEnabled = typeof body?.coronerEnabled === 'boolean' && isAdmin(session) ? body.coronerEnabled : Boolean(current?.coroner_enabled);
   await env.DB.prepare('UPDATE roster_departments SET widgets = ?2, announcement = ?3, pinned_pages = ?4, uniforms_enabled = ?5, coroner_enabled = ?6 WHERE id = ?1')
     .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0, coronerEnabled ? 1 : 0).run();
   await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets });

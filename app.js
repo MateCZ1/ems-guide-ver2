@@ -7438,10 +7438,10 @@
         <legend>Oblečení</legend>
         <label class="dept-uniforms-toggle"><input type="checkbox" id="deptUniformsEnabled"${department.uniformsEnabled ? ' checked' : ''}> Zobrazit sekci „Oblečení“ s uniformami oddělení</label>
       </fieldset>
-      <fieldset class="dept-settings-group">
+      ${state.isAdmin ? `<fieldset class="dept-settings-group">
         <legend>Záznamy o úmrtí</legend>
-        <label class="dept-uniforms-toggle"><input type="checkbox" id="deptCoronerEnabled"${department.coronerEnabled ? ' checked' : ''}> Zobrazit sekci „Záznamy o úmrtí“ (pitevní zprávy koronerů — vidí je jen členové tohoto oddělení a admini)</label>
-      </fieldset>
+        <label class="dept-uniforms-toggle"><input type="checkbox" id="deptCoronerEnabled"${department.coronerEnabled ? ' checked' : ''}> Zobrazit sekci „Záznamy o úmrtí“ (pitevní zprávy koronerů — vidí je jen členové tohoto oddělení a admini; zapnout může jen admin)</label>
+      </fieldset>` : ''}
       <fieldset class="dept-settings-group">
         <legend>Rychlé odkazy — připnuté stránky (nejvýš 8)</legend>
         ${departmentTree().filter((section) => section.pages.length).map((section) => `<div class="dept-pin-group"><b>${escapeHtml(section.title)}</b>
@@ -7500,7 +7500,7 @@
             announcement: $('#deptAnnouncementInput', editor).value.trim(),
             pinned: pinnedIds,
             uniformsEnabled: $('#deptUniformsEnabled', editor).checked,
-            coronerEnabled: $('#deptCoronerEnabled', editor).checked,
+            ...($('#deptCoronerEnabled', editor) ? { coronerEnabled: $('#deptCoronerEnabled', editor).checked } : {}),
           }),
         });
         const result = await response.json();

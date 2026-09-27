@@ -66,3 +66,15 @@ test('koroner upravuje, dokud případ neuzavře; pak jen admin; historie změn 
   assert.equal((await call(ctx, admin, 'DELETE', '/api/coroner/case', { id })).status, 200);
   assert.equal((await call(ctx, admin, 'GET', `/api/coroner/case?id=${id}`)).status, 404);
 });
+
+test('sekci zapne jen admin — Chief oddělení ne', async () => {
+  const ctx = makeEnv();
+  const carla = await login(ctx, '3', READER); // Chief of Cardiology
+  await call(ctx, carla, 'POST', '/api/department/settings', { departmentId: 'kardiotest', widgets: [], coronerEnabled: true });
+  assert.equal(ctx.db.prepare("SELECT coroner_enabled FROM roster_departments WHERE id = 'kardiotest'").get().coroner_enabled, 0);
+  const admin = await login(ctx, '100', ADMIN);
+  await call(ctx, admin, 'POST', '/api/department/settings', { departmentId: 'kardiotest', widgets: [], coronerEnabled: true });
+  assert.equal(ctx.db.prepare("SELECT coroner_enabled FROM roster_departments WHERE id = 'kardiotest'").get().coroner_enabled, 1);
+  await call(ctx, carla, 'POST', '/api/department/settings', { departmentId: 'kardiotest', widgets: [] });
+  assert.equal(ctx.db.prepare("SELECT coroner_enabled FROM roster_departments WHERE id = 'kardiotest'").get().coroner_enabled, 1, 'uložení Chiefem ji nevypne');
+});
