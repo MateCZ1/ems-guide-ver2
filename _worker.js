@@ -252,6 +252,15 @@ async function route(request, env) {
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/settings' && request.method === 'POST') return saveDepartmentSettings(request, env, session);
+  if (url.pathname === '/api/coroner/cases' && request.method === 'GET') return listCoronerCases(url, env, session);
+  if (url.pathname === '/api/coroner/case' && request.method === 'GET') return getCoronerCase(url, env, session);
+  if (url.pathname === '/api/coroner/case' && request.method === 'POST') return createCoronerCase(request, env, session);
+  if (url.pathname === '/api/coroner/case' && request.method === 'PUT') return saveCoronerCase(request, env, session);
+  if (url.pathname === '/api/coroner/case' && request.method === 'DELETE') return deleteCoronerCase(request, env, session);
+  if (url.pathname === '/api/coroner/case/close' && request.method === 'POST') return closeCoronerCase(request, env, session);
+  if (url.pathname === '/api/coroner/photo' && request.method === 'POST') return uploadCoronerPhoto(request, env, session);
+  if (url.pathname === '/api/coroner/photo' && request.method === 'GET') return getCoronerPhoto(url, env, session);
+  if (url.pathname === '/api/coroner/photo' && request.method === 'DELETE') return deleteCoronerPhoto(request, env, session);
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'POST') return uploadDepartmentSectionAttachment(request, env, session);
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'GET') return getDepartmentSectionAttachment(request, env, session);
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'DELETE') return deleteDepartmentSectionAttachment(request, env, session);
@@ -3408,6 +3417,10 @@ async function deleteRosterDepartment(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID oddělení.' }, 400);
   const row = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(id).first();
+  // Death records are official documents — they never disappear as a side
+  // effect of deleting the department that wrote them.
+  const cases = await env.DB.prepare('SELECT COUNT(*) AS n FROM coroner_cases WHERE department_id = ?1').bind(id).first();
+  if (cases?.n) return json({ ok: false, error: `Oddělení má ${cases.n} záznamů o úmrtí — nejdřív je smaž (admin u každého případu), pak půjde smazat i oddělení.` }, 400);
   const { results: attachmentRows } = await env.DB.prepare('SELECT r2_key FROM department_section_attachments WHERE department_id = ?1').bind(id).all();
   const { results: uniformImageRows } = await env.DB.prepare('SELECT i.r2_key FROM uniform_images i JOIN uniforms u ON u.id = i.uniform_id WHERE u.department_id = ?1').bind(id).all();
   const formerMembers = await dropDepartmentRoles(env, id);
@@ -3708,7 +3721,7 @@ async function getDepartmentPage(request, env, session) {
   const url = new URL(request.url);
   const departmentId = String(url.searchParams.get('id') || '').trim();
   if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
-  const department = await env.DB.prepare('SELECT id, name, widgets, announcement, pinned_pages, uniforms_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const department = await env.DB.prepare('SELECT id, name, widgets, announcement, pinned_pages, uniforms_enabled, coroner_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
   const canEdit = await canEditDepartment(env, session, departmentId);
@@ -3748,7 +3761,7 @@ async function getDepartmentPage(request, env, session) {
 
   return json({
     ok: true,
-    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled) },
+    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled) },
     canEdit,
     members: (memberRows || []).map((row) => ({
       discordId: row.discord_id,
@@ -3901,12 +3914,13 @@ async function saveDepartmentSettings(request, env, session) {
   const pageIds = new Set((pageRows || []).map((row) => row.id));
   if (requestedPinned.some((id) => !pageIds.has(id))) return json({ ok: false, error: 'Připnout jde jen stránky tohoto oddělení.' }, 400);
 
-  const current = await env.DB.prepare('SELECT uniforms_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const current = await env.DB.prepare('SELECT uniforms_enabled, coroner_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   const uniformsEnabled = typeof body?.uniformsEnabled === 'boolean' ? body.uniformsEnabled : Boolean(current?.uniforms_enabled);
-  await env.DB.prepare('UPDATE roster_departments SET widgets = ?2, announcement = ?3, pinned_pages = ?4, uniforms_enabled = ?5 WHERE id = ?1')
-    .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0).run();
+  const coronerEnabled = typeof body?.coronerEnabled === 'boolean' ? body.coronerEnabled : Boolean(current?.coroner_enabled);
+  await env.DB.prepare('UPDATE roster_departments SET widgets = ?2, announcement = ?3, pinned_pages = ?4, uniforms_enabled = ?5, coroner_enabled = ?6 WHERE id = ?1')
+    .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0, coronerEnabled ? 1 : 0).run();
   await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets });
-  return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled });
+  return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled, coronerEnabled });
 }
 
 // ---------- department section attachments (R2) ----------
@@ -8017,4 +8031,297 @@ async function setLeadershipThreadStatus(request, env, session) {
   await env.DB.prepare('UPDATE leadership_threads SET status = ?2, updated_at = ?3 WHERE id = ?1').bind(thread.id, status, new Date().toISOString()).run();
   await logActivity(env, session, close ? 'leadership.close' : 'leadership.reopen', thread.subject.slice(0, 80), { threadId: thread.id });
   return json({ ok: true, status });
+}
+
+// ---------- záznamy o úmrtí (koroneři) ----------
+// An optional department section ("coroner_enabled"): the coroners write the
+// forensic autopsy report there. Only members of that department and admins
+// ever see a case; members edit it until a coroner closes it, admins even
+// afterwards. The form itself is defined on the page (coroner.js) — here the
+// fields are just a flat JSON object of short texts / lists, size-capped.
+const CORONER_MAX_DATA = 60000;
+const CORONER_MAX_PHOTOS = 40;
+const CORONER_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const CORONER_PHOTO_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const CORONER_MANNERS = new Set(['natural', 'accident', 'suicide', 'homicide', 'undetermined']);
+
+async function coronerDepartment(env, session, departmentId) {
+  if (!departmentId) return null;
+  const department = await env.DB.prepare('SELECT id, name, coroner_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department || !department.coroner_enabled) return null;
+  return (await canViewDepartment(env, session, departmentId)) ? department : null;
+}
+
+// The case, if this person may see it at all (someone else's department
+// looks exactly like a missing case).
+async function coronerCase(env, session, id) {
+  const row = id ? await env.DB.prepare('SELECT * FROM coroner_cases WHERE id = ?1').bind(id).first() : null;
+  if (!row || !(await coronerDepartment(env, session, row.department_id))) return null;
+  return row;
+}
+
+const coronerCanEdit = (session, row) => row.status !== 'closed' || isAdmin(session);
+
+function cleanCoronerData(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const data = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!/^[a-z][a-zA-Z0-9]{0,40}$/.test(key)) continue;
+    if (Array.isArray(value)) data[key] = value.slice(0, 20).map((item) => String(item).slice(0, 80));
+    else if (typeof value === 'boolean') data[key] = value;
+    else if (value !== null && value !== undefined) data[key] = String(value).slice(0, 8000);
+  }
+  if (JSON.stringify(data).length > CORONER_MAX_DATA) return null;
+  return data;
+}
+
+const coronerFold = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+async function coronerMemberName(env, session) {
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  return member?.full_name || session.displayName || 'Neznámý koroner';
+}
+
+async function coronerHistory(env, caseId, session, name, action, fields = null) {
+  await env.DB.prepare('INSERT INTO coroner_case_history (id, case_id, actor_id, actor_name, action, fields, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
+    .bind(crypto.randomUUID(), caseId, session.sub, name, action, fields ? JSON.stringify(fields) : null, new Date().toISOString()).run();
+}
+
+function coronerCaseSummary(row) {
+  return {
+    id: row.id, caseNumber: row.case_number, status: row.status,
+    deceasedName: row.deceased_name || '', manner: row.manner || '',
+    createdBy: row.created_by_name || '', createdAt: row.created_at,
+    updatedBy: row.updated_by_name || '', updatedAt: row.updated_at,
+    closedBy: row.closed_by_name || '', closedAt: row.closed_at || null,
+  };
+}
+
+async function listCoronerCases(url, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const department = await coronerDepartment(env, session, String(url.searchParams.get('departmentId') || '').trim());
+  if (!department) return json({ ok: false, error: 'Záznamy o úmrtí tu nejsou dostupné.' }, 404);
+  const query = coronerFold(url.searchParams.get('q')).trim();
+  const status = url.searchParams.get('status');
+  const where = ['department_id = ?1'];
+  const binds = [department.id];
+  if (status === 'open' || status === 'closed') { binds.push(status); where.push(`status = ?${binds.length}`); }
+  if (query) { binds.push(`%${query}%`); where.push(`search LIKE ?${binds.length}`); }
+  const { results } = await env.DB.prepare(`SELECT * FROM coroner_cases WHERE ${where.join(' AND ')} ORDER BY status = 'closed', created_at DESC LIMIT 200`).bind(...binds).all();
+  return json({ ok: true, department: { id: department.id, name: department.name }, isAdmin: isAdmin(session), cases: (results || []).map(coronerCaseSummary) });
+}
+
+async function getCoronerCase(url, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const row = await coronerCase(env, session, String(url.searchParams.get('id') || '').trim());
+  if (!row) return json({ ok: false, error: 'Případ nenalezen.' }, 404);
+  const [{ results: photos }, { results: history }] = await Promise.all([
+    env.DB.prepare('SELECT id, filename, content_type, size, caption, uploaded_by_name, uploaded_at FROM coroner_case_photos WHERE case_id = ?1 ORDER BY uploaded_at ASC').bind(row.id).all(),
+    env.DB.prepare('SELECT actor_name, action, fields, created_at FROM coroner_case_history WHERE case_id = ?1 ORDER BY created_at DESC LIMIT 100').bind(row.id).all(),
+  ]);
+  let data = {};
+  try { data = JSON.parse(row.data || '{}'); } catch { /* keep empty */ }
+  return json({
+    ok: true,
+    case: { ...coronerCaseSummary(row), departmentId: row.department_id, data },
+    photos: (photos || []).map((photo) => ({ id: photo.id, filename: photo.filename, caption: photo.caption || '', uploadedBy: photo.uploaded_by_name || '', uploadedAt: photo.uploaded_at })),
+    history: (history || []).map((item) => ({ by: item.actor_name || '', action: item.action, fields: item.fields ? JSON.parse(item.fields) : [], at: item.created_at })),
+    canEdit: coronerCanEdit(session, row),
+    canClose: row.status !== 'closed',
+    isAdmin: isAdmin(session),
+  });
+}
+
+function coronerDerived(data, caseNumber, createdBy) {
+  const name = String(data.name || '').trim();
+  const manner = CORONER_MANNERS.has(data.manner) ? data.manner : null;
+  return { name: name.slice(0, 120) || null, manner, search: coronerFold([caseNumber, name, createdBy].join(' ')) };
+}
+
+// DDMMYYYY + 3-digit number of the case that day (Prague), as on paper.
+async function nextCoronerCaseNumber(env) {
+  const [year, month, day] = pragueDate().split('-');
+  const prefix = `${day}${month}${year}`;
+  const last = await env.DB.prepare('SELECT case_number FROM coroner_cases WHERE case_number LIKE ?1 ORDER BY case_number DESC LIMIT 1').bind(`${prefix}%`).first();
+  const next = last ? Number(String(last.case_number).slice(prefix.length)) + 1 : 1;
+  return `${prefix}${String(next).padStart(3, '0')}`;
+}
+
+async function createCoronerCase(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const department = await coronerDepartment(env, session, String(body?.departmentId || '').trim());
+  if (!department) return json({ ok: false, error: 'Záznamy o úmrtí tu nejsou dostupné.' }, 404);
+  const data = cleanCoronerData(body?.data || {});
+  if (!data) return json({ ok: false, error: 'Záznam je moc dlouhý.' }, 400);
+  const name = await coronerMemberName(env, session);
+  const nowIso = new Date().toISOString();
+  const id = crypto.randomUUID();
+  // Two coroners opening a case in the same second would collide on the number — retry.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const caseNumber = await nextCoronerCaseNumber(env);
+    data.caseNumber = caseNumber;
+    const derived = coronerDerived(data, caseNumber, name);
+    try {
+      await env.DB.prepare(
+        `INSERT INTO coroner_cases (id, department_id, case_number, status, deceased_name, manner, data, search, created_by_id, created_by_name, created_at, updated_by_name, updated_at)
+         VALUES (?1, ?2, ?3, 'open', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?9, ?10)`
+      ).bind(id, department.id, caseNumber, derived.name, derived.manner, JSON.stringify(data), derived.search, session.sub, name, nowIso).run();
+      await coronerHistory(env, id, session, name, 'create');
+      await logActivity(env, session, 'coroner.create', caseNumber, { caseId: id, departmentId: department.id });
+      return json({ ok: true, id, caseNumber });
+    } catch (error) {
+      if (!/UNIQUE/i.test(String(error?.message))) throw error;
+    }
+  }
+  return json({ ok: false, error: 'Číslo případu se nepodařilo přidělit, zkus to znovu.' }, 409);
+}
+
+async function saveCoronerCase(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await coronerCase(env, session, String(body?.id || '').trim());
+  if (!row) return json({ ok: false, error: 'Případ nenalezen.' }, 404);
+  if (!coronerCanEdit(session, row)) return json({ ok: false, error: 'Případ je uzavřený — upravit ho může jen admin.' }, 403);
+  const data = cleanCoronerData(body?.data || {});
+  if (!data) return json({ ok: false, error: 'Záznam je moc dlouhý.' }, 400);
+  data.caseNumber = row.case_number; // never changes
+  let before = {};
+  try { before = JSON.parse(row.data || '{}'); } catch { /* treat as empty */ }
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(data)])].filter((key) => JSON.stringify(before[key] ?? '') !== JSON.stringify(data[key] ?? ''));
+  if (!changed.length) return json({ ok: true, unchanged: true });
+  const name = await coronerMemberName(env, session);
+  const derived = coronerDerived(data, row.case_number, row.created_by_name);
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare('UPDATE coroner_cases SET data = ?2, deceased_name = ?3, manner = ?4, search = ?5, updated_by_name = ?6, updated_at = ?7 WHERE id = ?1')
+    .bind(row.id, JSON.stringify(data), derived.name, derived.manner, derived.search, name, nowIso).run();
+  await coronerHistory(env, row.id, session, name, 'update', changed.slice(0, 60));
+  if (row.status === 'closed') await logActivity(env, session, 'coroner.edit_closed', row.case_number, { caseId: row.id, fields: changed.slice(0, 20) });
+  return json({ ok: true, updatedAt: nowIso });
+}
+
+async function closeCoronerCase(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await coronerCase(env, session, String(body?.id || '').trim());
+  if (!row) return json({ ok: false, error: 'Případ nenalezen.' }, 404);
+  const reopen = body?.reopen === true;
+  const name = await coronerMemberName(env, session);
+  const nowIso = new Date().toISOString();
+  if (reopen) {
+    if (!isAdmin(session)) return json({ ok: false, error: 'Uzavřený případ může znovu otevřít jen admin.' }, 403);
+    if (row.status !== 'closed') return json({ ok: false, error: 'Případ není uzavřený.' }, 400);
+    await env.DB.prepare("UPDATE coroner_cases SET status = 'open', closed_by_id = NULL, closed_by_name = NULL, closed_at = NULL, updated_by_name = ?2, updated_at = ?3 WHERE id = ?1").bind(row.id, name, nowIso).run();
+    await coronerHistory(env, row.id, session, name, 'reopen');
+    await logActivity(env, session, 'coroner.reopen', row.case_number, { caseId: row.id });
+    return json({ ok: true, status: 'open' });
+  }
+  if (row.status === 'closed') return json({ ok: false, error: 'Případ už je uzavřený.' }, 400);
+  let data = {};
+  try { data = JSON.parse(row.data || '{}'); } catch { /* checked below */ }
+  const missing = [
+    [!String(data.causeImmediate || '').trim(), 'bezprostřední příčina smrti'],
+    [!CORONER_MANNERS.has(data.manner), 'způsob smrti'],
+    [!String(data.conclusion || '').trim(), 'závěrečné stanovisko'],
+  ].filter(([isMissing]) => isMissing).map(([, label]) => label);
+  if (missing.length) return json({ ok: false, error: `Před uzavřením doplň: ${missing.join(', ')}.` }, 400);
+  await env.DB.prepare("UPDATE coroner_cases SET status = 'closed', closed_by_id = ?2, closed_by_name = ?3, closed_at = ?4, updated_by_name = ?3, updated_at = ?4 WHERE id = ?1 AND status = 'open'")
+    .bind(row.id, session.sub, name, nowIso).run();
+  await coronerHistory(env, row.id, session, name, 'close');
+  await logActivity(env, session, 'coroner.close', row.case_number, { caseId: row.id });
+  return json({ ok: true, status: 'closed', closedBy: name, closedAt: nowIso });
+}
+
+async function deleteCoronerCase(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Smazat případ může jen admin.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await coronerCase(env, session, String(body?.id || '').trim());
+  if (!row) return json({ ok: false, error: 'Případ nenalezen.' }, 404);
+  const { results: photos } = await env.DB.prepare('SELECT r2_key FROM coroner_case_photos WHERE case_id = ?1').bind(row.id).all();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM coroner_case_photos WHERE case_id = ?1').bind(row.id),
+    env.DB.prepare('DELETE FROM coroner_case_history WHERE case_id = ?1').bind(row.id),
+    env.DB.prepare('DELETE FROM coroner_cases WHERE id = ?1').bind(row.id),
+  ]);
+  if (env.DEPT_FILES) for (const photo of (photos || [])) await env.DEPT_FILES.delete(photo.r2_key).catch(() => {});
+  await logActivity(env, session, 'coroner.delete', `${row.case_number} ${row.deceased_name || ''}`.trim(), { caseId: row.id });
+  return json({ ok: true });
+}
+
+async function uploadCoronerPhoto(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await coronerCase(env, session, String(form.get('caseId') || '').trim());
+  const file = form.get('file');
+  if (!row) return json({ ok: false, error: 'Případ nenalezen.' }, 404);
+  if (!coronerCanEdit(session, row)) return json({ ok: false, error: 'Případ je uzavřený — fotky může přidat jen admin.' }, 403);
+  if (!(file instanceof File)) return json({ ok: false, error: 'Chybí fotka.' }, 400);
+  if (!CORONER_PHOTO_TYPES.has(file.type)) return json({ ok: false, error: 'Nahrát jde jen fotky (PNG, JPEG, WEBP).' }, 400);
+  if (file.size > CORONER_PHOTO_MAX_BYTES) return json({ ok: false, error: 'Fotka je moc velká (max 5 MB).' }, 400);
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM coroner_case_photos WHERE case_id = ?1').bind(row.id).first();
+  if ((count?.n || 0) >= CORONER_MAX_PHOTOS) return json({ ok: false, error: `K případu jde přiložit nejvýš ${CORONER_MAX_PHOTOS} fotek.` }, 400);
+  const id = crypto.randomUUID();
+  const filename = String(file.name || 'foto').slice(0, 180);
+  const caption = String(form.get('caption') || '').slice(0, 200).trim();
+  const r2Key = `coroner/${row.id}/${id}`;
+  await env.DEPT_FILES.put(r2Key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  const name = await coronerMemberName(env, session);
+  await env.DB.prepare('INSERT INTO coroner_case_photos (id, case_id, r2_key, filename, content_type, size, caption, uploaded_by_name, uploaded_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)')
+    .bind(id, row.id, r2Key, filename, file.type, file.size, caption || null, name, new Date().toISOString()).run();
+  await coronerHistory(env, row.id, session, name, 'photo_add', [filename]);
+  return json({ ok: true, id });
+}
+
+async function getCoronerPhoto(url, env, session) {
+  if (!env.DB || !env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  const photo = await env.DB.prepare('SELECT * FROM coroner_case_photos WHERE id = ?1').bind(String(url.searchParams.get('id') || '').trim()).first();
+  if (!photo || !(await coronerCase(env, session, photo.case_id))) return json({ ok: false, error: 'Fotka nenalezena.' }, 404);
+  const object = await env.DEPT_FILES.get(photo.r2_key);
+  if (!object) return json({ ok: false, error: 'Soubor nenalezen v úložišti.' }, 404);
+  return new Response(object.body, { headers: { ...securityHeaders(photo.content_type), 'Content-Disposition': contentDisposition(photo.filename), 'Cache-Control': 'private, max-age=86400' } });
+}
+
+async function deleteCoronerPhoto(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const photo = await env.DB.prepare('SELECT * FROM coroner_case_photos WHERE id = ?1').bind(String(body?.id || '').trim()).first();
+  const row = photo ? await coronerCase(env, session, photo.case_id) : null;
+  if (!row) return json({ ok: false, error: 'Fotka nenalezena.' }, 404);
+  if (!coronerCanEdit(session, row)) return json({ ok: false, error: 'Případ je uzavřený — fotky může mazat jen admin.' }, 403);
+  await env.DB.prepare('DELETE FROM coroner_case_photos WHERE id = ?1').bind(photo.id).run();
+  if (env.DEPT_FILES) await env.DEPT_FILES.delete(photo.r2_key).catch(() => {});
+  await coronerHistory(env, row.id, session, await coronerMemberName(env, session), 'photo_delete', [photo.filename]);
+  return json({ ok: true });
 }

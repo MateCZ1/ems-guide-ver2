@@ -2726,3 +2726,121 @@ a.vehicle-topic:hover { text-decoration: underline; }
   .inbox-row time { display: none; }
   .inbox-msg { max-width: 100%; }
 }
+
+/* ---------- záznamy o úmrtí (koroneři) ---------- */
+.cr-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.cr-toolbar .admin-search { flex: 1 1 240px; }
+.cr-list { display: grid; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--panel); }
+.cr-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.cr-row:first-child { border-top: 0; }
+.cr-row:hover { background: var(--accent-soft); }
+.cr-num { font: 700 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+.cr-name { display: grid; gap: 2px; min-width: 0; }
+.cr-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-name small { color: var(--muted); font-size: 12px; }
+.cr-manner { color: var(--muted); font-size: 12.5px; }
+.cr-chip { display: inline-block; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, #f5a524 18%, transparent); color: #f5a524; font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+.cr-chip.closed { background: var(--line); color: var(--muted); }
+.cr-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(3, 8, 14, .66); }
+.cr-dialog { display: grid; gap: 12px; width: min(560px, 100%); max-height: 86vh; padding: 20px; overflow: auto; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--panel-solid, var(--panel)); }
+.cr-dialog h2 { margin: 0; }
+.cr-dialog p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+.cr-calls { display: grid; gap: 6px; }
+.cr-call { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.cr-call:hover { border-color: var(--accent); }
+.cr-call small { grid-column: 1; color: var(--muted); font-size: 12px; }
+.cr-call .cr-chip { grid-row: 1 / span 2; grid-column: 2; }
+.cr-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.cr-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin: 10px 0 12px; }
+.cr-head h1 { margin: 4px 0 6px; font-size: clamp(24px, 3vw, 32px); }
+.cr-head p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
+.cr-kicker { color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .12em; }
+.cr-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cr-note { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, #f5a524 12%, transparent); font-size: 13px; }
+.cr-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+.cr-tabs button { padding: 9px 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.cr-tabs button.active { border-bottom-color: var(--accent); color: var(--text); }
+.cr-form { display: grid; gap: 14px; }
+.cr-section { padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.cr-section h2 { margin: 0 0 12px; font-size: 15px; }
+.cr-section h2 span { color: var(--accent); }
+.cr-intro { margin: -4px 0 12px; color: var(--muted); font-size: 13px; }
+.cr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.cr-field { display: grid; gap: 6px; grid-column: 1 / -1; margin: 0; padding: 0; border: 0; min-width: 0; }
+.cr-field.half { grid-column: auto; }
+.cr-label { color: var(--muted); font-size: 12px; font-weight: 700; }
+.cr-label em { margin-left: 6px; color: #f5a524; font-size: 11px; font-style: normal; }
+.cr-field input[type="text"], .cr-field input[type="date"], .cr-field input[type="datetime-local"], .cr-field textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-solid, var(--panel)); color: var(--text); font: inherit; font-size: 14px; line-height: 1.5; resize: vertical; }
+.cr-field :disabled { opacity: .85; cursor: default; }
+.cr-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 14px; }
+.cr-options.column { flex-direction: column; align-items: flex-start; }
+.cr-options label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.cr-clear { padding: 0 6px; border: 0; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
+.cr-auto { font: 700 15px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cr-auto-note { margin: 0; color: var(--muted); font-size: 13px; }
+.cr-savebar { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--panel-solid, var(--panel)); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.cr-savebar span { color: var(--muted); font-size: 13px; }
+.cr-savebar span.dirty { color: #f5a524; font-weight: 700; }
+.cr-doc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; color: var(--muted); font-size: 13px; }
+.cr-doc-actions .dirty { color: #f5a524; }
+.cr-paper-wrap { overflow-x: auto; padding: 12px; border-radius: 14px; background: #2b3036; }
+.cr-paper { position: relative; box-sizing: border-box; width: 210mm; max-width: none; min-height: 297mm; margin: 0 auto; padding: 22mm 20mm; overflow: hidden; background: #fff; color: #111; font: 11pt/1.45 Arial, Helvetica, sans-serif; box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
+.cr-paper > * { position: relative; }
+.doc-watermark { position: absolute !important; top: 120px; left: 50%; width: 150mm; height: 150mm; transform: translateX(-50%); background: url('/assets/coroner-stamp.webp') center / contain no-repeat; opacity: .07; pointer-events: none; }
+.doc-office { text-align: center; font-weight: 700; font-size: 15pt; line-height: 1.35; }
+.cr-paper hr { margin: 14px 0; border: 0; border-top: 1px solid #bbb; }
+.doc-title { margin: 18px 0 4px; font-size: 22pt; font-weight: 800; letter-spacing: 0; }
+.doc-sub { margin: 0; color: #444; font-style: italic; font-size: 10pt; }
+.doc-section { margin-top: 18px; break-inside: auto; }
+.doc-section h2 { margin: 0 0 10px; padding-top: 10px; border-top: 1px solid #ccc; font-size: 15pt; font-weight: 800; }
+.doc-section:first-of-type h2 { border-top: 0; }
+.doc-field { margin-bottom: 8px; }
+.doc-field p { margin: 2px 0 6px; }
+.doc-options { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.doc-options.column { flex-direction: column; }
+.doc-idrow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin-bottom: 10px; }
+.doc-group { margin-top: 6px; font-weight: 700; }
+.doc-bullets { margin: 4px 0 10px; padding-left: 20px; }
+.doc-bullets li { margin-bottom: 6px; }
+.doc-auth { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.doc-auth-text { display: grid; gap: 4px; }
+.doc-sign { margin-top: 10px; }
+.doc-signature { font: italic 18pt/1 "Segoe Script", "Brush Script MT", "Snell Roundhand", cursive; color: #1b2a55; }
+.doc-stamp { display: grid; justify-items: center; gap: 4px; margin: 0; text-align: center; }
+.doc-stamp img { width: 46mm; height: 46mm; object-fit: contain; }
+.doc-stamp figcaption { display: grid; color: #1b2a55; font: 700 10pt/1.3 Georgia, "Times New Roman", serif; font-variant: small-caps; }
+.doc-stamp figcaption span { font-weight: 400; font-size: 9pt; }
+.doc-photo-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.doc-photo-grid figure { margin: 0; break-inside: avoid; }
+.doc-photo-grid img { display: block; width: 100%; max-height: 90mm; object-fit: contain; background: #eee; }
+.doc-photo-grid figcaption { font-size: 9pt; color: #333; }
+.cr-upload { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.cr-upload .admin-search { flex: 1 1 260px; }
+.cr-upload-btn { cursor: pointer; }
+.cr-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.cr-photos figure { position: relative; display: grid; gap: 6px; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.cr-photos img { display: block; width: 100%; aspect-ratio: 4 / 3; border-radius: 8px; object-fit: cover; background: var(--line); }
+.cr-photos figcaption { display: grid; gap: 2px; font-size: 12.5px; }
+.cr-photos small { color: var(--muted); font-size: 11.5px; }
+.cr-photo-del { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .6); color: #fff; font-size: 16px; cursor: pointer; }
+.cr-history { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.cr-history li { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 13.5px; }
+.cr-history li:first-child { border-top: 0; }
+.cr-history time { color: var(--muted); font-variant-numeric: tabular-nums; }
+#coronerHost { container-type: inline-size; }
+.cr-num-inline { display: none; }
+@container (max-width: 640px) {
+  .cr-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cr-num, .cr-manner { display: none; }
+  .cr-num-inline { display: inline; }
+  .cr-grid { grid-template-columns: 1fr; }
+  .cr-field.half { grid-column: 1 / -1; }
+  .cr-history li { grid-template-columns: 1fr; gap: 2px; }
+}
+@media print {
+  @page { size: A4; margin: 0; }
+  body.cr-printing * { visibility: hidden !important; }
+  body.cr-printing #crPrint, body.cr-printing #crPrint * { visibility: visible !important; }
+  body.cr-printing #crPrint { position: absolute; top: 0; left: 0; width: 210mm; margin: 0; box-shadow: none; zoom: 1 !important; }
+  body.cr-printing .doc-watermark { position: fixed !important; top: 60mm; }
+}

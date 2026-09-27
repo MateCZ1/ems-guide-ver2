@@ -6970,7 +6970,7 @@
     return departmentPageCache.sections.find((node) => node.id === sectionId)?.title || '';
   }
 
-  async function renderDepartmentPage(departmentId, nodeId = null) {
+  async function renderDepartmentPage(departmentId, nodeId = null, subId = null) {
     setView('special');
     setActiveNav('department', departmentId);
     closeSidebar();
@@ -6981,12 +6981,12 @@
         <header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1>Oddělení</h1></header>
         <div class="empty-card">${skeletonHtml()}</div>`;
     }
-    if (!sameDepartment || departmentPageCache.nodeId !== nodeId) scrollTo({ top: 0, behavior: 'smooth' });
+    if (!sameDepartment || departmentPageCache.nodeId !== nodeId || departmentPageCache.subId !== subId) scrollTo({ top: 0, behavior: 'smooth' });
     try {
       const response = await fetch(`/api/department?id=${encodeURIComponent(departmentId)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst stránku oddělení.');
-      departmentPageCache = { id: departmentId, nodeId, ...result };
+      departmentPageCache = { id: departmentId, nodeId, subId, ...result };
       renderDepartmentView();
     } catch (error) {
       departmentPageCache = null;
@@ -7003,6 +7003,7 @@
     const { nodeId, sections, department } = departmentPageCache;
     if (!nodeId) return renderDepartmentHome();
     if (nodeId === 'uniforms' && department.uniformsEnabled) return renderDepartmentUniforms();
+    if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
     const node = sections.find((item) => item.id === nodeId);
     if (!node) {
       document.title = `${department.name} · EMS Internal System`;
@@ -7090,6 +7091,10 @@
       ${widgets ? `<div class="dept-widgets">${widgets}</div>` : ''}
       <h2 class="dept-block-title">Sekce</h2>
       <div class="dept-section-tiles">
+        ${department.coronerEnabled ? `<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('deaths')}">
+          <b>${icon('clipboard')}Záznamy o úmrtí</b>
+          <span>Soudnělékařské pitevní zprávy</span>
+        </a>` : ''}
         ${department.uniformsEnabled ? `<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('uniforms')}">
           <b>${icon('shirt')}Oblečení</b>
           <span>Uniformy oddělení</span>
@@ -7123,11 +7128,54 @@
     loadUniforms();
   }
 
+  // ----- the optional "Záznamy o úmrtí" section: coroners' autopsy reports -----
+  let coronerLoading = null;
+  async function renderDepartmentDeaths(caseId) {
+    const { department } = departmentPageCache;
+    document.title = `Záznamy o úmrtí · ${department.name} · EMS Internal System`;
+    const existing = $('#coronerHost');
+    if (!existing || existing.dataset.department !== department.id) {
+      $('#specialView').innerHTML = `
+        <div class="dept-node-layout">
+          ${departmentTreeNavHtml('deaths')}
+          <article class="dept-node dept-deaths">
+            <p class="dept-crumb"><a href="${departmentHref(null)}">${escapeHtml(department.name)}</a></p>
+            <div class="dept-node-head"><h1>Záznamy o úmrtí</h1></div>
+            <div id="coronerHost" data-department="${escapeHtml(department.id)}"><div class="empty-card">${skeletonHtml()}</div></div>
+          </article>
+        </div>`;
+    }
+    try {
+      coronerLoading = coronerLoading || (window.CoronerReports ? Promise.resolve() : new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = '/coroner.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Záznamy o úmrtí se nepodařilo načíst. Zkus stránku obnovit.'));
+        document.head.appendChild(script);
+      })).catch((error) => { coronerLoading = null; throw error; });
+      await coronerLoading;
+    } catch (error) {
+      const host = $('#coronerHost');
+      if (host) host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const host = $('#coronerHost');
+    if (!host) return;
+    const list = departmentHref('deaths');
+    window.CoronerReports.mount(host, {
+      departmentId: department.id,
+      caseId,
+      href: (id) => (id ? `${list}/${encodeURIComponent(id)}` : list),
+      toast: showToast,
+    });
+  }
+
   // ----- section / page view with the tree on the side -----
   function departmentTreeNavHtml(activeId) {
     const { department } = departmentPageCache;
     return `<nav class="dept-tree" aria-label="Obsah oddělení">
       <a class="dept-tree-home" href="${departmentHref(null)}">${icon('home')}${escapeHtml(department.name)}</a>
+      ${department.coronerEnabled ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'deaths' ? ' active' : ''}" href="${departmentHref('deaths')}">${icon('clipboard')}Záznamy o úmrtí</a></div>` : ''}
       ${department.uniformsEnabled ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'uniforms' ? ' active' : ''}" href="${departmentHref('uniforms')}">${icon('shirt')}Oblečení</a></div>` : ''}
       ${departmentTree().map((section) => `<div class="dept-tree-group">
         <a class="dept-tree-section${section.id === activeId ? ' active' : ''}" href="${departmentHref(section.id)}">${escapeHtml(section.title)}</a>
@@ -7391,6 +7439,10 @@
         <label class="dept-uniforms-toggle"><input type="checkbox" id="deptUniformsEnabled"${department.uniformsEnabled ? ' checked' : ''}> Zobrazit sekci „Oblečení“ s uniformami oddělení</label>
       </fieldset>
       <fieldset class="dept-settings-group">
+        <legend>Záznamy o úmrtí</legend>
+        <label class="dept-uniforms-toggle"><input type="checkbox" id="deptCoronerEnabled"${department.coronerEnabled ? ' checked' : ''}> Zobrazit sekci „Záznamy o úmrtí“ (pitevní zprávy koronerů — vidí je jen členové tohoto oddělení a admini)</label>
+      </fieldset>
+      <fieldset class="dept-settings-group">
         <legend>Rychlé odkazy — připnuté stránky (nejvýš 8)</legend>
         ${departmentTree().filter((section) => section.pages.length).map((section) => `<div class="dept-pin-group"><b>${escapeHtml(section.title)}</b>
           ${section.pages.map((page) => `<label><input type="checkbox" value="${escapeHtml(page.id)}"${pinned.has(page.id) ? ' checked' : ''}> ${escapeHtml(page.title)}</label>`).join('')}
@@ -7448,6 +7500,7 @@
             announcement: $('#deptAnnouncementInput', editor).value.trim(),
             pinned: pinnedIds,
             uniformsEnabled: $('#deptUniformsEnabled', editor).checked,
+            coronerEnabled: $('#deptCoronerEnabled', editor).checked,
           }),
         });
         const result = await response.json();
@@ -10147,8 +10200,8 @@
       if (hash.startsWith('topic/')) return renderTopic(hash.slice('topic/'.length));
       if (hash.startsWith('scenario/')) return renderScenarioPlayer(hash.slice('scenario/'.length));
       if (hash.startsWith('department/')) {
-        const [departmentId, nodeId] = hash.slice('department/'.length).split('/').map((part) => decodeURIComponent(part));
-        return renderDepartmentPage(departmentId, nodeId || null);
+        const [departmentId, nodeId, subId] = hash.slice('department/'.length).split('/').map((part) => decodeURIComponent(part));
+        return renderDepartmentPage(departmentId, nodeId || null, subId || null);
       }
       if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'inbox' || hash.startsWith('inbox/')) return renderSpecial('inbox', decodeURIComponent(hash.split('/')[1] || '') || null);
