@@ -452,7 +452,7 @@
     return `<div class="cr-doc-actions"><button type="button" class="btn primary small" data-cr="print">Vytisknout / uložit jako PDF</button>${closed ? '' : '<span>Případ ještě není uzavřený — zpráva zatím není podepsaná.</span>'}${dirty ? '<span class="dirty">Zobrazeny i neuložené změny.</span>' : ''}</div>
       <div class="cr-paper-wrap"><article class="cr-paper" id="crPrint">
         <div class="doc-watermark" aria-hidden="true"></div>
-        <header class="doc-office"><div>LOS SANTOS COUNTY CORONER’S OFFICE</div><div>ODDĚLENÍ SOUDNÍHO LÉKAŘSTVÍ</div></header>
+        <header class="doc-office"><div>SAN ANDREAS MEDICAL SERVICES</div><div>SAMS CORONER DIVISION</div></header>
         <hr>
         <h1 class="doc-title">SOUDNĚLÉKAŘSKÁ PITEVNÍ ZPRÁVA</h1>
         <p class="doc-sub">(FORENSIC AUTOPSY REPORT)</p>
