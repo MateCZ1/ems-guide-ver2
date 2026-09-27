@@ -288,6 +288,11 @@ async function route(request, env) {
   if (url.pathname === '/api/leave' && request.method === 'GET') return getLeaves(env, session);
   if (url.pathname === '/api/leave' && request.method === 'POST') return createLeave(request, env, session);
   if (url.pathname === '/api/leave/end' && request.method === 'POST') return endLeave(request, env, session);
+  if (url.pathname === '/api/leadership' && request.method === 'GET') return listLeadershipThreads(env, session);
+  if (url.pathname === '/api/leadership' && request.method === 'POST') return createLeadershipThread(request, env, session);
+  if (url.pathname === '/api/leadership/thread' && request.method === 'GET') return getLeadershipThread(url, env, session);
+  if (url.pathname === '/api/leadership/reply' && request.method === 'POST') return replyLeadershipThread(request, env, session);
+  if (url.pathname === '/api/leadership/status' && request.method === 'POST') return setLeadershipThreadStatus(request, env, session);
   if (url.pathname === '/api/leave/acknowledge' && request.method === 'POST') return acknowledgeLeave(request, env, session);
   if (url.pathname === '/api/admin/discipline' && request.method === 'GET') return getDisciplineRecords(request, env, session);
   if (url.pathname === '/api/admin/discipline' && request.method === 'POST') return createDisciplineRecord(request, env, session);
@@ -4238,6 +4243,7 @@ const BOT_EVENTS = [
   { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Zhruba hodinu před začátkem: u akce pro celé EMS všem, u akce oddělení přihlášeným.' },
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
+  { key: 'leadership_reply', audience: 'person', label: 'Odpověď vedení na zprávu', who: 'Tomu, kdo vedení napsal, když mu někdo z vedení odpoví.' },
   { key: 'vehicle_fixed', audience: 'person', label: 'Závada vozidla opravena', who: 'Kdo za vozidlo odpovídá a kdo závadu nahlásil.' },
   { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba ručně pošle zprávu. Nahlášené závady mají vlastní položku níž.' },
   { key: 'promotion_congrats', audience: 'channel', label: 'Gratulace k povýšení', who: 'Po provedení povýšení.' },
@@ -4246,6 +4252,7 @@ const BOT_EVENTS = [
   { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
   { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku).' },
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
+  { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
@@ -7854,4 +7861,160 @@ function secure(response, protectedContent, cache = null) {
   result.headers.set('X-Frame-Options', 'DENY');
   result.headers.set('X-Robots-Tag', 'noindex, nofollow');
   return result;
+}
+
+// ---------- zpráva vedení ----------
+// Anyone writes to leadership; only admins answer. A conversation is visible
+// to its author and to admins — never to other members. Discord gets only a
+// "new message" ping (author + subject + link), never the text itself.
+const LEADERSHIP_MAX_OPEN = 5;
+
+function leadershipThreadView(row) {
+  return {
+    id: row.id, subject: row.subject, status: row.status,
+    author: { id: row.author_id, name: row.author_name || 'Neznámý člen' },
+    authorUnread: Boolean(row.author_unread),
+    createdAt: row.created_at, updatedAt: row.updated_at,
+    lastMessage: row.last_body ? { body: String(row.last_body).slice(0, 160), fromLeadership: Boolean(row.last_from_leadership) } : null,
+  };
+}
+
+const LEADERSHIP_LIST_SQL = `SELECT t.*,
+  (SELECT body FROM leadership_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_body,
+  (SELECT from_leadership FROM leadership_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_from_leadership
+  FROM leadership_threads t`;
+
+async function listLeadershipThreads(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const admin = isAdmin(session);
+  const [{ results: mine }, all] = await Promise.all([
+    env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE t.author_id = ?1 ORDER BY t.updated_at DESC LIMIT 100`).bind(session.sub).all(),
+    admin ? env.DB.prepare(`${LEADERSHIP_LIST_SQL} ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END, t.updated_at DESC LIMIT 300`).all() : null,
+  ]);
+  return json({
+    ok: true,
+    isLeadership: admin,
+    mine: (mine || []).map(leadershipThreadView),
+    all: admin ? (all.results || []).map(leadershipThreadView) : null,
+    waiting: admin ? (all.results || []).filter((row) => row.status === 'open').length : 0,
+    unread: (mine || []).filter((row) => row.author_unread).length,
+  });
+}
+
+async function loadLeadershipThread(env, session, id) {
+  const thread = id ? await env.DB.prepare('SELECT * FROM leadership_threads WHERE id = ?1').bind(id).first() : null;
+  // someone else's conversation looks exactly like a missing one
+  if (!thread || (thread.author_id !== session.sub && !isAdmin(session))) return null;
+  return thread;
+}
+
+async function getLeadershipThread(url, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const thread = await loadLeadershipThread(env, session, String(url.searchParams.get('id') || '').trim());
+  if (!thread) return json({ ok: false, error: 'Zpráva nenalezena.' }, 404);
+  const { results } = await env.DB.prepare('SELECT * FROM leadership_messages WHERE thread_id = ?1 ORDER BY created_at ASC').bind(thread.id).all();
+  const own = thread.author_id === session.sub;
+  if (own && thread.author_unread) {
+    await env.DB.prepare('UPDATE leadership_threads SET author_unread = 0 WHERE id = ?1').bind(thread.id).run();
+    thread.author_unread = 0;
+  }
+  const admin = isAdmin(session);
+  return json({
+    ok: true,
+    thread: leadershipThreadView(thread),
+    messages: (results || []).map((row) => ({ id: row.id, body: row.body, fromLeadership: Boolean(row.from_leadership), sender: row.sender_name || '', createdAt: row.created_at })),
+    canReply: thread.status !== 'closed' && (admin || own),
+    canClose: admin,
+    isAuthor: own,
+  });
+}
+
+async function createLeadershipThread(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const subject = String(body?.subject || '').replace(/\s+/g, ' ').slice(0, 120).trim();
+  const text = String(body?.body || '').slice(0, 4000).trim();
+  if (!subject || !text) return json({ ok: false, error: 'Vyplň předmět i zprávu.' }, 400);
+  const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM leadership_threads WHERE author_id = ?1 AND status != 'closed'").bind(session.sub).first();
+  if ((open?.n || 0) >= LEADERSHIP_MAX_OPEN) return json({ ok: false, error: `Máš otevřených už ${LEADERSHIP_MAX_OPEN} zpráv. Pokračuj v některé z nich nebo počkej, až je vedení uzavře.` }, 400);
+  const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  const authorName = member?.full_name || session.displayName || 'Neznámý člen';
+  const nowIso = new Date().toISOString();
+  const id = crypto.randomUUID();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO leadership_threads (id, author_id, author_name, subject, status, author_unread, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)')
+      .bind(id, session.sub, authorName, subject, 'open', nowIso),
+    env.DB.prepare('INSERT INTO leadership_messages (id, thread_id, sender_id, sender_name, from_leadership, body, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)')
+      .bind(crypto.randomUUID(), id, session.sub, authorName, text, nowIso),
+  ]);
+  const who = member ? `${authorName} (${member.tag}-${member.number})` : authorName;
+  await tellLeadership(env, session, id, `✉️ Nová zpráva vedení od **${who}**: „${subject}“`, `Nová zpráva vedení od ${who}: „${subject}“`);
+  return json({ ok: true, id });
+}
+
+// Web bell for every admin + the "Zpráva vedení" Discord post.
+async function tellLeadership(env, session, threadId, discordText, bellText) {
+  const admins = (await adminDiscordIds(env)).filter((discordId) => discordId !== session.sub);
+  for (const discordId of admins) await notify(env, discordId, 'leadership_message', bellText, `inbox/${threadId}`);
+  await botNotify(env, 'leadership_message', [], `${discordText}\nOdpovědět na webu: ${siteLink(env, `inbox/${threadId}`)}`);
+}
+
+async function replyLeadershipThread(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const thread = await loadLeadershipThread(env, session, String(body?.id || '').trim());
+  if (!thread) return json({ ok: false, error: 'Zpráva nenalezena.' }, 404);
+  const text = String(body?.body || '').slice(0, 4000).trim();
+  if (!text) return json({ ok: false, error: 'Napiš odpověď.' }, 400);
+  if (thread.status === 'closed') return json({ ok: false, error: 'Tahle konverzace je uzavřená.' }, 400);
+  const own = thread.author_id === session.sub;
+  // An admin writing in their own conversation is still the one asking.
+  const asLeadership = !own && isAdmin(session);
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  const senderName = member?.full_name || session.displayName || (asLeadership ? 'Vedení' : 'Neznámý člen');
+  const nowIso = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO leadership_messages (id, thread_id, sender_id, sender_name, from_leadership, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
+      .bind(crypto.randomUUID(), thread.id, session.sub, senderName, asLeadership ? 1 : 0, text, nowIso),
+    env.DB.prepare('UPDATE leadership_threads SET status = ?2, author_unread = ?3, updated_at = ?4 WHERE id = ?1')
+      .bind(thread.id, asLeadership ? 'answered' : 'open', asLeadership ? 1 : 0, nowIso),
+  ]);
+  if (asLeadership) {
+    await logActivity(env, session, 'leadership.reply', thread.subject.slice(0, 80), { threadId: thread.id });
+    const message = `Vedení ti odpovědělo na zprávu „${thread.subject}“.`;
+    await notify(env, thread.author_id, 'leadership_reply', message, `inbox/${thread.id}`);
+    await botNotify(env, 'leadership_reply', [thread.author_id], `✉️ ${message} Přečíst: ${siteLink(env, `inbox/${thread.id}`)}`);
+  } else {
+    await tellLeadership(env, session, thread.id, `✉️ **${thread.author_name}** doplnil/a zprávu vedení „${thread.subject}“`, `${thread.author_name} doplnil/a zprávu vedení „${thread.subject}“`);
+  }
+  return json({ ok: true });
+}
+
+async function setLeadershipThreadStatus(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const thread = await loadLeadershipThread(env, session, String(body?.id || '').trim());
+  if (!thread) return json({ ok: false, error: 'Zpráva nenalezena.' }, 404);
+  const close = body?.close !== false;
+  const lastFromLeadership = (await env.DB.prepare('SELECT from_leadership FROM leadership_messages WHERE thread_id = ?1 ORDER BY created_at DESC LIMIT 1').bind(thread.id).first())?.from_leadership;
+  const status = close ? 'closed' : (lastFromLeadership ? 'answered' : 'open');
+  await env.DB.prepare('UPDATE leadership_threads SET status = ?2, updated_at = ?3 WHERE id = ?1').bind(thread.id, status, new Date().toISOString()).run();
+  await logActivity(env, session, close ? 'leadership.close' : 'leadership.reopen', thread.subject.slice(0, 80), { threadId: thread.id });
+  return json({ ok: true, status });
 }

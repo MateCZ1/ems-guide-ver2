@@ -106,6 +106,7 @@
   }
 
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
+  ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   ICON_PATHS.user = '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>';
   ICON_PATHS.layers = '<path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>';
@@ -564,6 +565,7 @@
       <div class="nav-heading">Tým</div>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
       <a class="nav-link" href="#promotions" data-special="promotions"><span>${icon('rankup')}</span>Povýšení<em class="nav-badge" data-nav-badge="promotions" hidden></em></a>
+      <a class="nav-link" href="#inbox" data-special="inbox"><span>${icon('mail')}</span>Zpráva vedení<em class="nav-badge" data-nav-badge="inbox" hidden></em></a>
       ${state.myDepartments.length ? departmentsNavHtml() : ''}
       <div class="nav-heading">Znalosti a výcvik</div>
       <a class="nav-link" href="#library" data-special="library"><span>${icon('grid')}</span>Materiály</a>
@@ -2082,6 +2084,7 @@
     else if (type === 'uniforms') renderUniforms();
     else if (type === 'pricing') renderPricing();
     else if (type === 'calls') renderCalls(arg);
+    else if (type === 'inbox') renderInbox(arg);
     else if (type === 'leave') renderLeave();
     else if (type === 'vehicles') renderVehicles();
     else if (type === 'me') renderMe();
@@ -2900,6 +2903,157 @@
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Něco se nepovedlo.');
     return result;
+  }
+
+  // ---------- zpráva vedení ----------
+  // A member writes to leadership, admins answer. Nobody else ever sees the
+  // conversation; the server enforces it, this page just shows what it gets.
+  let inboxFilter = 'waiting';
+
+  const inboxStatus = (status) => ({ open: ['Čeká na vedení', 'waiting'], answered: ['Odpovězeno', 'answered'], closed: ['Uzavřeno', 'closed'] }[status] || ['', '']);
+  const inboxWhen = (iso) => new Date(iso).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  async function renderInbox(threadId) {
+    if (threadId) { renderInboxThread(threadId); return; }
+    document.title = 'Zpráva vedení · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Zpráva vedení</h1><p>Napiš vedení soukromou zprávu — dotaz, problém nebo návrh. Uvidíš ji jen ty a vedení, odpověď ti přijde do zvonečku i na Discord.</p></header>
+      <div id="inboxBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let data;
+    try {
+      const response = await fetch('/api/leadership', { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Zprávy se nepodařilo načíst.');
+    } catch (error) {
+      const body = $('#inboxBody');
+      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const body = $('#inboxBody');
+    if (!body) return;
+    const row = (thread, showAuthor) => {
+      const [label, cls] = inboxStatus(thread.status);
+      const fresh = showAuthor ? thread.status === 'open' : thread.authorUnread;
+      return `<a class="inbox-row${fresh ? ' fresh' : ''}" href="#inbox/${encodeURIComponent(thread.id)}">
+        <span class="inbox-row-main"><b>${escapeHtml(thread.subject)}</b><small>${showAuthor ? `${escapeHtml(thread.author.name)} · ` : ''}${thread.lastMessage ? `${thread.lastMessage.fromLeadership ? 'Vedení: ' : ''}${escapeHtml(thread.lastMessage.body)}` : ''}</small></span>
+        <span class="inbox-chip ${cls}">${!showAuthor && thread.authorUnread ? 'Nová odpověď' : label}</span>
+        <time>${escapeHtml(inboxWhen(thread.updatedAt))}</time>
+      </a>`;
+    };
+    const leadershipList = () => {
+      const list = (data.all || []).filter((thread) => inboxFilter === 'all' || (inboxFilter === 'waiting' ? thread.status === 'open' : thread.status !== 'closed'));
+      return `<section class="inbox-section">
+        <div class="inbox-section-head"><h2>Zprávy od členů</h2>
+          <div class="inbox-filter" role="tablist">${[['waiting', `Čeká na odpověď${data.waiting ? ` (${data.waiting})` : ''}`], ['active', 'Otevřené'], ['all', 'Vše']].map(([key, label]) => `<button type="button" role="tab" aria-selected="${inboxFilter === key}" class="${inboxFilter === key ? 'active' : ''}" data-inbox-filter="${key}">${label}</button>`).join('')}</div>
+        </div>
+        ${list.length ? `<div class="inbox-list">${list.map((thread) => row(thread, true)).join('')}</div>` : `<div class="empty-card">${inboxFilter === 'waiting' ? 'Nic nečeká na odpověď.' : 'Žádné zprávy.'}</div>`}
+      </section>`;
+    };
+    const draw = () => {
+      body.innerHTML = `
+        ${data.isLeadership ? leadershipList() : ''}
+        <section class="inbox-section">
+          <div class="inbox-section-head"><h2>${data.isLeadership ? 'Moje zprávy vedení' : 'Moje zprávy'}</h2><button type="button" class="btn primary small" id="inboxNewBtn">＋ Nová zpráva</button></div>
+          <form class="inbox-compose" id="inboxCompose" hidden>
+            <label>Předmět<input id="inboxSubject" maxlength="120" required placeholder="např. Žádost o volno, problém ve službě…" autocomplete="off"></label>
+            <label>Zpráva<textarea id="inboxText" rows="6" maxlength="4000" required placeholder="Napiš, co potřebuješ. Vidí to jen vedení."></textarea></label>
+            <div class="inbox-compose-actions"><button type="button" class="btn ghost" id="inboxCancel">Zrušit</button><button type="submit" class="btn primary">Odeslat vedení</button></div>
+          </form>
+          ${data.mine.length ? `<div class="inbox-list">${data.mine.map((thread) => row(thread, false)).join('')}</div>` : '<div class="empty-card">Zatím jsi vedení nic nepsal/a.</div>'}
+        </section>`;
+      $$('[data-inbox-filter]').forEach((button) => { button.onclick = () => { inboxFilter = button.dataset.inboxFilter; draw(); }; });
+      const form = $('#inboxCompose');
+      $('#inboxNewBtn').onclick = () => { form.hidden = false; $('#inboxSubject').focus(); };
+      $('#inboxCancel').onclick = () => { form.hidden = true; };
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const submit = form.querySelector('[type="submit"]');
+        submit.disabled = true;
+        try {
+          const result = await postJson('/api/leadership', { subject: $('#inboxSubject').value, body: $('#inboxText').value });
+          showToast('Zpráva odeslána vedení.');
+          navBadgesCache = null;
+          location.hash = `inbox/${result.id}`;
+        } catch (error) {
+          alert(error.message);
+          submit.disabled = false;
+        }
+      };
+    };
+    draw();
+  }
+
+  async function renderInboxThread(threadId) {
+    document.title = 'Zpráva vedení · EMS Internal System';
+    $('#specialView').innerHTML = `<div id="inboxThread"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let data;
+    try {
+      const response = await fetch(`/api/leadership/thread?id=${encodeURIComponent(threadId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Zprávu se nepodařilo načíst.');
+    } catch (error) {
+      const box = $('#inboxThread');
+      if (box) box.innerHTML = `<p><a class="back-link" href="#inbox">← Zpráva vedení</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const box = $('#inboxThread');
+    if (!box) return;
+    navBadgesCache = null; // opening it may have cleared "new reply"
+    loadNavBadges();
+    const { thread, messages } = data;
+    const [label, cls] = inboxStatus(thread.status);
+    document.title = `${thread.subject} · Zpráva vedení · EMS Internal System`;
+    box.innerHTML = `
+      <a class="back-link" href="#inbox">← Zpráva vedení</a>
+      <header class="special-head inbox-head">
+        <div class="eyebrow"><span></span>ZPRÁVA VEDENÍ${data.isAuthor ? '' : ` · OD ${escapeHtml(thread.author.name.toUpperCase())}`}</div>
+        <h1>${escapeHtml(thread.subject)}</h1>
+        <p><span class="inbox-chip ${cls}">${label}</span> Založeno ${escapeHtml(inboxWhen(thread.createdAt))}</p>
+      </header>
+      <div class="inbox-messages">${messages.map((message) => {
+        const mine = data.isAuthor ? !message.fromLeadership : message.fromLeadership;
+        return `<article class="inbox-msg${message.fromLeadership ? ' leadership' : ''}${mine ? ' mine' : ''}">
+          <header><b>${message.fromLeadership ? `Vedení · ${escapeHtml(message.sender)}` : escapeHtml(message.sender)}</b><time>${escapeHtml(inboxWhen(message.createdAt))}</time></header>
+          <p>${escapeHtml(message.body).replace(/\n/g, '<br>')}</p>
+        </article>`;
+      }).join('')}</div>
+      ${data.canReply ? `<form class="inbox-reply" id="inboxReply">
+        <label for="inboxReplyText">${data.isAuthor ? 'Doplnit zprávu' : 'Odpověď vedení'}</label>
+        <textarea id="inboxReplyText" rows="4" maxlength="4000" required placeholder="${data.isAuthor ? 'Doplň, co potřebuješ…' : 'Odpověď uvidí jen autor zprávy a vedení.'}"></textarea>
+        <div class="inbox-compose-actions">
+          ${data.canClose ? '<button type="button" class="btn ghost" id="inboxClose">Uzavřít konverzaci</button>' : ''}
+          <button type="submit" class="btn primary">${data.isAuthor ? 'Odeslat' : 'Odpovědět'}</button>
+        </div>
+      </form>` : `<div class="empty-card inbox-closed">Konverzace je uzavřená.${data.canClose ? ' <button type="button" class="btn ghost small" id="inboxReopen">Znovu otevřít</button>' : ''}</div>`}`;
+    const form = $('#inboxReply');
+    if (form) form.onsubmit = async (event) => {
+      event.preventDefault();
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true;
+      try {
+        await postJson('/api/leadership/reply', { id: thread.id, body: $('#inboxReplyText').value });
+        showToast(data.isAuthor ? 'Doplněno.' : 'Odpověď odeslána.');
+        renderInboxThread(thread.id);
+      } catch (error) {
+        alert(error.message);
+        submit.disabled = false;
+      }
+    };
+    const setStatus = async (close) => {
+      try {
+        await postJson('/api/leadership/status', { id: thread.id, close });
+        showToast(close ? 'Konverzace uzavřena.' : 'Konverzace znovu otevřena.');
+        navBadgesCache = null;
+        renderInboxThread(thread.id);
+      } catch (error) {
+        alert(error.message);
+      }
+    };
+    const closeBtn = $('#inboxClose');
+    if (closeBtn) closeBtn.onclick = () => { if (confirm('Uzavřít konverzaci? Autor už do ní nebude moct psát.')) setStatus(true); };
+    const reopen = $('#inboxReopen');
+    if (reopen) reopen.onclick = () => setStatus(false);
+    $('#inboxReplyText')?.focus({ preventScroll: true });
   }
 
   // ---------- omluvenky ----------
@@ -5946,9 +6100,11 @@
           fetch('/api/promotions', { credentials: 'same-origin' }).then((r) => r.json()),
           fetch('/api/vehicles', { credentials: 'same-origin' }).then((r) => r.json()),
           state.isAdmin ? fetch('/api/leave', { credentials: 'same-origin' }).then((r) => r.json()) : null,
+          fetch('/api/leadership', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null),
         ]);
       }
-      const [promotions, vehicles, leaves] = navBadgesCache;
+      const [promotions, vehicles, leaves, inbox] = navBadgesCache;
+      setBadge('inbox', inbox?.waiting ? 'Zprávy čekají na odpověď vedení' : inbox?.unread ? 'Vedení ti odpovědělo' : '');
       const votes = promotions.awaitingMyVote || 0;
       const toExecute = (promotions.awaitingExecution || []).filter((request) => !request.isOwn).length;
       setBadge('promotions', votes ? 'Čeká na tvůj hlas' : toExecute ? 'Povýšení čeká na provedení' : '');
@@ -9723,6 +9879,7 @@
         ['🔗', 'Související témata', 'Na konci každého tématu najdeš odkazy na pár podobných témat ze stejné kapitoly, ať se snadno dostaneš k navazujícím postupům.'],
       ]],
       ['Služba a tým', [
+        ['✉️', 'Zpráva vedení', 'Soukromá zpráva vedení — dotaz, problém nebo návrh. Vidíš ji jen ty a vedení, odpověď ti přijde do zvonečku a na Discord.'],
         ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce. Zhruba hodinu předem přijde připomínka — u akce pro celé EMS všem, u akce oddělení přihlášeným.'],
         ['🕒', 'Omluvenky', 'Moje → Omluvenky: vyplň od–do a případně důvod (vidí ho jen vedení). Platí hned; „Jsem zpět“ ji ukončí dřív.'],
         ['🚑', 'Vozidla', 'Vidíš auta, ke kterým jsi přiřazený/á. Závadu nahlásíš tlačítkem „Nahlásit závadu“, kdo ji opraví, klikne na „Opraveno“. Kdo za vůz odpovídá, může všem přiřazeným poslat oznámení.'],
@@ -9893,7 +10050,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -9994,6 +10151,7 @@
         return renderDepartmentPage(departmentId, nodeId || null);
       }
       if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
+      if (hash === 'inbox' || hash.startsWith('inbox/')) return renderSpecial('inbox', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/')) {
         // Pages that were merged keep their old links working.
