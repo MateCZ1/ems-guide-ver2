@@ -86,7 +86,7 @@
     ] },
     { id: 'X', title: 'Důkazní materiál a spolupráce se složkami', fields: [
       { key: 'evidence', label: 'Zajištěné biologické a materiální důkazy', type: 'area' },
-      { key: 'handover', label: 'Předání důkazů', type: 'checks', options: [['LSPD', 'LSPD'], ['LSSD', 'LSSD'], ['SAHP', 'SAHP']] },
+      { key: 'handoverSasp', label: 'Důkazy předány SASP', type: 'radio', options: YES_NO, half: true },
       { key: 'handoverProtocol', label: 'Číslo protokolu o předání', type: 'text', half: true, placeholder: 'výchozí = číslo případu' },
     ] },
     { id: 'XI', title: 'Závěrečné stanovisko soudního lékaře', fields: [
@@ -233,6 +233,8 @@
     }
     draft = { ...view.case.data };
     if (!draft.handoverProtocol) draft.handoverProtocol = view.case.caseNumber;
+    // cases from before the SASP yes/no: any agency ticked then = handed over
+    if (!draft.handoverSasp && Array.isArray(draft.handover) && draft.handover.length) draft.handoverSasp = 'yes';
     dirty = false;
     if (tab === 'form' && !view.canEdit) tab = 'doc';
     drawCase();
