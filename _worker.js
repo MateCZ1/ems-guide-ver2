@@ -4105,8 +4105,13 @@ async function createDepartmentPosting(request, env, session) {
   if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
-  const ping = await resolveAuthorPing(env, session, body?.discordPing, RECRUITMENT_EVENT);
-  if (ping?.error) return json({ ok: false, error: ping.error }, 403);
+  const picked = await resolveAuthorPing(env, session, body?.discordPing, RECRUITMENT_EVENT);
+  if (picked?.error) return json({ ok: false, error: picked.error }, 403);
+  // A recruitment notice always goes out and always pings the role set for it
+  // (or the general EMS role) — the author can add roles, not drop that one.
+  const [recruitmentSetting, botConfig] = await Promise.all([loadBotSettings(env), loadBotConfig(env)]);
+  const requiredRole = [recruitmentSetting.get(RECRUITMENT_EVENT)?.mentionRole, botConfig.employeeRole].find((roleId) => /^\d{5,25}$/.test(roleId || ''));
+  const ping = { send: true, roles: [...new Set([...(picked?.roles || []), ...(requiredRole ? [requiredRole] : [])])], users: [], everyone: picked?.everyone || null };
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -4263,7 +4268,7 @@ const BOT_EVENTS = [
   { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba ručně pošle zprávu. Nahlášené závady mají vlastní položku níž.' },
   { key: 'promotion_congrats', audience: 'channel', label: 'Gratulace k povýšení', who: 'Po provedení povýšení.' },
   { key: 'event_created', audience: 'channel', label: 'Nová akce v kalendáři', who: 'Když někdo vytvoří akci.' },
-  { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor.' },
+  { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor. Roli vybranou tady označí vždy — autor ji nejde odebrat, jen přidat další.' },
   { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
   { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku).' },
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },

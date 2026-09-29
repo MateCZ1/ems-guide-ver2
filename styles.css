@@ -2888,3 +2888,5 @@ li.md-sub { margin-left: 1.4em; list-style-type: circle; }
 li.md-sub::marker { color: var(--subtle); }
 
 .bot-setting-warn { grid-column: 1 / -1; margin: 4px 0 0; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); font-size: 12.5px; line-height: 1.5; }
+
+.ping-chip.locked { cursor: default; opacity: .95; }

@@ -3541,7 +3541,7 @@
   // the discordPing payload for the API (undefined until options load).
   // With `audience: true` (announcements) the picks also decide who sees it on
   // the web, so they stay available even when nothing is posted to Discord.
-  function mountDiscordPing(host, eventKey, { isEdit = false, departmentId = null, preview = () => '', audience = false } = {}) {
+  function mountDiscordPing(host, eventKey, { isEdit = false, departmentId = null, preview = () => '', audience = false, lockDefault = false } = {}) {
     let options = null;
     let selected = new Set();
     let people = [];
@@ -3567,12 +3567,16 @@
       const names = people.map((id) => options.people.find((person) => person.id === id)?.name).filter(Boolean);
       return { text: [...pickedRoles.map((role) => options.roleAudience[role.id]), ...names].join(', '), warn: '' };
     };
+    // a recruitment notice always goes out and always pings its role
+    const locked = () => (lockDefault && options.defaultRoleId ? options.defaultRoleId : null);
     const render = () => {
       const posting = options.available;
-      const send = posting && ($('[data-ping-send]', host)?.checked ?? !isEdit);
+      const send = posting && (lockDefault || ($('[data-ping-send]', host)?.checked ?? !isEdit));
       const showPicks = audience || send;
       const chips = [
-        ...options.roles.map((role) => `<button type="button" class="ping-chip${selected.has(role.id) ? ' on' : ''}" data-ping-role="${escapeHtml(role.id)}" aria-pressed="${selected.has(role.id)}">@${escapeHtml(role.name)}</button>`),
+        ...options.roles.map((role) => (role.id === locked()
+          ? `<span class="ping-chip on locked" title="U náboru se tahle role označí vždy">🔒 @${escapeHtml(role.name)}</span>`
+          : `<button type="button" class="ping-chip${selected.has(role.id) ? ' on' : ''}" data-ping-role="${escapeHtml(role.id)}" aria-pressed="${selected.has(role.id)}">@${escapeHtml(role.name)}</button>`)),
         ...(options.canEveryone && (send || audience) ? ['everyone', 'here'].map((kind) => `<button type="button" class="ping-chip warn${everyone === kind ? ' on' : ''}" data-ping-everyone="${kind}" aria-pressed="${everyone === kind}">@${kind}</button>`) : []),
       ];
       const pickedPeople = people.map((id) => options.people.find((person) => person.id === id)).filter(Boolean);
@@ -3581,7 +3585,9 @@
       host.classList.toggle('off', !posting && !audience);
       host.innerHTML = `
         ${posting
-          ? `<label class="ping-send"><input type="checkbox" data-ping-send${send ? ' checked' : ''}> ${isEdit ? 'Poslat na Discord aktualizaci' : 'Oznámit na Discordu'}${options.channelName ? ` <span>→ #${escapeHtml(options.channelName)}</span>` : ''}</label>`
+          ? (lockDefault
+            ? `<p class="ping-send">${icon('megaphone')} Oznámí se na Discordu${options.channelName ? ` <span>→ #${escapeHtml(options.channelName)}</span>` : ''}</p>`
+            : `<label class="ping-send"><input type="checkbox" data-ping-send${send ? ' checked' : ''}> ${isEdit ? 'Poslat na Discord aktualizaci' : 'Oznámit na Discordu'}${options.channelName ? ` <span>→ #${escapeHtml(options.channelName)}</span>` : ''}</label>`)
           : `<p class="ping-off">${icon('megaphone')}<span>${offNote()}</span></p>`}
         ${showPicks ? `<div class="ping-body">
           ${audience ? `<div class="ping-label">Pro koho</div><p class="ping-hint">Kdo je vybraný, ten oznámení uvidí ve zvonečku${posting ? ' a bot ho na Discordu označí' : ''}. Nikdo vybraný = všichni.</p>` : ''}
@@ -3637,9 +3643,9 @@
     return {
       value() {
         if (!options) return undefined;
-        const send = options.available && Boolean($('[data-ping-send]', host)?.checked);
+        const send = options.available && (lockDefault || Boolean($('[data-ping-send]', host)?.checked));
         if (!send && !audience) return { send: false };
-        return { send, roles: [...selected], users: [...people], everyone, hideText };
+        return { send, roles: [...new Set([...selected, ...(locked() ? [locked()] : [])])], users: [...people], everyone, hideText };
       },
       setDepartment(deptId) {
         if (!options || audience) return;
@@ -3691,7 +3697,7 @@
     const rowHtml = (event) => `
       <div class="bot-setting-row${event.enabled ? '' : ' off'}" data-bot-key="${escapeHtml(event.key)}">
         <label class="bot-setting-toggle"><input type="checkbox" data-bot-enabled${event.enabled ? ' checked' : ''}><span class="sr-only">Zapnuto</span></label>
-        <div class="bot-setting-text"><b>${escapeHtml(event.label)}</b><small>${escapeHtml(event.who)}${event.authorPicks ? ' Koho označit, vybírá autor ve formuláři — role tady je jen předvybraná.' : ''}</small></div>
+        <div class="bot-setting-text"><b>${escapeHtml(event.label)}</b><small>${escapeHtml(event.who)}${event.authorPicks && event.key !== 'posting_created' ? ' Koho označit, vybírá autor ve formuláři — role tady je jen předvybraná.' : ''}</small></div>
         <select class="bot-setting-target" data-bot-target aria-label="Kam posílat: ${escapeHtml(event.label)}">
           ${event.audience === 'person' ? `<option value="dm"${event.target === 'dm' ? ' selected' : ''}>Soukromá zpráva (DM)</option>` : `<option value=""${event.target ? '' : ' selected'}>— vyber kanál —</option>`}
           ${channelOptions(event.target)}
@@ -7659,6 +7665,7 @@
     const textarea = $('.content-editor-text', editor);
     const discordPing = mountDiscordPing($('[data-ping-host]', editor), 'posting_created', {
       departmentId: deptSelect.value || null,
+      lockDefault: true,
       preview: () => `${deptSelect.selectedOptions[0]?.textContent || ''} hledá nové lidi: ${titleInput.value.trim() || 'nadpis'}`,
     });
     deptSelect.addEventListener('change', () => discordPing.setDepartment(deptSelect.value || null));

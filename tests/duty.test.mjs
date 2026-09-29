@@ -472,10 +472,13 @@ test('výběr role funguje i u náboru, novinek a oznámení', async () => {
   assert.equal((await post({ send: true, roles: [CARDIO_ROLE] })).status, 403, 'vlastní oddělení u náboru ne');
   assert.equal((await post({ send: true, roles: [SAMS_ROLE], users: ['2'] })).status, 403, 'lidi z oddělení u náboru ne');
   assert.equal((await post({ send: true, roles: [SAMS_ROLE] })).status, 200);
+  // unticking the role (or Discord altogether) doesn't stop the ping
+  assert.equal((await post({ send: false })).status, 200);
+  assert.equal((await post({ send: true, roles: [] })).status, 200);
   const admin = await login(ctx, '100', ADMIN);
   await call(ctx, admin, 'POST', '/api/changelog', { title: 'Novinka', body: 'x', discordPing: { send: true, roles: [SURGERY_ROLE] } });
   await call(ctx, admin, 'POST', '/api/admin/announcements', { message: 'Údržba', expiresAt: inHours(5), discordPing: { send: false } });
-  assert.deepEqual(ctx.sent.map((m) => m.roles), [[SAMS_ROLE], [SURGERY_ROLE]]);
+  assert.deepEqual(ctx.sent.map((m) => m.roles), [[SAMS_ROLE], [SAMS_ROLE], [SAMS_ROLE], [SURGERY_ROLE]]);
 });
 
 test('osobní zpráva v DM začíná označením toho, koho se týká', async () => {
