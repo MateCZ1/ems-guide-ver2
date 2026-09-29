@@ -3664,7 +3664,13 @@
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '' } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '', botCanMentionAll = null } = botSettingsCache;
+    // A role the bot may not ping shows up in Discord as plain "@Role" text.
+    const pingWarning = (roleId) => {
+      const role = roles.find((item) => item.id === roleId);
+      if (!role || role.mentionable || botCanMentionAll !== false) return '';
+      return `Bot roli @${role.name} neoznačí — zpráva ji ukáže jen jako text a nikoho neupozorní. Na Discordu buď u role zapni „Povolit komukoli @zmínit tuto roli“, nebo dej botovi oprávnění „Zmínit @everyone, @here a všechny role“.`;
+    };
     const roleOptions = (selected) => `<option value="">Bez pingu role</option>${roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === selected ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}${selected && !roles.some((role) => role.id === selected) ? `<option value="${escapeHtml(selected)}" selected>@neznámá role (${escapeHtml(selected)})</option>` : ''}`;
     const channelOptions = (selected) => {
       const known = channels.some((channel) => channel.id === selected);
@@ -3692,6 +3698,7 @@
         </select>
         <select class="bot-setting-target bot-setting-role" data-bot-role aria-label="Ping role: ${escapeHtml(event.label)}"${event.target === 'dm' ? ' disabled' : ''}>${roleOptions(event.mentionRole || '')}</select>
         <button type="button" class="btn ghost small" data-bot-test>Vyzkoušet</button>
+        <p class="bot-setting-warn" data-bot-warn${pingWarning(event.mentionRole) ? '' : ' hidden'}>${escapeHtml(pingWarning(event.mentionRole))}</p>
       </div>`;
     list.innerHTML = `
       <div class="bot-settings">
@@ -3805,7 +3812,12 @@
         if (roleSelect.disabled) roleSelect.value = '';
         status.textContent = 'Neuložené změny';
       };
-      $('[data-bot-role]', row).onchange = () => { status.textContent = 'Neuložené změny'; };
+      $('[data-bot-role]', row).onchange = () => {
+        status.textContent = 'Neuložené změny';
+        const warn = $('[data-bot-warn]', row);
+        warn.textContent = pingWarning($('[data-bot-role]', row).value);
+        warn.hidden = !warn.textContent;
+      };
       $('[data-bot-test]', row).onclick = async (clickEvent) => {
         const button = clickEvent.currentTarget;
         const target = $('[data-bot-target]', row).value;

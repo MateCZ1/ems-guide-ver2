@@ -4931,18 +4931,45 @@ async function getPingOptions(request, env, session) {
   });
 }
 
+// Can the bot ping any role on that server ("Mention @everyone, @here and All
+// Roles" or Administrator)? Without it only roles marked mentionable ping —
+// the others show up as plain "@Role" text and nobody gets notified.
+async function botCanMentionAllRoles(env, guildId) {
+  const token = botToken(env);
+  if (!token || !guildId) return null;
+  try {
+    const headers = { Authorization: `Bot ${token}` };
+    const me = await (await fetch(`${API}/users/@me`, { headers })).json();
+    const [memberResponse, rolesResponse] = await Promise.all([
+      fetch(`${API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(me.id)}`, { headers }),
+      fetch(`${API}/guilds/${encodeURIComponent(guildId)}/roles`, { headers }),
+    ]);
+    if (!memberResponse.ok || !rolesResponse.ok) return null;
+    const member = await memberResponse.json();
+    const roles = await rolesResponse.json();
+    const mine = new Set([String(guildId), ...(member.roles || []).map(String)]);
+    const permissions = roles.filter((role) => mine.has(String(role.id))).reduce((all, role) => all | BigInt(role.permissions || 0), 0n);
+    return Boolean(permissions & 8n) || Boolean(permissions & 131072n);
+  } catch (error) {
+    console.error('bot permission check failed:', error?.message || error);
+    return null;
+  }
+}
+
 async function getBotSettings(env, session) {
   if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
   const config = await loadBotConfig(env);
   const guildId = notifyGuildId(env, config);
-  const [settings, channels, roles, guilds, departments, positions] = await Promise.all([
+  const [settings, channels, roles, guilds, departments, positions, canMentionAll] = await Promise.all([
     loadBotSettings(env), fetchGuildTextChannels(env, guildId), fetchGuildRoles(env, guildId), fetchBotGuilds(env),
     env.DB.prepare('SELECT id, name, discord_role_id, discord_chief_role_id FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
     loadRosterPositions(env),
+    botCanMentionAllRoles(env, guildId),
   ]);
   return json({
     ok: true,
     botConfigured: Boolean(botToken(env)),
+    botCanMentionAll: canMentionAll,
     roleSync: config.roleSync,
     nickSync: config.nickSync,
     departmentDividerRole: config.dividerRole || '',
