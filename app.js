@@ -4840,6 +4840,7 @@
           <label>Částka<span class="price-input"><span>$</span><input type="text" id="expAmount" inputmode="numeric" maxlength="9" value="${escapeHtml(String(form.amount))}" placeholder="0" required></span></label>
           <label class="wider">Poznámka<input type="text" id="expNote" maxlength="300" value="${escapeHtml(form.note)}" placeholder="např. prémie za školení PD, letecký průkaz — kurz 12. 9."></label>
         </div>
+        <p class="exp-warn" id="expLicenseWarn" role="status" hidden></p>
         <div class="exp-form-actions">
           ${editing ? '<button type="button" class="btn ghost small" id="expCancel">Zrušit úpravu</button>' : ''}
           <button type="submit" class="btn primary small">${editing ? 'Uložit změny' : 'Zapsat výdaj'}</button>
@@ -4874,10 +4875,27 @@
         renderExpensesAdmin();
       };
     });
+    // A pilot licence is normally paid once — say so before paying it again.
+    const earlierLicenses = () => {
+      if ($('#expCategory').value !== 'license') return [];
+      return (data.licensesPaid?.[$('#expRecipient').value] || []).filter((item) => item.id !== editing?.id);
+    };
+    const updateLicenseWarning = () => {
+      const earlier = earlierLicenses();
+      const box = $('#expLicenseWarn');
+      box.hidden = !earlier.length;
+      box.textContent = earlier.length
+        ? `⚠ ${$('#expRecipient').selectedOptions[0]?.textContent.trim()} už letecký průkaz proplacený má: ${earlier.map((item) => `${expenseDay(item.spentOn, true)} (${formatDollars(item.amount)}${item.by ? `, zapsal/a ${item.by}` : ''})`).join('; ')}.`
+        : '';
+    };
+    $('#expCategory').addEventListener('change', updateLicenseWarning);
+    $('#expRecipient').addEventListener('change', updateLicenseWarning);
+    updateLicenseWarning();
     $('#expForm').onsubmit = async (event) => {
       event.preventDefault();
       const [kind, id] = $('#expRecipient').value.split(':');
       if (!kind) { alert('Vyber, komu se platí.'); return; }
+      if (earlierLicenses().length && !confirm(`${$('#expLicenseWarn').textContent.replace(/^⚠ /, '')}\n\nOpravdu ho proplatit znovu?`)) return;
       const amount = Number(String($('#expAmount').value).replace(/[\s$]/g, ''));
       const submit = $('#expForm [type="submit"]');
       submit.disabled = true;

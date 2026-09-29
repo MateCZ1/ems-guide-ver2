@@ -2952,3 +2952,5 @@ li.md-sub::marker { color: var(--subtle); }
   .exp-date { grid-column: 1 / -1; }
   .exp-tools { grid-column: 1 / -1; }
 }
+
+.exp-warn { margin: 12px 0 0; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); font-size: 13px; font-weight: 600; line-height: 1.5; }

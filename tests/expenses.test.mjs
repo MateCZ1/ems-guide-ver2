@@ -52,3 +52,13 @@ test('údržbář mimo tabulky jako další příjemce; kontrola vstupů; úprav
   assert.deepEqual(ctx.db.prepare("SELECT action FROM activity_log WHERE action LIKE 'expense.%' ORDER BY created_at").all().map((r) => r.action),
     ['expense.payee_create', 'expense.create', 'expense.payee_archive', 'expense.update', 'expense.delete']);
 });
+
+test('proplacený letecký průkaz: přehled vrací, komu už byl proplacen', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  await call(ctx, admin, 'POST', '/api/admin/expenses', { spentOn: '2026-09-10', amount: 1200, category: 'license', recipient: { kind: 'member', id: '2' } });
+  await call(ctx, admin, 'POST', '/api/admin/expenses', { spentOn: '2026-09-11', amount: 500, category: 'bonus', recipient: { kind: 'member', id: '3' } });
+  const paid = (await call(ctx, admin, 'GET', '/api/admin/expenses')).body.licensesPaid;
+  assert.deepEqual(Object.keys(paid), ['member:2'], 'i z dřívějších týdnů, jen průkazy');
+  assert.equal(paid['member:2'][0].amount, 1200);
+});

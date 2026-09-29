@@ -8392,10 +8392,12 @@ async function listExpenses(url, env, session) {
   const asked = String(url.searchParams.get('week') || '');
   const start = expenseWeekStart(isYmd(asked) ? asked : pragueDate());
   const end = addDaysYmd(start, 6);
-  const [{ results }, recipients, previous] = await Promise.all([
+  const [{ results }, recipients, previous, { results: licenses }] = await Promise.all([
     env.DB.prepare('SELECT * FROM expenses WHERE spent_on >= ?1 AND spent_on <= ?2 ORDER BY spent_on DESC, created_at DESC').bind(start, end).all(),
     expenseRecipients(env),
     env.DB.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE spent_on >= ?1 AND spent_on <= ?2').bind(addDaysYmd(start, -7), addDaysYmd(start, -1)).first(),
+    // every pilot licence ever reimbursed — the form warns before paying one twice
+    env.DB.prepare("SELECT id, recipient_kind, recipient_id, spent_on, amount, created_by_name FROM expenses WHERE category = 'license' AND recipient_kind != 'none' ORDER BY spent_on DESC").all(),
   ]);
   const rows = results || [];
   const sumBy = (key) => Object.values(rows.reduce((acc, row) => {
@@ -8419,6 +8421,11 @@ async function listExpenses(url, env, session) {
     })),
     categories: EXPENSE_CATEGORIES,
     recipients,
+    licensesPaid: (licenses || []).reduce((acc, row) => {
+      const key = `${row.recipient_kind}:${row.recipient_id}`;
+      (acc[key] = acc[key] || []).push({ id: row.id, spentOn: row.spent_on, amount: row.amount, by: row.created_by_name || '' });
+      return acc;
+    }, {}),
   });
 }
 
