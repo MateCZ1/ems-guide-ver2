@@ -2107,6 +2107,8 @@
 
   function renderTestView() {
     setView('special');
+    const crumb = $('#specialCrumb');
+    if (crumb) crumb.hidden = true;
     setActiveNav('special', 'test');
     document.title = 'Test znalostí · EMS Internal System';
     closeSidebar();
@@ -2245,7 +2247,11 @@
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Záznamy výjezdů</h1><p>Uložené závěrečné záznamy z průvodce XABCDE. Hledej podle pacienta i ošetřujícího.</p></header>
       <div class="calls-toolbar">
-        <input type="search" class="admin-search" id="callsSearch" placeholder="Jméno pacienta nebo ošetřujícího, volačka…" value="${escapeHtml(callsFilter.q)}">
+        <div class="calls-toolbar-main">
+          <input type="search" class="admin-search" id="callsSearch" placeholder="Jméno pacienta nebo ošetřujícího, volačka…" value="${escapeHtml(callsFilter.q)}">
+          <a class="btn primary small" href="#xabcde">+ Nový výjezd</a>
+        </div>
+        <div class="calls-filters">
         <select class="roster-filter-select" id="callsIn" aria-label="Hledat v">
           <option value="all"${callsFilter.in === 'all' ? ' selected' : ''}>Pacient i ošetřující</option>
           <option value="patient"${callsFilter.in === 'patient' ? ' selected' : ''}>Jen pacient</option>
@@ -2254,7 +2260,7 @@
         <label class="calls-date">Od<input type="date" id="callsFrom" value="${escapeHtml(callsFilter.from)}"></label>
         <label class="calls-date">Do<input type="date" id="callsTo" value="${escapeHtml(callsFilter.to)}"></label>
         <label class="calls-mine"><input type="checkbox" id="callsMine"${callsFilter.mine ? ' checked' : ''}> Jen moje</label>
-        <a class="btn primary small" href="#xabcde">+ Nový výjezd</a>
+        </div>
       </div>
       <div id="callsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let timer = null;
@@ -2427,7 +2433,7 @@
       ['🫁', 'ETCO2 a kvalita KPR', 'Kapnografie potvrzuje polohu pomůcky a ukazuje kvalitu komprese i případný ROSC.', 'acute/resuscitace'],
     ];
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>DOPLNĚK K XABCDE</div><h1>ALS tahák</h1><p>Rychlá připomínka pokročilých zákroků — používej vedle XABCDE, ne místo něj. XABCDE zůstává hlavním postupem prvotního vyšetření.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>POMŮCKY V TERÉNU</div><h1>ALS tahák</h1><p>Rychlá připomínka pokročilých zákroků — používej vedle XABCDE, ne místo něj. XABCDE zůstává hlavním postupem prvotního vyšetření.</p></header>
       <div class="xabcde-grid">${steps.map(([icon, title, text, id]) => `
         <a class="xabcde-step" href="#topic/${id}"><strong>${icon}</strong><div><h2>${title}</h2><p>${text}</p></div></a>
       `).join('')}</div>`;
@@ -2516,7 +2522,7 @@
   function renderMedications() {
     document.title = 'Dávkování léků · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>RYCHLÁ REFERENCE</div><h1>Dávkování léků</h1><p>Základní dávkovací karty podle indikace. Zadej váhu pacienta a dávky počítané na kilogram se dopočítají samy.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Dávkování léků</h1><p>Základní dávkovací karty podle indikace. Zadej váhu pacienta a dávky počítané na kilogram se dopočítají samy.</p></header>
       <div class="med-weight-card">
         <label for="medWeightInput">Váha pacienta (kg)</label>
         <input type="number" id="medWeightInput" min="1" max="300" inputmode="numeric" placeholder="např. 80" value="${state.medWeight || ''}">
@@ -2584,7 +2590,7 @@
   async function renderPromotions() {
     document.title = 'Žádost o povýšení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>KARIÉRNÍ POSTUP</div><h1>Žádost o povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. O každé žádosti hlasují všichni správci a rozhodne většina.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Žádost o povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. O každé žádosti hlasují všichni správci a rozhodne většina.</p></header>
       <div id="promotionsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -2697,7 +2703,11 @@
           <b>Probíhající hlasování</b>
           ${awaitingMyVote ? `<span class="promo-status pending">Čeká na tvůj hlas: ${awaitingMyVote}</span>` : ''}
         </div>
-        <p class="edit-note">Rozhodne většina, až hlasují všichni správci ze seznamu — nejpozději ale po 4 dnech, pak rozhodnou odevzdané hlasy. Remíza znamená zamítnutí. Kdo nehlasoval, dostane po 2 dnech a 12 hodin před koncem připomínku.</p>
+        <ul class="edit-note-list">
+          <li><b>Rozhoduje většina</b>, jakmile hlasují všichni správci ze seznamu — nejpozději po 4 dnech, pak rozhodnou odevzdané hlasy.</li>
+          <li><b>Remíza</b> znamená zamítnutí.</li>
+          <li><b>Připomínka</b> přijde tomu, kdo nehlasoval, po 2 dnech a 12 hodin před koncem.</li>
+        </ul>
         ${pendingRequests.map(promotionRequestRowHtml).join('')}
       </section>` : ''}
       ${awaitingExecution.length ? `<section class="promo-votes">
@@ -3076,7 +3086,7 @@
   async function renderLeave() {
     document.title = 'Omluvenky · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Omluvenky</h1><p>Když nebudeš nějakou dobu k dispozici, dej vedení vědět. Omluvenka platí hned po odeslání — správce ji jen vezme na vědomí. Důvod vidí jen vedení, ostatní v Zaměstnancích uvidí jen „nepřítomen do“.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Omluvenky</h1><p>Když nebudeš nějakou dobu k dispozici, dej vedení vědět.</p><p class="special-note">Omluvenka platí hned po odeslání, správce ji jen vezme na vědomí. Důvod vidí jen vedení — ostatní v Zaměstnancích uvidí jen „nepřítomen do“.</p></header>
       <div id="leaveBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     try {
       await fetchLeaves();
@@ -3270,7 +3280,7 @@
       calendarMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     }
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>AKCE A ŠKOLENÍ</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení. Zhruba hodinu před začátkem pošle bot připomínku — u akce pro celé EMS všem, u akce oddělení přihlášeným.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení.</p><p class="special-note">Zhruba hodinu před začátkem pošle bot připomínku — u akce pro celé EMS všem, u akce oddělení přihlášeným.</p></header>
       <div id="calendarBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadCalendar();
   }
@@ -3685,8 +3695,12 @@
       <div class="bot-settings">
         ${!botConfigured ? '<div class="leave-banner warn"><b>Discord bot není na serveru nastavený.</b><span>Bez tokenu bota chodí upozornění jen do zvonku na webu.</span></div>' : ''}
         ${channelsError ? `<div class="leave-banner warn"><b>${escapeHtml(channelsError)}</b><span>Zkontroluj, že bot je na serveru a vidí kanály.</span></div>` : ''}
-        <p class="edit-note">Upozornění do zvonku na webu chodí vždycky. Tady nastavíš, co bot navíc pošle na Discord a kam. U zpráv konkrétním lidem můžeš místo DM vybrat kanál — bot je v něm označí. Do vybraného kanálu musí mít bot právo „Zobrazit kanál“ a „Odesílat zprávy“. Kdo má vypnuté soukromé zprávy od členů serveru, DM nedostane.</p>
-        <p class="edit-note">U zpráv do kanálu můžeš navíc vybrat roli, kterou bot označí (ping). Bot ji označí, jen když má role zapnuté „Povolit komukoli @zmínit tuto roli“, nebo když má bot oprávnění „Zmínit @everyone, @here a všechny role“.</p>
+        <p class="edit-note">Upozornění do zvonečku na webu chodí vždycky. Tady nastavíš, co bot navíc pošle na Discord a kam.</p>
+        <ul class="edit-note-list">
+          <li><b>Zprávy konkrétním lidem</b> jdou do soukromé zprávy (DM). Místo toho můžeš vybrat kanál — bot v něm dotyčné označí. Kdo má vypnuté DM od členů serveru, soukromou zprávu nedostane.</li>
+          <li><b>Kanál</b> — bot v něm potřebuje práva „Zobrazit kanál“ a „Odesílat zprávy“.</li>
+          <li><b>Ping role</b> u zpráv do kanálu funguje, jen když má role zapnuté „Povolit komukoli @zmínit tuto roli“, nebo když má bot oprávnění „Zmínit @everyone, @here a všechny role“.</li>
+        </ul>
         <section class="bot-settings-group">
           <h2>Oznamovací server</h2>
           <div class="bot-server-row">
@@ -3982,7 +3996,7 @@
   async function renderVehicles() {
     document.title = 'Vozidla · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>VOZOVÝ PARK</div><h1>Vozidla</h1><p id="vehiclesIntro">Auta, se kterými jezdíš, a kdo za ně odpovídá.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Vozidla</h1><p id="vehiclesIntro">Auta, se kterými jezdíš, a kdo za ně odpovídá.</p></header>
       <div id="vehiclesBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadVehicles();
   }
@@ -4426,7 +4440,11 @@
         ${!latest ? '<div class="leave-banner"><b>Zatím tu žádná záloha není.</b><span>První se udělá dnes v noci (mezi 2:00 a 5:00).</span></div>'
           : latest.complete ? `<div class="leave-banner ok"><b>Poslední záloha: ${escapeHtml(czDay(latest.date))} — v pořádku.</b><span>${latest.tables} tabulek, ${sizeText(latest.bytes)}.</span></div>`
             : `<div class="leave-banner warn"><b>Poslední záloha (${escapeHtml(czDay(latest.date))}) není kompletní.</b><span>${latest.missing ? `Chybí: ${escapeHtml(latest.missing.join(', '))}` : 'Ještě neproběhla celá.'}</span></div>`}
-        <p class="edit-note">Každou noc mezi 2:00 a 5:00 se celá databáze uloží do úložiště souborů. Drží se posledních ${result.keepDays} dní, starší se mažou samy. Navíc má Cloudflare vlastní historii databáze za posledních 7 dní. Fotky a přílohy leží v úložišti souborů trvale, zálohovat je není potřeba.</p>
+        <ul class="edit-note-list">
+          <li><b>Každou noc mezi 2:00 a 5:00</b> se celá databáze uloží do úložiště souborů. Drží se posledních ${result.keepDays} dní, starší se mažou samy.</li>
+          <li><b>Cloudflare</b> má navíc vlastní historii databáze za posledních 7 dní.</li>
+          <li><b>Fotky a přílohy</b> leží v úložišti souborů trvale, zálohovat je není potřeba.</li>
+        </ul>
         <div class="backup-list">
           ${result.backups.map((backup) => `
             <div class="backup-row">
@@ -4446,7 +4464,7 @@
   async function renderChangelog() {
     document.title = 'Co je nového · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>NOVINKY</div><h1>Co je nového</h1><p>Přehled nových materiálů a funkcí na webu.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>OSTATNÍ</div><h1>Co je nového</h1><p>Přehled nových materiálů a funkcí na webu.</p></header>
       <div id="changelogBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -4848,7 +4866,7 @@
     uniformsDepartmentId = null;
     document.title = 'Oblečení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>DRESS CODE</div><h1>Oblečení</h1><p id="uniformsIntro">Předepsané oblečení pro tvou hodnost.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Oblečení</h1><p id="uniformsIntro">Předepsané oblečení pro tvou hodnost.</p></header>
       <div id="uniformsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadUniforms();
   }
@@ -5209,7 +5227,7 @@
   async function renderScenariosList() {
     document.title = 'Modelové situace · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>NACVIČ SI ROZHODOVÁNÍ</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p>
+      <header class="special-head"><div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p>
       <button type="button" class="btn primary" id="scenarioRandomBtn" style="display:none">🎲 Náhodná situace</button></header>
       <div id="scenarioRealmFilter"></div>
       <div id="scenarioListBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -5290,6 +5308,8 @@
 
   async function renderScenarioPlayer(id) {
     setView('special');
+    const crumb = $('#specialCrumb');
+    if (crumb) crumb.hidden = true;
     setActiveNav('special', 'scenarios');
     closeSidebar();
     document.title = 'Modelová situace · EMS Internal System';
@@ -5620,7 +5640,7 @@
   async function renderMyActivity() {
     document.title = 'Moje historie · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>ČASOVÁ OSA</div><h1>Moje historie</h1><p>Přehled toho, co jsi četl/a a jaké testy jsi dostal/a, v čase.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje historie</h1><p>Přehled toho, co jsi četl/a a jaké testy jsi dostal/a, v čase.</p></header>
       <div id="myActivityList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     const list = $('#myActivityList');
     try {
@@ -5675,9 +5695,10 @@
     document.title = 'Moje odznaky · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head">
-        <div class="eyebrow"><span></span>SBÍREJ A SOUTĚŽ</div><h1>Moje odznaky</h1>
-        <p>Odznak za kapitolu dostaneš, když dočteš všechna její témata. Odznak za modelovou situaci dostaneš, když ji dohraješ do konce. Tajné odznaky se odemykají za neobvyklé věci.</p>
-        <button type="button" class="btn ghost" id="badgesShareBtn" style="margin-top:14px">📤 Sdílet vizitku</button>
+        <div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Moje odznaky</h1>
+        <p>Sbírej odznaky za to, co na webu projdeš.</p>
+        <ul class="special-points"><li><b>Kapitola</b> — dočti všechna její témata.</li><li><b>Modelová situace</b> — dohraj ji do konce.</li><li><b>Tajné odznaky</b> — odemykají se za neobvyklé věci.</li></ul>
+        <button type="button" class="btn ghost" id="badgesShareBtn" style="margin-top:14px"><span aria-hidden="true">📤</span> Sdílet vizitku</button>
       </header>
       <div id="seasonBanner"></div>
       <div id="seasonTrophies"></div>
@@ -5967,7 +5988,7 @@
     document.title = 'Síň slávy · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head">
-        <div class="eyebrow"><span></span>MINULÉ SEZÓNY</div><h1>Síň slávy</h1>
+        <div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Síň slávy</h1>
         <p>Přehled vítězů každé skončené sezóny — žebříček odznaků i žebříček přesnosti testů.</p>
       </header>
       <div id="hallOfFameBody" class="empty-card">${skeletonHtml()}</div>
@@ -6042,7 +6063,7 @@
         <span class="level-pill">Otevřít</span>
       </button>`;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>RYCHLÝ PŘÍSTUP</div><h1>Uložené materiály</h1><p>Oblíbená témata jsou uložená u tvého účtu.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Uložené materiály</h1><p>Oblíbená témata jsou uložená u tvého účtu.</p></header>
       <div class="admin-list">${saved.length ? groupedTopicsHtml(saved, rowHtml) : '<div class="empty-card">Zatím tu nic není. U tématu klikni na „☆ Uložit“.</div>'}</div>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
@@ -6057,7 +6078,7 @@
         <span class="level-pill">Otevřít</span>
       </button>`;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SOUKROMÉ POZNÁMKY</div><h1>Moje poznámky</h1><p>Poznámky vidíš jen ty, jsou vázané na tvůj Discord účet.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje poznámky</h1><p>Poznámky vidíš jen ty, jsou vázané na tvůj Discord účet.</p></header>
       <div class="admin-list">${noted.length ? groupedTopicsHtml(noted, rowHtml) : '<div class="empty-card">Zatím žádné poznámky. U tématu napiš text do „📝 Moje poznámka“, uloží se automaticky.</div>'}</div>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
@@ -6405,7 +6426,7 @@
   async function renderStaffRoster() {
     document.title = 'Zaměstnanci · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>KDO JE KDO</div><h1>Zaměstnanci</h1><p>Volačka, jméno a e-mail (Discord) se doplní samy podle přezdívky a účtu na Discordu ve tvaru „[EMT] Jméno“. Telefon si každý vyplní sám u svého řádku.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Zaměstnanci</h1><p>Kdo v EMS slouží, v jaké hodnosti a jak ho zastihnout.</p><p class="special-note">Volačka, jméno a e-mail (Discord) se doplní samy podle přezdívky na Discordu ve tvaru „[EMT] Jméno“. Telefon si každý vyplní sám u svého řádku.</p></header>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadStaffRoster();
   }
@@ -6972,6 +6993,8 @@
 
   async function renderDepartmentPage(departmentId, nodeId = null, subId = null) {
     setView('special');
+    const crumb = $('#specialCrumb');
+    if (crumb) crumb.hidden = true; // "← Moje" belongs to the Moje sub-pages only
     setActiveNav('department', departmentId);
     closeSidebar();
     const sameDepartment = departmentPageCache && departmentPageCache.id === departmentId;
@@ -7520,7 +7543,7 @@
   async function renderDepartmentBoard() {
     document.title = 'Nábory · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>NÁBORY</div><h1>Nábory do oddělení</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Nábory do oddělení</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
       <div id="departmentBoardBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -9559,7 +9582,7 @@
   async function renderMyTests() {
     document.title = 'Moje testy · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Moje testy</h1><p>Testy, které ti zadal správce, a jejich výsledky.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje testy</h1><p>Testy, které ti zadal správce, a jejich výsledky.</p></header>
       <div id="myWeakTopics"></div>
       <div id="mySeasonTrend"></div>
       <div class="admin-toolbar" id="myTestsToolbar" hidden>
@@ -9614,7 +9637,7 @@
         <span class="practice-pick-title">${escapeHtml(category.title)}</span>
       </button>`).join('');
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SAMOSTATNÉ PROCVIČOVÁNÍ</div><h1>Procvičování</h1><p>Vyber si kapitolu a projdi si náhodné otázky z její otázkové banky formou výběru ze čtyř odpovědí — systém tě rovnou vyhodnotí. Nejde o test, výsledek se nikam neukládá ani nehlásí správcům.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Procvičování</h1><p>Vyber si kapitolu a projdi si náhodné otázky z její otázkové banky — vybíráš ze čtyř odpovědí a hned vidíš, jestli správně.</p><p class="special-note">Nejde o test: výsledek se nikam neukládá ani nehlásí správcům.</p></header>
       <button class="practice-pick practice-pick-weak tilt-card" type="button" data-practice-category="weak">
         <span class="practice-pick-icon">🎯</span>
         <span class="practice-pick-title">Nejslabší témata</span>
@@ -9988,7 +10011,7 @@
       ]],
     ];
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>NÁVOD</div><h1>Jak EMS Internal System funguje</h1><p>Rychlý přehled všeho, co na webu najdeš — od Přehledu a služby přes materiály až po testy a odznaky.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>OSTATNÍ</div><h1>Jak EMS Internal System funguje</h1><p>Rychlý přehled všeho, co na webu najdeš — od Přehledu a služby přes materiály až po testy a odznaky.</p></header>
       <div class="help-groups">${groups.map(([title, items]) => `
         <section class="help-group">
           <h2>${escapeHtml(title)}</h2>
