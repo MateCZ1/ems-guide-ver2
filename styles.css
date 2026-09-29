@@ -2882,3 +2882,7 @@ a.btn { text-decoration: none; }
 /* explanations as short points instead of a wall of text */
 .edit-note-list { display: grid; gap: 6px; max-width: 820px; margin: 4px 0 14px; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
 .edit-note-list b { color: var(--text); }
+
+/* sub-points in material texts */
+li.md-sub { margin-left: 1.4em; list-style-type: circle; }
+li.md-sub::marker { color: var(--subtle); }

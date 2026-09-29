@@ -227,9 +227,11 @@
           list = nextList;
           html.push(ordered ? `<ol start="${ordered[1]}">` : '<ul>');
         }
+        // "  - x" under a point is one of its sub-points (indented, lighter marker)
+        const sub = /^\s{2,}[-•]\s/.test(lines[index]) ? ' class="md-sub"' : '';
         html.push(ordered
           ? `<li value="${ordered[1]}">${inlineMarkdown(ordered[2])}</li>`
-          : `<li>${inlineMarkdown(unordered[1])}</li>`);
+          : `<li${sub}>${inlineMarkdown(unordered[1])}</li>`);
         continue;
       }
 
