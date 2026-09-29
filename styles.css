@@ -2509,6 +2509,12 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .fg-tool-section { display: grid; gap: 12px; }
 .fg-event-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
 .fg-event-grid button { justify-content: flex-start; }
+/* icon on the left, the label beside it — a label that wraps stays left-aligned
+   instead of dropping under the icon and centring itself */
+:is(.fg-event-grid, .fg-quick) button { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; column-gap: 10px; text-align: left; }
+.fg-ev-icon { justify-self: center; }
+.fg-ev-text { display: grid; gap: 2px; line-height: 1.3; }
+.fg-ev-text small { flex-basis: auto; }
 .fg-custom-event { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .fg-custom-event label, .fg-report-section label { display: grid; gap: 5px; color: var(--subtle); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
 .fg-custom-event input, .fg-report-section input { min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13.5px; text-transform: none; letter-spacing: 0; }

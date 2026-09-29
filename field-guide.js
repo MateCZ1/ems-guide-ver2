@@ -350,7 +350,7 @@
           ${quickActions.length ? `<div class="fg-quick" aria-label="Rychlé záznamy">${quickActions.map((action, index) => {
             const count = S.records.filter((record) => record.title === action.label).length;
             const confirmed = S.recent === `action:${action.label}`;
-            return `<button type="button" class="${count ? 'has-record' : ''}${confirmed ? ' is-confirmed' : ''}" data-fg-quick="${index}"><span aria-hidden="true">${count ? '✓' : '◷'}</span>${confirmed ? 'Zapsáno ✓' : `Zapsat: ${esc(action.label)}`}${count ? `<small>${count}×</small>` : ''}</button>`;
+            return `<button type="button" class="${count ? 'has-record' : ''}${confirmed ? ' is-confirmed' : ''}" data-fg-quick="${index}"><span class="fg-ev-icon" aria-hidden="true">${count ? '✓' : '◷'}</span><span class="fg-ev-text">${confirmed ? 'Zapsáno ✓' : `Zapsat: ${esc(action.label)}`}${count ? `<small>${count}×</small>` : ''}</span></button>`;
           }).join('')}</div>` : ''}
           ${current.complete ? `<button type="button" class="fg-report-open" data-fg="report"><span aria-hidden="true">▤</span><b>Vygenerovat záznam o zraněné osobě</b><small>Doplnit základní údaje, uložit do záznamů výjezdů a zkopírovat celý průběh</small></button>` : ''}
           <div class="fg-choices${current.choices.length === 1 ? ' single' : ''}">
@@ -435,7 +435,7 @@
         <div class="fg-event-grid">${data.quickEventLabels.map((label, index) => {
           const count = S.records.filter((record) => record.title === label).length;
           const confirmed = S.recent === `event:${label}`;
-          return `<button type="button" class="${count ? 'has-record' : ''}${confirmed ? ' is-confirmed' : ''}" data-fg-event="${index}"><span>${count ? '✓' : '＋'}</span>${confirmed ? 'Zapsáno ✓' : esc(label)}${count ? `<small>${count}×</small>` : ''}</button>`;
+          return `<button type="button" class="${count ? 'has-record' : ''}${confirmed ? ' is-confirmed' : ''}" data-fg-event="${index}"><span class="fg-ev-icon" aria-hidden="true">${count ? '✓' : '＋'}</span><span class="fg-ev-text">${confirmed ? 'Zapsáno ✓' : esc(label)}${count ? `<small>${count}×</small>` : ''}</span></button>`;
         }).join('')}</div>
         <div class="fg-custom-event">
           <label>Vlastní událost<input type="text" id="fgEventLabel" maxlength="120" value="${esc(S.customEvent.label)}" placeholder="Např. aplikace pánevního pásu"></label>
