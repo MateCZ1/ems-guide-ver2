@@ -2915,7 +2915,10 @@ li.md-sub::marker { color: var(--subtle); }
 .exp-form-grid label.wide { grid-column: span 2; }
 .exp-form-grid label.wider { grid-column: span 3; }
 .exp-form-grid input, .exp-form-grid select, .exp-payee-form input { width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-solid, var(--panel)); color: var(--text); font: inherit; font-size: 14px; }
-.exp-form-grid .price-input { display: flex; align-items: center; gap: 6px; }
+.exp-form-grid .price-input input { padding-left: 30px; }
+.exp-form-grid .price-input span { left: 13px; color: var(--muted); font-size: 14px; font-weight: 800; }
+/* every field in the row the same height (date inputs render taller by default) */
+.exp-form-grid input, .exp-form-grid select, .exp-payee-form input { box-sizing: border-box; height: 44px; min-height: 44px; }
 .exp-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .exp-list-wrap { margin-bottom: 18px; }
 .exp-list { display: grid; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--panel); }
