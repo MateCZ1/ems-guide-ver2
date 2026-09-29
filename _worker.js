@@ -286,6 +286,10 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/pricing/section' && request.method === 'POST') return savePriceSection(request, env, session);
   if (url.pathname === '/api/admin/pricing/section' && request.method === 'DELETE') return deletePriceSection(request, env, session);
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'POST') return savePriceItem(request, env, session);
+  if (url.pathname === '/api/admin/expenses' && request.method === 'GET') return listExpenses(url, env, session);
+  if (url.pathname === '/api/admin/expenses' && request.method === 'POST') return saveExpense(request, env, session);
+  if (url.pathname === '/api/admin/expenses' && request.method === 'DELETE') return deleteExpense(request, env, session);
+  if (url.pathname === '/api/admin/expenses/payees' && request.method === 'POST') return saveExpensePayee(request, env, session);
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'DELETE') return deletePriceItem(request, env, session);
   if (url.pathname === '/api/admin/pricing/move' && request.method === 'POST') return movePriceEntry(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'GET') return getUniforms(request, env, session);
@@ -8357,4 +8361,160 @@ async function deleteCoronerPhoto(request, env, session) {
   if (env.DEPT_FILES) await env.DEPT_FILES.delete(photo.r2_key).catch(() => {});
   await coronerHistory(env, row.id, session, await coronerMemberName(env, session), 'photo_delete', [photo.filename]);
   return json({ ok: true });
+}
+
+// ---------- výdaje nemocnice ----------
+// Admin-only ledger of what the hospital pays out on top of the automatic
+// in-game salary. A week runs Wednesday → Tuesday (the next Wednesday starts
+// a new one). Amounts are whole dollars like the price list.
+const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', other: 'Jiné' };
+const EXPENSE_MAX = 10_000_000;
+
+function expenseWeekStart(ymd) {
+  const weekday = new Date(`${ymd}T12:00:00Z`).getUTCDay(); // 0 = Sunday, 3 = Wednesday
+  return addDaysYmd(ymd, -((weekday - 3 + 7) % 7));
+}
+
+async function expenseRecipients(env) {
+  const [{ results: members }, { results: payees }] = await Promise.all([
+    env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC').all(),
+    env.DB.prepare('SELECT id, name, label, active FROM expense_payees ORDER BY active DESC, name ASC').all(),
+  ]);
+  return {
+    members: (members || []).map((row) => ({ id: row.discord_id, name: row.full_name, callsign: `${row.tag}-${row.number}` })),
+    payees: (payees || []).map((row) => ({ id: row.id, name: row.name, label: row.label || '', active: Boolean(row.active) })),
+  };
+}
+
+async function listExpenses(url, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const asked = String(url.searchParams.get('week') || '');
+  const start = expenseWeekStart(isYmd(asked) ? asked : pragueDate());
+  const end = addDaysYmd(start, 6);
+  const [{ results }, recipients, previous] = await Promise.all([
+    env.DB.prepare('SELECT * FROM expenses WHERE spent_on >= ?1 AND spent_on <= ?2 ORDER BY spent_on DESC, created_at DESC').bind(start, end).all(),
+    expenseRecipients(env),
+    env.DB.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE spent_on >= ?1 AND spent_on <= ?2').bind(addDaysYmd(start, -7), addDaysYmd(start, -1)).first(),
+  ]);
+  const rows = results || [];
+  const sumBy = (key) => Object.values(rows.reduce((acc, row) => {
+    const id = key(row);
+    acc[id.key] = acc[id.key] || { ...id, total: 0, count: 0 };
+    acc[id.key].total += row.amount;
+    acc[id.key].count += 1;
+    return acc;
+  }, {})).sort((a, b) => b.total - a.total);
+  return json({
+    ok: true,
+    week: { start, end, current: start === expenseWeekStart(pragueDate()) },
+    total: rows.reduce((sum, row) => sum + row.amount, 0),
+    previousTotal: previous?.total || 0,
+    byCategory: sumBy((row) => ({ key: row.category, label: EXPENSE_CATEGORIES[row.category] || row.category })),
+    byRecipient: sumBy((row) => ({ key: `${row.recipient_kind}:${row.recipient_id || ''}`, label: row.recipient_name || 'Bez příjemce' })),
+    expenses: rows.map((row) => ({
+      id: row.id, spentOn: row.spent_on, amount: row.amount, category: row.category,
+      recipient: { kind: row.recipient_kind, id: row.recipient_id || '', name: row.recipient_name || '' },
+      note: row.note || '', createdBy: row.created_by_name || '', createdAt: row.created_at, updatedBy: row.updated_by_name || '', updatedAt: row.updated_at,
+    })),
+    categories: EXPENSE_CATEGORIES,
+    recipients,
+  });
+}
+
+async function saveExpense(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const spentOn = String(body?.spentOn || '').trim();
+  const amount = Number(body?.amount);
+  const category = String(body?.category || '');
+  const note = String(body?.note || '').slice(0, 300).trim();
+  if (!isYmd(spentOn)) return json({ ok: false, error: 'Vyplň datum výdaje.' }, 400);
+  if (spentOn > addDaysYmd(pragueDate(), 1)) return json({ ok: false, error: 'Výdaj nemůže být v budoucnu.' }, 400);
+  if (!Number.isInteger(amount) || amount < 1 || amount > EXPENSE_MAX) return json({ ok: false, error: 'Částka musí být celé číslo v dolarech (1 až 10 000 000).' }, 400);
+  if (!EXPENSE_CATEGORIES[category]) return json({ ok: false, error: 'Vyber, za co se platí.' }, 400);
+  if (category === 'other' && !note) return json({ ok: false, error: 'U „Jiné“ napiš do poznámky, za co to je.' }, 400);
+
+  const kind = String(body?.recipient?.kind || 'none');
+  const recipientId = String(body?.recipient?.id || '').trim();
+  let recipientName = null;
+  if (kind === 'member') {
+    const member = await env.DB.prepare('SELECT tag, number, full_name FROM roster_members WHERE discord_id = ?1').bind(recipientId).first();
+    if (!member) return json({ ok: false, error: 'Tenhle člověk není v seznamu zaměstnanců.' }, 400);
+    recipientName = `${member.tag}-${member.number} ${member.full_name}`;
+  } else if (kind === 'payee') {
+    const payee = await env.DB.prepare('SELECT name, label FROM expense_payees WHERE id = ?1').bind(recipientId).first();
+    if (!payee) return json({ ok: false, error: 'Tenhle příjemce neexistuje.' }, 400);
+    recipientName = payee.label ? `${payee.name} (${payee.label})` : payee.name;
+  } else if (kind !== 'none') {
+    return json({ ok: false, error: 'Neznámý příjemce.' }, 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const id = String(body?.id || '').trim();
+  const label = `${EXPENSE_CATEGORIES[category]} $${amount}${recipientName ? ` — ${recipientName}` : ''}`;
+  if (id) {
+    const existing = await env.DB.prepare('SELECT id FROM expenses WHERE id = ?1').bind(id).first();
+    if (!existing) return json({ ok: false, error: 'Výdaj nenalezen.' }, 404);
+    await env.DB.prepare('UPDATE expenses SET spent_on = ?2, amount = ?3, category = ?4, recipient_kind = ?5, recipient_id = ?6, recipient_name = ?7, note = ?8, updated_by_name = ?9, updated_at = ?10 WHERE id = ?1')
+      .bind(id, spentOn, amount, category, kind, kind === 'none' ? null : recipientId, recipientName, note || null, session.displayName || null, nowIso).run();
+    await logActivity(env, session, 'expense.update', label, { id, spentOn });
+    return json({ ok: true, id });
+  }
+  const newId = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, recipient_id, recipient_name, note, created_by_id, created_by_name, created_at, updated_by_name, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?10, ?11)`
+  ).bind(newId, spentOn, amount, category, kind, kind === 'none' ? null : recipientId, recipientName, note || null, session.sub, session.displayName || null, nowIso).run();
+  await logActivity(env, session, 'expense.create', label, { id: newId, spentOn });
+  return json({ ok: true, id: newId });
+}
+
+async function deleteExpense(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await env.DB.prepare('SELECT * FROM expenses WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Výdaj nenalezen.' }, 404);
+  await env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.id).run();
+  await logActivity(env, session, 'expense.delete', `${EXPENSE_CATEGORIES[row.category] || row.category} $${row.amount}${row.recipient_name ? ` — ${row.recipient_name}` : ''} (${row.spent_on})`, { id: row.id });
+  return json({ ok: true });
+}
+
+async function saveExpensePayee(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const name = String(body?.name || '').replace(/\s+/g, ' ').slice(0, 80).trim();
+  const label = String(body?.label || '').replace(/\s+/g, ' ').slice(0, 60).trim();
+  const id = String(body?.id || '').trim();
+  if (id) {
+    // archive / bring back (past expenses keep the name they were paid under)
+    const active = body?.active !== false;
+    const changed = await env.DB.prepare('UPDATE expense_payees SET active = ?2 WHERE id = ?1').bind(id, active ? 1 : 0).run();
+    if (!changed?.meta?.changes) return json({ ok: false, error: 'Příjemce nenalezen.' }, 404);
+    await logActivity(env, session, active ? 'expense.payee_restore' : 'expense.payee_archive', id, null);
+    return json({ ok: true, id });
+  }
+  if (!name) return json({ ok: false, error: 'Napiš jméno příjemce.' }, 400);
+  const newId = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO expense_payees (id, name, label, active, created_at) VALUES (?1, ?2, ?3, 1, ?4)').bind(newId, name, label || null, new Date().toISOString()).run();
+  await logActivity(env, session, 'expense.payee_create', label ? `${name} (${label})` : name, null);
+  return json({ ok: true, id: newId });
 }

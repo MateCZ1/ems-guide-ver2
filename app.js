@@ -4780,6 +4780,160 @@
 
   // Administrace → Ceník: sections and items edited in place; every field
   // saves itself when you leave it.
+  // ---------- Administrace → Výdaje nemocnice ----------
+  // What the hospital paid on top of the in-game salary, week by week
+  // (Wednesday → Tuesday). Recipients: roster members or "other payees"
+  // such as the mechanic, who isn't on the roster.
+  let expensesWeek = null; // any day of the shown week (YYYY-MM-DD); null = this week
+  let expenseEditing = null;
+
+  const expenseDay = (ymd, withYear = false) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
+  const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Prague' }).format(new Date());
+
+  async function renderExpensesAdmin() {
+    const list = $('#adminList');
+    let data;
+    try {
+      const response = await fetch(`/api/admin/expenses${expensesWeek ? `?week=${expensesWeek}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Výdaje se nepodařilo načíst.');
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const { week, categories, recipients } = data;
+    const editing = expenseEditing ? data.expenses.find((item) => item.id === expenseEditing) : null;
+    const form = editing || { spentOn: week.current ? todayYmd() : week.start, amount: '', category: 'bonus', recipient: { kind: 'member', id: '' }, note: '' };
+    const recipientValue = form.recipient.kind === 'none' ? 'none:' : `${form.recipient.kind}:${form.recipient.id}`;
+    const activePayees = recipients.payees.filter((payee) => payee.active || (form.recipient.kind === 'payee' && payee.id === form.recipient.id));
+    const diff = data.total - data.previousTotal;
+    const breakdown = (rows) => rows.length
+      ? `<ul class="exp-breakdown">${rows.map((row) => `<li><span>${escapeHtml(row.label)}<small>${czechCount(row.count, 'položka', 'položky', 'položek')}</small></span><b>${formatDollars(row.total)}</b></li>`).join('')}</ul>`
+      : '<p class="exp-muted">Nic.</p>';
+    list.innerHTML = `
+      <div class="exp-week">
+        <button type="button" class="btn ghost small" data-exp-week="-7" aria-label="Předchozí týden">←</button>
+        <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : 'Týden od středy do úterý'}</small></div>
+        <button type="button" class="btn ghost small" data-exp-week="7" aria-label="Další týden"${week.current ? ' disabled' : ''}>→</button>
+        ${week.current ? '' : '<button type="button" class="btn ghost small" data-exp-week="now">Tento týden</button>'}
+      </div>
+      <div class="exp-summary">
+        <section class="exp-total">
+          <span>Výdaje za týden</span>
+          <b>${formatDollars(data.total)}</b>
+          <small>Předchozí týden ${formatDollars(data.previousTotal)}${data.previousTotal || data.total ? ` · ${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${formatDollars(Math.abs(diff))}` : ''}</small>
+        </section>
+        <section class="exp-card"><h3>Podle druhu</h3>${breakdown(data.byCategory)}</section>
+        <section class="exp-card"><h3>Podle lidí</h3>${breakdown(data.byRecipient)}</section>
+      </div>
+      <form class="exp-form" id="expForm">
+        <h3>${editing ? 'Upravit výdaj' : 'Zapsat výdaj'}</h3>
+        <div class="exp-form-grid">
+          <label>Datum<input type="date" id="expDate" value="${escapeHtml(form.spentOn)}" max="${todayYmd()}" required></label>
+          <label>Za co<select id="expCategory">${Object.entries(categories).map(([key, label]) => `<option value="${key}"${form.category === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
+          <label class="wide">Komu<select id="expRecipient" required>
+            <option value="">— vyber —</option>
+            <optgroup label="Zaměstnanci">${recipients.members.map((member) => `<option value="member:${escapeHtml(member.id)}"${recipientValue === `member:${member.id}` ? ' selected' : ''}>${escapeHtml(member.callsign)} · ${escapeHtml(member.name)}</option>`).join('')}</optgroup>
+            ${activePayees.length ? `<optgroup label="Další příjemci">${activePayees.map((payee) => `<option value="payee:${escapeHtml(payee.id)}"${recipientValue === `payee:${payee.id}` ? ' selected' : ''}>${escapeHtml(payee.name)}${payee.label ? ` (${escapeHtml(payee.label)})` : ''}</option>`).join('')}</optgroup>` : ''}
+            <option value="none:"${recipientValue === 'none:' ? ' selected' : ''}>Bez příjemce (např. faktura firmě)</option>
+          </select></label>
+          <label>Částka<span class="price-input"><span>$</span><input type="text" id="expAmount" inputmode="numeric" maxlength="9" value="${escapeHtml(String(form.amount))}" placeholder="0" required></span></label>
+          <label class="wider">Poznámka<input type="text" id="expNote" maxlength="300" value="${escapeHtml(form.note)}" placeholder="např. prémie za školení PD, letecký průkaz — kurz 12. 9."></label>
+        </div>
+        <div class="exp-form-actions">
+          ${editing ? '<button type="button" class="btn ghost small" id="expCancel">Zrušit úpravu</button>' : ''}
+          <button type="submit" class="btn primary small">${editing ? 'Uložit změny' : 'Zapsat výdaj'}</button>
+        </div>
+      </form>
+      <section class="exp-list-wrap">
+        <h3>Výdaje v tomto týdnu</h3>
+        ${data.expenses.length ? `<div class="exp-list">${data.expenses.map((item) => `
+          <div class="exp-row${item.id === expenseEditing ? ' editing' : ''}">
+            <span class="exp-date">${escapeHtml(expenseDay(item.spentOn))}</span>
+            <span class="exp-main"><b>${escapeHtml(item.recipient.name || 'Bez příjemce')}</b><small><span class="exp-chip">${escapeHtml(categories[item.category] || item.category)}</span>${item.note ? ` ${escapeHtml(item.note)}` : ''}</small><small class="exp-by">zapsal/a ${escapeHtml(item.createdBy)}${item.updatedAt !== item.createdAt ? ` · upravil/a ${escapeHtml(item.updatedBy)}` : ''}</small></span>
+            <b class="exp-amount">${formatDollars(item.amount)}</b>
+            <span class="exp-tools"><button type="button" class="btn ghost small" data-exp-edit="${escapeHtml(item.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-exp-delete="${escapeHtml(item.id)}">Smazat</button></span>
+          </div>`).join('')}</div>` : '<div class="empty-card">V tomhle týdnu zatím není zapsaný žádný výdaj.</div>'}
+      </section>
+      <details class="exp-payees"${recipients.payees.length ? '' : ' open'}>
+        <summary>Další příjemci mimo tabulky zaměstnanců (${recipients.payees.filter((payee) => payee.active).length})</summary>
+        <p class="exp-muted">Lidé, kterým nemocnice platí, ale nejsou v Zaměstnancích — třeba údržbář. Vyřazený příjemce zmizí z výběru, jeho staré výdaje zůstanou.</p>
+        ${recipients.payees.length ? `<ul class="exp-payee-list">${recipients.payees.map((payee) => `<li class="${payee.active ? '' : 'archived'}"><span><b>${escapeHtml(payee.name)}</b>${payee.label ? ` <small>${escapeHtml(payee.label)}</small>` : ''}</span><button type="button" class="btn ghost small" data-payee-toggle="${escapeHtml(payee.id)}" data-active="${payee.active ? '1' : '0'}">${payee.active ? 'Vyřadit' : 'Vrátit'}</button></li>`).join('')}</ul>` : ''}
+        <form class="exp-payee-form" id="payeeForm">
+          <input type="text" id="payeeName" maxlength="80" placeholder="Jméno, např. Joe Wrench" required>
+          <input type="text" id="payeeLabel" maxlength="60" placeholder="Označení, např. Údržbář">
+          <button type="submit" class="btn ghost small">Přidat příjemce</button>
+        </form>
+      </details>`;
+
+    $$('[data-exp-week]', list).forEach((button) => {
+      button.onclick = () => {
+        const step = button.dataset.expWeek;
+        expensesWeek = step === 'now' ? null : shiftYmd(week.start, Number(step));
+        expenseEditing = null;
+        renderExpensesAdmin();
+      };
+    });
+    $('#expForm').onsubmit = async (event) => {
+      event.preventDefault();
+      const [kind, id] = $('#expRecipient').value.split(':');
+      if (!kind) { alert('Vyber, komu se platí.'); return; }
+      const amount = Number(String($('#expAmount').value).replace(/[\s$]/g, ''));
+      const submit = $('#expForm [type="submit"]');
+      submit.disabled = true;
+      try {
+        await postJson('/api/admin/expenses', { id: editing?.id, spentOn: $('#expDate').value, amount, category: $('#expCategory').value, recipient: { kind, id }, note: $('#expNote').value });
+        showToast(editing ? 'Výdaj upraven.' : 'Výdaj zapsán.');
+        expenseEditing = null;
+        const spent = $('#expDate').value;
+        if (spent < week.start || spent > week.end) expensesWeek = spent; // jump to the week it landed in
+        renderExpensesAdmin();
+      } catch (error) {
+        alert(error.message);
+        submit.disabled = false;
+      }
+    };
+    const cancel = $('#expCancel');
+    if (cancel) cancel.onclick = () => { expenseEditing = null; renderExpensesAdmin(); };
+    $$('[data-exp-edit]', list).forEach((button) => {
+      button.onclick = () => { expenseEditing = button.dataset.expEdit; renderExpensesAdmin().then(() => $('#expForm')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); };
+    });
+    $$('[data-exp-delete]', list).forEach((button) => {
+      button.onclick = async () => {
+        const item = data.expenses.find((row) => row.id === button.dataset.expDelete);
+        if (!confirm(`Smazat výdaj ${formatDollars(item.amount)} — ${item.recipient.name || 'bez příjemce'}?`)) return;
+        try {
+          await postJson('/api/admin/expenses', { id: item.id }, 'DELETE');
+          showToast('Výdaj smazán.');
+          if (expenseEditing === item.id) expenseEditing = null;
+          renderExpensesAdmin();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+    });
+    $('#payeeForm').onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        await postJson('/api/admin/expenses/payees', { name: $('#payeeName').value, label: $('#payeeLabel').value });
+        showToast('Příjemce přidán.');
+        renderExpensesAdmin().then(() => { const details = $('.exp-payees'); if (details) details.open = true; });
+      } catch (error) {
+        alert(error.message);
+      }
+    };
+    $$('[data-payee-toggle]', list).forEach((button) => {
+      button.onclick = async () => {
+        try {
+          await postJson('/api/admin/expenses/payees', { id: button.dataset.payeeToggle, active: button.dataset.active !== '1' });
+          renderExpensesAdmin().then(() => { const details = $('.exp-payees'); if (details) details.open = true; });
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+    });
+  }
+
   async function renderPricingAdmin() {
     const list = $('#adminList');
     try {
@@ -6113,6 +6267,7 @@
     { key: 'stats', label: 'Statistiky materiálů', desc: 'Kolik lidí co přečetlo a ve kterých tématech v testech nejvíc chybují.', tabs: [['progress', 'Přečtenost'], ['accuracy', 'Přesnost v testech']] },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
     { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
+    { key: 'expenses', label: 'Výdaje nemocnice', desc: 'Prémie, proplacené letecké průkazy, faktury a další výdaje mimo automatickou výplatu. Týden se počítá od středy do středy.' },
     { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
     { key: 'backups', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
@@ -6160,7 +6315,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['users', 'leaves']],
-    ['Služba', ['pricing']],
+    ['Služba', ['pricing', 'expenses']],
     ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
     ['Systém', ['notifications', 'backups', 'activity', 'guide']],
   ];
@@ -6230,6 +6385,7 @@
     else if (state.adminTab === 'backups') await renderBackupsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
+    else if (state.adminTab === 'expenses') await renderExpensesAdmin();
     else if (state.adminTab === 'notifications') {
       await renderBotSettings();
       // The bot test sits at the bottom of the same page.
