@@ -4249,7 +4249,7 @@
         ${sorted.length ? sorted.map((assignment) => `
           <div class="vehicle-person" data-scope="${escapeHtml(assignment.scope)}" data-ref="${escapeHtml(assignment.ref)}">
             <span class="vehicle-scope">${VEHICLE_SCOPE_LABEL[assignment.scope]}</span>
-            <span class="vehicle-person-name">${assignment.scope === 'person' && assignment.callsign ? `<em>${escapeHtml(assignment.callsign)}</em> ` : ''}${escapeHtml(assignment.name)}</span>
+            <span class="vehicle-person-name">${(assignment.scope === 'person' || assignment.scope === 'tag') && assignment.callsign && assignment.callsign !== assignment.name ? `<em>${escapeHtml(assignment.callsign)}</em> ` : ''}${escapeHtml(assignment.name)}</span>
             <span class="vehicle-role ${assignment.role}">${assignment.role === 'lead' ? 'Odpovídá za vůz' : 'Může používat'}</span>
             <button type="button" class="btn ghost small danger" data-unassign>Odebrat</button>
           </div>`).join('') : '<p class="edit-note">Zatím nikdo. Přiřaď lidi jednotlivě, nebo rovnou celé oddělení či hodnost.</p>'}
