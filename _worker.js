@@ -6853,6 +6853,12 @@ async function getVehicles(env, session) {
       image: row.image_key ? { version: row.updated_at } : null,
       myRole,
       leads: assignments.filter((a) => a.scope === 'person' && a.role === 'lead').map((a) => ({ discordId: a.ref, ...personLabel(a.ref) })),
+      // who may drive it, shown on every card: ranks, departments, then people
+      usedBy: assignments.filter((a) => a.role !== 'lead')
+        .map((a) => (a.scope === 'person'
+          ? { scope: 'person', label: [personLabel(a.ref).callsign, personLabel(a.ref).name].filter(Boolean).join(' ') }
+          : { scope: a.scope, label: a.scope === 'department' ? (departmentName.get(a.ref) || a.ref) : a.ref, title: a.scope === 'tag' ? (rankNames.get(a.ref) || '') : '' }))
+        .sort((x, y) => ['tag', 'department', 'person'].indexOf(x.scope) - ['tag', 'department', 'person'].indexOf(y.scope) || x.label.localeCompare(y.label, 'cs')),
       openDefects: (defectsByVehicle.get(row.id) || []).filter((defect) => !defect.fixedAt),
       defectHistory: (defectsByVehicle.get(row.id) || []).filter((defect) => defect.fixedAt).slice(0, 15),
       updatedAt: row.updated_at, updatedBy: row.updated_by_name || '',

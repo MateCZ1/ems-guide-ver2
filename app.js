@@ -4057,6 +4057,7 @@
           ? `<a class="vehicle-topic" href="#topic/${escapeHtml(vehicle.topicId)}">${icon('book')}${escapeHtml(topic.title)} →</a>`
           : `<span class="vehicle-topic muted">${icon('book')}${escapeHtml(vehicle.topicTitle || 'Materiál')}</span>`) : ''}
         <p class="vehicle-leads">${vehicle.leads.length ? `Odpovídá: ${vehicle.leads.map((lead) => escapeHtml(lead.name)).join(', ')}` : '<span class="muted">Nikdo za něj zatím neodpovídá.</span>'}</p>
+        ${vehicle.usedBy?.length ? `<div class="vehicle-users"><span>Používají:</span>${vehicle.usedBy.map((item) => `<span class="vehicle-user-chip ${escapeHtml(item.scope)}"${item.title ? ` title="${escapeHtml(item.title)}"` : ''}>${escapeHtml(item.label)}</span>`).join('')}</div>` : ''}
         ${vehicle.note ? `<p class="vehicle-note">${escapeHtml(vehicle.note).replace(/\n/g, '<br>')}</p>` : ''}
         ${vehicle.openDefects?.length ? `<div class="vehicle-defects">
           <b>${icon('bolt')}${vehicle.openDefects.length === 1 ? 'Nahlášená závada' : `Nahlášené závady (${vehicle.openDefects.length})`}</b>

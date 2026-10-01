@@ -288,3 +288,16 @@ test('údržba označí závadu jako opravenou tlačítkem v Discordu — bez p�
   const edit = ctx.sent.find((m) => m.edit);
   assert.ok(edit && edit.channel === CHANNEL && edit.components.length === 0 && /Opraveno/.test(edit.content), `upravena zpráva ${second && 'z kanálu'}`);
 });
+
+test('na kartě auta je vidět, kdo ho smí používat — i pro běžného člena', async () => {
+  const ctx = makeEnv();
+  const { admin, med } = await fleet(ctx);
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '3', role: 'lead' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'tag', ref: 'EMT' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest' });
+  await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '4' });
+  const diego = await login(ctx, '2', READER);
+  const view = (await call(ctx, diego, 'GET', '/api/vehicles')).body.vehicles.find((v) => v.id === med);
+  assert.equal(view.assignments, undefined, 'správa přiřazení zůstává adminům');
+  assert.deepEqual(view.usedBy.map((u) => [u.scope, u.label]), [['tag', 'EMT'], ['department', 'Cardiology'], ['person', 'EMT-2 Olga Outsider']], 'hodnosti, oddělení, lidi; odpovědná osoba je zvlášť');
+});

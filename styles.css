@@ -1894,6 +1894,11 @@ body.profile-gate-open { overflow: hidden; }
 .vehicle-meta, .vehicle-leads { margin: 0; color: var(--muted); font-size: 12.5px; }
 .vehicle-meta b { color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: .03em; }
 .vehicle-leads .muted { color: var(--subtle); font-style: italic; }
+.vehicle-users { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; color: var(--muted); font-size: 12.5px; }
+.vehicle-users > span:first-child { margin-right: 2px; }
+.vehicle-user-chip { padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--text); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.vehicle-user-chip.tag { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); color: var(--accent); }
+.vehicle-user-chip.department { border-color: color-mix(in srgb, var(--blue) 40%, var(--line)); color: var(--blue); }
 .vehicle-topic { display: inline-flex; align-items: center; gap: 6px; justify-self: start; color: var(--blue); font-size: 12.5px; font-weight: 700; text-decoration: none; }
 .vehicle-topic.muted { color: var(--muted); }
 .vehicle-topic .ico { width: 14px; height: 14px; }
