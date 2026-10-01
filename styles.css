@@ -1054,6 +1054,7 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .article-content strong { color: var(--text); }
 .article-content ul, .article-content ol { display: grid; gap: 9px; max-width: 70ch; margin: 14px 0; padding-left: 23px; color: var(--body-text); font-size: 14.5px; line-height: 1.65; }
 .article-content li { padding-left: 3px; }
+.article-content p + ul, .article-content p + ol { margin-top: 4px; } /* a list sits right under the line that introduces it */
 .article-content li::marker { color: var(--accent); font-weight: 800; }
 .article-content blockquote { margin: 16px 0; padding: 12px 15px; border-left: 3px solid var(--amber); border-radius: 0 9px 9px 0; background: var(--amber-soft); color: var(--muted); }
 .article-content blockquote p { margin: 0; }
