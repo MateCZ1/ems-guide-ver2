@@ -328,6 +328,9 @@ async function route(request, env) {
   if (url.pathname === '/api/vehicles/image' && request.method === 'GET') return getVehicleImage(request, env, session);
   if (url.pathname === '/api/vehicles/image' && request.method === 'POST') return uploadVehicleImage(request, env, session);
   if (url.pathname === '/api/vehicles/image' && request.method === 'DELETE') return deleteVehicleImage(request, env, session);
+  if (url.pathname === '/api/vehicles/kind-image' && request.method === 'GET') return getVehicleKindImage(request, env);
+  if (url.pathname === '/api/vehicles/kind-image' && request.method === 'POST') return uploadVehicleKindImage(request, env, session);
+  if (url.pathname === '/api/vehicles/kind-image' && request.method === 'DELETE') return deleteVehicleKindImage(request, env, session);
   if (url.pathname === '/api/vehicles/notice' && request.method === 'POST') return sendVehicleNotice(request, env, session);
   if (url.pathname === '/api/vehicles/defects' && request.method === 'POST') return reportVehicleDefect(request, env, session);
   if (url.pathname === '/api/vehicles/defects/fix' && request.method === 'POST') return fixVehicleDefect(request, env, session);
@@ -6809,7 +6812,7 @@ async function vehicleAudience(env, assignments) {
 async function getVehicles(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const admin = isAdmin(session);
-  const [viewer, vehicleResult, assignmentResult, rosterResult, deptMemberResult, departments, positions, defectResult] = await Promise.all([
+  const [viewer, vehicleResult, assignmentResult, rosterResult, deptMemberResult, departments, positions, defectResult, kindImageResult] = await Promise.all([
     vehicleViewer(env, session),
     env.DB.prepare("SELECT * FROM vehicles ORDER BY CASE status WHEN 'retired' THEN 1 ELSE 0 END, callsign COLLATE NOCASE ASC").all(),
     env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
@@ -6818,6 +6821,7 @@ async function getVehicles(env, session) {
     loadRosterDepartments(env),
     loadRosterPositions(env),
     env.DB.prepare('SELECT * FROM vehicle_defects ORDER BY reported_at DESC').all(),
+    env.DB.prepare('SELECT kind, updated_at FROM vehicle_kind_images').all(),
   ]);
   const members = rosterResult.results || [];
   const defectsByVehicle = new Map();
@@ -6894,6 +6898,8 @@ async function getVehicles(env, session) {
     vehicles,
     unassigned,
     kinds: VEHICLE_KINDS,
+    // shared photo per type: { ambulance: <version> } — used when a vehicle has none of its own
+    kindImages: Object.fromEntries((kindImageResult.results || []).map((row) => [row.kind, row.updated_at])),
     statuses: VEHICLE_STATUSES,
     ...(admin ? {
       options: {
@@ -7063,6 +7069,71 @@ async function getVehicleImage(request, env, session) {
   return new Response(object.body, {
     headers: { ...securityHeaders(loaded.vehicle.image_type || 'image/jpeg'), 'Content-Disposition': contentDisposition(loaded.vehicle.image_name || 'foto'), 'Cache-Control': 'private, max-age=3600' },
   });
+}
+
+// ---------- shared photo per vehicle type ----------
+async function getVehicleKindImage(request, env) {
+  if (!env.DB || !env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  const row = await env.DB.prepare('SELECT image_key, image_type FROM vehicle_kind_images WHERE kind = ?1').bind(String(new URL(request.url).searchParams.get('kind') || '')).first();
+  const object = row ? await env.DEPT_FILES.get(row.image_key) : null;
+  if (!object) return json({ ok: false, error: 'Fotka nenalezena.' }, 404);
+  return new Response(object.body, { headers: { ...securityHeaders(row.image_type || 'image/jpeg'), 'Cache-Control': 'private, max-age=3600' } });
+}
+
+async function uploadVehicleKindImage(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB || !env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const kind = String(form.get('kind') || '');
+  const file = form.get('file');
+  if (!VEHICLE_KINDS[kind]) return json({ ok: false, error: 'Neznámý typ vozidla.' }, 400);
+  if (!(file instanceof File)) return json({ ok: false, error: 'Chybí fotka.' }, 400);
+  if (!VEHICLE_IMAGE_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen fotky PNG, JPEG nebo WEBP.' }, 400);
+  if (file.size > VEHICLE_IMAGE_MAX_BYTES) return json({ ok: false, error: 'Fotka je moc velká (max 5 MB).' }, 400);
+  const previous = await env.DB.prepare('SELECT image_key FROM vehicle_kind_images WHERE kind = ?1').bind(kind).first();
+  const key = `vehicle-kinds/${kind}/${crypto.randomUUID()}`;
+  await env.DEPT_FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO vehicle_kind_images (kind, image_key, image_type, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(kind) DO UPDATE SET image_key = ?2, image_type = ?3, updated_at = ?4, updated_by_name = ?5`
+  ).bind(kind, key, file.type, nowIso, session.displayName || null).run();
+  if (previous?.image_key) await env.DEPT_FILES.delete(previous.image_key).catch(() => {});
+  // "use it for all of them": drop the vehicles' own copies of the same picture
+  let cleared = 0;
+  if (form.get('clearOwn') === '1') {
+    const { results } = await env.DB.prepare('SELECT id, image_key FROM vehicles WHERE kind = ?1 AND image_key IS NOT NULL').bind(kind).all();
+    for (const row of (results || [])) {
+      await env.DB.prepare('UPDATE vehicles SET image_key = NULL, image_type = NULL, image_name = NULL, updated_at = ?2 WHERE id = ?1').bind(row.id, nowIso).run();
+      await env.DEPT_FILES.delete(row.image_key).catch(() => {});
+      cleared += 1;
+    }
+  }
+  await logActivity(env, session, 'vehicle.kind_image', VEHICLE_KINDS[kind], { kind, cleared });
+  return json({ ok: true, cleared });
+}
+
+async function deleteVehicleKindImage(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const kind = String(body?.kind || '');
+  const row = await env.DB.prepare('SELECT image_key FROM vehicle_kind_images WHERE kind = ?1').bind(kind).first();
+  if (!row) return json({ ok: false, error: 'Tenhle typ fotku nemá.' }, 404);
+  await env.DB.prepare('DELETE FROM vehicle_kind_images WHERE kind = ?1').bind(kind).run();
+  if (env.DEPT_FILES) await env.DEPT_FILES.delete(row.image_key).catch(() => {});
+  await logActivity(env, session, 'vehicle.kind_image_delete', VEHICLE_KINDS[kind] || kind, { kind });
+  return json({ ok: true });
 }
 
 async function deleteVehicleImage(request, env, session) {

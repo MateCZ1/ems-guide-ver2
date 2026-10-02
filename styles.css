@@ -2960,3 +2960,11 @@ li.md-sub::marker { color: var(--subtle); }
 }
 
 .exp-warn { margin: 12px 0 0; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); font-size: 13px; font-weight: 600; line-height: 1.5; }
+
+/* shared photo per vehicle type */
+.kind-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 12px 0; }
+.kind-photo { display: grid; gap: 8px; align-content: start; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
+.kind-photo .vehicle-photo { border-radius: 9px; }
+.kind-photo-upload { justify-self: start; cursor: pointer; }
+.kind-photo-clear { display: flex; gap: 6px; align-items: flex-start; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.kind-photo [data-kind-delete] { justify-self: start; }

@@ -4034,8 +4034,65 @@
     }
   }
 
+  // the vehicle's own photo, else the shared photo of its type, else none
   function vehicleImageUrl(vehicle) {
-    return `/api/vehicles/image?id=${encodeURIComponent(vehicle.id)}&v=${encodeURIComponent(vehicle.image.version)}`;
+    if (vehicle.image) return `/api/vehicles/image?id=${encodeURIComponent(vehicle.id)}&v=${encodeURIComponent(vehicle.image.version)}`;
+    const shared = vehiclesCache?.kindImages?.[vehicle.kind];
+    return shared ? vehicleKindImageUrl(vehicle.kind, shared) : null;
+  }
+  const vehicleKindImageUrl = (kind, version) => `/api/vehicles/kind-image?kind=${encodeURIComponent(kind)}&v=${encodeURIComponent(version)}`;
+
+  // One photo per vehicle type (all ambulances…), used where a vehicle has none of its own.
+  function openVehicleKindPhotos() {
+    const panel = $('#vehicleEditorPanel');
+    const { kinds, kindImages = {} } = vehiclesCache;
+    const ownCount = (kind) => vehiclesCache.vehicles.filter((vehicle) => vehicle.kind === kind && vehicle.image).length;
+    panel.innerHTML = `<section class="vehicle-editor kind-photos">
+      <h3>Fotky typů vozidel</h3>
+      <p class="edit-note">Jedna fotka pro všechna auta daného typu. Auto s vlastní fotkou si ji nechá — zaškrtni „smazat vlastní fotky“, pokud mají všechna používat tuhle.</p>
+      <div class="kind-photo-grid">${Object.entries(kinds).map(([kind, label]) => `
+        <div class="kind-photo" data-kind="${escapeHtml(kind)}">
+          <div class="vehicle-photo">${kindImages[kind] ? `<img src="${vehicleKindImageUrl(kind, kindImages[kind])}" alt="${escapeHtml(label)}">` : `<span class="vehicle-photo-empty">${icon('car')}<small>Bez fotky</small></span>`}</div>
+          <b>${escapeHtml(label)}</b>
+          ${ownCount(kind) ? `<label class="kind-photo-clear"><input type="checkbox" data-kind-clear> Smazat vlastní fotky u ${czechCount(ownCount(kind), 'auta', 'aut', 'aut')} tohoto typu</label>` : ''}
+          <label class="btn ghost small kind-photo-upload">${kindImages[kind] ? 'Vyměnit fotku' : 'Nahrát fotku'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden data-kind-file></label>
+          ${kindImages[kind] ? '<button type="button" class="btn ghost small danger" data-kind-delete>Odebrat</button>' : ''}
+        </div>`).join('')}</div>
+      <div class="leave-form-actions"><button type="button" class="btn ghost small" id="kindPhotosClose">Zavřít</button></div>
+    </section>`;
+    $('#kindPhotosClose').onclick = () => { panel.innerHTML = ''; };
+    $$('.kind-photo', panel).forEach((box) => {
+      const kind = box.dataset.kind;
+      $('[data-kind-file]', box).onchange = async (event) => {
+        const file = event.target.files[0];
+        if (!file) return;
+        const form = new FormData();
+        form.set('kind', kind);
+        form.set('file', file);
+        if ($('[data-kind-clear]', box)?.checked) form.set('clearOwn', '1');
+        try {
+          const response = await fetch('/api/vehicles/kind-image', { method: 'POST', credentials: 'same-origin', body: form });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.error || 'Nahrání se nepovedlo.');
+          showToast(result.cleared ? `Fotka nahraná, ${czechCount(result.cleared, 'vlastní fotka smazána', 'vlastní fotky smazány', 'vlastních fotek smazáno')}.` : 'Fotka typu nahraná.');
+          await loadVehicles();
+          openVehicleKindPhotos();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+      const remove = $('[data-kind-delete]', box);
+      if (remove) remove.onclick = async () => {
+        if (!confirm(`Odebrat společnou fotku pro „${kinds[kind]}“? Auta bez vlastní fotky pak budou bez obrázku.`)) return;
+        try {
+          await postJson('/api/vehicles/kind-image', { kind }, 'DELETE');
+          await loadVehicles();
+          openVehicleKindPhotos();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+    });
   }
 
   function vehicleCardHtml(vehicle) {
@@ -4043,7 +4100,7 @@
     const topic = vehicle.topicId ? topicById.get(vehicle.topicId) : null;
     const canNotify = canManage || vehicle.myRole === 'lead';
     return `<article class="vehicle-card ${vehicle.status}" data-vehicle-id="${escapeHtml(vehicle.id)}">
-      <div class="vehicle-photo">${vehicle.image
+      <div class="vehicle-photo">${vehicleImageUrl(vehicle)
         ? `<img src="${vehicleImageUrl(vehicle)}" alt="${escapeHtml(vehicle.callsign)}${vehicle.model ? ` — ${escapeHtml(vehicle.model)}` : ''}" loading="lazy">`
         : `<span class="vehicle-photo-empty">${icon('car')}<small>${escapeHtml(kinds[vehicle.kind] || '')}</small></span>`}</div>
       <div class="vehicle-body">
@@ -4095,6 +4152,7 @@
       ${canManage ? `<div class="roster-toolbar vehicle-toolbar">
         <label class="roster-search-box"><input type="search" id="vehicleSearch" placeholder="Hledat označení, model nebo SPZ…" value="${escapeHtml(vehicleFilter.query)}"></label>
         <select class="roster-filter-select" id="vehicleKindFilter"><option value="">Všechny typy</option>${Object.entries(kinds).map(([key, label]) => `<option value="${key}"${vehicleFilter.kind === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
+        <button type="button" class="btn ghost" id="vehicleKindPhotosBtn">Fotky typů</button>
         <button type="button" class="btn primary" id="vehicleAddBtn">+ Přidat vozidlo</button>
       </div>
       <div id="vehicleEditorPanel"></div>` : ''}
@@ -4106,6 +4164,7 @@
       $('#vehicleSearch').oninput = (event) => { vehicleFilter.query = event.target.value; renderVehicleGridOnly(); };
       $('#vehicleKindFilter').onchange = (event) => { vehicleFilter.kind = event.target.value; renderVehiclesBody(); };
       $('#vehicleAddBtn').onclick = () => openVehicleEditor(null);
+      $('#vehicleKindPhotosBtn').onclick = openVehicleKindPhotos;
     }
     bindVehicleCards(body);
     if (vehicleFocusId) {
@@ -4319,9 +4378,10 @@
         <div class="promo-field">
           <label for="vehPhoto">Fotka <span class="optional">(PNG/JPEG/WEBP, max 5 MB)</span></label>
           <div class="vehicle-photo-field">
-            ${vehicle?.image ? `<img src="${vehicleImageUrl(vehicle)}" alt="">` : ''}
+            ${vehicle && vehicleImageUrl(vehicle) ? `<img src="${vehicleImageUrl(vehicle)}" alt="">` : ''}
             <input type="file" id="vehPhoto" accept="image/png,image/jpeg,image/webp">
-            ${vehicle?.image ? '<label class="vehicle-photo-remove"><input type="checkbox" id="vehPhotoRemove"> Odebrat fotku</label>' : ''}
+            ${vehicle?.image ? `<label class="vehicle-photo-remove"><input type="checkbox" id="vehPhotoRemove"> Odebrat vlastní fotku${vehiclesCache.kindImages?.[vehicle.kind] ? ' (použije se fotka typu)' : ''}</label>` : ''}
+            ${vehicle && !vehicle.image && vehiclesCache.kindImages?.[vehicle.kind] ? `<small class="edit-note">Teď se používá společná fotka typu „${escapeHtml(vehiclesCache.kinds[vehicle.kind])}“. Vlastní fotku nahraj, jen když má tohle auto vypadat jinak.</small>` : ''}
           </div>
         </div>
         <p class="promo-error" id="vehError" hidden></p>
