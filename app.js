@@ -560,6 +560,7 @@
       <div class="nav-heading">Služba</div>
       <a class="nav-link" href="#calendar" data-special="calendar"><span>${icon('calendar')}</span>Kalendář</a>
       <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla<em class="nav-badge" data-nav-badge="vehicles" hidden></em></a>
+      <a class="nav-link" href="#msu" data-special="msu"><span>${icon('award')}</span>MSU certifikace</a>
       <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
       <a class="nav-link" href="#pricing" data-special="pricing"><span>${icon('receipt')}</span>Ceník</a>
       <a class="nav-link" href="#calls" data-special="calls"><span>${icon('clipboard')}</span>Záznamy výjezdů</a>
@@ -2087,6 +2088,7 @@
     else if (type === 'pricing') renderPricing();
     else if (type === 'calls') renderCalls(arg);
     else if (type === 'inbox') renderInbox(arg);
+    else if (type === 'msu') renderMsu();
     else if (type === 'leave') renderLeave();
     else if (type === 'vehicles') renderVehicles();
     else if (type === 'me') renderMe();
@@ -4299,7 +4301,10 @@
   function renderVehiclePeople(panel, vehicle) {
     const { options } = vehiclesCache;
     const refOptions = (scope) => {
-      if (scope === 'person') return options.members.map((member) => `<option value="${escapeHtml(member.discordId)}">${escapeHtml(member.callsign)} · ${escapeHtml(member.name)}</option>`).join('');
+      if (scope === 'person') {
+        const needsMsu = vehicle.kind === 'qrv';
+        return options.members.map((member) => `<option value="${escapeHtml(member.discordId)}"${needsMsu && !member.msu ? ' disabled' : ''}>${escapeHtml(member.callsign)} · ${escapeHtml(member.name)}${needsMsu && !member.msu ? ' — bez MSU' : ''}</option>`).join('');
+      }
       if (scope === 'department') return options.departments.map((department) => `<option value="${escapeHtml(department.id)}">${escapeHtml(department.name)}</option>`).join('');
       return options.ranks.map((rank) => `<option value="${escapeHtml(rank.tag)}">${escapeHtml(rank.tag)} — ${escapeHtml(rank.names)}</option>`).join('');
     };
@@ -4841,6 +4846,193 @@
 
   // Administrace → Ceník: sections and items edited in place; every field
   // saves itself when you leave it.
+  // ---------- MSU certifikace ----------
+  // Permission to drive QRV/SUV vehicles: a timed track run without a crash.
+  // Members ask for the exam here; admins record runs in Administrace → MSU zkoušky.
+  const raceTime = (ms) => `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(3).padStart(6, '0').replace('.', ',')}`;
+  const parseRace = (value) => {
+    const match = String(value || '').trim().replace(',', '.').match(/^(?:(\d{1,2}):)?(\d{1,3})(?:\.(\d{1,3}))?$/);
+    if (!match || (match[1] && Number(match[2]) >= 60)) return null;
+    const total = Number(match[1] || 0) * 60000 + Number(match[2]) * 1000 + Number((match[3] || '').padEnd(3, '0') || 0);
+    return total > 0 ? total : null;
+  };
+  const msuWhen = (iso) => new Date(iso).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric' });
+
+  function msuLeaderboardHtml(rows) {
+    return rows.length ? `<ol class="msu-board">${rows.map((row, index) => `<li><span class="msu-rank">${index + 1}.</span><span class="msu-who"><em>${escapeHtml(row.callsign)}</em> ${escapeHtml(row.name)}${row.certified ? ' <span class="msu-chip ok">MSU</span>' : ''}</span><b>${raceTime(row.bestMs)}</b><small>${czechCount(row.runs, 'jízda', 'jízdy', 'jízd')}</small></li>`).join('')}</ol>` : '<div class="empty-card">Zatím nikdo trať nezajel.</div>';
+  }
+
+  async function renderMsu() {
+    document.title = 'MSU certifikace · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>MSU certifikace</h1><p>Oprávnění řídit QRV a SUV (Medical Support Unit).</p><p class="special-note">Získáš ho zkouškou na čas: zajeď trať pod časový limit a auto nevybourej. Bez certifikace ti QRV nejde přidělit.</p></header>
+      <div id="msuBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let data;
+    try {
+      const response = await fetch('/api/msu', { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst.');
+    } catch (error) {
+      const body = $('#msuBody');
+      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const body = $('#msuBody');
+    if (!body) return;
+    const { me } = data;
+    body.innerHTML = `
+      <section class="msu-status ${me.certified ? 'ok' : ''}">
+        <span class="msu-status-icon" aria-hidden="true">${me.certified ? '✓' : '🚙'}</span>
+        <div>
+          <b>${me.certified ? 'Certifikaci MSU máš' : 'Certifikaci MSU zatím nemáš'}</b>
+          <p>${me.certified ? `Od ${escapeHtml(msuWhen(me.certifiedAt))}. Smíš řídit QRV.` : me.revoked ? `Odebráno ${escapeHtml(msuWhen(me.revoked.at))}: ${escapeHtml(me.revoked.reason)}` : `Limit na trati: <b>${raceTime(data.limitMs)}</b>, bez nehody.`}</p>
+        </div>
+        ${me.certified ? '' : me.pendingRequest
+          ? `<div class="msu-status-actions"><span class="msu-chip">Žádost podána ${escapeHtml(msuWhen(me.pendingRequest.createdAt))}</span><button type="button" class="btn ghost small" id="msuCancel">Zrušit žádost</button></div>`
+          : '<div class="msu-status-actions"><button type="button" class="btn primary" id="msuRequest">Zažádat o zkoušku</button></div>'}
+      </section>
+      ${me.attempts.length ? `<section class="msu-section"><h2>Moje jízdy</h2><ul class="msu-runs">${me.attempts.map((run) => `<li><time>${escapeHtml(msuWhen(run.at))}</time><b>${raceTime(run.timeMs)}</b>${run.crashed ? '<span class="msu-chip bad">nehoda</span>' : ''}<span class="msu-chip ${run.passed ? 'ok' : 'bad'}">${run.passed ? 'splněno' : 'nesplněno'}</span></li>`).join('')}</ul></section>` : ''}
+      <section class="msu-section"><h2>Žebříček časů</h2><p class="exp-muted">Nejlepší jízda bez nehody od každého.</p>${msuLeaderboardHtml(data.leaderboard)}</section>`;
+    const requestButton = $('#msuRequest');
+    if (requestButton) requestButton.onclick = async () => {
+      const note = prompt('Poznámka pro vedení (nepovinné) — např. kdy se ti zkouška hodí:', '');
+      if (note === null) return;
+      try {
+        await postJson('/api/msu/request', { note });
+        showToast('Žádost o zkoušku odeslána vedení.');
+        renderMsu();
+      } catch (error) {
+        alert(error.message);
+      }
+    };
+    const cancel = $('#msuCancel');
+    if (cancel) cancel.onclick = async () => {
+      if (!confirm('Zrušit žádost o zkoušku MSU?')) return;
+      try {
+        await postJson('/api/msu/request', { id: me.pendingRequest.id }, 'DELETE');
+        renderMsu();
+      } catch (error) {
+        alert(error.message);
+      }
+    };
+  }
+
+  let msuPrefill = null;
+  async function renderMsuAdmin() {
+    const list = $('#adminList');
+    let data;
+    try {
+      const response = await fetch('/api/msu', { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst.');
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const activeCerts = data.certs.filter((cert) => !cert.revokedAt);
+    list.innerHTML = `
+      <section class="exp-card msu-requests">
+        <h3>Žádosti o zkoušku${data.requests.length ? ` (${data.requests.length})` : ''}</h3>
+        ${data.requests.length ? `<ul class="msu-req-list">${data.requests.map((req) => `<li>
+          <span><b><em>${escapeHtml(req.callsign)}</em> ${escapeHtml(req.name)}</b><small>${escapeHtml(msuWhen(req.createdAt))}${req.note ? ` · ${escapeHtml(req.note)}` : ''}</small></span>
+          <span class="msu-req-tools"><button type="button" class="btn primary small" data-msu-run="${escapeHtml(req.discordId)}">Zapsat jízdu</button><button type="button" class="btn ghost small" data-msu-cancel="${escapeHtml(req.id)}">Zrušit</button></span>
+        </li>`).join('')}</ul>` : '<p class="exp-muted">Nikdo zrovna nečeká na zkoušku.</p>'}
+      </section>
+      <form class="exp-form" id="msuForm">
+        <h3>Zapsat jízdu</h3>
+        <div class="exp-form-grid">
+          <label class="wide">Kdo jel<select id="msuWho" required><option value="">— vyber —</option>${data.members.map((member) => `<option value="${escapeHtml(member.id)}"${msuPrefill === member.id ? ' selected' : ''}>${escapeHtml(member.callsign)} · ${escapeHtml(member.name)}${member.certified ? ' (už má MSU)' : ''}</option>`).join('')}</select></label>
+          <label>Čas<input type="text" id="msuTime" placeholder="1:42,500" autocomplete="off" required></label>
+          <label>Výsledek<select id="msuVerdict"><option value="auto">Podle limitu (${raceTime(data.limitMs)})</option><option value="pass">Uznat ručně</option><option value="fail">Neuznat ručně</option></select></label>
+          <label class="msu-crash"><input type="checkbox" id="msuCrashed"> Auto vybourané</label>
+          <label class="wider">Poznámka<input type="text" id="msuNote" maxlength="300" placeholder="např. mokrá trať, výjimka schválena vedením"></label>
+        </div>
+        <p class="msu-preview" id="msuPreview"></p>
+        <div class="exp-form-actions"><button type="submit" class="btn primary small">Zapsat jízdu</button></div>
+      </form>
+      <div class="exp-summary msu-admin-grid">
+        <section class="exp-card"><h3>Mají certifikaci (${activeCerts.length})</h3>
+          ${activeCerts.length ? `<ul class="msu-cert-list">${activeCerts.map((cert) => `<li><span><b><em>${escapeHtml(cert.callsign)}</em> ${escapeHtml(cert.name || cert.discordId)}</b><small>od ${escapeHtml(msuWhen(cert.certifiedAt))}${cert.grantedBy ? ` · zapsal/a ${escapeHtml(cert.grantedBy)}` : ''}</small></span><button type="button" class="btn ghost small danger" data-msu-revoke="${escapeHtml(cert.discordId)}">Odebrat</button></li>`).join('')}</ul>` : '<p class="exp-muted">Zatím nikdo.</p>'}
+        </section>
+        <section class="exp-card"><h3>Žebříček časů</h3>${msuLeaderboardHtml(data.leaderboard)}</section>
+      </div>
+      <section class="exp-list-wrap"><h3>Poslední jízdy</h3>
+        ${data.attempts.length ? `<div class="exp-list">${data.attempts.map((run) => `<div class="exp-row">
+          <span class="exp-date">${escapeHtml(msuWhen(run.at))}</span>
+          <span class="exp-main"><b><em class="msu-cs">${escapeHtml(run.callsign)}</em> ${escapeHtml(run.name)}</b><small>${run.crashed ? '<span class="msu-chip bad">nehoda</span> ' : ''}${run.manual ? '<span class="msu-chip">ručně</span> ' : ''}${escapeHtml(run.note)}</small><small class="exp-by">zapsal/a ${escapeHtml(run.by)} · limit ${run.limitMs ? raceTime(run.limitMs) : '—'}</small></span>
+          <b class="exp-amount">${raceTime(run.timeMs)}</b>
+          <span class="msu-chip ${run.passed ? 'ok' : 'bad'}">${run.passed ? 'splněno' : 'nesplněno'}</span>
+        </div>`).join('')}</div>` : '<div class="empty-card">Zatím žádná jízda.</div>'}
+      </section>
+      <details class="exp-payees"${data.roleId ? '' : ' open'}>
+        <summary>Nastavení zkoušky</summary>
+        <form class="exp-form-grid msu-settings" id="msuSettings">
+          <label>Časový limit<input type="text" id="msuLimit" value="${escapeHtml(raceTime(data.limitMs).replace(/,000$/, ''))}" placeholder="1:45" required></label>
+          <label class="wide">Role MSU na Discordu<select id="msuRole"><option value="">— bez role —</option>${data.roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === data.roleId ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}</select></label>
+          <div class="exp-form-actions"><button type="submit" class="btn ghost small">Uložit nastavení</button></div>
+        </form>
+        <p class="exp-muted">Role se přidělí při splnění zkoušky a odebere při odebrání certifikace. Bot musí mít právo „Spravovat role“ a jeho role musí být v seznamu rolí nad rolí MSU.</p>
+      </details>`;
+
+    const preview = () => {
+      const ms = parseRace($('#msuTime').value);
+      const verdict = $('#msuVerdict').value;
+      const crashed = $('#msuCrashed').checked;
+      const box = $('#msuPreview');
+      if (!ms) { box.textContent = ''; box.className = 'msu-preview'; return; }
+      const passed = verdict === 'auto' ? !crashed && ms <= data.limitMs : verdict === 'pass';
+      box.className = `msu-preview ${passed ? 'ok' : 'bad'}`;
+      box.textContent = `${raceTime(ms)} → ${passed ? 'SPLNĚNO' : 'NESPLNĚNO'}${verdict === 'auto' ? (crashed ? ' (nehoda)' : ms > data.limitMs ? ` (o ${raceTime(ms - data.limitMs)} nad limitem)` : '') : ' (ručně)'}`;
+    };
+    ['#msuTime', '#msuVerdict', '#msuCrashed'].forEach((selector) => { $(selector).addEventListener('input', preview); $(selector).addEventListener('change', preview); });
+    $('#msuForm').onsubmit = async (event) => {
+      event.preventDefault();
+      const submit = $('#msuForm [type="submit"]');
+      submit.disabled = true;
+      try {
+        const result = await postJson('/api/admin/msu/attempt', { discordId: $('#msuWho').value, time: $('#msuTime').value, crashed: $('#msuCrashed').checked, verdict: $('#msuVerdict').value, note: $('#msuNote').value });
+        showToast(result.passed ? (result.newlyCertified ? 'Splněno — certifikace MSU udělena.' : 'Zapsáno jako splněné.') : 'Zapsáno jako nesplněné.');
+        if (result.roleError) alert(`Certifikace je udělená, ale roli na Discordu se nepodařilo přidat: ${result.roleError}`);
+        msuPrefill = null;
+        renderMsuAdmin();
+      } catch (error) {
+        alert(error.message);
+        submit.disabled = false;
+      }
+    };
+    $$('[data-msu-run]', list).forEach((button) => { button.onclick = () => { msuPrefill = button.dataset.msuRun; $('#msuWho').value = msuPrefill; $('#msuTime').focus(); $('#msuForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); }; });
+    $$('[data-msu-cancel]', list).forEach((button) => {
+      button.onclick = async () => {
+        if (!confirm('Zrušit tuhle žádost o zkoušku?')) return;
+        try { await postJson('/api/msu/request', { id: button.dataset.msuCancel }, 'DELETE'); renderMsuAdmin(); } catch (error) { alert(error.message); }
+      };
+    });
+    $$('[data-msu-revoke]', list).forEach((button) => {
+      button.onclick = async () => {
+        const reason = prompt('Důvod odebrání certifikace MSU (uvidí ho dotyčný):', '');
+        if (!reason) return;
+        try {
+          const result = await postJson('/api/admin/msu/revoke', { discordId: button.dataset.msuRevoke, reason });
+          showToast('Certifikace odebrána.');
+          if (result.roleError) alert(`Roli na Discordu se nepodařilo odebrat: ${result.roleError}`);
+          renderMsuAdmin();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+    });
+    $('#msuSettings').onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        await postJson('/api/admin/msu/settings', { limit: $('#msuLimit').value, roleId: $('#msuRole').value });
+        showToast('Nastavení uloženo.');
+        renderMsuAdmin();
+      } catch (error) {
+        alert(error.message);
+      }
+    };
+  }
+
   // ---------- Administrace → Výdaje nemocnice ----------
   // What the hospital paid on top of the in-game salary, week by week
   // (Wednesday → Tuesday). Recipients: roster members or "other payees"
@@ -6346,6 +6538,7 @@
     { key: 'stats', label: 'Statistiky materiálů', desc: 'Kolik lidí co přečetlo a ve kterých tématech v testech nejvíc chybují.', tabs: [['progress', 'Přečtenost'], ['accuracy', 'Přesnost v testech']] },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
     { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
+    { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
     { key: 'expenses', label: 'Výdaje nemocnice', desc: 'Prémie, proplacené letecké průkazy, faktury a další výdaje mimo automatickou výplatu. Týden se počítá od středy do středy.' },
     { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
@@ -6394,7 +6587,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['users', 'leaves']],
-    ['Služba', ['pricing', 'expenses']],
+    ['Služba', ['msu', 'pricing', 'expenses']],
     ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
     ['Systém', ['notifications', 'backups', 'activity', 'guide']],
   ];
@@ -6465,6 +6658,7 @@
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'expenses') await renderExpensesAdmin();
+    else if (state.adminTab === 'msu') await renderMsuAdmin();
     else if (state.adminTab === 'notifications') {
       await renderBotSettings();
       // The bot test sits at the bottom of the same page.
@@ -6901,7 +7095,7 @@
             ${member.isYou ? '<span class="you-pill">Ty</span>' : ''}
             ${member.absentUntil ? `<span class="absent-pill">Nepřítomen/á do ${escapeHtml(czDay(member.absentUntil))}</span>` : ''}
           </div>
-          ${member.departments.length ? `<div class="dept-tags">${member.departments.map((department) => `<span class="dept-tag${department.isChief ? ' is-chief' : ''}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</span>`).join('')}</div>` : ''}
+          ${member.departments.length || member.msu ? `<div class="dept-tags">${member.msu ? '<span class="dept-tag msu-tag" title="Certifikace MSU — smí řídit QRV">🚙 MSU</span>' : ''}${member.departments.map((department) => `<span class="dept-tag${department.isChief ? ' is-chief' : ''}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</span>`).join('')}</div>` : ''}
         </div>
         <div class="roster-meta">
           <div class="meta-field"><span class="k">Telefon</span><span class="v">${empty(member.phone)}</span></div>
@@ -10211,6 +10405,7 @@
         ['🔗', 'Související témata', 'Na konci každého tématu najdeš odkazy na pár podobných témat ze stejné kapitoly, ať se snadno dostaneš k navazujícím postupům.'],
       ]],
       ['Služba a tým', [
+        ['🚙', 'MSU certifikace', 'Oprávnění řídit QRV. Zažádáš o zkoušku, zajedeš trať pod časový limit bez nehody a vedení ti certifikaci zapíše. Je tu i žebříček nejlepších časů.'],
         ['✉️', 'Zpráva vedení', 'Soukromá zpráva vedení — dotaz, problém nebo návrh. Vidíš ji jen ty a vedení, odpověď ti přijde do zvonečku a na Discord.'],
         ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce. Zhruba hodinu předem přijde připomínka — u akce pro celé EMS všem, u akce oddělení přihlášeným.'],
         ['🕒', 'Omluvenky', 'Moje → Omluvenky: vyplň od–do a případně důvod (vidí ho jen vedení). Platí hned; „Jsem zpět“ ji ukončí dřív.'],
@@ -10382,7 +10577,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['msu', 'MSU certifikace', 'award'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -10494,7 +10689,7 @@
         state.adminSub = sub;
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 

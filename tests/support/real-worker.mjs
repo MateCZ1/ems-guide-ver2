@@ -110,6 +110,11 @@ export function discordFetch(sent, extra) {
       sent.push({ channel: posted[1], content: body.content, mentions: body.allowed_mentions?.users || [], roles: body.allowed_mentions?.roles || [], parse: body.allowed_mentions?.parse || [], components: body.components || null });
       return Response.json({ id: `m${sent.length}` });
     }
+    const roleChange = url.match(/\/guilds\/([^/]+)\/members\/([^/]+)\/roles\/([^/]+)$/);
+    if (roleChange && (init?.method === 'PUT' || init?.method === 'DELETE')) {
+      sent.push({ roleChange: { guild: roleChange[1], member: roleChange[2], role: roleChange[3], add: init.method === 'PUT' } });
+      return new Response(null, { status: 204 });
+    }
     const edited = url.match(/\/channels\/([^/]+)\/messages\/([^/]+)$/);
     if (edited && init?.method === 'PATCH') {
       const body = JSON.parse(init.body);

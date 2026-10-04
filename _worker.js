@@ -287,6 +287,12 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/pricing/section' && request.method === 'DELETE') return deletePriceSection(request, env, session);
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'POST') return savePriceItem(request, env, session);
   if (url.pathname === '/api/admin/expenses' && request.method === 'GET') return listExpenses(url, env, session);
+  if (url.pathname === '/api/msu' && request.method === 'GET') return getMsuOverview(env, session);
+  if (url.pathname === '/api/msu/request' && request.method === 'POST') return requestMsuExam(request, env, session);
+  if (url.pathname === '/api/msu/request' && request.method === 'DELETE') return cancelMsuRequest(request, env, session);
+  if (url.pathname === '/api/admin/msu/attempt' && request.method === 'POST') return recordMsuAttempt(request, env, session);
+  if (url.pathname === '/api/admin/msu/revoke' && request.method === 'POST') return revokeMsu(request, env, session);
+  if (url.pathname === '/api/admin/msu/settings' && request.method === 'POST') return saveMsuSettings(request, env, session);
   if (url.pathname === '/api/admin/expenses' && request.method === 'POST') return saveExpense(request, env, session);
   if (url.pathname === '/api/admin/expenses' && request.method === 'DELETE') return deleteExpense(request, env, session);
   if (url.pathname === '/api/admin/expenses/payees' && request.method === 'POST') return saveExpensePayee(request, env, session);
@@ -3073,6 +3079,7 @@ async function getRoster(env, session) {
     departmentsByMember.set(row.discord_id, list);
   }
   const absentUntil = await activeLeaveMap(env);
+  const msuCertified = await msuCertifiedIds(env);
   const discipline = isAdmin(session) ? await disciplineCounts(env) : null;
   const tagOrder = new Map();
   positions.forEach((position) => { if (!tagOrder.has(position.tag)) tagOrder.set(position.tag, position.sort_order); });
@@ -3089,6 +3096,7 @@ async function getRoster(env, session) {
     isYou: row.discord_id === session.sub,
     updatedAt: row.updated_at,
     absentUntil: absentUntil.get(row.discord_id) || null,
+    msu: msuCertified.has(row.discord_id),
     ...(discipline ? { discipline: discipline.get(row.discord_id) || emptyDisciplineCounts() } : {}),
   }));
   return json({
@@ -4270,6 +4278,7 @@ const BOT_EVENTS = [
   { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Zhruba hodinu před začátkem: u akce pro celé EMS všem, u akce oddělení přihlášeným.' },
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
+  { key: 'msu_result', audience: 'person', label: 'Výsledek zkoušky MSU', who: 'Tomu, kdo jel zkoušku MSU (splněno / nesplněno).' },
   { key: 'leadership_reply', audience: 'person', label: 'Odpověď vedení na zprávu', who: 'Tomu, kdo vedení napsal, když mu někdo z vedení odpoví.' },
   { key: 'vehicle_fixed', audience: 'person', label: 'Závada vozidla opravena', who: 'Kdo za vozidlo odpovídá a kdo závadu nahlásil.' },
   { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba ručně pošle zprávu. Nahlášené závady mají vlastní položku níž.' },
@@ -4279,6 +4288,7 @@ const BOT_EVENTS = [
   { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
   { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku).' },
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
+  { key: 'msu_request', audience: 'channel', label: 'Žádost o zkoušku MSU', who: 'Když si někdo zažádá o zkoušku MSU.' },
   { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
@@ -6757,15 +6767,21 @@ const VEHICLE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const VEHICLE_NOTICE_COOLDOWN_MS = 5 * 60e3;
 
 async function vehicleViewer(env, session) {
-  const [member, { results }] = await Promise.all([
+  const [member, { results }, msu] = await Promise.all([
     env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    env.DB.prepare('SELECT 1 AS x FROM msu_certs WHERE discord_id = ?1 AND revoked_at IS NULL').bind(session.sub).first(),
   ]);
-  return { discordId: session.sub, tag: member?.tag || null, departments: new Set((results || []).map((row) => row.department_id)) };
+  return { discordId: session.sub, tag: member?.tag || null, departments: new Set((results || []).map((row) => row.department_id)), msu: Boolean(msu) };
 }
 
+// QRV/SUV vehicles need the MSU certificate: without it a member neither sees
+// nor uses one, even when their rank or department is assigned to it.
+const MSU_VEHICLE_KINDS = new Set(['qrv']);
+
 // 'lead' | 'user' | null — how this person relates to a vehicle.
-function vehicleRoleFor(assignments, viewer) {
+function vehicleRoleFor(assignments, viewer, kind = null) {
+  if (MSU_VEHICLE_KINDS.has(kind) && viewer.msu === false) return null;
   let role = null;
   for (const assignment of assignments) {
     const matches = (assignment.scope === 'person' && assignment.ref === viewer.discordId)
@@ -6786,7 +6802,7 @@ async function loadVehicle(env, id) {
 }
 
 // Every active roster member the vehicle is assigned to (all three scopes).
-async function vehicleAudience(env, assignments) {
+async function vehicleAudience(env, assignments, kind = null) {
   const ids = new Set();
   const people = assignments.filter((a) => a.scope === 'person').map((a) => a.ref);
   const departments = assignments.filter((a) => a.scope === 'department').map((a) => a.ref);
@@ -6805,6 +6821,10 @@ async function vehicleAudience(env, assignments) {
   if (tags.length) {
     const { results } = await env.DB.prepare(`SELECT discord_id FROM roster_members WHERE active = 1 AND tag IN (${inList(tags)})`).bind(...tags).all();
     for (const row of (results || [])) ids.add(row.discord_id);
+  }
+  if (MSU_VEHICLE_KINDS.has(kind)) {
+    const certified = await msuCertifiedIds(env);
+    return [...ids].filter((id) => certified.has(id));
   }
   return [...ids];
 }
@@ -6848,7 +6868,7 @@ async function getVehicles(env, session) {
   const vehicles = [];
   for (const row of (vehicleResult.results || [])) {
     const assignments = assignmentsByVehicle.get(row.id) || [];
-    const myRole = vehicleRoleFor(assignments, viewer);
+    const myRole = vehicleRoleFor(assignments, viewer, row.kind);
     if (!admin && !myRole) continue;
     vehicles.push({
       id: row.id, callsign: row.callsign, model: row.model || '', plate: row.plate || '',
@@ -6876,6 +6896,7 @@ async function getVehicles(env, session) {
   }
 
   let unassigned = null;
+  const msuSet = admin ? await msuCertifiedIds(env) : null;
   if (admin) {
     // Who has no vehicle at all (retired vehicles don't count).
     const departmentsByMember = new Map();
@@ -6883,11 +6904,13 @@ async function getVehicles(env, session) {
       if (!departmentsByMember.has(row.discord_id)) departmentsByMember.set(row.discord_id, new Set());
       departmentsByMember.get(row.discord_id).add(row.department_id);
     }
-    const liveAssignments = (vehicleResult.results || []).filter((row) => row.status !== 'retired').map((row) => assignmentsByVehicle.get(row.id) || []);
+    const certified = msuSet;
+    const liveAssignments = (vehicleResult.results || []).filter((row) => row.status !== 'retired').map((row) => ({ kind: row.kind, list: assignmentsByVehicle.get(row.id) || [] }));
     unassigned = members
       .filter((member) => {
         const who = { discordId: member.discord_id, tag: member.tag, departments: departmentsByMember.get(member.discord_id) || new Set() };
-        return !liveAssignments.some((assignments) => vehicleRoleFor(assignments, who));
+        who.msu = certified.has(member.discord_id);
+        return !liveAssignments.some(({ kind, list }) => vehicleRoleFor(list, who, kind));
       })
       .map((member) => ({ discordId: member.discord_id, name: member.full_name, callsign: `${member.tag}-${member.number}` }));
   }
@@ -6903,7 +6926,7 @@ async function getVehicles(env, session) {
     statuses: VEHICLE_STATUSES,
     ...(admin ? {
       options: {
-        members: members.map((member) => ({ discordId: member.discord_id, name: member.full_name, callsign: `${member.tag}-${member.number}` })),
+        members: members.map((member) => ({ discordId: member.discord_id, name: member.full_name, callsign: `${member.tag}-${member.number}`, msu: msuSet.has(member.discord_id) })),
         departments: departments.map((department) => ({ id: department.id, name: department.name })),
         ranks: [...rankNames].map(([tag, names]) => ({ tag, names })),
       },
@@ -6990,12 +7013,15 @@ async function assignVehicle(request, env, session) {
   const ref = String(body?.ref || '').trim();
   if (!VEHICLE_SCOPES.has(scope) || !ref) return json({ ok: false, error: 'Vyber, komu vozidlo přiřadit.' }, 400);
   const role = scope === 'person' && body?.role === 'lead' ? 'lead' : 'user';
-  const vehicle = await env.DB.prepare('SELECT callsign FROM vehicles WHERE id = ?1').bind(vehicleId).first();
+  const vehicle = await env.DB.prepare('SELECT callsign, kind FROM vehicles WHERE id = ?1').bind(vehicleId).first();
   if (!vehicle) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
   let label = ref;
   if (scope === 'person') {
     const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(ref).first();
     if (!member) return json({ ok: false, error: 'Tenhle člověk není v seznamu zaměstnanců.' }, 400);
+    if (MSU_VEHICLE_KINDS.has(vehicle.kind) && !(await msuCertifiedIds(env)).has(ref)) {
+      return json({ ok: false, error: `${member.full_name} nemá certifikaci MSU — ke QRV ho/ji nejde přiřadit, dokud nesplní zkoušku.` }, 400);
+    }
     label = member.full_name;
   } else if (scope === 'department') {
     const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(ref).first();
@@ -7061,7 +7087,7 @@ async function getVehicleImage(request, env, session) {
   if (!env.DB || !env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
   const loaded = await loadVehicle(env, String(new URL(request.url).searchParams.get('id') || '').trim());
   if (!loaded?.vehicle.image_key) return json({ ok: false, error: 'Fotka nenalezena.' }, 404);
-  if (!isAdmin(session) && !vehicleRoleFor(loaded.assignments, await vehicleViewer(env, session))) {
+  if (!isAdmin(session) && !vehicleRoleFor(loaded.assignments, await vehicleViewer(env, session), loaded.vehicle.kind)) {
     return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
   }
   const object = await env.DEPT_FILES.get(loaded.vehicle.image_key);
@@ -7203,7 +7229,7 @@ async function sendVehicleNotice(request, env, session) {
   if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
   const { vehicle, assignments } = loaded;
   const admin = isAdmin(session);
-  if (!admin && vehicleRoleFor(assignments, await vehicleViewer(env, session)) !== 'lead') {
+  if (!admin && vehicleRoleFor(assignments, await vehicleViewer(env, session), vehicle.kind) !== 'lead') {
     return json({ ok: false, error: 'Oznámení posílá jen ten, kdo za vozidlo odpovídá, nebo správce.' }, 403);
   }
   const message = String(body?.message || '').slice(0, 500).trim();
@@ -7213,7 +7239,7 @@ async function sendVehicleNotice(request, env, session) {
   if (!admin && vehicle.last_notice_at && Date.now() - new Date(vehicle.last_notice_at).getTime() < VEHICLE_NOTICE_COOLDOWN_MS) {
     return json({ ok: false, error: 'Oznámení k tomuhle vozidlu šlo před chvílí — další můžeš poslat za pár minut.' }, 429);
   }
-  const recipients = (await vehicleAudience(env, assignments)).filter((discordId) => discordId !== session.sub);
+  const recipients = (await vehicleAudience(env, assignments, vehicle.kind)).filter((discordId) => discordId !== session.sub);
   const nowIso = new Date().toISOString();
   await env.DB.prepare(`UPDATE vehicles SET last_notice_at = ?2${status ? ', status = ?3, updated_at = ?2' : ''} WHERE id = ?1`)
     .bind(...(status ? [vehicle.id, nowIso, status] : [vehicle.id, nowIso])).run();
@@ -7242,7 +7268,7 @@ async function reportVehicleDefect(request, env, session) {
   const loaded = await loadVehicle(env, String(body?.vehicleId || '').trim());
   if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
   const { vehicle, assignments } = loaded;
-  if (!isAdmin(session) && !vehicleRoleFor(assignments, await vehicleViewer(env, session))) return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
+  if (!isAdmin(session) && !vehicleRoleFor(assignments, await vehicleViewer(env, session), vehicle.kind)) return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
   const description = String(body?.description || '').slice(0, 800).trim();
   if (!description) return json({ ok: false, error: 'Popiš, co je s vozidlem špatně.' }, 400);
   const nowIso = new Date().toISOString();
@@ -7252,7 +7278,7 @@ async function reportVehicleDefect(request, env, session) {
       .bind(id, vehicle.id, description, session.sub, session.displayName || null, nowIso),
     env.DB.prepare("UPDATE vehicles SET status = 'service', updated_at = ?2 WHERE id = ?1 AND status = 'active'").bind(vehicle.id, nowIso),
   ]);
-  const recipients = (await vehicleAudience(env, assignments)).filter((discordId) => discordId !== session.sub);
+  const recipients = (await vehicleAudience(env, assignments, vehicle.kind)).filter((discordId) => discordId !== session.sub);
   const label = `${vehicle.callsign}${vehicle.model ? ` (${vehicle.model})` : ''}`;
   for (const discordId of recipients) await notify(env, discordId, 'vehicle_defect', `Závada na ${label}: ${description}`, 'vehicles');
   // On Discord a defect goes to the channel set for it and pings only the role
@@ -7277,7 +7303,7 @@ async function fixVehicleDefect(request, env, session) {
   if (!defect) return json({ ok: false, error: 'Závada nenalezena.' }, 404);
   const loaded = await loadVehicle(env, defect.vehicle_id);
   if (!loaded) return json({ ok: false, error: 'Vozidlo nenalezeno.' }, 404);
-  if (!isAdmin(session) && !vehicleRoleFor(loaded.assignments, await vehicleViewer(env, session))) return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
+  if (!isAdmin(session) && !vehicleRoleFor(loaded.assignments, await vehicleViewer(env, session), loaded.vehicle.kind)) return json({ ok: false, error: 'K tomuhle vozidlu nemáš přístup.' }, 403);
   const result = await applyDefectFix(env, defect, loaded, { id: session.sub, name: session.displayName || null }, String(body?.note || '').slice(0, 500).trim());
   if (!result) return json({ ok: false, error: 'Tahle závada už je opravená.' }, 409);
   // the button under the Discord post isn't needed any more
@@ -7439,7 +7465,7 @@ async function getMe(env, session) {
     env.DB.prepare('SELECT tag, number, full_name, phone, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     loadRosterPositions(env),
     env.DB.prepare('SELECT d.department_id, d.is_chief, r.name FROM roster_member_departments d JOIN roster_departments r ON r.id = d.department_id WHERE d.discord_id = ?1 ORDER BY r.name ASC').bind(session.sub).all(),
-    env.DB.prepare("SELECT id, callsign, model, status FROM vehicles WHERE status != 'retired' ORDER BY callsign COLLATE NOCASE ASC").all(),
+    env.DB.prepare("SELECT id, callsign, model, status, kind FROM vehicles WHERE status != 'retired' ORDER BY callsign COLLATE NOCASE ASC").all(),
     env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
     env.DB.prepare('SELECT vehicle_id, COUNT(*) AS n FROM vehicle_defects WHERE fixed_at IS NULL GROUP BY vehicle_id').all(),
     env.DB.prepare('SELECT id, starts_on, ends_on, cancelled_at FROM leave_notices WHERE discord_id = ?1 AND cancelled_at IS NULL AND ends_on >= ?2 ORDER BY starts_on ASC').bind(session.sub, today).all(),
@@ -7456,7 +7482,7 @@ async function getMe(env, session) {
   }
   const openDefects = new Map((defectResult.results || []).map((row) => [row.vehicle_id, row.n]));
   const vehicles = (vehicleResult.results || [])
-    .map((row) => ({ id: row.id, callsign: row.callsign, model: row.model || '', status: row.status, myRole: vehicleRoleFor(assignments.get(row.id) || [], viewer), openDefects: openDefects.get(row.id) || 0 }))
+    .map((row) => ({ id: row.id, callsign: row.callsign, model: row.model || '', status: row.status, myRole: vehicleRoleFor(assignments.get(row.id) || [], viewer, row.kind), openDefects: openDefects.get(row.id) || 0 }))
     .filter((vehicle) => vehicle.myRole);
   const leaves = (leaveResult.results || []).map((row) => ({ id: row.id, startsOn: row.starts_on, endsOn: row.ends_on, active: row.starts_on <= today }));
   const tests = testResult.results || [];
@@ -7499,7 +7525,7 @@ async function searchEverything(request, env, session) {
   const [rosterResult, deptMembership, vehicleResult, assignmentResult, eventResult, sectionResult, departments, viewer] = await Promise.all([
     env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1').all(),
     env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
-    env.DB.prepare('SELECT id, callsign, model, plate, status FROM vehicles').all(),
+    env.DB.prepare('SELECT id, callsign, model, plate, status, kind FROM vehicles').all(),
     env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
     env.DB.prepare('SELECT id, title, location, starts_at, department_id FROM calendar_events WHERE starts_at >= ?1 ORDER BY starts_at ASC').bind(since).all(),
     env.DB.prepare('SELECT id, department_id, parent_id, title FROM department_sections').all(),
@@ -7520,7 +7546,7 @@ async function searchEverything(request, env, session) {
     .slice(0, 6)
     .map((row) => ({ discordId: row.discord_id, name: row.full_name, callsign: `${row.tag}-${row.number}` }));
   const vehicles = (vehicleResult.results || [])
-    .filter((row) => (admin || vehicleRoleFor(assignments.get(row.id) || [], viewer)) && matches(row.callsign, row.model, row.plate))
+    .filter((row) => (admin || vehicleRoleFor(assignments.get(row.id) || [], viewer, row.kind)) && matches(row.callsign, row.model, row.plate))
     .slice(0, 5)
     .map((row) => ({ id: row.id, callsign: row.callsign, model: row.model || '', status: row.status }));
   const events = (eventResult.results || [])
@@ -8601,4 +8627,230 @@ async function saveExpensePayee(request, env, session) {
   await env.DB.prepare('INSERT INTO expense_payees (id, name, label, active, created_at) VALUES (?1, ?2, ?3, 1, ?4)').bind(newId, name, label || null, new Date().toISOString()).run();
   await logActivity(env, session, 'expense.payee_create', label ? `${name} (${label})` : name, null);
   return json({ ok: true, id: newId });
+}
+
+// ---------- MSU certifikace (Medical Support Unit) ----------
+// Needed to drive QRV/SUV vehicles. A member asks for the exam; an admin
+// records track runs (time + crashed?). A run under the time limit without a
+// crash passes — the admin may overrule it. A pass grants the certificate and
+// the MSU role on the notification Discord; an admin may revoke it again.
+const MSU_DEFAULT_LIMIT_MS = 120000;
+
+async function msuSettings(env) {
+  const { results } = await env.DB.prepare("SELECT key, value FROM bot_config WHERE key IN ('msu_time_limit_ms', 'msu_role')").all();
+  const map = new Map((results || []).map((row) => [row.key, row.value]));
+  const limit = Number(map.get('msu_time_limit_ms'));
+  return { limitMs: Number.isInteger(limit) && limit > 0 ? limit : MSU_DEFAULT_LIMIT_MS, roleId: /^\d{5,25}$/.test(map.get('msu_role') || '') ? map.get('msu_role') : '' };
+}
+
+async function msuCertifiedIds(env) {
+  const { results } = await env.DB.prepare('SELECT discord_id FROM msu_certs WHERE revoked_at IS NULL').all();
+  return new Set((results || []).map((row) => row.discord_id));
+}
+
+function formatRaceTime(ms) {
+  const minutes = Math.floor(ms / 60000);
+  const seconds = ((ms % 60000) / 1000).toFixed(3).padStart(6, '0').replace('.', ',');
+  return `${minutes}:${seconds}`;
+}
+
+// "1:45.320", "1:45,3", "105.32" or "105" → milliseconds; null when unreadable.
+function parseRaceTime(value) {
+  const text = String(value || '').trim().replace(',', '.');
+  const match = text.match(/^(?:(\d{1,2}):)?(\d{1,3})(?:\.(\d{1,3}))?$/);
+  if (!match) return null;
+  const minutes = Number(match[1] || 0);
+  const seconds = Number(match[2]);
+  if (match[1] && seconds >= 60) return null;
+  const ms = Number((match[3] || '').padEnd(3, '0') || 0);
+  const total = minutes * 60000 + seconds * 1000 + ms;
+  return total > 0 && total < 3600000 ? total : null;
+}
+
+async function msuSetRole(env, discordId, add) {
+  const { roleId } = await msuSettings(env);
+  if (!roleId || !botToken(env)) return { ok: true, skipped: true };
+  const result = await changeMemberRole(env, notifyGuildId(env, await loadBotConfig(env)), discordId, roleId, add);
+  if (!result.ok) console.error('msu role change failed:', result.error);
+  return result;
+}
+
+async function getMsuOverview(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const admin = isAdmin(session);
+  const [settings, mine, myAttempts, myRequest, { results: best }, roster] = await Promise.all([
+    msuSettings(env),
+    env.DB.prepare('SELECT * FROM msu_certs WHERE discord_id = ?1').bind(session.sub).first(),
+    env.DB.prepare('SELECT time_ms, crashed, passed, created_at FROM msu_attempts WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 20').bind(session.sub).all(),
+    env.DB.prepare("SELECT id, created_at, note FROM msu_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first(),
+    // leaderboard: everyone's best clean run
+    env.DB.prepare('SELECT discord_id, member_name, MIN(time_ms) AS best, COUNT(*) AS runs FROM msu_attempts WHERE crashed = 0 GROUP BY discord_id ORDER BY best ASC LIMIT 15').all(),
+    env.DB.prepare('SELECT discord_id, tag, number FROM roster_members').all(),
+  ]);
+  const callsign = new Map((roster.results || []).map((row) => [row.discord_id, `${row.tag}-${row.number}`]));
+  const certified = await msuCertifiedIds(env);
+  const out = {
+    ok: true,
+    isAdmin: admin,
+    limitMs: settings.limitMs,
+    me: {
+      certified: Boolean(mine && !mine.revoked_at),
+      certifiedAt: mine && !mine.revoked_at ? mine.certified_at : null,
+      revoked: mine?.revoked_at ? { at: mine.revoked_at, reason: mine.revoke_reason || '' } : null,
+      pendingRequest: myRequest ? { id: myRequest.id, createdAt: myRequest.created_at } : null,
+      attempts: (myAttempts.results || []).map((row) => ({ timeMs: row.time_ms, crashed: Boolean(row.crashed), passed: Boolean(row.passed), at: row.created_at })),
+    },
+    leaderboard: (best || []).map((row) => ({ name: row.member_name || '', callsign: callsign.get(row.discord_id) || '', bestMs: row.best, runs: row.runs, certified: certified.has(row.discord_id) })),
+  };
+  if (admin) {
+    const [{ results: requests }, { results: attempts }, { results: certs }, members, roles] = await Promise.all([
+      env.DB.prepare("SELECT * FROM msu_requests WHERE status = 'pending' ORDER BY created_at ASC").all(),
+      env.DB.prepare('SELECT * FROM msu_attempts ORDER BY created_at DESC LIMIT 60').all(),
+      env.DB.prepare('SELECT c.*, m.full_name, m.tag, m.number FROM msu_certs c LEFT JOIN roster_members m ON m.discord_id = c.discord_id ORDER BY c.revoked_at IS NOT NULL, c.certified_at DESC').all(),
+      env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC').all(),
+      fetchGuildRoles(env, notifyGuildId(env, await loadBotConfig(env))),
+    ]);
+    Object.assign(out, {
+      roleId: settings.roleId,
+      roles: roles || [],
+      requests: (requests || []).map((row) => ({ id: row.id, discordId: row.discord_id, name: row.member_name || '', callsign: callsign.get(row.discord_id) || '', note: row.note || '', createdAt: row.created_at })),
+      attempts: (attempts || []).map((row) => ({ id: row.id, discordId: row.discord_id, name: row.member_name || '', callsign: callsign.get(row.discord_id) || '', timeMs: row.time_ms, crashed: Boolean(row.crashed), passed: Boolean(row.passed), manual: Boolean(row.manual), limitMs: row.limit_ms, note: row.note || '', by: row.recorded_by_name || '', at: row.created_at })),
+      certs: (certs || []).map((row) => ({ discordId: row.discord_id, name: row.full_name || '', callsign: row.tag ? `${row.tag}-${row.number}` : '', certifiedAt: row.certified_at, grantedBy: row.granted_by_name || '', revokedAt: row.revoked_at, revokedBy: row.revoked_by_name || '', reason: row.revoke_reason || '' })),
+      members: (members.results || []).map((row) => ({ id: row.discord_id, name: row.full_name, callsign: `${row.tag}-${row.number}`, certified: certified.has(row.discord_id) })),
+    });
+  }
+  return json(out);
+}
+
+async function requestMsuExam(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  if (!member) return json({ ok: false, error: 'Nemáš v seznamu zaměstnanců volačku.' }, 400);
+  if ((await msuCertifiedIds(env)).has(session.sub)) return json({ ok: false, error: 'Certifikaci MSU už máš.' }, 400);
+  if (await env.DB.prepare("SELECT 1 FROM msu_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first()) {
+    return json({ ok: false, error: 'Žádost o zkoušku už máš podanou — počkej, až ji vedení vyřídí.' }, 400);
+  }
+  const note = String(body?.note || '').slice(0, 300).trim();
+  const id = crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO msu_requests (id, discord_id, member_name, note, status, created_at) VALUES (?1, ?2, ?3, ?4, 'pending', ?5)")
+    .bind(id, session.sub, member.full_name, note || null, new Date().toISOString()).run();
+  const who = `${member.tag}-${member.number} ${member.full_name}`;
+  for (const discordId of (await adminDiscordIds(env)).filter((adminId) => adminId !== session.sub)) {
+    await notify(env, discordId, 'msu_request', `Žádost o zkoušku MSU: ${who}`, 'admin/msu');
+  }
+  await botNotify(env, 'msu_request', [], `🚙 **${who}** žádá o zkoušku MSU.${note ? `\nPoznámka: ${note}` : ''}\n${siteLink(env, 'admin/msu')}`);
+  return json({ ok: true, id });
+}
+
+async function cancelMsuRequest(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await env.DB.prepare("SELECT * FROM msu_requests WHERE id = ?1 AND status = 'pending'").bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
+  if (row.discord_id !== session.sub && !isAdmin(session)) return json({ ok: false, error: 'Tohle není tvoje žádost.' }, 403);
+  await env.DB.prepare("UPDATE msu_requests SET status = 'cancelled', closed_at = ?2, closed_by_name = ?3 WHERE id = ?1").bind(row.id, new Date().toISOString(), session.displayName || null).run();
+  return json({ ok: true });
+}
+
+async function recordMsuAttempt(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
+  if (!member) return json({ ok: false, error: 'Vyber člověka ze seznamu zaměstnanců.' }, 400);
+  const timeMs = parseRaceTime(body?.time);
+  if (!timeMs) return json({ ok: false, error: 'Čas zapiš jako minuty:sekundy, např. 1:45,320 (nebo jen sekundy, např. 105,3).' }, 400);
+  const crashed = body?.crashed === true;
+  const { limitMs } = await msuSettings(env);
+  const automatic = !crashed && timeMs <= limitMs;
+  const verdict = body?.verdict === 'pass' || body?.verdict === 'fail' ? body.verdict : 'auto';
+  const passed = verdict === 'auto' ? automatic : verdict === 'pass';
+  const note = String(body?.note || '').slice(0, 300).trim();
+  const nowIso = new Date().toISOString();
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO msu_attempts (id, discord_id, member_name, time_ms, crashed, limit_ms, passed, manual, note, recorded_by_name, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
+  ).bind(id, discordId, member.full_name, timeMs, crashed ? 1 : 0, limitMs, passed ? 1 : 0, verdict === 'auto' ? 0 : 1, note || null, session.displayName || null, nowIso).run();
+  // the run settles their open request either way
+  await env.DB.prepare("UPDATE msu_requests SET status = 'done', closed_at = ?2, closed_by_name = ?3 WHERE discord_id = ?1 AND status = 'pending'").bind(discordId, nowIso, session.displayName || null).run();
+  let newlyCertified = false;
+  let role = null;
+  if (passed && !(await msuCertifiedIds(env)).has(discordId)) {
+    await env.DB.prepare(
+      `INSERT INTO msu_certs (discord_id, certified_at, attempt_id, granted_by_name) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(discord_id) DO UPDATE SET certified_at = ?2, attempt_id = ?3, granted_by_name = ?4, revoked_at = NULL, revoked_by_name = NULL, revoke_reason = NULL`
+    ).bind(discordId, nowIso, id, session.displayName || null).run();
+    newlyCertified = true;
+    role = await msuSetRole(env, discordId, true);
+  }
+  const time = formatRaceTime(timeMs);
+  const message = passed
+    ? `Zkouška MSU splněná — čas ${time}${crashed ? ' (s nehodou, uznáno vedením)' : ''}. ${newlyCertified ? 'Můžeš řídit QRV.' : ''}`.trim()
+    : `Zkouška MSU nesplněná — čas ${time}${crashed ? ', auto bylo vybourané' : `, limit je ${formatRaceTime(limitMs)}`}. Můžeš si zažádat o další pokus.`;
+  await notify(env, discordId, 'msu_result', message, 'msu');
+  await botNotify(env, 'msu_result', [discordId], `🚙 ${message}`);
+  await logActivity(env, session, 'msu.attempt', `${member.tag}-${member.number} ${member.full_name}: ${time}${crashed ? ' (nehoda)' : ''} — ${passed ? 'splněno' : 'nesplněno'}`, { attemptId: id });
+  return json({ ok: true, id, passed, timeMs, newlyCertified, roleError: role && !role.ok ? role.error : null });
+}
+
+async function revokeMsu(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const reason = String(body?.reason || '').slice(0, 300).trim();
+  if (!reason) return json({ ok: false, error: 'Napiš důvod odebrání.' }, 400);
+  const changed = await env.DB.prepare('UPDATE msu_certs SET revoked_at = ?2, revoked_by_name = ?3, revoke_reason = ?4 WHERE discord_id = ?1 AND revoked_at IS NULL')
+    .bind(discordId, new Date().toISOString(), session.displayName || null, reason).run();
+  if (!changed?.meta?.changes) return json({ ok: false, error: 'Tenhle člověk certifikaci MSU nemá.' }, 404);
+  const role = await msuSetRole(env, discordId, false);
+  await notify(env, discordId, 'msu_result', `Certifikace MSU ti byla odebrána: ${reason}`, 'msu');
+  await logActivity(env, session, 'msu.revoke', `${discordId}: ${reason}`, { discordId });
+  return json({ ok: true, roleError: role && !role.ok ? role.error : null });
+}
+
+async function saveMsuSettings(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const limitMs = parseRaceTime(body?.limit);
+  if (!limitMs) return json({ ok: false, error: 'Limit zapiš jako minuty:sekundy, např. 1:45.' }, 400);
+  const roleId = String(body?.roleId || '').trim();
+  if (roleId && !/^\d{5,25}$/.test(roleId)) return json({ ok: false, error: 'Neplatná role.' }, 400);
+  const nowIso = new Date().toISOString();
+  const upsert = (key, value) => env.DB.prepare(
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3, updated_by_name = ?4`
+  ).bind(key, value, nowIso, session.displayName || null);
+  await env.DB.batch([upsert('msu_time_limit_ms', String(limitMs)), upsert('msu_role', roleId)]);
+  await logActivity(env, session, 'msu.settings', `limit ${formatRaceTime(limitMs)}`, null);
+  return json({ ok: true, limitMs });
 }

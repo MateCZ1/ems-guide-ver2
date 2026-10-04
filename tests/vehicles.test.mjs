@@ -51,6 +51,8 @@ test('člen vidí jen auta, ke kterým je přiřazený — osobně, přes odděl
   await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'person', ref: '3', role: 'lead' });
   await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: med, scope: 'department', ref: 'kardiotest' });
   await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: qrv, scope: 'tag', ref: 'EMT' });
+  // QRV needs the MSU certificate: Diego has it, Olga (also EMT) doesn't
+  ctx.db.prepare("INSERT INTO msu_certs (discord_id, certified_at) VALUES ('2', '2026-01-01T00:00:00.000Z')").run();
 
   const view = async (id) => (await call(ctx, await login(ctx, id, READER), 'GET', '/api/vehicles')).body;
   const carla = await view('3');
@@ -65,14 +67,14 @@ test('člen vidí jen auta, ke kterým je přiřazený — osobně, přes odděl
   assert.deepEqual(diego.vehicles.map((v) => v.myRole), ['user', 'user']);
   assert.deepEqual(diego.vehicles.find((v) => v.callsign === 'MED-12').leads.map((l) => l.name), ['Carla Chief']);
 
-  assert.deepEqual(names((await view('4')).vehicles), ['QRV-1']);
+  assert.deepEqual(names((await view('4')).vehicles), [], 'EMT bez MSU QRV nevidí');
 
   const adminView = (await call(ctx, admin, 'GET', '/api/vehicles')).body;
   assert.deepEqual(names(adminView.vehicles), ['AIR-1', 'MED-12', 'QRV-1']);
   assert.equal(adminView.vehicles.find((v) => v.callsign === 'MED-12').plate, '5EMS123');
   assert.deepEqual(adminView.vehicles.find((v) => v.callsign === 'MED-12').assignments.map((a) => `${a.scope}:${a.name}:${a.role}`).sort(),
     ['department:Cardiology:user', 'person:Carla Chief:lead']);
-  assert.deepEqual(adminView.unassigned.map((m) => m.name).sort(), ['Ben Super', 'Emily Admin'], 'upozornění: kdo nemá žádné auto');
+  assert.deepEqual(adminView.unassigned.map((m) => m.name).sort(), ['Ben Super', 'Emily Admin', 'Olga Outsider'], 'upozornění: kdo nemá žádné auto (QRV bez MSU se nepočítá)');
 });
 
 test('vyřazené auto se do „má auto“ nepočítá', async () => {

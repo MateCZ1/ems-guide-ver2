@@ -2968,3 +2968,41 @@ li.md-sub::marker { color: var(--subtle); }
 .kind-photo-upload { justify-self: start; cursor: pointer; }
 .kind-photo-clear { display: flex; gap: 6px; align-items: flex-start; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .kind-photo [data-kind-delete] { justify-self: start; }
+
+/* ---------- MSU certifikace ---------- */
+.msu-status { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; margin-bottom: 18px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.msu-status.ok { border-color: color-mix(in srgb, #3ecf8e 45%, var(--line)); background: color-mix(in srgb, #3ecf8e 8%, var(--panel)); }
+.msu-status-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--panel-soft); font-size: 20px; font-weight: 800; }
+.msu-status.ok .msu-status-icon { background: #3ecf8e; color: #062016; }
+.msu-status > div:not(.msu-status-actions) { flex: 1 1 260px; }
+.msu-status b { font-size: 16px; }
+.msu-status p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
+.msu-status-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.msu-section { margin-bottom: 22px; }
+.msu-section h2 { margin: 0 0 10px; font-size: 16px; }
+.msu-chip { display: inline-block; padding: 2px 9px; border-radius: 999px; background: var(--panel-soft); color: var(--muted); font-size: 11.5px; font-weight: 800; white-space: nowrap; }
+.msu-chip.ok { background: color-mix(in srgb, #3ecf8e 16%, transparent); color: #3ecf8e; }
+.msu-chip.bad { background: color-mix(in srgb, #ff5c67 14%, transparent); color: #ff7a82; }
+.msu-runs, .msu-board, .msu-req-list, .msu-cert-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+.msu-runs li, .msu-board li, .msu-req-list li, .msu-cert-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13.5px; }
+.msu-runs li:first-child, .msu-board li:first-child, .msu-req-list li:first-child, .msu-cert-list li:first-child { border-top: 0; }
+.msu-runs time { min-width: 90px; color: var(--muted); font-size: 12.5px; }
+.msu-runs b, .msu-board b { font-variant-numeric: tabular-nums; }
+.msu-board .msu-rank { width: 26px; color: var(--subtle); font-weight: 800; }
+.msu-board .msu-who { flex: 1 1 160px; min-width: 0; }
+.msu-board small { color: var(--subtle); font-size: 11.5px; }
+.msu-board em, .msu-req-list em, .msu-cert-list em, .msu-cs { color: var(--accent); font-size: 11.5px; font-style: normal; font-weight: 800; }
+.msu-board li:nth-child(1) .msu-rank { color: #f5c542; }
+.msu-req-list li > span:first-child, .msu-cert-list li > span:first-child { display: grid; flex: 1 1 200px; min-width: 0; }
+.msu-req-list small, .msu-cert-list small { color: var(--muted); font-size: 12px; }
+.msu-req-tools { display: flex; gap: 6px; }
+.msu-requests { margin-bottom: 18px; }
+.exp-form-grid label.msu-crash { display: flex; flex-direction: row; align-items: center; gap: 8px; align-self: end; min-height: 44px; color: var(--text); font-size: 13.5px; }
+.exp-form-grid label.msu-crash input { width: 18px; height: 18px; min-height: 0; }
+.msu-preview { margin: 10px 0 0; font-weight: 800; font-variant-numeric: tabular-nums; }
+.msu-preview.ok { color: #3ecf8e; }
+.msu-preview.bad { color: #ff7a82; }
+.msu-admin-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.msu-settings { margin-top: 10px; }
+.dept-tag.msu-tag { border-color: color-mix(in srgb, #3ecf8e 45%, var(--line)); color: #3ecf8e; }
+@media (max-width: 900px) { .msu-admin-grid { grid-template-columns: 1fr; } }
