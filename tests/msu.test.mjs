@@ -52,3 +52,27 @@ test('nehoda nebo čas nad limitem = nesplněno; správce může výsledek přep
   assert.deepEqual([me.certified, me.revoked.reason], [false, 'Nehoda ve službě']);
   assert.equal((await call(ctx, olga, 'POST', '/api/msu/request', {})).status, 200, 'po odebrání může znovu na zkoušku');
 });
+
+test('po vyhodnocení (jízda nebo zamítnutí) může člověk znovu žádat až za 24 h; vlastní zrušení pauzu nespouští', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const olga = await login(ctx, '4', READER);
+  const ask = () => call(ctx, olga, 'POST', '/api/msu/request', {});
+  const pending = async () => (await call(ctx, olga, 'GET', '/api/msu')).body.me.pendingRequest;
+
+  assert.equal((await ask()).status, 200);
+  assert.equal((await call(ctx, olga, 'DELETE', '/api/msu/request', { id: (await pending()).id })).body.status, 'cancelled');
+  assert.equal((await ask()).status, 200, 'po vlastním zrušení hned znovu');
+
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/msu/request', { id: (await pending()).id, reason: 'Teď není volná trať' })).body.status, 'rejected');
+  assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '4' AND kind = 'msu_result' AND message LIKE '%zamítnuta%'").get());
+  const blocked = await ask();
+  assert.equal(blocked.status, 400, 'po zamítnutí 24 h pauza');
+  assert.ok((await call(ctx, olga, 'GET', '/api/msu')).body.me.nextRequestAt);
+
+  // 25 hours later it's open again; a recorded run is also a decision
+  ctx.db.prepare("UPDATE msu_requests SET closed_at = ?").run(new Date(Date.now() - 25 * 3600e3).toISOString());
+  assert.equal((await ask()).status, 200);
+  await call(ctx, admin, 'POST', '/api/admin/msu/attempt', { discordId: '4', time: '9:59' });
+  assert.equal((await ask()).status, 400, 'po zapsané jízdě taky 24 h');
+});

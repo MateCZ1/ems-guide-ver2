@@ -4865,7 +4865,7 @@
   async function renderMsu() {
     document.title = 'MSU certifikace · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>MSU certifikace</h1><p>Oprávnění řídit QRV a SUV (Medical Support Unit).</p><p class="special-note">Získáš ho zkouškou na čas: zajeď trať pod časový limit a auto nevybourej. Bez certifikace ti QRV nejde přidělit.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>MSU certifikace</h1><p>Oprávnění řídit QRV a SUV (Medical Support Unit).</p><p class="special-note">Získáš ho zkouškou na čas: zajeď trať pod časový limit a auto nevybourej. Bez certifikace ti QRV nejde přidělit. Žádost můžeš mít podanou jen jednu; po jejím vyhodnocení můžeš podat další až za 24 hodin.</p></header>
       <div id="msuBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let data;
     try {
@@ -4888,8 +4888,10 @@
           <p>${me.certified ? `Od ${escapeHtml(msuWhen(me.certifiedAt))}. Smíš řídit QRV.` : me.revoked ? `Odebráno ${escapeHtml(msuWhen(me.revoked.at))}: ${escapeHtml(me.revoked.reason)}` : `Limit na trati: <b>${raceTime(data.limitMs)}</b>, bez nehody.`}</p>
         </div>
         ${me.certified ? '' : me.pendingRequest
-          ? `<div class="msu-status-actions"><span class="msu-chip">Žádost podána ${escapeHtml(msuWhen(me.pendingRequest.createdAt))}</span><button type="button" class="btn ghost small" id="msuCancel">Zrušit žádost</button></div>`
-          : '<div class="msu-status-actions"><button type="button" class="btn primary" id="msuRequest">Zažádat o zkoušku</button></div>'}
+          ? `<div class="msu-status-actions"><span class="msu-chip">Žádost podána ${escapeHtml(msuWhen(me.pendingRequest.createdAt))} — čeká na vedení</span><button type="button" class="btn ghost small" id="msuCancel">Zrušit žádost</button></div>`
+          : me.nextRequestAt
+            ? `<div class="msu-status-actions"><span class="msu-chip">Další žádost od ${escapeHtml(new Date(me.nextRequestAt).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span></div>`
+            : '<div class="msu-status-actions"><button type="button" class="btn primary" id="msuRequest">Zažádat o zkoušku</button></div>'}
       </section>
       ${me.attempts.length ? `<section class="msu-section"><h2>Moje jízdy</h2><ul class="msu-runs">${me.attempts.map((run) => `<li><time>${escapeHtml(msuWhen(run.at))}</time><b>${raceTime(run.timeMs)}</b>${run.crashed ? '<span class="msu-chip bad">nehoda</span>' : ''}<span class="msu-chip ${run.passed ? 'ok' : 'bad'}">${run.passed ? 'splněno' : 'nesplněno'}</span></li>`).join('')}</ul></section>` : ''}
       <section class="msu-section"><h2>Žebříček časů</h2><p class="exp-muted">Nejlepší jízda bez nehody od každého.</p>${msuLeaderboardHtml(data.leaderboard)}</section>`;
@@ -4935,7 +4937,7 @@
         <h3>Žádosti o zkoušku${data.requests.length ? ` (${data.requests.length})` : ''}</h3>
         ${data.requests.length ? `<ul class="msu-req-list">${data.requests.map((req) => `<li>
           <span><b><em>${escapeHtml(req.callsign)}</em> ${escapeHtml(req.name)}</b><small>${escapeHtml(msuWhen(req.createdAt))}${req.note ? ` · ${escapeHtml(req.note)}` : ''}</small></span>
-          <span class="msu-req-tools"><button type="button" class="btn primary small" data-msu-run="${escapeHtml(req.discordId)}">Zapsat jízdu</button><button type="button" class="btn ghost small" data-msu-cancel="${escapeHtml(req.id)}">Zrušit</button></span>
+          <span class="msu-req-tools"><button type="button" class="btn primary small" data-msu-run="${escapeHtml(req.discordId)}">Zapsat jízdu</button><button type="button" class="btn ghost small danger" data-msu-cancel="${escapeHtml(req.id)}">Zamítnout</button></span>
         </li>`).join('')}</ul>` : '<p class="exp-muted">Nikdo zrovna nečeká na zkoušku.</p>'}
       </section>
       <form class="exp-form" id="msuForm">
@@ -5003,8 +5005,9 @@
     $$('[data-msu-run]', list).forEach((button) => { button.onclick = () => { msuPrefill = button.dataset.msuRun; $('#msuWho').value = msuPrefill; $('#msuTime').focus(); $('#msuForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); }; });
     $$('[data-msu-cancel]', list).forEach((button) => {
       button.onclick = async () => {
-        if (!confirm('Zrušit tuhle žádost o zkoušku?')) return;
-        try { await postJson('/api/msu/request', { id: button.dataset.msuCancel }, 'DELETE'); renderMsuAdmin(); } catch (error) { alert(error.message); }
+        const reason = prompt('Zamítnout žádost o zkoušku? Důvod (nepovinný) uvidí žadatel. Novou žádost pak může podat až za 24 hodin.', '');
+        if (reason === null) return;
+        try { await postJson('/api/msu/request', { id: button.dataset.msuCancel, reason }, 'DELETE'); showToast('Žádost zamítnuta.'); renderMsuAdmin(); } catch (error) { alert(error.message); }
       };
     });
     $$('[data-msu-revoke]', list).forEach((button) => {

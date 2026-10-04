@@ -8635,6 +8635,15 @@ async function saveExpensePayee(request, env, session) {
 // crash passes — the admin may overrule it. A pass grants the certificate and
 // the MSU role on the notification Discord; an admin may revoke it again.
 const MSU_DEFAULT_LIMIT_MS = 120000;
+const MSU_REQUEST_COOLDOWN_MS = 24 * 3600 * 1000; // after a request is decided (run recorded or rejected)
+
+// When this person may ask for the exam again (ISO), or null when they may now.
+async function msuNextRequestAt(env, discordId) {
+  const last = await env.DB.prepare("SELECT closed_at FROM msu_requests WHERE discord_id = ?1 AND status IN ('done', 'rejected') ORDER BY closed_at DESC LIMIT 1").bind(discordId).first();
+  if (!last?.closed_at) return null;
+  const next = new Date(new Date(last.closed_at).getTime() + MSU_REQUEST_COOLDOWN_MS);
+  return next.getTime() > Date.now() ? next.toISOString() : null;
+}
 
 async function msuSettings(env) {
   const { results } = await env.DB.prepare("SELECT key, value FROM bot_config WHERE key IN ('msu_time_limit_ms', 'msu_role')").all();
@@ -8698,6 +8707,7 @@ async function getMsuOverview(env, session) {
       certifiedAt: mine && !mine.revoked_at ? mine.certified_at : null,
       revoked: mine?.revoked_at ? { at: mine.revoked_at, reason: mine.revoke_reason || '' } : null,
       pendingRequest: myRequest ? { id: myRequest.id, createdAt: myRequest.created_at } : null,
+      nextRequestAt: myRequest ? null : await msuNextRequestAt(env, session.sub),
       attempts: (myAttempts.results || []).map((row) => ({ timeMs: row.time_ms, crashed: Boolean(row.crashed), passed: Boolean(row.passed), at: row.created_at })),
     },
     leaderboard: (best || []).map((row) => ({ name: row.member_name || '', callsign: callsign.get(row.discord_id) || '', bestMs: row.best, runs: row.runs, certified: certified.has(row.discord_id) })),
@@ -8736,6 +8746,11 @@ async function requestMsuExam(request, env, session) {
   if (await env.DB.prepare("SELECT 1 FROM msu_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first()) {
     return json({ ok: false, error: 'Žádost o zkoušku už máš podanou — počkej, až ji vedení vyřídí.' }, 400);
   }
+  const nextAt = await msuNextRequestAt(env, session.sub);
+  if (nextAt) {
+    const when = new Date(nextAt).toLocaleString('cs-CZ', { timeZone: PRAGUE_TZ, day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return json({ ok: false, error: `Další žádost o zkoušku můžeš podat až 24 hodin po vyhodnocení té předchozí — od ${when}.`, nextRequestAt: nextAt }, 400);
+  }
   const note = String(body?.note || '').slice(0, 300).trim();
   const id = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO msu_requests (id, discord_id, member_name, note, status, created_at) VALUES (?1, ?2, ?3, ?4, 'pending', ?5)")
@@ -8758,9 +8773,19 @@ async function cancelMsuRequest(request, env, session) {
   }
   const row = await env.DB.prepare("SELECT * FROM msu_requests WHERE id = ?1 AND status = 'pending'").bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
-  if (row.discord_id !== session.sub && !isAdmin(session)) return json({ ok: false, error: 'Tohle není tvoje žádost.' }, 403);
-  await env.DB.prepare("UPDATE msu_requests SET status = 'cancelled', closed_at = ?2, closed_by_name = ?3 WHERE id = ?1").bind(row.id, new Date().toISOString(), session.displayName || null).run();
-  return json({ ok: true });
+  const own = row.discord_id === session.sub;
+  if (!own && !isAdmin(session)) return json({ ok: false, error: 'Tohle není tvoje žádost.' }, 403);
+  // withdrawing your own request is free; an admin turning it down is a decision (24 h pause)
+  const status = own ? 'cancelled' : 'rejected';
+  await env.DB.prepare('UPDATE msu_requests SET status = ?2, closed_at = ?3, closed_by_name = ?4 WHERE id = ?1').bind(row.id, status, new Date().toISOString(), session.displayName || null).run();
+  if (status === 'rejected') {
+    const reason = String(body?.reason || '').slice(0, 300).trim();
+    const message = `Žádost o zkoušku MSU byla zamítnuta${reason ? `: ${reason}` : '.'} Novou můžeš podat za 24 hodin.`;
+    await notify(env, row.discord_id, 'msu_result', message, 'msu');
+    await botNotify(env, 'msu_result', [row.discord_id], `🚙 ${message}`);
+    await logActivity(env, session, 'msu.reject', `${row.member_name || row.discord_id}${reason ? `: ${reason}` : ''}`, { requestId: row.id });
+  }
+  return json({ ok: true, status });
 }
 
 async function recordMsuAttempt(request, env, session) {
