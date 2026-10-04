@@ -14,13 +14,13 @@ test('žádost o zkoušku → jízda pod limitem bez nehody = certifikace + role
   assert.equal((await call(ctx, diego, 'POST', '/api/msu/request', { note: 'Klidně večer' })).status, 200);
   assert.equal((await call(ctx, diego, 'POST', '/api/msu/request', {})).status, 400, 'jedna žádost naráz');
   assert.equal((await call(ctx, admin, 'GET', '/api/msu')).body.requests.length, 1);
-  assert.equal((await call(ctx, diego, 'POST', '/api/admin/msu/attempt', { discordId: '2', time: '1:00' })).status, 403, 'časy zapisuje jen správce');
+  assert.equal((await call(ctx, diego, 'POST', '/api/admin/msu/attempt', { discordId: '2', result: 'pass', time: '1:00' })).status, 403, 'časy zapisuje jen správce');
 
   const qrv = (await call(ctx, admin, 'POST', '/api/vehicles', { callsign: 'QRV-1', kind: 'qrv' })).body.id;
   assert.equal((await call(ctx, admin, 'POST', '/api/vehicles/assign', { vehicleId: qrv, scope: 'person', ref: '2' })).status, 400, 'bez MSU ke QRV ne');
 
   ctx.sent.length = 0;
-  const run = await call(ctx, admin, 'POST', '/api/admin/msu/attempt', { discordId: '2', time: '1:42,500', crashed: false });
+  const run = await call(ctx, admin, 'POST', '/api/admin/msu/attempt', { discordId: '2', result: 'pass', time: '1:42,500' });
   assert.deepEqual([run.status, run.body.passed, run.body.timeMs, run.body.newlyCertified], [200, true, 102500, true]);
   assert.ok(ctx.sent.some((m) => m.roleChange && m.roleChange.member === '2' && m.roleChange.role === MSU_ROLE && m.roleChange.add), 'role MSU přidělena');
   const mine = (await call(ctx, diego, 'GET', '/api/msu')).body.me;
@@ -30,18 +30,20 @@ test('žádost o zkoušku → jízda pod limitem bez nehody = certifikace + role
   assert.equal((await call(ctx, admin, 'GET', '/api/roster')).body.members.find((m) => m.discordId === '2').msu, true, 'štítek u zaměstnanců');
 });
 
-test('nehoda nebo čas nad limitem = nesplněno; správce může výsledek přepsat; žebříček bere čisté jízdy; odebrání vezme roli', async () => {
+test('výsledek je uspěl/neuspěl; čas jen u úspěchu; žebříček z úspěšných jízd; odebrání vezme roli', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
   await call(ctx, admin, 'POST', '/api/admin/msu/settings', { limit: '1:45', roleId: MSU_ROLE });
   const attempt = (body) => call(ctx, admin, 'POST', '/api/admin/msu/attempt', body);
-  assert.equal((await attempt({ discordId: '4', time: '1:30', crashed: true })).body.passed, false, 'vybourané');
-  assert.equal((await attempt({ discordId: '4', time: '1:50' })).body.passed, false, 'pomalé');
-  assert.equal((await attempt({ discordId: '4', time: '1:50', verdict: 'pass', note: 'Trať byla mokrá' })).body.passed, true, 'uznáno ručně');
-  assert.equal((await attempt({ discordId: '3', time: 'rychle' })).status, 400);
-  await attempt({ discordId: '3', time: '95.2' });
+  assert.equal((await attempt({ discordId: '4' })).status, 400, 'bez výsledku ne');
+  assert.equal((await attempt({ discordId: '4', result: 'pass' })).status, 400, 'úspěch bez času ne');
+  const failed = await attempt({ discordId: '4', result: 'fail', note: 'Vyboural v zatáčce' });
+  assert.deepEqual([failed.status, failed.body.passed, failed.body.timeMs], [200, false, 0], 'neúspěch bez času jde');
+  assert.equal((await attempt({ discordId: '4', result: 'pass', time: '4:30' })).body.passed, true, 'admin rozhoduje — i nad limitem');
+  assert.equal((await attempt({ discordId: '3', result: 'pass', time: 'rychle' })).status, 400);
+  await attempt({ discordId: '3', result: 'pass', time: '95.2' });
   const board = (await call(ctx, admin, 'GET', '/api/msu')).body.leaderboard;
-  assert.deepEqual(board.map((row) => [row.callsign, row.bestMs]), [['PM-1', 95200], ['EMT-2', 110000]], 'nejlepší čistá jízda, vybourané se nepočítají');
+  assert.deepEqual(board.map((row) => [row.callsign, row.bestMs]), [['PM-1', 95200], ['EMT-2', 270000]], 'žebříček jen z úspěšných jízd s časem');
 
   ctx.sent.length = 0;
   assert.equal((await call(ctx, admin, 'POST', '/api/admin/msu/revoke', { discordId: '4' })).status, 400, 'bez důvodu ne');
@@ -73,6 +75,6 @@ test('po vyhodnocení (jízda nebo zamítnutí) může člověk znovu žádat a�
   // 25 hours later it's open again; a recorded run is also a decision
   ctx.db.prepare("UPDATE msu_requests SET closed_at = ?").run(new Date(Date.now() - 25 * 3600e3).toISOString());
   assert.equal((await ask()).status, 200);
-  await call(ctx, admin, 'POST', '/api/admin/msu/attempt', { discordId: '4', time: '9:59' });
+  await call(ctx, admin, 'POST', '/api/admin/msu/attempt', { discordId: '4', result: 'fail' });
   assert.equal((await ask()).status, 400, 'po zapsané jízdě taky 24 h');
 });

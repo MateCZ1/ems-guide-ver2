@@ -8693,7 +8693,7 @@ async function getMsuOverview(env, session) {
     env.DB.prepare('SELECT time_ms, crashed, passed, created_at FROM msu_attempts WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 20').bind(session.sub).all(),
     env.DB.prepare("SELECT id, created_at, note FROM msu_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first(),
     // leaderboard: everyone's best clean run
-    env.DB.prepare('SELECT discord_id, member_name, MIN(time_ms) AS best, COUNT(*) AS runs FROM msu_attempts WHERE crashed = 0 GROUP BY discord_id ORDER BY best ASC LIMIT 15').all(),
+    env.DB.prepare('SELECT discord_id, member_name, MIN(time_ms) AS best, COUNT(*) AS runs FROM msu_attempts WHERE passed = 1 AND time_ms > 0 GROUP BY discord_id ORDER BY best ASC LIMIT 15').all(),
     env.DB.prepare('SELECT discord_id, tag, number FROM roster_members').all(),
   ]);
   const callsign = new Map((roster.results || []).map((row) => [row.discord_id, `${row.tag}-${row.number}`]));
@@ -8800,20 +8800,21 @@ async function recordMsuAttempt(request, env, session) {
   const discordId = String(body?.discordId || '').trim();
   const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
   if (!member) return json({ ok: false, error: 'Vyber člověka ze seznamu zaměstnanců.' }, 400);
-  const timeMs = parseRaceTime(body?.time);
-  if (!timeMs) return json({ ok: false, error: 'Čas zapiš jako minuty:sekundy, např. 1:45,320 (nebo jen sekundy, např. 105,3).' }, 400);
-  const crashed = body?.crashed === true;
+  // the admin decides: passed (time required, for the leaderboard) or failed (time optional)
+  const passed = body?.result === 'pass';
+  if (!passed && body?.result !== 'fail') return json({ ok: false, error: 'Vyber, jestli uspěl, nebo neuspěl.' }, 400);
+  const rawTime = String(body?.time || '').trim();
+  const timeMs = rawTime ? parseRaceTime(rawTime) : 0;
+  if (timeMs === null) return json({ ok: false, error: 'Čas zapiš jako minuty:sekundy, např. 3:58,200 (nebo jen sekundy).' }, 400);
+  if (passed && !timeMs) return json({ ok: false, error: 'U úspěšné jízdy zapiš čas.' }, 400);
   const { limitMs } = await msuSettings(env);
-  const automatic = !crashed && timeMs <= limitMs;
-  const verdict = body?.verdict === 'pass' || body?.verdict === 'fail' ? body.verdict : 'auto';
-  const passed = verdict === 'auto' ? automatic : verdict === 'pass';
   const note = String(body?.note || '').slice(0, 300).trim();
   const nowIso = new Date().toISOString();
   const id = crypto.randomUUID();
   await env.DB.prepare(
     `INSERT INTO msu_attempts (id, discord_id, member_name, time_ms, crashed, limit_ms, passed, manual, note, recorded_by_name, created_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
-  ).bind(id, discordId, member.full_name, timeMs, crashed ? 1 : 0, limitMs, passed ? 1 : 0, verdict === 'auto' ? 0 : 1, note || null, session.displayName || null, nowIso).run();
+  ).bind(id, discordId, member.full_name, timeMs, 0, limitMs, passed ? 1 : 0, 0, note || null, session.displayName || null, nowIso).run();
   // the run settles their open request either way
   await env.DB.prepare("UPDATE msu_requests SET status = 'done', closed_at = ?2, closed_by_name = ?3 WHERE discord_id = ?1 AND status = 'pending'").bind(discordId, nowIso, session.displayName || null).run();
   let newlyCertified = false;
@@ -8826,13 +8827,13 @@ async function recordMsuAttempt(request, env, session) {
     newlyCertified = true;
     role = await msuSetRole(env, discordId, true);
   }
-  const time = formatRaceTime(timeMs);
+  const time = timeMs ? formatRaceTime(timeMs) : '';
   const message = passed
-    ? `Zkouška MSU splněná — čas ${time}${crashed ? ' (s nehodou, uznáno vedením)' : ''}. ${newlyCertified ? 'Můžeš řídit QRV.' : ''}`.trim()
-    : `Zkouška MSU nesplněná — čas ${time}${crashed ? ', auto bylo vybourané' : `, limit je ${formatRaceTime(limitMs)}`}. Můžeš si zažádat o další pokus.`;
+    ? `Zkouška MSU splněná — čas ${time}. ${newlyCertified ? 'Můžeš řídit QRV.' : ''}`.trim()
+    : `Zkouška MSU nesplněná${time ? ` (čas ${time})` : ''}${note ? ` — ${note}` : ''}. O další pokus si můžeš zažádat za 24 hodin.`;
   await notify(env, discordId, 'msu_result', message, 'msu');
   await botNotify(env, 'msu_result', [discordId], `🚙 ${message}`);
-  await logActivity(env, session, 'msu.attempt', `${member.tag}-${member.number} ${member.full_name}: ${time}${crashed ? ' (nehoda)' : ''} — ${passed ? 'splněno' : 'nesplněno'}`, { attemptId: id });
+  await logActivity(env, session, 'msu.attempt', `${member.tag}-${member.number} ${member.full_name}: ${passed ? 'uspěl' : 'neuspěl'}${time ? ` (${time})` : ''}`, { attemptId: id });
   return json({ ok: true, id, passed, timeMs, newlyCertified, roleError: role && !role.ok ? role.error : null });
 }
 

@@ -4893,7 +4893,7 @@
             ? `<div class="msu-status-actions"><span class="msu-chip">Další žádost od ${escapeHtml(new Date(me.nextRequestAt).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span></div>`
             : '<div class="msu-status-actions"><button type="button" class="btn primary" id="msuRequest">Zažádat o zkoušku</button></div>'}
       </section>
-      ${me.attempts.length ? `<section class="msu-section"><h2>Moje jízdy</h2><ul class="msu-runs">${me.attempts.map((run) => `<li><time>${escapeHtml(msuWhen(run.at))}</time><b>${raceTime(run.timeMs)}</b>${run.crashed ? '<span class="msu-chip bad">nehoda</span>' : ''}<span class="msu-chip ${run.passed ? 'ok' : 'bad'}">${run.passed ? 'splněno' : 'nesplněno'}</span></li>`).join('')}</ul></section>` : ''}
+      ${me.attempts.length ? `<section class="msu-section"><h2>Moje jízdy</h2><ul class="msu-runs">${me.attempts.map((run) => `<li><time>${escapeHtml(msuWhen(run.at))}</time><b>${run.timeMs ? raceTime(run.timeMs) : '—'}</b><span class="msu-chip ${run.passed ? 'ok' : 'bad'}">${run.passed ? 'uspěl' : 'neuspěl'}</span></li>`).join('')}</ul></section>` : ''}
       <section class="msu-section"><h2>Žebříček časů</h2><p class="exp-muted">Nejlepší jízda bez nehody od každého.</p>${msuLeaderboardHtml(data.leaderboard)}</section>`;
     const requestButton = $('#msuRequest');
     if (requestButton) requestButton.onclick = async () => {
@@ -4944,10 +4944,12 @@
         <h3>Zapsat jízdu</h3>
         <div class="exp-form-grid">
           <label class="wide">Kdo jel<select id="msuWho" required><option value="">— vyber —</option>${data.members.map((member) => `<option value="${escapeHtml(member.id)}"${msuPrefill === member.id ? ' selected' : ''}>${escapeHtml(member.callsign)} · ${escapeHtml(member.name)}${member.certified ? ' (už má MSU)' : ''}</option>`).join('')}</select></label>
-          <label>Čas<input type="text" id="msuTime" placeholder="1:42,500" autocomplete="off" required></label>
-          <label>Výsledek<select id="msuVerdict"><option value="auto">Podle limitu (${raceTime(data.limitMs)})</option><option value="pass">Uznat ručně</option><option value="fail">Neuznat ručně</option></select></label>
-          <label class="msu-crash"><input type="checkbox" id="msuCrashed"> Auto vybourané</label>
-          <label class="wider">Poznámka<input type="text" id="msuNote" maxlength="300" placeholder="např. mokrá trať, výjimka schválena vedením"></label>
+          <fieldset class="msu-result"><legend>Výsledek</legend>
+            <label><input type="radio" name="msuResult" value="pass"> Uspěl</label>
+            <label><input type="radio" name="msuResult" value="fail"> Neuspěl</label>
+          </fieldset>
+          <label id="msuTimeField">Čas<input type="text" id="msuTime" placeholder="3:58,200" autocomplete="off"></label>
+          <label class="wider">Poznámka<input type="text" id="msuNote" maxlength="300" placeholder="např. vyboural v zatáčce u přístavu"></label>
         </div>
         <p class="msu-preview" id="msuPreview"></p>
         <div class="exp-form-actions"><button type="submit" class="btn primary small">Zapsat jízdu</button></div>
@@ -4961,9 +4963,9 @@
       <section class="exp-list-wrap"><h3>Poslední jízdy</h3>
         ${data.attempts.length ? `<div class="exp-list">${data.attempts.map((run) => `<div class="exp-row">
           <span class="exp-date">${escapeHtml(msuWhen(run.at))}</span>
-          <span class="exp-main"><b><em class="msu-cs">${escapeHtml(run.callsign)}</em> ${escapeHtml(run.name)}</b><small>${run.crashed ? '<span class="msu-chip bad">nehoda</span> ' : ''}${run.manual ? '<span class="msu-chip">ručně</span> ' : ''}${escapeHtml(run.note)}</small><small class="exp-by">zapsal/a ${escapeHtml(run.by)} · limit ${run.limitMs ? raceTime(run.limitMs) : '—'}</small></span>
-          <b class="exp-amount">${raceTime(run.timeMs)}</b>
-          <span class="msu-chip ${run.passed ? 'ok' : 'bad'}">${run.passed ? 'splněno' : 'nesplněno'}</span>
+          <span class="exp-main"><b><em class="msu-cs">${escapeHtml(run.callsign)}</em> ${escapeHtml(run.name)}</b><small>${escapeHtml(run.note)}</small><small class="exp-by">zapsal/a ${escapeHtml(run.by)}</small></span>
+          <b class="exp-amount">${run.timeMs ? raceTime(run.timeMs) : '—'}</b>
+          <span class="msu-chip ${run.passed ? 'ok' : 'bad'}">${run.passed ? 'uspěl' : 'neuspěl'}</span>
         </div>`).join('')}</div>` : '<div class="empty-card">Zatím žádná jízda.</div>'}
       </section>
       <details class="exp-payees"${data.roleId ? '' : ' open'}>
@@ -4976,25 +4978,29 @@
         <p class="exp-muted">Role se přidělí při splnění zkoušky a odebere při odebrání certifikace. Bot musí mít právo „Spravovat role“ a jeho role musí být v seznamu rolí nad rolí MSU.</p>
       </details>`;
 
+    // time is only needed for a pass; warn (not block) when it's over the limit
+    const result = () => $('input[name="msuResult"]:checked')?.value || '';
     const preview = () => {
-      const ms = parseRace($('#msuTime').value);
-      const verdict = $('#msuVerdict').value;
-      const crashed = $('#msuCrashed').checked;
+      const passed = result() === 'pass';
+      $('#msuTimeField').hidden = result() !== 'pass';
+      $('#msuTime').required = passed;
       const box = $('#msuPreview');
-      if (!ms) { box.textContent = ''; box.className = 'msu-preview'; return; }
-      const passed = verdict === 'auto' ? !crashed && ms <= data.limitMs : verdict === 'pass';
-      box.className = `msu-preview ${passed ? 'ok' : 'bad'}`;
-      box.textContent = `${raceTime(ms)} → ${passed ? 'SPLNĚNO' : 'NESPLNĚNO'}${verdict === 'auto' ? (crashed ? ' (nehoda)' : ms > data.limitMs ? ` (o ${raceTime(ms - data.limitMs)} nad limitem)` : '') : ' (ručně)'}`;
+      const ms = parseRace($('#msuTime').value);
+      box.className = `msu-preview ${passed && ms > data.limitMs ? 'bad' : ''}`;
+      box.textContent = passed && ms > data.limitMs ? `Pozor: ${raceTime(ms)} je o ${raceTime(ms - data.limitMs)} nad limitem ${raceTime(data.limitMs)}.` : '';
     };
-    ['#msuTime', '#msuVerdict', '#msuCrashed'].forEach((selector) => { $(selector).addEventListener('input', preview); $(selector).addEventListener('change', preview); });
+    $$('input[name="msuResult"]').forEach((input) => { input.onchange = preview; });
+    $('#msuTime').addEventListener('input', preview);
+    preview();
     $('#msuForm').onsubmit = async (event) => {
       event.preventDefault();
       const submit = $('#msuForm [type="submit"]');
       submit.disabled = true;
       try {
-        const result = await postJson('/api/admin/msu/attempt', { discordId: $('#msuWho').value, time: $('#msuTime').value, crashed: $('#msuCrashed').checked, verdict: $('#msuVerdict').value, note: $('#msuNote').value });
-        showToast(result.passed ? (result.newlyCertified ? 'Splněno — certifikace MSU udělena.' : 'Zapsáno jako splněné.') : 'Zapsáno jako nesplněné.');
-        if (result.roleError) alert(`Certifikace je udělená, ale roli na Discordu se nepodařilo přidat: ${result.roleError}`);
+        if (!result()) { alert('Vyber, jestli uspěl, nebo neuspěl.'); submit.disabled = false; return; }
+        const outcome = await postJson('/api/admin/msu/attempt', { discordId: $('#msuWho').value, result: result(), time: result() === 'pass' ? $('#msuTime').value : '', note: $('#msuNote').value });
+        showToast(outcome.passed ? (outcome.newlyCertified ? 'Uspěl — certifikace MSU udělena.' : 'Zapsáno jako úspěšná jízda.') : 'Zapsáno jako neúspěšná jízda.');
+        if (outcome.roleError) alert(`Certifikace je udělená, ale roli na Discordu se nepodařilo přidat: ${outcome.roleError}`);
         msuPrefill = null;
         renderMsuAdmin();
       } catch (error) {
