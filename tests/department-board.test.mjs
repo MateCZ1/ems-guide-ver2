@@ -23,6 +23,9 @@ function makeEnv() {
 
   const statement = (sql, args) => ({
     async all() {
+      if (sql.startsWith('SELECT id, application_required FROM department_postings')) {
+        return { results: [...postings.values()].filter((p) => p.department_id === args[0]) };
+      }
       if (sql.includes('FROM department_postings')) {
         const rows = [...postings.values()]
           .map((p) => ({ ...p, department_name: departments.get(p.department_id)?.name }))
@@ -92,12 +95,12 @@ function makeEnv() {
         const key = `${args[0]}|${args[1]}`;
         memberDepartments.set(key, { discord_id: args[0], department_id: args[1], is_chief: args[2] });
       } else if (sql.startsWith('INSERT INTO department_postings')) {
-        postings.set(args[0], { id: args[0], department_id: args[1], title: args[2], content: args[3], created_by_name: args[5], created_at: args[6] });
+        postings.set(args[0], { id: args[0], department_id: args[1], title: args[2], content: args[3], created_by_name: args[5], created_at: args[6], application_required: args[7], application_prompt: args[8] });
       } else if (sql.startsWith('DELETE FROM department_postings')) {
         postings.delete(args[0]);
       } else if (sql.startsWith('INSERT INTO department_accreditation_requests')) {
         requests.set(args[0], {
-          id: args[0], department_id: args[1], discord_id: args[2], applicant_name: args[3], message: args[4], status: 'pending', created_at: args[5],
+          id: args[0], department_id: args[1], discord_id: args[2], applicant_name: args[3], message: args[4], status: 'pending', created_at: args[5], posting_id: args[6],
         });
       } else if (sql.startsWith('UPDATE department_accreditation_requests SET status')) {
         const r = requests.get(args[0]);
@@ -288,4 +291,44 @@ test('plain čtenář bez chief role nesmí zveřejnit oznámení ani vyřídit 
   const requestId = [...db.requests.values()][0].id;
   const decided = await call(env, readerCookie, 'POST', '/api/department-board/requests/decide', { id: requestId, approve: true });
   assert.equal(decided.status, 403);
+});
+
+test('nábor s písemnou přihláškou: bez textu žádost neprojde, s textem ano a chief ho vidí', async () => {
+  const { env, db } = makeEnv();
+  db.members.set('2', { discord_id: '2', tag: 'EMT', number: 1, full_name: 'Chief Cardio', active: 1 });
+  directAssign(db, '2', 'cardiology', true);
+  const chiefCookie = await loginCookie(env, READER_ROLES, { id: '2', nick: null });
+  await call(env, chiefCookie, 'POST', '/api/department-board/postings', { departmentId: 'cardiology', title: 'Hledáme posily', content: 'Přidej se.', applicationRequired: true, applicationPrompt: 'Proč k nám?' });
+  db.members.set('3', { discord_id: '3', tag: 'EMT', number: 2, full_name: 'Zájemce Nový', active: 1 });
+  const applicantCookie = await loginCookie(env, READER_ROLES, { id: '3', nick: null });
+
+  const board = await (await call(env, applicantCookie, 'GET', '/api/department-board')).json();
+  assert.equal(board.postings[0].applicationRequired, true);
+  assert.equal(board.postings[0].applicationPrompt, 'Proč k nám?');
+  const postingId = board.postings[0].id;
+
+  const empty = await call(env, applicantCookie, 'POST', '/api/department-board/requests', { departmentId: 'cardiology', postingId });
+  assert.equal(empty.status, 400);
+  const noPosting = await call(env, applicantCookie, 'POST', '/api/department-board/requests', { departmentId: 'cardiology', message: 'krátké' });
+  assert.equal(noPosting.status, 400);
+
+  const letter = 'Dobrý den, rád bych se přidal ke kardiologii, mám za sebou 40 výjezdů.';
+  const ok = await call(env, applicantCookie, 'POST', '/api/department-board/requests', { departmentId: 'cardiology', postingId, message: letter });
+  assert.equal(ok.status, 200);
+  const chiefBoard = await (await call(env, chiefCookie, 'GET', '/api/department-board')).json();
+  assert.equal(chiefBoard.pendingRequests[0].message, letter);
+});
+
+test('nábor bez přihlášky dál projde i bez textu', async () => {
+  const { env, db } = makeEnv();
+  db.members.set('2', { discord_id: '2', tag: 'EMT', number: 1, full_name: 'Chief Cardio', active: 1 });
+  directAssign(db, '2', 'cardiology', true);
+  const chiefCookie = await loginCookie(env, READER_ROLES, { id: '2', nick: null });
+  await call(env, chiefCookie, 'POST', '/api/department-board/postings', { departmentId: 'cardiology', title: 'Hledáme', content: 'x', applicationRequired: false });
+  db.members.set('3', { discord_id: '3', tag: 'EMT', number: 2, full_name: 'Zájemce Nový', active: 1 });
+  const applicantCookie = await loginCookie(env, READER_ROLES, { id: '3', nick: null });
+  const board = await (await call(env, applicantCookie, 'GET', '/api/department-board')).json();
+  assert.equal(board.postings[0].applicationRequired, false);
+  const ok = await call(env, applicantCookie, 'POST', '/api/department-board/requests', { departmentId: 'cardiology', postingId: board.postings[0].id });
+  assert.equal(ok.status, 200);
 });

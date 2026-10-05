@@ -4062,7 +4062,7 @@ async function getDepartmentBoard(request, env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const [{ results: postingRows }, allDepartments, { results: myDeptRows }, { results: myPendingRows }, { results: reqRows }] = await Promise.all([
     env.DB.prepare(
-      `SELECT dp.id, dp.department_id, rd.name AS department_name, dp.title, dp.content, dp.created_by_name, dp.created_at
+      `SELECT dp.id, dp.department_id, rd.name AS department_name, dp.title, dp.content, dp.created_by_name, dp.created_at, dp.application_required, dp.application_prompt
        FROM department_postings dp
        JOIN roster_departments rd ON rd.id = dp.department_id
        ORDER BY dp.created_at DESC`
@@ -4092,6 +4092,8 @@ async function getDepartmentBoard(request, env, session) {
     content: row.content,
     createdBy: row.created_by_name || '',
     createdAt: row.created_at,
+    applicationRequired: Boolean(row.application_required),
+    applicationPrompt: row.application_prompt || '',
     canManage: manageableDeptIds.has(row.department_id),
     myStatus: myMemberDeptIds.has(row.department_id) ? 'member' : (myPendingDeptIds.has(row.department_id) ? 'pending' : 'none'),
   }));
@@ -4128,6 +4130,8 @@ async function createDepartmentPosting(request, env, session) {
   const title = String(body?.title || '').slice(0, 120).trim();
   const content = String(body?.content || '').slice(0, 4000).trim();
   if (!departmentId || !title || !content) return json({ ok: false, error: 'Vyplň oddělení, nadpis i text oznámení.' }, 400);
+  const applicationRequired = body?.applicationRequired === true;
+  const applicationPrompt = applicationRequired ? String(body?.applicationPrompt || '').slice(0, 300).trim() : '';
   if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
@@ -4142,10 +4146,10 @@ async function createDepartmentPosting(request, env, session) {
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
-    'INSERT INTO department_postings (id, department_id, title, content, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)'
-  ).bind(id, departmentId, title, content, session.sub, session.displayName || null, nowIso).run();
+    'INSERT INTO department_postings (id, department_id, title, content, created_by_id, created_by_name, created_at, application_required, application_prompt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)'
+  ).bind(id, departmentId, title, content, session.sub, session.displayName || null, nowIso, applicationRequired ? 1 : 0, applicationPrompt || null).run();
   await logActivity(env, session, 'department.posting_create', `${department.name} — ${title}`, { departmentId });
-  await botNotify(env, 'posting_created', [], `📌 **${department.name}** hledá nové lidi: **${title}**\nŽádost o akreditaci pošleš na nástěnce: ${siteLink(env, 'board')}`, null, ping);
+  await botNotify(env, 'posting_created', [], `📌 **${department.name}** hledá nové lidi: **${title}**\n${applicationRequired ? 'Žádost o akreditaci s písemnou přihláškou' : 'Žádost o akreditaci'} pošleš na nástěnce: ${siteLink(env, 'board')}`, null, ping);
   return json({ ok: true, id });
 }
 
@@ -4176,7 +4180,8 @@ async function requestDepartmentAccreditation(request, env, session) {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
   const departmentId = String(body?.departmentId || '').trim();
-  const message = String(body?.message || '').slice(0, 500).trim();
+  const message = String(body?.message || '').slice(0, 3000).trim();
+  const postingId = String(body?.postingId || '').trim();
   if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
@@ -4186,16 +4191,22 @@ async function requestDepartmentAccreditation(request, env, session) {
   if (already) return json({ ok: false, error: 'Do tohohle oddělení už patříš.' }, 400);
   const pending = await env.DB.prepare("SELECT 1 AS x FROM department_accreditation_requests WHERE discord_id = ?1 AND department_id = ?2 AND status = 'pending'").bind(session.sub, departmentId).first();
   if (pending) return json({ ok: false, error: 'Žádost na tohle oddělení už čeká na vyřízení.' }, 400);
+  // The Chief can ask for a written application. Requests aren't strictly tied
+  // to one notice, so without a postingId any notice asking for it counts.
+  const { results: deptPostings } = await env.DB.prepare('SELECT id, application_required FROM department_postings WHERE department_id = ?1').bind(departmentId).all();
+  const posting = (deptPostings || []).find((row) => row.id === postingId) || null;
+  const applicationRequired = posting ? Boolean(posting.application_required) : (deptPostings || []).some((row) => row.application_required);
+  if (applicationRequired && message.length < 20) return json({ ok: false, error: 'Tenhle nábor vyžaduje písemnou přihlášku — napiš aspoň pár vět.' }, 400);
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
-    "INSERT INTO department_accreditation_requests (id, department_id, discord_id, applicant_name, message, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)"
-  ).bind(id, departmentId, session.sub, member.full_name, message || null, nowIso).run();
+    "INSERT INTO department_accreditation_requests (id, department_id, discord_id, applicant_name, message, status, created_at, posting_id) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)"
+  ).bind(id, departmentId, session.sub, member.full_name, message || null, nowIso, posting?.id || null).run();
   await logActivity(env, session, 'department.accreditation_request', `${member.full_name} → ${department.name}`, { departmentId });
   const chiefs = (await departmentChiefIds(env, [departmentId])).filter((discordId) => discordId !== session.sub);
   for (const discordId of chiefs) await notify(env, discordId, 'accreditation_request', `Nová žádost o akreditaci: ${member.full_name} → ${department.name}.`, 'board');
-  await botNotify(env, 'accreditation_request', chiefs, `🏥 Nová žádost o akreditaci: **${member.full_name}** → ${department.name}.${message ? `\n„${message}“` : ''}\n${siteLink(env, 'board')}`);
+  await botNotify(env, 'accreditation_request', chiefs, `🏥 Nová žádost o akreditaci: **${member.full_name}** → ${department.name}.${message ? `\n>>> ${message.length > 600 ? `${message.slice(0, 600)}…` : message}\n` : ''}\n${siteLink(env, 'board')}`);
   return json({ ok: true, id });
 }
 

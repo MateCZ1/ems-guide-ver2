@@ -8364,7 +8364,7 @@
   function departmentBoardStatusHtml(posting) {
     if (posting.myStatus === 'member') return '<span class="board-status member">Už jsi členem</span>';
     if (posting.myStatus === 'pending') return '<span class="board-status pending">Žádost čeká na vyřízení</span>';
-    return `<button type="button" class="btn primary small" data-board-request="${escapeHtml(posting.departmentId)}">Žádost o akreditaci</button>`;
+    return `<button type="button" class="btn primary small" data-board-request="${escapeHtml(posting.departmentId)}" data-board-posting="${escapeHtml(posting.id)}">${posting.applicationRequired ? 'Napsat přihlášku' : 'Žádost o akreditaci'}</button>`;
   }
 
   function departmentPostingHtml(posting) {
@@ -8376,9 +8376,10 @@
       <h2>${escapeHtml(posting.title)}</h2>
       <div class="board-posting-body">${markdownToHtml(posting.content, `board-${posting.id}`)}</div>
       <div class="board-posting-foot">
-        <small>${escapeHtml(posting.createdBy)} · ${escapeHtml(formatEditDate(posting.createdAt))}</small>
+        <small>${escapeHtml(posting.createdBy)} · ${escapeHtml(formatEditDate(posting.createdAt))}${posting.applicationRequired ? ' · <span class="board-apply-chip">📝 Vyžaduje písemnou přihlášku</span>' : ''}</small>
         ${departmentBoardStatusHtml(posting)}
       </div>
+      <div class="board-apply-host"></div>
     </article>`;
   }
 
@@ -8386,7 +8387,7 @@
     return `<div class="board-request" data-request-id="${escapeHtml(request.id)}">
       <div class="board-request-main">
         <b>${escapeHtml(request.applicantName || request.discordId)}</b> → ${escapeHtml(request.departmentName)}
-        ${request.message ? `<p>${escapeHtml(request.message)}</p>` : ''}
+        ${request.message ? `<div class="board-request-letter"><span>Přihláška</span><p>${escapeHtml(request.message)}</p></div>` : ''}
         <small>${escapeHtml(formatEditDate(request.createdAt))}</small>
       </div>
       <div class="board-request-actions">
@@ -8434,6 +8435,10 @@
       <input type="text" class="content-editor-title" placeholder="Nadpis oznámení" maxlength="120">
       <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="Text oznámení"></textarea>
       <div class="content-editor-preview" hidden></div>
+      <div class="board-apply-option">
+        <label class="board-apply-toggle"><input type="checkbox" id="boardApplyRequired"> <span><b>Vyžadovat písemnou přihlášku</b><small>Žadatel bez napsaného textu žádost neodešle.</small></span></label>
+        <label class="board-apply-prompt" hidden><span>Co má žadatel v přihlášce napsat <span class="optional">(nepovinné)</span></span><input type="text" id="boardApplyPrompt" maxlength="300" placeholder="např. Proč chceš k nám, jaké máš zkušenosti a kdy máš čas na službu."></label>
+      </div>
       <div data-ping-host></div>
       <p class="content-editor-error" role="alert" hidden></p>
       <div class="content-editor-actions">
@@ -8454,6 +8459,8 @@
     });
     deptSelect.addEventListener('change', () => discordPing.setDepartment(deptSelect.value || null));
     titleInput.addEventListener('input', () => discordPing.refresh());
+    const applyRequired = $('#boardApplyRequired', editor);
+    applyRequired.onchange = () => { $('.board-apply-prompt', editor).hidden = !applyRequired.checked; };
     const preview = $('.content-editor-preview', editor);
     const errorBox = $('.content-editor-error', editor);
     const buttons = $$('[data-ce]', editor);
@@ -8478,7 +8485,7 @@
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ departmentId, title, content, discordPing: discordPing.value() }),
+          body: JSON.stringify({ departmentId, title, content, discordPing: discordPing.value(), applicationRequired: applyRequired.checked, applicationPrompt: $('#boardApplyPrompt', editor).value.trim() }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění se nepovedlo.');
@@ -8500,23 +8507,58 @@
     textarea.addEventListener('input', () => { if (!preview.hidden) preview.innerHTML = markdownToHtml(textarea.value, 'board-preview'); });
   }
 
-  async function submitAccreditationRequest(button) {
+  // A notice may ask for a written application — then the button opens a
+  // small form under the notice instead of sending right away.
+  function openApplicationForm(button, posting) {
+    const host = $('.board-apply-host', button.closest('.board-posting'));
+    if (!host || host.innerHTML) { host?.querySelector('textarea')?.focus(); return; }
+    host.innerHTML = `<form class="board-apply-form">
+      <label for="boardApplyText-${escapeHtml(posting.id)}">Písemná přihláška — ${escapeHtml(posting.departmentName)}</label>
+      <p class="board-apply-hint">${escapeHtml(posting.applicationPrompt || 'Napiš, proč chceš do oddělení, co umíš a kdy máš čas na službu.')}</p>
+      <textarea id="boardApplyText-${escapeHtml(posting.id)}" rows="7" maxlength="3000" required placeholder="Tvoje přihláška…"></textarea>
+      <div class="board-apply-actions">
+        <small class="board-apply-count">0 / 3000</small>
+        <button type="button" class="btn ghost small" data-apply-cancel>Zrušit</button>
+        <button type="submit" class="btn primary small">Odeslat přihlášku</button>
+      </div>
+    </form>`;
+    const form = $('form', host);
+    const textarea = $('textarea', form);
+    bindDraft(textarea, `board:apply:${posting.id}`);
+    const count = () => { $('.board-apply-count', form).textContent = `${textarea.value.length} / 3000`; };
+    count();
+    textarea.addEventListener('input', count);
+    textarea.focus();
+    $('[data-apply-cancel]', form).onclick = () => { host.innerHTML = ''; };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (textarea.value.trim().length < 20) { alert('Napiš do přihlášky aspoň pár vět.'); return; }
+      submitAccreditationRequest(button, textarea.value.trim(), $('[type="submit"]', form));
+    };
+  }
+
+  async function submitAccreditationRequest(button, message = null, submitButton = null) {
     const departmentId = button.dataset.boardRequest;
-    if (!confirm('Odeslat žádost o akreditaci na tohle oddělení?')) return;
-    button.disabled = true;
+    const postingId = button.dataset.boardPosting;
+    const posting = departmentBoardCache?.postings.find((item) => item.id === postingId);
+    if (posting?.applicationRequired && message === null) { openApplicationForm(button, posting); return; }
+    if (message === null && !confirm('Odeslat žádost o akreditaci na tohle oddělení?')) return;
+    if (message !== null && !confirm('Odeslat přihlášku? Uvidí ji Chief oddělení a vedení.')) return;
+    const busy = submitButton || button;
+    busy.disabled = true;
     try {
       const response = await fetch('/api/department-board/requests', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ departmentId }),
+        body: JSON.stringify({ departmentId, postingId, ...(message !== null ? { message } : {}) }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se odeslat žádost.');
       await renderDepartmentBoard();
     } catch (error) {
       alert(error.message || 'Nepodařilo se odeslat žádost.');
-      button.disabled = false;
+      busy.disabled = false;
     }
   }
 

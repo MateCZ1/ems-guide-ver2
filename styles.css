@@ -3041,3 +3041,23 @@ mark.hl-mark { padding: 0 1px; border-radius: 3px; background: color-mix(in srgb
 .sessions-danger { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 16px; padding: 16px 18px; border: 1px solid color-mix(in srgb, #ff5c67 40%, var(--line)); border-radius: 14px; background: color-mix(in srgb, #ff5c67 6%, var(--panel)); }
 .sessions-danger > div { display: grid; flex: 1 1 260px; gap: 2px; }
 .sessions-danger span { color: var(--muted); font-size: 13px; }
+
+/* ---------- Nábor: písemná přihláška ---------- */
+.board-apply-option { display: grid; gap: 8px; margin: 10px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-soft); }
+.board-apply-toggle { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.board-apply-toggle input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.board-apply-toggle span { display: grid; gap: 2px; }
+.board-apply-toggle small { color: var(--muted); font-size: 12px; }
+.board-apply-prompt { display: grid; gap: 6px; color: var(--text); font-size: 13px; font-weight: 700; }
+.board-apply-chip { color: var(--accent); font-weight: 800; }
+.board-apply-form { display: grid; gap: 8px; margin-top: 12px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.board-apply-form label { font-weight: 800; font-size: 14px; }
+.board-apply-hint { margin: 0; color: var(--muted); font-size: 13px; }
+.board-apply-form textarea, .board-apply-prompt input { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 14px; line-height: 1.55; }
+.board-apply-form textarea { min-height: 140px; resize: vertical; }
+.board-apply-form textarea:focus, .board-apply-prompt input:focus { outline: 0; border-color: var(--accent); }
+.board-apply-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.board-apply-count { margin-right: auto; color: var(--subtle); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.board-request-letter { margin-top: 6px; padding: 8px 10px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--panel-soft); }
+.board-request-letter span { color: var(--accent); font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.board-request-letter p { margin: 2px 0 0; color: var(--text); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
