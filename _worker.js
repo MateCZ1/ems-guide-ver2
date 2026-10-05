@@ -4206,7 +4206,7 @@ async function requestDepartmentAccreditation(request, env, session) {
   await logActivity(env, session, 'department.accreditation_request', `${member.full_name} → ${department.name}`, { departmentId });
   const chiefs = (await departmentChiefIds(env, [departmentId])).filter((discordId) => discordId !== session.sub);
   for (const discordId of chiefs) await notify(env, discordId, 'accreditation_request', `Nová žádost o akreditaci: ${member.full_name} → ${department.name}.`, 'board');
-  await botNotify(env, 'accreditation_request', chiefs, `🏥 Nová žádost o akreditaci: **${member.full_name}** → ${department.name}.${message ? `\n>>> ${message.length > 600 ? `${message.slice(0, 600)}…` : message}\n` : ''}\n${siteLink(env, 'board')}`);
+  await botNotify(env, 'accreditation_request', chiefs, `🏥 Nová žádost o akreditaci: **${member.full_name}** → ${department.name}.${message ? ' Přihlášku si přečti na webu.' : ''}\n${siteLink(env, 'board')}`);
   return json({ ok: true, id });
 }
 
