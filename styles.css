@@ -3144,3 +3144,33 @@ button.admin-subtab.active { background: var(--accent-soft); }
 @media (max-width: 900px) { .fin-totals { grid-template-columns: 1fr; } }
 .cash-table td small { white-space: normal; min-width: 70px; }
 .cash-table .nw { white-space: nowrap; }
+
+/* ---------- Finance: grafy ---------- */
+.fin-charts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin: 18px 0; }
+.fin-chart-card { min-width: 0; }
+.fin-chart-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 6px; }
+.fin-chart-head h3 { margin: 0; }
+.fin-chart-head > span { font-size: 12.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.fin-chart-head > span.up { color: #3ecf8e; }
+.fin-chart-head > span.down { color: #ff7a82; }
+.fin-legend { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.fin-legend i { display: inline-block; width: 10px; height: 10px; margin-left: 6px; border-radius: 3px; }
+.fin-legend i.in { background: #3ecf8e; }
+.fin-legend i.out { background: #ff7a82; }
+.fin-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.fin-chart-grid { stroke: var(--line); stroke-width: 1; }
+.fin-chart-grid.zero { stroke: var(--line-strong); }
+.fin-chart-y, .fin-chart-x { fill: var(--subtle); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; }
+.fin-chart-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.fin-chart-area { fill: url(#finArea); }
+.fin-area-top { stop-color: var(--accent); stop-opacity: .28; }
+.fin-area-bottom { stop-color: var(--accent); stop-opacity: 0; }
+.fin-chart-point circle { fill: var(--bg-deep); stroke: var(--accent); stroke-width: 2; }
+.fin-chart-point circle.hit, .fin-chart-week .hit { fill: transparent; stroke: none; }
+.fin-chart-point:hover circle:not(.hit) { fill: var(--accent); }
+.fin-bar.in { fill: #3ecf8e; }
+.fin-bar.out { fill: #ff7a82; }
+.fin-chart-week:hover .fin-bar { opacity: .8; }
+.fin-chart-week .hit { cursor: default; }
+.fin-chart-empty { margin: 18px 0; }
+@media (max-width: 1100px) { .fin-charts { grid-template-columns: 1fr; } }

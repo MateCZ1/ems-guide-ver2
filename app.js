@@ -5388,6 +5388,94 @@
     return lines.join('\n');
   }
 
+  // Finance charts: cash balance by Sunday and weekly income vs expenses.
+  // Plain SVG (no chart library); one y-scale per chart, ticks at round values.
+  function niceTicks(min, max, count = 4) {
+    if (min === max) { min -= Math.max(1, Math.abs(min) * 0.1); max += Math.max(1, Math.abs(max) * 0.1); }
+    const raw = (max - min) / count;
+    const magnitude = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((value) => value >= raw);
+    const low = Math.floor(min / step) * step;
+    const high = Math.ceil(max / step) * step;
+    const ticks = [];
+    for (let value = low; value <= high + step / 2; value += step) ticks.push(Math.round(value));
+    return ticks;
+  }
+  const compactDollars = (value) => {
+    const abs = Math.abs(value);
+    const sign = value < 0 ? '−' : '';
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} mil.`;
+    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })}k`;
+    return `${sign}$${abs}`;
+  };
+
+  function financeChartsHtml(entries) {
+    const weeks = entries.slice(0, 26).reverse(); // oldest → newest, last ~half year
+    if (weeks.length < 2) return '<div class="empty-card fin-chart-empty">Grafy se ukážou od druhé zapsané neděle — zatím není co porovnat.</div>';
+    const W = 720; const H = 220; const left = 62; const right = 14; const top = 14; const bottom = 30;
+    const plotW = W - left - right; const plotH = H - top - bottom;
+    const labelEvery = Math.ceil(weeks.length / 8);
+    const xLabel = (entry, index, x) => (index % labelEvery === 0 || index === weeks.length - 1
+      ? `<text class="fin-chart-x" x="${x}" y="${H - 9}" text-anchor="middle">${escapeHtml(cashDay(entry.sunday, false))}</text>` : '');
+    const grid = (ticks, y) => ticks.map((tick) => `<line class="fin-chart-grid${tick === 0 ? ' zero' : ''}" x1="${left}" x2="${W - right}" y1="${y(tick)}" y2="${y(tick)}"/><text class="fin-chart-y" x="${left - 8}" y="${y(tick) + 4}" text-anchor="end">${escapeHtml(compactDollars(tick))}</text>`).join('');
+
+    // 1) cash balance
+    const amounts = weeks.map((entry) => entry.amount);
+    const balanceTicks = niceTicks(Math.min(...amounts), Math.max(...amounts));
+    const bMin = balanceTicks[0]; const bMax = balanceTicks[balanceTicks.length - 1];
+    const bx = (index) => left + (weeks.length === 1 ? plotW / 2 : (index / (weeks.length - 1)) * plotW);
+    const by = (value) => top + plotH - ((value - bMin) / (bMax - bMin || 1)) * plotH;
+    const points = weeks.map((entry, index) => [bx(index), by(entry.amount)]);
+    const line = points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const area = `M${points[0][0].toFixed(1)},${(top + plotH).toFixed(1)} L${line.replaceAll(' ', ' L')} L${points[points.length - 1][0].toFixed(1)},${(top + plotH).toFixed(1)} Z`;
+    const first = weeks[0].amount; const last = weeks[weeks.length - 1].amount;
+    const balanceSvg = `<svg class="fin-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Vývoj stavu kasy od ${escapeHtml(cashDay(weeks[0].sunday))} do ${escapeHtml(cashDay(weeks[weeks.length - 1].sunday))}: z ${escapeHtml(formatDollars(first))} na ${escapeHtml(formatDollars(last))}">
+      <defs><linearGradient id="finArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="fin-area-top"/><stop offset="1" class="fin-area-bottom"/></linearGradient></defs>
+      ${grid(balanceTicks, by)}
+      <path class="fin-chart-area" d="${area}"/>
+      <polyline class="fin-chart-line" points="${line}"/>
+      ${weeks.map((entry, index) => `<g class="fin-chart-point"><circle cx="${points[index][0].toFixed(1)}" cy="${points[index][1].toFixed(1)}" r="4"/><circle class="hit" cx="${points[index][0].toFixed(1)}" cy="${points[index][1].toFixed(1)}" r="12"/><title>${escapeHtml(cashDay(entry.sunday))}: ${escapeHtml(formatDollars(entry.amount))}${entry.change !== null ? ` (${escapeHtml(signedDollars(entry.change))})` : ''}</title></g>`).join('')}
+      ${weeks.map((entry, index) => xLabel(entry, index, bx(index))).join('')}
+    </svg>`;
+
+    // 2) income vs expenses per week (weeks that have a previous Sunday to compare with)
+    const flows = weeks.filter((entry) => entry.income !== null);
+    let flowSvg = '<p class="exp-muted">Příjmy a výdaje se ukážou od druhé zapsané neděle.</p>';
+    if (flows.length) {
+      const fTicks = niceTicks(0, Math.max(1, ...flows.map((entry) => Math.max(entry.income, entry.expenses))));
+      const fMax = fTicks[fTicks.length - 1];
+      const slot = plotW / flows.length;
+      const barW = Math.max(4, Math.min(22, slot * 0.32));
+      const fy = (value) => top + plotH - (value / (fMax || 1)) * plotH;
+      const fx = (index) => left + slot * index + slot / 2;
+      const flowLabelEvery = Math.ceil(flows.length / 8);
+      flowSvg = `<svg class="fin-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Příjmy a výdaje po týdnech">
+        ${grid(fTicks, fy)}
+        ${flows.map((entry, index) => {
+          const x = fx(index);
+          return `<g class="fin-chart-week">
+            <rect class="fin-bar in" x="${(x - barW - 1).toFixed(1)}" y="${fy(entry.income).toFixed(1)}" width="${barW.toFixed(1)}" height="${(top + plotH - fy(entry.income)).toFixed(1)}" rx="3"/>
+            <rect class="fin-bar out" x="${(x + 1).toFixed(1)}" y="${fy(entry.expenses).toFixed(1)}" width="${barW.toFixed(1)}" height="${(top + plotH - fy(entry.expenses)).toFixed(1)}" rx="3"/>
+            <rect class="hit" x="${(x - slot / 2).toFixed(1)}" y="${top}" width="${slot.toFixed(1)}" height="${plotH}"/>
+            <title>Týden do ${escapeHtml(cashDay(entry.sunday))}: příjmy ${escapeHtml(formatDollars(entry.income))}, výdaje ${escapeHtml(formatDollars(entry.expenses))}${entry.difference ? `, nezapsáno ${escapeHtml(signedDollars(entry.difference))}` : ''}</title>
+          </g>${index % flowLabelEvery === 0 || index === flows.length - 1 ? `<text class="fin-chart-x" x="${x}" y="${H - 9}" text-anchor="middle">${escapeHtml(cashDay(entry.sunday, false))}</text>` : ''}`;
+        }).join('')}
+      </svg>`;
+    }
+    const totalIn = flows.reduce((sum, entry) => sum + entry.income, 0);
+    const totalOut = flows.reduce((sum, entry) => sum + entry.expenses, 0);
+    return `<div class="fin-charts">
+      <section class="exp-card fin-chart-card">
+        <div class="fin-chart-head"><h3>Stav kasy</h3><span class="${last >= first ? 'up' : 'down'}">${escapeHtml(signedDollars(last - first))} za ${czechCount(weeks.length - 1, 'týden', 'týdny', 'týdnů')}</span></div>
+        ${balanceSvg}
+      </section>
+      <section class="exp-card fin-chart-card">
+        <div class="fin-chart-head"><h3>Příjmy a výdaje po týdnech</h3><span class="fin-legend"><i class="in"></i>Příjmy ${escapeHtml(compactDollars(totalIn))}<i class="out"></i>Výdaje ${escapeHtml(compactDollars(totalOut))}</span></div>
+        ${flowSvg}
+      </section>
+    </div>`;
+  }
+
   async function renderCashAdmin() {
     const list = $('#adminList');
     let data;
@@ -5422,6 +5510,7 @@
           <button type="submit" class="btn primary small">${editing ? 'Uložit změnu' : 'Zapsat stav kasy'}</button>
         </div>
       </form>
+      ${financeChartsHtml(data.entries)}
       <section class="exp-list-wrap">
         <div class="cash-head">
           <h3>Týdenní report</h3>
