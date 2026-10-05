@@ -308,6 +308,10 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/expenses' && request.method === 'DELETE') return deleteExpense(request, env, session);
   if (url.pathname === '/api/admin/expenses/payees' && request.method === 'POST') return saveExpensePayee(request, env, session);
   if (url.pathname === '/api/admin/bonuses' && request.method === 'GET') return listBonuses(url, env, session);
+  if (url.pathname === '/api/admin/cash' && request.method === 'GET') return getCashReport(env, session);
+  if (url.pathname === '/api/admin/cash/status' && request.method === 'GET') return getCashStatus(env, session);
+  if (url.pathname === '/api/admin/cash' && request.method === 'POST') return saveCashBalance(request, env, session);
+  if (url.pathname === '/api/admin/cash' && request.method === 'DELETE') return deleteCashBalance(request, env, session);
   if (url.pathname === '/api/bonuses/mine' && request.method === 'GET') return listMyBonuses(env, session);
   if (url.pathname === '/api/admin/bonuses' && request.method === 'POST') return saveBonus(request, env, session);
   if (url.pathname === '/api/admin/bonuses' && request.method === 'DELETE') return deleteBonus(request, env, session);
@@ -4317,6 +4321,7 @@ const BOT_EVENTS = [
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
   { key: 'msu_request', audience: 'channel', label: 'Žádost o zkoušku MSU', who: 'Když si někdo zažádá o zkoušku MSU.' },
   { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
+  { key: 'cash_reminder', audience: 'channel', label: 'Chybí stav kasy', who: 'V neděli v 18:00 a v pondělí ve 12:00, jen když ještě nikdo nezapsal stav kasy k té neděli. Vyber kanál a roli adminů.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
@@ -5791,6 +5796,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('promotion deadlines', () => closeExpiredPromotionVotes(env, now));
   await run('promotion reminders', () => remindPromotionVoters(env, now));
   await run('event reminders', () => remindCalendarEvents(env, now));
+  await run('cash reminder', () => remindCashBalance(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
   await run('backup', () => backupSlot(env, now));
   if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));
@@ -8834,6 +8840,104 @@ async function deleteBonus(request, env, session) {
   ]);
   await logActivity(env, session, 'bonus.delete', `$${row.amount} — ${row.member_name}${row.reason ? `: ${row.reason}` : ''}`, { id: row.id });
   return json({ ok: true });
+}
+
+// ---------- stav kasy ----------
+// Every Sunday an admin writes down how much money the EMS cash box holds.
+// From Sunday until someone does, admins see a reminder. The weekly report
+// compares consecutive Sundays with the expenses recorded in between, so the
+// difference that isn't explained by expenses is the week's income.
+const CASH_MAX = 10_000_000_000;
+const isSunday = (ymd) => new Date(`${ymd}T12:00:00Z`).getUTCDay() === 0;
+const lastSunday = (ymd = pragueDate()) => addDaysYmd(ymd, -new Date(`${ymd}T12:00:00Z`).getUTCDay());
+
+async function cashDue(env, today = pragueDate()) {
+  const sunday = lastSunday(today);
+  const row = await env.DB.prepare('SELECT 1 AS x FROM cash_balances WHERE sunday = ?1').bind(sunday).first();
+  return { due: !row, sunday };
+}
+
+async function getCashStatus(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  return json({ ok: true, ...(await cashDue(env)) });
+}
+
+async function getCashReport(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const { results } = await env.DB.prepare('SELECT * FROM cash_balances ORDER BY sunday DESC LIMIT 53').all();
+  const rows = (results || []).slice().reverse(); // oldest first
+  const since = rows[0]?.sunday || pragueDate();
+  const { results: spent } = await env.DB.prepare('SELECT spent_on, amount, category FROM expenses WHERE spent_on > ?1').bind(since).all();
+  const entries = rows.map((row, index) => {
+    const previous = rows[index - 1] || null;
+    const base = {
+      sunday: row.sunday, amount: row.amount, note: row.note || '',
+      recordedBy: row.recorded_by_name || '', recordedAt: row.recorded_at, updatedBy: row.updated_by_name || '', updatedAt: row.updated_at,
+      previousSunday: previous?.sunday || null,
+    };
+    if (!previous) return { ...base, change: null, expenses: null, bonuses: null, income: null };
+    // window: Monday after the previous Sunday … this Sunday
+    const inWindow = (spent || []).filter((item) => item.spent_on > previous.sunday && item.spent_on <= row.sunday);
+    const expenses = inWindow.reduce((sum, item) => sum + item.amount, 0);
+    const bonuses = inWindow.filter((item) => item.category === 'bonus').reduce((sum, item) => sum + item.amount, 0);
+    const change = row.amount - previous.amount;
+    return { ...base, change, expenses, bonuses, income: change + expenses };
+  }).reverse(); // newest first
+  return json({ ok: true, ...(await cashDue(env)), entries, canDelete: isSuperAdmin(session) });
+}
+
+async function saveCashBalance(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const sunday = String(body?.sunday || '').trim();
+  const amount = Number(body?.amount);
+  const note = String(body?.note || '').slice(0, 300).trim();
+  if (!isYmd(sunday) || !isSunday(sunday)) return json({ ok: false, error: 'Stav kasy se zapisuje vždy k neděli — vyber neděli.' }, 400);
+  if (sunday > pragueDate()) return json({ ok: false, error: 'Tahle neděle ještě nebyla.' }, 400);
+  if (!Number.isInteger(amount) || amount < 0 || amount > CASH_MAX) return json({ ok: false, error: 'Stav kasy musí být celé číslo v dolarech.' }, 400);
+  const nowIso = new Date().toISOString();
+  const existing = await env.DB.prepare('SELECT amount FROM cash_balances WHERE sunday = ?1').bind(sunday).first();
+  await env.DB.prepare(
+    `INSERT INTO cash_balances (sunday, amount, note, recorded_by_id, recorded_by_name, recorded_at, updated_by_name, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?5, ?6)
+     ON CONFLICT(sunday) DO UPDATE SET amount = ?2, note = ?3, updated_by_name = ?5, updated_at = ?6`
+  ).bind(sunday, amount, note || null, session.sub, session.displayName || null, nowIso).run();
+  await logActivity(env, session, existing ? 'cash.update' : 'cash.create', `Kasa k ${czDay(sunday)}: $${amount}${existing ? ` (předtím $${existing.amount})` : ''}`, { sunday });
+  return json({ ok: true });
+}
+
+async function deleteCashBalance(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Zápis kasy může smazat jen super admin.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await env.DB.prepare('SELECT * FROM cash_balances WHERE sunday = ?1').bind(String(body?.sunday || '')).first();
+  if (!row) return json({ ok: false, error: 'Zápis nenalezen.' }, 404);
+  await env.DB.prepare('DELETE FROM cash_balances WHERE sunday = ?1').bind(row.sunday).run();
+  await logActivity(env, session, 'cash.delete', `Kasa k ${czDay(row.sunday)}: $${row.amount}`, { sunday: row.sunday });
+  return json({ ok: true });
+}
+
+// Discord nudge on Sunday evening and Monday noon while it's still missing.
+async function remindCashBalance(env, now) {
+  const weekday = new Date(`${pragueDate(now)}T12:00:00Z`).getUTCDay();
+  const hour = pragueHour(now);
+  if (!((weekday === 0 && hour === 18) || (weekday === 1 && hour === 12))) return;
+  const { due, sunday } = await cashDue(env, pragueDate(now));
+  if (!due) return;
+  await botNotify(env, 'cash_reminder', [], `💰 **Chybí stav kasy EMS k neděli ${czDay(sunday)}.** Zapiš ho prosím v administraci: ${siteLink(env, 'admin/cash')}`);
 }
 
 async function saveExpensePayee(request, env, session) {

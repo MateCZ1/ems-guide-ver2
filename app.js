@@ -809,9 +809,10 @@
     const hello = hour < 10 ? 'Dobré ráno' : hour < 18 ? 'Dobré odpoledne' : 'Dobrý večer';
     try {
       const get = (path) => fetch(path, { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({}));
-      const [me, promotions, vehicles, calendar, leaves, roster] = await Promise.all([get('/api/me'), get('/api/promotions'), get('/api/vehicles'), get('/api/calendar'), state.isAdmin ? get('/api/leave') : {}, get('/api/roster')]);
+      const [me, promotions, vehicles, calendar, leaves, roster, cash] = await Promise.all([get('/api/me'), get('/api/promotions'), get('/api/vehicles'), get('/api/calendar'), state.isAdmin ? get('/api/leave') : {}, get('/api/roster'), state.isAdmin ? get('/api/admin/cash/status') : {}]);
       const firstName = (me.profile?.fullName || state.displayName || '').split(' ')[0];
       const todo = [];
+      if (cash?.due) todo.push({ icon: 'dollar', text: `Zapiš nedělní stav kasy EMS (k ${czDay(cash.sunday)})`, action: 'Zapsat', href: '#admin/cash', urgent: true });
       for (const request of (promotions.pendingRequests || []).filter((item) => item.canVote && !item.myVote)) {
         todo.push({ icon: 'rankup', text: `Hlasování o povýšení: ${request.applicantName} → ${request.desiredPosition}`, action: 'Hlasovat', href: '#promotions', urgent: true });
       }
@@ -5365,6 +5366,136 @@
     };
   }
 
+  // ---------- Administrace → Stav kasy ----------
+  // Every Sunday an admin writes down the EMS cash balance. The report below
+  // compares Sundays: change in the box, expenses recorded in between and
+  // the income that explains the rest.
+  let cashEditing = null; // Sunday being edited
+  const cashDay = (ymd, withYear = true) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
+  const signedDollars = (value) => (value > 0 ? `+${formatDollars(value)}` : value < 0 ? `−${formatDollars(-value)}` : formatDollars(0));
+
+  function cashReportText(entry) {
+    const lines = [
+      `💰 Týdenní report EMS — ${entry.previousSunday ? `${cashDay(shiftYmd(entry.previousSunday, 1), false)} – ` : ''}${cashDay(entry.sunday)}`,
+      `Stav kasy k neděli ${cashDay(entry.sunday)}: ${formatDollars(entry.amount)}`,
+    ];
+    if (entry.change !== null) {
+      lines.push(`Změna za týden: ${signedDollars(entry.change)}`);
+      lines.push(`Výdaje: ${formatDollars(entry.expenses)}${entry.bonuses ? ` (z toho prémie ${formatDollars(entry.bonuses)})` : ''}`);
+      lines.push(`Příjmy (dopočet): ${formatDollars(entry.income)}`);
+    }
+    if (entry.note) lines.push(`Poznámka: ${entry.note}`);
+    return lines.join('\n');
+  }
+
+  async function renderCashAdmin() {
+    const list = $('#adminList');
+    let data;
+    try {
+      const response = await fetch('/api/admin/cash', { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Stav kasy se nepodařilo načíst.');
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const editing = cashEditing ? data.entries.find((entry) => entry.sunday === cashEditing) : null;
+    const sunday = editing?.sunday || data.sunday;
+    // last 8 Sundays to pick from (backfilling a missed week)
+    const sundays = Array.from({ length: 8 }, (_, index) => shiftYmd(data.sunday, -7 * index));
+    if (!sundays.includes(sunday)) sundays.push(sunday);
+    const recorded = new Set(data.entries.map((entry) => entry.sunday));
+    const latest = data.entries[0];
+    list.innerHTML = `
+      ${data.due ? `<div class="leave-banner warn" role="alert"><b>⚠ Chybí stav kasy k neděli ${escapeHtml(cashDay(data.sunday))}.</b><span>Zapiš, kolik je teď v kase EMS — bez toho nejde udělat týdenní report.</span></div>`
+        : `<div class="leave-banner ok"><b>Stav kasy k neděli ${escapeHtml(cashDay(data.sunday))} je zapsaný.</b><span>Další se zapisuje v neděli ${escapeHtml(cashDay(shiftYmd(data.sunday, 7)))}.</span></div>`}
+      <form class="exp-form" id="cashForm">
+        <h3>${editing ? `Upravit stav kasy k ${escapeHtml(cashDay(editing.sunday))}` : 'Zapsat stav kasy'}</h3>
+        <div class="exp-form-grid">
+          <label>Neděle<select id="cashSunday">${sundays.map((day) => `<option value="${day}"${day === sunday ? ' selected' : ''}>${escapeHtml(cashDay(day))}${recorded.has(day) ? ' · zapsáno' : ''}</option>`).join('')}</select></label>
+          <label>Stav kasy<span class="price-input"><span>$</span><input type="text" id="cashAmount" inputmode="numeric" maxlength="12" value="${editing ? escapeHtml(String(editing.amount)) : ''}" placeholder="0" required></span></label>
+          <label class="wide"><span>Poznámka <span class="optional">(nepovinné)</span></span><input type="text" id="cashNote" maxlength="300" value="${escapeHtml(editing?.note || '')}" placeholder="např. počítáno po výplatách"></label>
+        </div>
+        <p class="exp-warn" id="cashOverwrite" hidden></p>
+        <div class="exp-form-actions">
+          ${editing ? '<button type="button" class="btn ghost small" id="cashCancel">Zrušit úpravu</button>' : ''}
+          <button type="submit" class="btn primary small">${editing ? 'Uložit změnu' : 'Zapsat stav kasy'}</button>
+        </div>
+      </form>
+      <section class="exp-list-wrap">
+        <div class="cash-head">
+          <h3>Týdenní report</h3>
+          ${latest ? '<button type="button" class="btn ghost small" id="cashCopy">Kopírovat poslední report</button>' : ''}
+        </div>
+        <p class="exp-muted">Týden = pondělí až neděle. <b>Příjmy</b> se dopočítají: změna kasy + výdaje zapsané ve Výdajích nemocnice za ten týden.</p>
+        ${data.entries.length ? `<div class="cash-table-wrap"><table class="cash-table">
+          <thead><tr><th scope="col">Neděle</th><th scope="col">Stav kasy</th><th scope="col">Změna</th><th scope="col">Výdaje</th><th scope="col">Příjmy</th><th scope="col"><span class="sr-only">Akce</span></th></tr></thead>
+          <tbody>${data.entries.map((entry) => `<tr>
+            <th scope="row">${escapeHtml(cashDay(entry.sunday))}<small>${escapeHtml(entry.recordedBy)}${entry.updatedAt !== entry.recordedAt ? ` · upravil/a ${escapeHtml(entry.updatedBy)}` : ''}</small>${entry.note ? `<small class="cash-note">${escapeHtml(entry.note)}</small>` : ''}</th>
+            <td><b>${formatDollars(entry.amount)}</b></td>
+            <td class="${entry.change > 0 ? 'up' : entry.change < 0 ? 'down' : ''}">${entry.change === null ? '—' : signedDollars(entry.change)}</td>
+            <td>${entry.expenses === null ? '—' : `${formatDollars(entry.expenses)}${entry.bonuses ? `<small>prémie ${formatDollars(entry.bonuses)}</small>` : ''}`}</td>
+            <td>${entry.income === null ? '—' : formatDollars(entry.income)}</td>
+            <td class="cash-tools"><button type="button" class="btn ghost small" data-cash-edit="${entry.sunday}">Upravit</button>${data.canDelete ? `<button type="button" class="btn ghost small danger" data-cash-delete="${entry.sunday}">Smazat</button>` : ''}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>` : '<div class="empty-card">Zatím žádný zápis. Report se ukáže od druhé zapsané neděle (je potřeba s čím srovnávat).</div>'}
+      </section>`;
+
+    const overwrite = () => {
+      const day = $('#cashSunday').value;
+      const box = $('#cashOverwrite');
+      const existing = data.entries.find((entry) => entry.sunday === day);
+      box.hidden = !existing || editing?.sunday === day;
+      box.textContent = existing ? `K téhle neděli už je zapsáno ${formatDollars(existing.amount)} (${existing.recordedBy}). Uložením ho přepíšeš.` : '';
+    };
+    $('#cashSunday').addEventListener('change', overwrite);
+    overwrite();
+    $('#cashForm').onsubmit = async (event) => {
+      event.preventDefault();
+      const amount = Number(String($('#cashAmount').value).replace(/[\s$]/g, ''));
+      const submit = $('#cashForm [type="submit"]');
+      submit.disabled = true;
+      try {
+        await postJson('/api/admin/cash', { sunday: $('#cashSunday').value, amount, note: $('#cashNote').value });
+        showToast('Stav kasy zapsán.');
+        cashEditing = null;
+        navBadgesCache = null;
+        loadNavBadges();
+        renderCashAdmin();
+      } catch (error) {
+        alert(error.message);
+        submit.disabled = false;
+      }
+    };
+    const cancel = $('#cashCancel');
+    if (cancel) cancel.onclick = () => { cashEditing = null; renderCashAdmin(); };
+    $$('[data-cash-edit]', list).forEach((button) => {
+      button.onclick = () => { cashEditing = button.dataset.cashEdit; renderCashAdmin().then(() => $('#cashForm')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); };
+    });
+    $$('[data-cash-delete]', list).forEach((button) => {
+      button.onclick = async () => {
+        if (!confirm(`Smazat stav kasy k neděli ${cashDay(button.dataset.cashDelete)}?`)) return;
+        try {
+          await postJson('/api/admin/cash', { sunday: button.dataset.cashDelete }, 'DELETE');
+          showToast('Zápis smazán.');
+          navBadgesCache = null;
+          renderCashAdmin();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+    });
+    const copy = $('#cashCopy');
+    if (copy) copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(cashReportText(latest));
+        showToast('Report zkopírován — vlož ho třeba na Discord.');
+      } catch {
+        prompt('Zkopíruj report:', cashReportText(latest));
+      }
+    };
+  }
+
   // ---------- Administrace → Prémie ----------
   // Who was awarded which bonus and why, week by week (Wednesday → Tuesday,
   // bonuses are paid weekly). Ticking "Vyplaceno" writes the bonus into
@@ -5414,7 +5545,7 @@
           </select></label>
           <label>Částka<span class="price-input"><span>$</span><input type="text" id="bonusAmount" inputmode="numeric" maxlength="9" value="${escapeHtml(String(form.amount))}" placeholder="0" required></span></label>
           <label>Udělena<input type="date" id="bonusDate" value="${escapeHtml(form.awardedOn)}" max="${todayYmd()}" required></label>
-          <label class="full">Za co <span class="optional">(nepovinné)</span><input type="text" id="bonusReason" maxlength="300" value="${escapeHtml(form.reason)}" placeholder="např. vedení školení PD, 50 hodin ve službě"></label>
+          <label class="full"><span>Za co <span class="optional">(nepovinné)</span></span><input type="text" id="bonusReason" maxlength="300" value="${escapeHtml(form.reason)}" placeholder="např. vedení školení PD, 50 hodin ve službě"></label>
         </div>
         ${editing?.paidOn ? '<p class="exp-muted">Prémie už je vyplacená — změna částky nebo příjemce se upraví i ve Výdajích nemocnice.</p>' : ''}
         <div class="exp-form-actions">
@@ -7084,6 +7215,7 @@
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
     { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
+    { key: 'cash', label: 'Stav kasy', desc: 'Každou neděli se zapisuje, kolik je v kase EMS. Z toho vzniká týdenní report: změna kasy, výdaje a příjmy.' },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Výdajů nemocnice.' },
     { key: 'expenses', label: 'Výdaje nemocnice', desc: 'Prémie, proplacené letecké průkazy, faktury a další výdaje mimo automatickou výplatu. Týden se počítá od středy do středy.' },
     { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
@@ -7116,9 +7248,10 @@
           fetch('/api/vehicles', { credentials: 'same-origin' }).then((r) => r.json()),
           state.isAdmin ? fetch('/api/leave', { credentials: 'same-origin' }).then((r) => r.json()) : null,
           fetch('/api/leadership', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null),
+          state.isAdmin ? fetch('/api/admin/cash/status', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null) : null,
         ]);
       }
-      const [promotions, vehicles, leaves, inbox] = navBadgesCache;
+      const [promotions, vehicles, leaves, inbox, cash] = navBadgesCache;
       setBadge('inbox', inbox?.waiting ? 'Zprávy čekají na odpověď vedení' : inbox?.unread ? 'Vedení ti odpovědělo' : '');
       const votes = promotions.awaitingMyVote || 0;
       const toExecute = (promotions.awaitingExecution || []).filter((request) => !request.isOwn).length;
@@ -7126,7 +7259,7 @@
       const defects = (vehicles.vehicles || []).filter((vehicle) => vehicle.myRole || vehicles.canManage).reduce((sum, vehicle) => sum + (vehicle.openDefects?.length || 0), 0);
       setBadge('vehicles', defects ? 'Nahlášená závada na tvém vozidle' : '');
       setBadge('leaves', leaves?.overview?.unacknowledged ? 'Omluvenky čekají na přijetí' : '');
-      setBadge('admin', leaves?.overview?.unacknowledged || toExecute ? 'V administraci něco čeká' : '');
+      setBadge('admin', cash?.due ? 'Chybí nedělní stav kasy' : leaves?.overview?.unacknowledged || toExecute ? 'V administraci něco čeká' : '');
     } catch { /* badges are a nicety */ }
   }
 
@@ -7134,7 +7267,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['users', 'leaves']],
-    ['Služba', ['msu', 'pricing', 'bonuses', 'expenses']],
+    ['Služba', ['msu', 'pricing', 'cash', 'bonuses', 'expenses']],
     ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
     ['Systém', ['notifications', 'backups', 'sessions', 'activity', 'guide']],
   ];
@@ -7207,6 +7340,7 @@
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'expenses') await renderExpensesAdmin();
     else if (state.adminTab === 'bonuses') await renderBonusesAdmin();
+    else if (state.adminTab === 'cash') await renderCashAdmin();
     else if (state.adminTab === 'msu') await renderMsuAdmin();
     else if (state.adminTab === 'notifications') {
       await renderBotSettings();
@@ -9204,7 +9338,10 @@
   async function loadAdminOverview() {
     const container = $('#adminList');
     try {
-      const response = await fetch('/api/admin/overview', { credentials: 'same-origin', cache: 'no-store' });
+      const [response, cash] = await Promise.all([
+        fetch('/api/admin/overview', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/admin/cash/status', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null),
+      ]);
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst přehled.');
       const cards = [
@@ -9214,7 +9351,7 @@
         { value: result.totalUsers, label: 'Sledovaných uživatelů', jump: 'users' },
         { value: result.totalScenarios, label: 'Modelových situací', jump: 'scenarios' },
       ];
-      container.innerHTML = `<div class="overview-grid">${cards.map((card) => `
+      container.innerHTML = `${cash?.due ? `<a class="leave-banner warn cash-due-banner" href="#admin/cash"><b>⚠ Chybí nedělní stav kasy EMS (k ${escapeHtml(czDay(cash.sunday))}).</b><span>Zapiš ho v sekci Stav kasy →</span></a>` : ''}<div class="overview-grid">${cards.map((card) => `
         <button class="overview-card" type="button" data-jump="${card.jump}">
           <span class="overview-value">${card.value}</span>
           <span class="overview-label">${escapeHtml(card.label)}</span>
@@ -11564,6 +11701,8 @@
       $('#announceBtn').hidden = !state.isAdmin;
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];
       decorateEditControls();
+      // badges fetched before we knew this is an admin miss the admin-only ones
+      if (state.isAdmin) navBadgesCache = null;
       if (state.isAdmin || state.myDepartments.length) renderSidebarNavigation();
       checkWelcomeSplash(name, session.user.avatarUrl);
       if (session.activeTest) {

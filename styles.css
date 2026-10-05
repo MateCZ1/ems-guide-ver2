@@ -3097,3 +3097,20 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .bonus-row.paid .bonus-state { background: color-mix(in srgb, #3ecf8e 14%, transparent); color: #3ecf8e; }
 @media (max-width: 720px) { .bonus-row.member { grid-template-columns: minmax(0, 1fr) auto; } .bonus-row.member .bonus-state { grid-column: 1 / -1; } }
 .exp-form-grid .optional { color: var(--subtle); font-weight: 500; }
+
+/* ---------- Stav kasy ---------- */
+.cash-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.cash-head h3 { margin: 0; }
+.cash-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.cash-table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.cash-table th, .cash-table td { padding: 11px 14px; border-top: 1px solid var(--line); text-align: right; vertical-align: top; white-space: nowrap; }
+.cash-table thead th { border-top: 0; color: var(--subtle); font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.cash-table th[scope="row"], .cash-table thead th:first-child { text-align: left; }
+.cash-table th[scope="row"] { font-weight: 800; white-space: normal; min-width: 150px; }
+.cash-table small { display: block; color: var(--subtle); font-size: 11.5px; font-weight: 500; }
+.cash-table .cash-note { color: var(--muted); white-space: normal; }
+.cash-table td.up { color: #3ecf8e; font-weight: 800; }
+.cash-table td.down { color: #ff7a82; font-weight: 800; }
+.cash-tools { display: flex; justify-content: flex-end; gap: 6px; }
+.cash-due-banner { color: var(--text); text-decoration: none; }
+.cash-due-banner:hover { border-color: var(--red); }
