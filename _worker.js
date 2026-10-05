@@ -307,6 +307,10 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/expenses' && request.method === 'POST') return saveExpense(request, env, session);
   if (url.pathname === '/api/admin/expenses' && request.method === 'DELETE') return deleteExpense(request, env, session);
   if (url.pathname === '/api/admin/expenses/payees' && request.method === 'POST') return saveExpensePayee(request, env, session);
+  if (url.pathname === '/api/admin/bonuses' && request.method === 'GET') return listBonuses(url, env, session);
+  if (url.pathname === '/api/admin/bonuses' && request.method === 'POST') return saveBonus(request, env, session);
+  if (url.pathname === '/api/admin/bonuses' && request.method === 'DELETE') return deleteBonus(request, env, session);
+  if (url.pathname === '/api/admin/bonuses/paid' && request.method === 'POST') return setBonusPaid(request, env, session);
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'DELETE') return deletePriceItem(request, env, session);
   if (url.pathname === '/api/admin/pricing/move' && request.method === 'POST') return movePriceEntry(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'GET') return getUniforms(request, env, session);
@@ -8553,7 +8557,7 @@ async function listExpenses(url, env, session) {
   const start = expenseWeekStart(isYmd(asked) ? asked : pragueDate());
   const end = addDaysYmd(start, 6);
   const [{ results }, recipients, previous, { results: licenses }] = await Promise.all([
-    env.DB.prepare('SELECT * FROM expenses WHERE spent_on >= ?1 AND spent_on <= ?2 ORDER BY spent_on DESC, created_at DESC').bind(start, end).all(),
+    env.DB.prepare('SELECT e.*, b.id AS bonus_id FROM expenses e LEFT JOIN bonuses b ON b.expense_id = e.id WHERE e.spent_on >= ?1 AND e.spent_on <= ?2 ORDER BY e.spent_on DESC, e.created_at DESC').bind(start, end).all(),
     expenseRecipients(env),
     env.DB.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE spent_on >= ?1 AND spent_on <= ?2').bind(addDaysYmd(start, -7), addDaysYmd(start, -1)).first(),
     // every pilot licence ever reimbursed — the form warns before paying one twice
@@ -8578,6 +8582,7 @@ async function listExpenses(url, env, session) {
       id: row.id, spentOn: row.spent_on, amount: row.amount, category: row.category,
       recipient: { kind: row.recipient_kind, id: row.recipient_id || '', name: row.recipient_name || '' },
       note: row.note || '', createdBy: row.created_by_name || '', createdAt: row.created_at, updatedBy: row.updated_by_name || '', updatedAt: row.updated_at,
+      fromBonus: Boolean(row.bonus_id),
     })),
     categories: EXPENSE_CATEGORIES,
     recipients,
@@ -8654,8 +8659,146 @@ async function deleteExpense(request, env, session) {
   }
   const row = await env.DB.prepare('SELECT * FROM expenses WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Výdaj nenalezen.' }, 404);
-  await env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.id).run();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.id),
+    // a bonus paid through this expense goes back to "not paid"
+    env.DB.prepare('UPDATE bonuses SET paid_on = NULL, paid_by_name = NULL, expense_id = NULL, updated_at = ?2 WHERE expense_id = ?1').bind(row.id, new Date().toISOString()),
+  ]);
   await logActivity(env, session, 'expense.delete', `${EXPENSE_CATEGORIES[row.category] || row.category} $${row.amount}${row.recipient_name ? ` — ${row.recipient_name}` : ''} (${row.spent_on})`, { id: row.id });
+  return json({ ok: true });
+}
+
+// ---------- prémie ----------
+// A list of awarded bonuses. Marking one paid writes it into the expense
+// ledger (category "bonus", dated the day it was paid) so the weekly totals
+// stay right; un-marking removes that expense again.
+async function bonusMember(env, discordId) {
+  const member = await env.DB.prepare('SELECT tag, number, full_name FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
+  return member ? `${member.tag}-${member.number} ${member.full_name}` : null;
+}
+
+const bonusExpenseNote = (reason) => `Prémie: ${reason}`.slice(0, 300);
+
+async function listBonuses(url, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const [{ results }, recipients] = await Promise.all([
+    env.DB.prepare('SELECT * FROM bonuses ORDER BY (paid_on IS NOT NULL) ASC, awarded_on DESC, created_at DESC LIMIT 1000').all(),
+    expenseRecipients(env),
+  ]);
+  const rows = results || [];
+  const unpaid = rows.filter((row) => !row.paid_on);
+  return json({
+    ok: true,
+    bonuses: rows.map((row) => ({
+      id: row.id, discordId: row.discord_id, memberName: row.member_name, amount: row.amount, reason: row.reason, awardedOn: row.awarded_on,
+      createdBy: row.created_by_name || '', paidOn: row.paid_on || null, paidBy: row.paid_by_name || '', expenseId: row.expense_id || null,
+    })),
+    unpaidTotal: unpaid.reduce((sum, row) => sum + row.amount, 0),
+    unpaidCount: unpaid.length,
+    members: recipients.members,
+  });
+}
+
+async function saveBonus(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const amount = Number(body?.amount);
+  const reason = String(body?.reason || '').slice(0, 300).trim();
+  const awardedOn = String(body?.awardedOn || '').trim();
+  if (!isYmd(awardedOn)) return json({ ok: false, error: 'Vyplň datum, kdy prémii dostal/a.' }, 400);
+  if (awardedOn > addDaysYmd(pragueDate(), 1)) return json({ ok: false, error: 'Datum nemůže být v budoucnu.' }, 400);
+  if (!Number.isInteger(amount) || amount < 1 || amount > EXPENSE_MAX) return json({ ok: false, error: 'Částka musí být celé číslo v dolarech (1 až 10 000 000).' }, 400);
+  if (!reason) return json({ ok: false, error: 'Napiš, za co prémie je.' }, 400);
+  const memberName = await bonusMember(env, discordId);
+  if (!memberName) return json({ ok: false, error: 'Vyber člověka ze seznamu zaměstnanců.' }, 400);
+  const nowIso = new Date().toISOString();
+  const label = `$${amount} — ${memberName}: ${reason}`;
+  const id = String(body?.id || '').trim();
+  if (id) {
+    const existing = await env.DB.prepare('SELECT id, expense_id FROM bonuses WHERE id = ?1').bind(id).first();
+    if (!existing) return json({ ok: false, error: 'Prémie nenalezena.' }, 404);
+    const statements = [
+      env.DB.prepare('UPDATE bonuses SET discord_id = ?2, member_name = ?3, amount = ?4, reason = ?5, awarded_on = ?6, updated_at = ?7 WHERE id = ?1')
+        .bind(id, discordId, memberName, amount, reason, awardedOn, nowIso),
+    ];
+    // already paid → keep the expense ledger in step
+    if (existing.expense_id) {
+      statements.push(env.DB.prepare("UPDATE expenses SET amount = ?2, recipient_kind = 'member', recipient_id = ?3, recipient_name = ?4, note = ?5, updated_by_name = ?6, updated_at = ?7 WHERE id = ?1")
+        .bind(existing.expense_id, amount, discordId, memberName, bonusExpenseNote(reason), session.displayName || null, nowIso));
+    }
+    await env.DB.batch(statements);
+    await logActivity(env, session, 'bonus.update', label, { id });
+    return json({ ok: true, id });
+  }
+  const newId = crypto.randomUUID();
+  await env.DB.prepare(
+    'INSERT INTO bonuses (id, discord_id, member_name, amount, reason, awarded_on, created_by_id, created_by_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)'
+  ).bind(newId, discordId, memberName, amount, reason, awardedOn, session.sub, session.displayName || null, nowIso).run();
+  await logActivity(env, session, 'bonus.create', label, { id: newId });
+  return json({ ok: true, id: newId });
+}
+
+async function setBonusPaid(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await env.DB.prepare('SELECT * FROM bonuses WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Prémie nenalezena.' }, 404);
+  const nowIso = new Date().toISOString();
+  const label = `$${row.amount} — ${row.member_name}: ${row.reason}`;
+  if (body?.paid === true) {
+    if (row.paid_on) return json({ ok: true, expenseId: row.expense_id, paidOn: row.paid_on });
+    const paidOn = isYmd(String(body?.paidOn || '')) ? String(body.paidOn) : pragueDate();
+    if (paidOn > addDaysYmd(pragueDate(), 1)) return json({ ok: false, error: 'Datum vyplacení nemůže být v budoucnu.' }, 400);
+    const expenseId = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, recipient_id, recipient_name, note, created_by_id, created_by_name, created_at, updated_by_name, updated_at)
+         VALUES (?1, ?2, ?3, 'bonus', 'member', ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?9)`
+      ).bind(expenseId, paidOn, row.amount, row.discord_id, row.member_name, bonusExpenseNote(row.reason), session.sub, session.displayName || null, nowIso),
+      env.DB.prepare('UPDATE bonuses SET paid_on = ?2, paid_by_name = ?3, expense_id = ?4, updated_at = ?5 WHERE id = ?1').bind(row.id, paidOn, session.displayName || null, expenseId, nowIso),
+    ]);
+    await logActivity(env, session, 'bonus.paid', label, { id: row.id, expenseId });
+    return json({ ok: true, expenseId, paidOn });
+  }
+  if (!row.paid_on) return json({ ok: true });
+  await env.DB.batch([
+    ...(row.expense_id ? [env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.expense_id)] : []),
+    env.DB.prepare('UPDATE bonuses SET paid_on = NULL, paid_by_name = NULL, expense_id = NULL, updated_at = ?2 WHERE id = ?1').bind(row.id, nowIso),
+  ]);
+  await logActivity(env, session, 'bonus.unpaid', label, { id: row.id });
+  return json({ ok: true });
+}
+
+async function deleteBonus(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await env.DB.prepare('SELECT * FROM bonuses WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Prémie nenalezena.' }, 404);
+  await env.DB.batch([
+    ...(row.expense_id ? [env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.expense_id)] : []),
+    env.DB.prepare('DELETE FROM bonuses WHERE id = ?1').bind(row.id),
+  ]);
+  await logActivity(env, session, 'bonus.delete', `$${row.amount} — ${row.member_name}: ${row.reason}`, { id: row.id });
   return json({ ok: true });
 }
 
