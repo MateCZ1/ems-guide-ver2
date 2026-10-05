@@ -213,6 +213,7 @@
 
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
+  ICON_PATHS.gauge = '<path d="M4.5 16.5a7.5 7.5 0 1 1 15 0"/><path d="m12 16.5 3.5-4.5"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/>';
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   ICON_PATHS.user = '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>';
   ICON_PATHS.layers = '<path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>';
@@ -639,7 +640,18 @@
     }
   }
 
+  // Areas + chapters only matter while reading materials; elsewhere they just
+  // made the sidebar twice the height of the screen.
+  const MATERIALS_ROUTE = /^#\/?(library|category\/|topic\/)/;
+  function syncMaterialsNav() {
+    const box = $('#materialsNav');
+    if (box) box.hidden = !MATERIALS_ROUTE.test(location.hash);
+  }
+
+  window.addEventListener('hashchange', syncMaterialsNav);
+
   function setActiveNav(type, key = '') {
+    syncMaterialsNav();
     $$('.main-nav .nav-link, .category-nav .nav-link').forEach((link) => link.classList.remove('active'));
     if (type === 'home') $('[data-home].nav-link')?.classList.add('active');
     if (type === 'special') $(`[data-special="${MY_SUBPAGES.has(key) ? 'me' : key}"]`)?.classList.add('active');
@@ -672,9 +684,9 @@
       <div class="nav-heading">Služba</div>
       <a class="nav-link" href="#calendar" data-special="calendar"><span>${icon('calendar')}</span>Kalendář</a>
       <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla<em class="nav-badge" data-nav-badge="vehicles" hidden></em></a>
-      <a class="nav-link" href="#msu" data-special="msu"><span>${icon('award')}</span>MSU certifikace</a>
+      <a class="nav-link" href="#msu" data-special="msu"><span>${icon('gauge')}</span>MSU certifikace</a>
       <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
-      <a class="nav-link" href="#pricing" data-special="pricing"><span>${icon('receipt')}</span>Ceník</a>
+      <a class="nav-link" href="#pricing" data-special="pricing"><span>${icon('receipt')}</span>Ceník a faktura</a>
       <a class="nav-link" href="#calls" data-special="calls"><span>${icon('clipboard')}</span>Záznamy výjezdů</a>
       <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nábory</a>
       <div class="nav-heading">Tým</div>
@@ -684,7 +696,7 @@
       ${state.myDepartments.length ? departmentsNavHtml() : ''}
       <div class="nav-heading">Znalosti a výcvik</div>
       <a class="nav-link" href="#library" data-special="library"><span>${icon('grid')}</span>Materiály</a>
-      <a class="nav-link" href="#meds" data-special="meds"><span>${icon('pill')}</span>Dávkování</a>
+      <a class="nav-link" href="#meds" data-special="meds"><span>${icon('pill')}</span>Dávkování léků</a>
       ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
       <a class="nav-link" href="#practice" data-special="practice"><span>${icon('target')}</span>Procvičování</a>
       <a class="nav-link" href="#scenarios" data-special="scenarios"><span>${icon('compass')}</span>Modelové situace</a>
@@ -2863,9 +2875,9 @@
   }
 
   async function renderPromotions() {
-    document.title = 'Žádost o povýšení · EMS Internal System';
+    document.title = 'Povýšení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Žádost o povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. O každé žádosti hlasují všichni správci a rozhodne většina.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. O každé žádosti hlasují všichni správci a rozhodne většina.</p></header>
       <div id="promotionsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -4756,11 +4768,12 @@
       { href: '#leave', icon: 'clock', title: 'Omluvenky', text: me.leave.active ? `Omluvenka do ${czDay(me.leave.active.endsOn)}` : me.leave.next ? `Naplánovaná od ${czDay(me.leave.next.startsOn)}` : 'Nic naplánovaného' },
       { href: me.events[0] ? `#calendar/${me.events[0].id}` : '#calendar', icon: 'calendar', title: 'Moje akce', text: me.events[0] ? `${eventWhen(me.events[0].startsAt)} · ${me.events[0].title}` : 'Nikam nejsi přihlášený/á' },
       { href: '#promotions', icon: 'rankup', title: 'Povýšení', text: promotionText },
+      { href: '#msu', icon: 'gauge', title: 'MSU certifikace', text: me.msu?.certified ? `Certifikace od ${czDay(me.msu.certifiedAt.slice(0, 10))} — smíš řídit QRV` : me.msu?.pending ? 'Žádost o zkoušku čeká na termín' : me.msu?.revoked ? 'Certifikace odebrána' : 'Nemáš — QRV zatím řídit nesmíš' },
+      { href: '#inbox', icon: 'mail', title: 'Zpráva vedení', alert: Boolean(me.inbox?.unread), text: me.inbox?.unread ? `Vedení ti odpovědělo (${me.inbox.unread})` : me.inbox?.open ? czechCount(me.inbox.open, 'otevřená konverzace', 'otevřené konverzace', 'otevřených konverzací') : 'Žádná otevřená konverzace' },
       { href: '#mytests', icon: 'clipboard', title: 'Moje testy', text: me.tests.inProgress ? 'Máš rozpracovaný test' : me.tests.total ? `${czechCount(me.tests.total, 'test', 'testy', 'testů')}${me.tests.lastGrade ? ` · poslední známka ${me.tests.lastGrade}` : ''}` : 'Zatím žádné', alert: me.tests.inProgress },
       { href: '#bookmarks', icon: 'star', title: 'Uložené', text: state.bookmarks.size ? czechCount(state.bookmarks.size, 'uložené téma', 'uložená témata', 'uložených témat') : 'Nic uloženého' },
-      { href: '#notes', icon: 'note', title: 'Poznámky', text: noteCount ? czechCount(noteCount, 'poznámka', 'poznámky', 'poznámek') : 'Žádné poznámky' },
+      { href: '#notes', icon: 'note', title: 'Poznámky a zvýraznění', text: noteCount ? czechCount(noteCount, 'poznámka', 'poznámky', 'poznámek') : 'Žádné poznámky' },
       { href: '#myactivity', icon: 'book', title: 'Moje historie', text: `Přečteno ${czechCount(readCount, 'téma', 'témata', 'témat')}` },
-      { href: '#badges', icon: 'award', title: 'Odznaky', text: 'Tvoje odznaky a série' },
     ];
     body.innerHTML = `
       <section class="me-card">
@@ -4784,7 +4797,7 @@
       </div>`;
   }
 
-  // ---------- Administrace → Zálohy ----------
+  // ---------- Administrace → Přihlášení ----------
   function renderSessionsAdmin() {
     $('#adminList').innerHTML = `
       <div class="sessions-admin">
@@ -4813,6 +4826,7 @@
     };
   }
 
+  // ---------- Administrace → Zálohy ----------
   async function renderBackupsAdmin() {
     const list = $('#adminList');
     let result;
@@ -5540,7 +5554,7 @@
         </span>
       </div>`;
     list.innerHTML = `
-      <p class="edit-note pricing-admin-note">Úpravy se ukládají samy, jakmile opustíš pole. Ceny jsou celé dolary. Kalkulačku faktury najdou všichni v menu <a href="#pricing">Ceník</a>.</p>
+      <p class="edit-note pricing-admin-note">Úpravy se ukládají samy, jakmile opustíš pole. Ceny jsou celé dolary. Kalkulačku faktury najdou všichni v menu <a href="#pricing">Ceník a faktura</a>.</p>
       <div class="pricing-admin">
         ${sections.map((section) => `
           <section class="price-edit-section" data-section-id="${escapeHtml(section.id)}">
@@ -6451,10 +6465,10 @@
   }
 
   async function renderBadges() {
-    document.title = 'Moje odznaky · EMS Internal System';
+    document.title = 'Odznaky · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head">
-        <div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Moje odznaky</h1>
+        <div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Odznaky</h1>
         <p>Sbírej odznaky za to, co na webu projdeš.</p>
         <ul class="special-points"><li><b>Kapitola</b> — dočti všechna její témata.</li><li><b>Modelová situace</b> — dohraj ji do konce.</li><li><b>Tajné odznaky</b> — odemykají se za neobvyklé věci.</li></ul>
         <button type="button" class="btn ghost" id="badgesShareBtn" style="margin-top:14px"><span aria-hidden="true">📤</span> Sdílet vizitku</button>
@@ -7132,7 +7146,7 @@
     ['tests', 'Zadání testu a přehled všech testů: čeká na vyplnění, čeká na opravu, hotové.', '„+ Zadat test“: vyber lidi (filtr podle oddělení a hodnosti, i celé oddělení najednou) a pak témata. Kdo test dostane, přepne se do testovacího režimu, dokud ho neodešle. U odevzdaného testu projdi odpovědi, označ správné a uděl známku. Rozpracovaný test můžeš zrušit, mazat může jen super admin.'],
     ['scenarios', 'Modelové situace, které si čtenáři procházejí krok za krokem.', 'Vytvoř novou nebo uprav existující situaci pro danou oblast a ulož. Smazání je nevratné.'],
     ['stats', 'Přečtenost témat a přesnost v testech, každé na své záložce.', 'Přečtenost: rozbal oblast a kapitolu — najdeš témata, která nikdo nečte. Přesnost: seřazeno od nejnižší úspěšnosti; slabé téma je kandidát na srozumitelnější text.'],
-    ['pricing', 'Ceník ošetření a úkonů, ze kterého počítá kalkulačka faktury (menu Ceník).', 'Přidej sekci (např. Zlomeniny, Střelné rány) a do ní úkony s cenou v celých dolarech a případnou poznámkou. Každé pole se uloží samo, jakmile ho opustíš; šipkami měníš pořadí. Smazání sekce smaže i její úkony.'],
+    ['pricing', 'Ceník ošetření a úkonů, ze kterého počítá kalkulačka faktury (menu Ceník a faktura).', 'Přidej sekci (např. Zlomeniny, Střelné rány) a do ní úkony s cenou v celých dolarech a případnou poznámkou. Každé pole se uloží samo, jakmile ho opustíš; šipkami měníš pořadí. Smazání sekce smaže i její úkony.'],
     ['leaves', 'Aktuální a nadcházející omluvenky a ty, které skončily za posledních 14 dní.', 'Omluvenka platí hned; tlačítkem „Přijímám“ jen potvrdíš, že o ní vedení ví — dotyčnému přijde upozornění.'],
     ['notifications', 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku. „Synchronizace rolí a přezdívek“ dole nechá bota tyhle role lidem na serveru přidávat a odebírat podle webu a nastavovat přezdívku s volačkou (hned při změně i každou noc v 6:00); „Zkontrolovat role“ ukáže rozdíly a srovná je. Úplně dole je test bota: vyber člověka a ověř, že bot vidí členy serveru a umí měnit přezdívky.'],
     ['sessions', 'Přihlášení drží 7 dní od poslední návštěvy, role z Discordu se ověřují každé 2 hodiny.', '„Odhlásit všechny“ je nouzová brzda, třeba při podezření na zneužitý účet. Všichni kromě tebe se musí znovu přihlásit, data zůstanou.'],
@@ -8347,7 +8361,7 @@
   async function renderDepartmentBoard() {
     document.title = 'Nábory · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Nábory do oddělení</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Nábory</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
       <div id="departmentBoardBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -10860,7 +10874,7 @@
       ]],
     ];
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>OSTATNÍ</div><h1>Jak EMS Internal System funguje</h1><p>Rychlý přehled všeho, co na webu najdeš — od Přehledu a služby přes materiály až po testy a odznaky.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>OSTATNÍ</div><h1>Nápověda</h1><p>Jak EMS Internal System funguje — rychlý přehled všeho, co na webu najdeš — od Přehledu a služby přes materiály až po testy a odznaky.</p></header>
       <div class="help-groups">${groups.map(([title, items]) => `
         <section class="help-group">
           <h2>${escapeHtml(title)}</h2>
@@ -10975,7 +10989,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['msu', 'MSU certifikace', 'award'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['msu', 'MSU certifikace', 'gauge'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };

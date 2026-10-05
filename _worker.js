@@ -7483,7 +7483,7 @@ async function getMe(env, session) {
   const nowIso = new Date().toISOString();
   const today = pragueDate();
   const viewer = await vehicleViewer(env, session);
-  const [member, positions, deptResult, vehicleResult, assignmentResult, defectResult, leaveResult, eventResult, promotion, testResult] = await Promise.all([
+  const [member, positions, deptResult, vehicleResult, assignmentResult, defectResult, leaveResult, eventResult, promotion, testResult, msuCert, msuRequest, inbox] = await Promise.all([
     env.DB.prepare('SELECT tag, number, full_name, phone, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     loadRosterPositions(env),
     env.DB.prepare('SELECT d.department_id, d.is_chief, r.name FROM roster_member_departments d JOIN roster_departments r ON r.id = d.department_id WHERE d.discord_id = ?1 ORDER BY r.name ASC').bind(session.sub).all(),
@@ -7496,6 +7496,9 @@ async function getMe(env, session) {
     ).bind(session.sub, nowIso).all(),
     env.DB.prepare('SELECT status, desired_position, executed_at, executed_callsign, created_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 1').bind(session.sub).first(),
     env.DB.prepare('SELECT status, grade, assigned_at FROM tests WHERE discord_id = ?1 ORDER BY assigned_at DESC').bind(session.sub).all(),
+    env.DB.prepare('SELECT certified_at, revoked_at FROM msu_certs WHERE discord_id = ?1').bind(session.sub).first(),
+    env.DB.prepare("SELECT created_at FROM msu_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first(),
+    env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status != 'closed' THEN 1 ELSE 0 END) AS open, SUM(author_unread) AS unread FROM leadership_threads WHERE author_id = ?1").bind(session.sub).first(),
   ]);
   const assignments = new Map();
   for (const row of (assignmentResult.results || [])) {
@@ -7523,6 +7526,8 @@ async function getMe(env, session) {
     events: (eventResult.results || []).map((row) => ({ id: row.id, title: row.title, startsAt: row.starts_at })),
     promotion: promotion ? { status: promotion.status, desiredPosition: promotion.desired_position, executedAt: promotion.executed_at || null, executedCallsign: promotion.executed_callsign || null, createdAt: promotion.created_at } : null,
     tests: { total: tests.length, inProgress: tests.some((row) => row.status === 'in_progress'), lastGrade: tests.find((row) => row.grade)?.grade || null },
+    msu: { certified: Boolean(msuCert && !msuCert.revoked_at), certifiedAt: msuCert && !msuCert.revoked_at ? msuCert.certified_at : null, revoked: Boolean(msuCert?.revoked_at), pending: Boolean(msuRequest) },
+    inbox: { total: inbox?.total || 0, open: inbox?.open || 0, unread: inbox?.unread || 0 },
   });
 }
 

@@ -31,6 +31,13 @@ test('Moje: profil, oddělení, moje auta, omluvenka, přihlášené akce, pový
   assert.deepEqual(me.events.map((e) => e.title), ['Školení KPR']);
   assert.equal(me.promotion, null);
   assert.deepEqual(me.tests, { total: 0, inProgress: false, lastGrade: null });
+  assert.deepEqual(me.msu, { certified: false, certifiedAt: null, revoked: false, pending: false });
+  assert.deepEqual(me.inbox, { total: 0, open: 0, unread: 0 });
+  await call(ctx, diego, 'POST', '/api/msu/request', {});
+  await call(ctx, diego, 'POST', '/api/leadership', { subject: 'Dotaz', body: 'Kdy je další školení?' });
+  const after = (await call(ctx, diego, 'GET', '/api/me')).body;
+  assert.equal(after.msu.pending, true);
+  assert.equal(after.inbox.open, 1);
 });
 
 test('hledání najde lidi i bez diakritiky, jen svoje auta, akce a stránky jen svých oddělení', async () => {
