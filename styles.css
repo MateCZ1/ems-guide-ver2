@@ -3011,3 +3011,33 @@ li.md-sub::marker { color: var(--subtle); }
 .exp-form-grid fieldset.msu-result legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 12px; font-weight: 700; }
 .exp-form-grid fieldset.msu-result label { display: flex; flex-direction: row; align-items: center; gap: 7px; color: var(--text); font-size: 14px; }
 .exp-form-grid fieldset.msu-result input { width: 18px; height: 18px; min-height: 0; }
+
+/* ---------- Rozepsaný text (drafts) ---------- */
+.draft-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 6px; padding: 6px 10px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text); font-size: 12.5px; }
+.draft-note span { flex: 1 1 auto; }
+.draft-discard { padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--accent); font: inherit; font-weight: 800; cursor: pointer; }
+.draft-discard:hover, .draft-discard:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+/* ---------- Zvýrazňovač ---------- */
+mark.hl-mark { padding: 0 1px; border-radius: 3px; background: color-mix(in srgb, #f5c542 42%, transparent); color: inherit; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+#articleContent mark.hl-mark { cursor: pointer; }
+#articleContent mark.hl-mark:hover { background: color-mix(in srgb, #f5c542 60%, transparent); }
+.hl-tool { position: fixed; z-index: 1200; display: flex; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: linear-gradient(var(--panel), var(--panel)), var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 28%); }
+.hl-tool button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; white-space: nowrap; }
+.hl-tool button:hover, .hl-tool button:focus-visible { background: var(--panel-soft); }
+.hl-tool button[data-hl-remove] { color: #ff7a82; }
+.hl-saved { margin-top: 26px; }
+.hl-saved h2 { margin: 0 0 10px; font-size: 16px; }
+.hl-saved-topic { margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.hl-saved-topic > a { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 800; text-decoration: none; }
+.hl-saved-topic > a:hover { color: var(--accent); }
+.hl-saved-topic ul { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.hl-saved-topic li { display: flex; align-items: flex-start; gap: 8px; font-size: 13.5px; line-height: 1.5; }
+.hl-saved-topic li mark { flex: 1 1 auto; }
+.hl-saved-remove { flex: none; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.hl-saved-remove:hover, .hl-saved-remove:focus-visible { background: var(--panel-soft); color: #ff7a82; }
+
+/* ---------- Přihlášení (admin) ---------- */
+.sessions-danger { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 16px; padding: 16px 18px; border: 1px solid color-mix(in srgb, #ff5c67 40%, var(--line)); border-radius: 14px; background: color-mix(in srgb, #ff5c67 6%, var(--panel)); }
+.sessions-danger > div { display: grid; flex: 1 1 260px; gap: 2px; }
+.sessions-danger span { color: var(--muted); font-size: 13px; }

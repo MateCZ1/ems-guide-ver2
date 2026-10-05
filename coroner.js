@@ -107,6 +107,35 @@
   let draft = null;
   let dirty = false;
   let tab = 'form';
+  let restored = false;
+
+  // Unsaved edits are mirrored to localStorage, so a closed tab or an expired
+  // login doesn't lose them. Restored only while the saved case is unchanged.
+  const draftKey = (id) => `ems-cr-draft:${id}`;
+  const caseStamp = () => JSON.stringify(view.case.data);
+  let draftTimer = null;
+  function storeDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      if (!view?.case || !dirty) return;
+      collect();
+      try { localStorage.setItem(draftKey(view.case.id), JSON.stringify({ data: draft, base: caseStamp(), at: Date.now() })); } catch { /* storage full or blocked */ }
+    }, 600);
+  }
+  function dropDraft(id) {
+    clearTimeout(draftTimer);
+    try { localStorage.removeItem(draftKey(id)); } catch { /* storage blocked */ }
+  }
+  function loadDraft() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(draftKey(view.case.id)) || 'null');
+      if (!saved) return null;
+      if (saved.base !== caseStamp() || Date.now() - saved.at > 14 * 864e5) { dropDraft(view.case.id); return null; }
+      return saved.data;
+    } catch {
+      return null;
+    }
+  }
 
   async function api(path, init) {
     const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init });
@@ -236,6 +265,9 @@
     // cases from before the SASP yes/no: any agency ticked then = handed over
     if (!draft.handoverSasp && Array.isArray(draft.handover) && draft.handover.length) draft.handoverSasp = 'yes';
     dirty = false;
+    restored = false;
+    const local = view.canEdit ? loadDraft() : null;
+    if (local) { draft = { ...draft, ...local }; dirty = true; restored = true; }
     if (tab === 'form' && !view.canEdit) tab = 'doc';
     drawCase();
   }
@@ -317,10 +349,16 @@
           ${section.id === 'XII' ? `<div class="cr-field half"><span class="cr-label">Jméno, datum, podpis a razítko</span><p class="cr-auto-note">${view.case.status === 'closed' ? `${esc(view.case.closedBy)} · ${esc(czDate(view.case.closedAt))}` : 'Doplní se samo podle toho, kdo případ uzavře.'}</p></div>` : ''}
         </div>
       </section>`).join('')}
-      ${readonly ? '' : `<div class="cr-savebar"><span id="crDirty">${dirty ? 'Neuložené změny' : 'Vše uloženo'}</span><button type="submit" class="btn primary">Uložit</button></div>`}
+      ${readonly ? '' : `<div class="cr-savebar"><span id="crDirty" class="${dirty ? 'dirty' : ''}">${restored ? 'Obnoveny neuložené změny z minula' : dirty ? 'Neuložené změny' : 'Vše uloženo'}</span>${restored ? '<button type="button" class="btn ghost small" id="crDiscard">Zahodit</button>' : ''}<button type="submit" class="btn primary">Uložit</button></div>`}
     </form>`;
     const form = box.querySelector('#crForm');
-    const markDirty = () => { dirty = true; const flag = box.querySelector('#crDirty'); if (flag) { flag.textContent = 'Neuložené změny'; flag.classList.add('dirty'); } };
+    const markDirty = () => { dirty = true; storeDraft(); const flag = box.querySelector('#crDirty'); if (flag) { flag.textContent = 'Neuložené změny'; flag.classList.add('dirty'); } };
+    const discard = box.querySelector('#crDiscard');
+    if (discard) discard.onclick = () => {
+      if (!confirm('Zahodit obnovené změny a vrátit uloženou verzi?')) return;
+      dropDraft(view.case.id);
+      showCase(view.case.id);
+    };
     form.addEventListener('input', markDirty);
     form.addEventListener('change', markDirty);
     form.querySelectorAll('[data-clear]').forEach((button) => {
@@ -351,6 +389,9 @@
     try {
       await send('/api/coroner/case', 'PUT', { id: view.case.id, data: draft });
       dirty = false;
+      restored = false;
+      dropDraft(view.case.id);
+      root.querySelector('#crDiscard')?.remove();
       view.case.data = { ...draft };
       if (!quiet) opt.toast?.('Uloženo.');
       const flag = root.querySelector('#crDirty');
@@ -399,6 +440,7 @@
       await send('/api/coroner/case', 'DELETE', { id: view.case.id });
       opt.toast?.('Případ smazán.');
       dirty = false;
+      dropDraft(view.case.id);
       location.hash = opt.href(null).replace(/^#/, '');
     } catch (error) {
       alert(error.message);

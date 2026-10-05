@@ -85,7 +85,11 @@ test('statické soubory se obejdou bez dotazu do databáze na aktivní test', as
   db.queries.length = 0;
   const response = await call(env, cookie, 'GET', '/styles.css');
   assert.equal(response.status, 200);
-  assert.deepEqual(db.queries, []);
+  // the only lookup allowed is the "log everyone out" cutoff, cached for 30 s
+  assert.deepEqual(db.queries.filter((sql) => !sql.includes('sessions_valid_after')), []);
+  db.queries.length = 0;
+  await call(env, cookie, 'GET', '/styles.css');
+  assert.deepEqual(db.queries, [], 'druhý požadavek už jde z mezipaměti');
 
   await call(env, cookie, 'GET', '/api/session');
   assert.ok(db.queries.some((sql) => sql.startsWith('SELECT id FROM tests WHERE discord_id')), '/api/session aktivní test pořád kontroluje');

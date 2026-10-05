@@ -8,8 +8,114 @@
   window.fetch = async (...args) => {
     const response = await nativeFetch(...args);
     if (response.status === 401 && typeof args[0] === 'string' && args[0].startsWith('/api/') && args[0] !== '/api/session') showSessionExpired();
+    if (response.ok) clearDraftsAfterSave(args[0], args[1]);
     return response;
   };
+
+  // ---------- Rozepsaný text se neztratí ----------
+  // Long text fields keep a copy in localStorage while you type. If the tab
+  // closes or the session runs out, the text comes back next time the same
+  // form opens — but only if the saved content underneath hasn't changed.
+  const DRAFT_TTL = 7 * 864e5;
+  const DRAFT_IGNORED_API = /^\/api\/(session|notifications|userdata|highlights|presence)/;
+  const draftTimers = new Map();
+  let draftSaveScope = null;
+  const draftStoreKey = (key) => `ems-draft:${state.userId || 'anon'}:${key}`;
+
+  function readDraft(key) {
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftStoreKey(key)) || 'null');
+      if (!draft || Date.now() - draft.at > DRAFT_TTL) return null;
+      return draft;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearDraft(key) {
+    clearTimeout(draftTimers.get(key));
+    try { localStorage.removeItem(draftStoreKey(key)); } catch { /* storage blocked */ }
+  }
+
+  function writeDraft(field) {
+    const key = field.dataset.draftKey;
+    const base = field.dataset.draftBase ?? '';
+    try {
+      if (field.value === base || !field.value.trim()) localStorage.removeItem(draftStoreKey(key));
+      else localStorage.setItem(draftStoreKey(key), JSON.stringify({ value: field.value, base, at: Date.now() }));
+    } catch { /* storage full or blocked */ }
+  }
+
+  function draftAge(at) {
+    const minutes = Math.round((Date.now() - at) / 60000);
+    if (minutes < 1) return 'před chvílí';
+    if (minutes < 60) return `před ${minutes} min`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `před ${hours} h`;
+    return new Date(at).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+  }
+
+  function bindDraft(field, key) {
+    if (!field || !key || field.dataset.draftKey) return;
+    field.dataset.draftKey = key;
+    field.dataset.draftBase = field.value;
+    const draft = readDraft(key);
+    if (!draft) return;
+    // the saved text was edited by someone else since — the draft is stale
+    if (draft.base !== field.value || draft.value === field.value) { clearDraft(key); return; }
+    field.value = draft.value;
+    field.richRefresh?.();
+    const note = document.createElement('div');
+    note.className = 'draft-note';
+    note.setAttribute('role', 'status');
+    note.innerHTML = `<span>↺ Obnoven rozepsaný text (${escapeHtml(draftAge(draft.at))}).</span><button type="button" class="draft-discard">Zahodit</button>`;
+    const anchor = field.dataset.rich && field.previousElementSibling?.classList.contains('rte') ? field.previousElementSibling : field;
+    anchor.before(note);
+    note.querySelector('button').onclick = () => {
+      field.value = field.dataset.draftBase;
+      field.richRefresh?.();
+      clearDraft(key);
+      note.remove();
+    };
+    field.addEventListener('input', () => note.remove(), { once: true });
+  }
+
+  document.addEventListener('input', (event) => {
+    const field = event.target;
+    if (!(field instanceof HTMLElement) || !field.dataset?.draftKey) return;
+    const key = field.dataset.draftKey;
+    clearTimeout(draftTimers.get(key));
+    draftTimers.set(key, setTimeout(() => writeDraft(field), 400));
+  });
+
+  // Remember which drafts a save button belongs to; the next successful
+  // write to the API right after it clears them.
+  function noteDraftScope(origin) {
+    let node = origin;
+    for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
+      if (node.matches('body, main, #specialView, #topicView, .special-view')) break;
+      const fields = $$('[data-draft-key]', node);
+      if (fields.length) {
+        draftSaveScope = { keys: fields.map((field) => field.dataset.draftKey), at: Date.now() };
+        return;
+      }
+    }
+  }
+  document.addEventListener('submit', (event) => noteDraftScope(event.target), true);
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('button');
+    if (button && !button.matches('.draft-discard, [data-rte], .rte-toolbar button')) noteDraftScope(button);
+  }, true);
+
+  function clearDraftsAfterSave(resource, init) {
+    if (!draftSaveScope || Date.now() - draftSaveScope.at > 20000) return;
+    const method = String(init?.method || 'GET').toUpperCase();
+    const url = typeof resource === 'string' ? resource : resource?.url || '';
+    if (method === 'GET' || !url.startsWith('/api/') || DRAFT_IGNORED_API.test(url)) return;
+    draftSaveScope.keys.forEach(clearDraft);
+    $$('.draft-note').forEach((note) => note.remove());
+    draftSaveScope = null;
+  }
 
   function showSessionExpired() {
     if (document.getElementById('sessionExpiredBar')) return;
@@ -501,7 +607,13 @@
   // Swap every markdown textarea in a freshly opened editor for the rich one
   // and hide the raw-markdown preview, which it makes pointless.
   function enhanceMarkdownEditor(editor, selector = 'textarea.content-editor-text', options) {
-    $$(selector, editor).forEach((textarea) => attachRichEditor(textarea, options));
+    $$(selector, editor).forEach((textarea, index) => {
+      const block = textarea.closest('[data-content-index]')?.dataset.contentIndex ?? '';
+      const name = textarea.id || textarea.name || textarea.getAttribute('aria-label') || index;
+      // restore before the rich editor renders, so it shows the draft right away
+      bindDraft(textarea, `${location.hash || '#home'}:${block}:${name}`);
+      attachRichEditor(textarea, options);
+    });
     $$('[data-ce="preview"], .content-editor-preview, [data-preview]', editor).forEach((element) => { element.hidden = true; element.style.display = 'none'; });
   }
 
@@ -1386,9 +1498,167 @@
     renderPager(topic);
     renderRelatedTopics(topic);
     decorateEditControls();
+    applyHighlights(topic.id);
     scrollTo({ top: 0, behavior: 'smooth' });
     closeSidebar();
   }
+
+  // ---------- Zvýrazňovač v materiálech ----------
+  // Select text in a topic → "Zvýraznit". Stored per user as the text, its
+  // content block and which occurrence of that text in the block it is.
+  let highlightTool = null;
+  let highlightSelection = null;
+
+  function blockTextNodes(block) {
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    return nodes;
+  }
+
+  function nthIndexOf(haystack, needle, occurrence) {
+    let index = -1;
+    for (let i = 0; i <= occurrence; i += 1) {
+      index = haystack.indexOf(needle, index + 1);
+      if (index < 0) return -1;
+    }
+    return index;
+  }
+
+  function wrapHighlight(block, start, end, id) {
+    let offset = 0;
+    for (const node of blockTextNodes(block)) {
+      const nodeStart = offset;
+      offset += node.data.length;
+      if (offset <= start || nodeStart >= end || node.parentElement?.closest('button, .block-edit-btn')) continue;
+      let target = node;
+      if (start > nodeStart) target = target.splitText(start - nodeStart);
+      if (end < offset) target.splitText(end - Math.max(start, nodeStart));
+      if (!target.data.trim()) continue;
+      const mark = document.createElement('mark');
+      mark.className = 'hl-mark';
+      mark.dataset.hl = id;
+      target.replaceWith(mark);
+      mark.append(target);
+    }
+  }
+
+  function unwrapHighlight(id) {
+    $$(`mark.hl-mark[data-hl="${CSS.escape(id)}"]`).forEach((mark) => {
+      const parent = mark.parentNode;
+      mark.replaceWith(...mark.childNodes);
+      parent.normalize();
+    });
+  }
+
+  function placeHighlight(highlight) {
+    const block = $(`#articleContent .content-block[data-content-index="${Number(highlight.block)}"]`);
+    if (!block || $(`mark.hl-mark[data-hl="${CSS.escape(highlight.id)}"]`, block)) return;
+    const start = nthIndexOf(block.textContent, highlight.text, highlight.occurrence);
+    if (start >= 0) wrapHighlight(block, start, start + highlight.text.length, highlight.id);
+  }
+
+  async function applyHighlights(topicId) {
+    hideHighlightTool();
+    if (!state.userId) return;
+    try {
+      const response = await fetch(`/api/highlights?topic=${encodeURIComponent(topicId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok || currentTopicId !== topicId) return;
+      result.highlights.forEach(placeHighlight);
+    } catch { /* highlights are a nice-to-have */ }
+  }
+
+  function hideHighlightTool() {
+    if (highlightTool) highlightTool.hidden = true;
+    highlightSelection = null;
+  }
+
+  function showHighlightTool(rect, html) {
+    if (!highlightTool) {
+      highlightTool = document.createElement('div');
+      highlightTool.className = 'hl-tool';
+      highlightTool.setAttribute('role', 'toolbar');
+      // keep the text selection when the button is pressed
+      highlightTool.addEventListener('mousedown', (event) => event.preventDefault());
+      document.body.append(highlightTool);
+    }
+    highlightTool.innerHTML = html;
+    highlightTool.hidden = false;
+    const width = highlightTool.offsetWidth;
+    const left = Math.min(window.innerWidth - width - 8, Math.max(8, rect.left + rect.width / 2 - width / 2));
+    const top = rect.top > 56 ? rect.top - highlightTool.offsetHeight - 8 : rect.bottom + 8;
+    highlightTool.style.left = `${left}px`;
+    highlightTool.style.top = `${top}px`;
+  }
+
+  function readHighlightSelection() {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+    const range = selection.getRangeAt(0);
+    const startBlock = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)?.closest('.content-block[data-content-index]');
+    const endBlock = (range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement)?.closest('.content-block[data-content-index]');
+    if (!startBlock || startBlock !== endBlock || !startBlock.closest('#articleContent') || startBlock.closest('.content-editor, [contenteditable]')) return null;
+    const raw = range.toString();
+    const text = raw.trim();
+    if (text.length < 2) return null;
+    const before = document.createRange();
+    before.setStart(startBlock, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    const start = before.toString().length + (raw.length - raw.trimStart().length);
+    const full = startBlock.textContent;
+    let occurrence = 0;
+    for (let index = full.indexOf(text); index >= 0 && index < start; index = full.indexOf(text, index + 1)) occurrence += 1;
+    if (nthIndexOf(full, text, occurrence) !== start) return null;
+    return { block: Number(startBlock.dataset.contentIndex), blockEl: startBlock, text, occurrence, start, rect: range.getBoundingClientRect() };
+  }
+
+  function onHighlightSelect() {
+    if (!state.userId || $('#topicView').hidden) return;
+    setTimeout(() => {
+      const picked = readHighlightSelection();
+      if (!picked) { if (!highlightTool?.matches(':hover')) hideHighlightTool(); return; }
+      if (picked.text.length > 1000) { hideHighlightTool(); return; }
+      highlightSelection = picked;
+      showHighlightTool(picked.rect, `<button type="button" data-hl-add><span aria-hidden="true">🖍</span> Zvýraznit</button>`);
+    }, 0);
+  }
+
+  // a plain click on an existing highlight opens its own popup instead
+  const highlightClickOnMark = (event) => event.target.closest?.('mark.hl-mark') && window.getSelection()?.isCollapsed;
+  document.addEventListener('mouseup', (event) => { if (!event.target.closest?.('.hl-tool') && !highlightClickOnMark(event)) onHighlightSelect(); });
+  document.addEventListener('touchend', (event) => { if (!event.target.closest?.('.hl-tool') && !highlightClickOnMark(event)) setTimeout(onHighlightSelect, 250); });
+  document.addEventListener('scroll', () => { if (highlightTool && !highlightTool.hidden) hideHighlightTool(); }, true);
+  document.addEventListener('click', async (event) => {
+    const add = event.target.closest?.('[data-hl-add]');
+    const remove = event.target.closest?.('[data-hl-remove]');
+    const mark = event.target.closest?.('mark.hl-mark');
+    if (add && highlightSelection) {
+      const picked = highlightSelection;
+      const topicId = currentTopicId;
+      hideHighlightTool();
+      window.getSelection()?.removeAllRanges();
+      try {
+        const result = await postJson('/api/highlights', { topicId, block: picked.block, text: picked.text, occurrence: picked.occurrence });
+        if (currentTopicId === topicId && picked.blockEl.isConnected) wrapHighlight(picked.blockEl, picked.start, picked.start + picked.text.length, result.id);
+      } catch (error) {
+        showToast(error.message);
+      }
+    } else if (remove) {
+      const id = remove.dataset.hlRemove;
+      hideHighlightTool();
+      try {
+        await postJson('/api/highlights', { id }, 'DELETE');
+        unwrapHighlight(id);
+      } catch (error) {
+        showToast(error.message);
+      }
+    } else if (mark && window.getSelection()?.isCollapsed) {
+      showHighlightTool(mark.getBoundingClientRect(), `<button type="button" data-hl-remove="${escapeHtml(mark.dataset.hl)}">Odebrat zvýraznění</button>`);
+    } else if (!event.target.closest?.('.hl-tool') && window.getSelection()?.isCollapsed) {
+      hideHighlightTool();
+    }
+  });
 
   function renderMessage(message, topic, index) {
     if (message.kind === 'image' && message.image) {
@@ -1527,6 +1797,7 @@
       }
       anchor.outerHTML = renderMessage(fresh.messages[index], fresh, index);
       decorateEditControls();
+      applyHighlights(currentTopicId);
       buildToc();
       resetPageFind();
     };
@@ -2977,6 +3248,9 @@
         </section>`;
       $$('[data-inbox-filter]').forEach((button) => { button.onclick = () => { inboxFilter = button.dataset.inboxFilter; draw(); }; });
       const form = $('#inboxCompose');
+      bindDraft($('#inboxSubject'), 'inbox:new:subject');
+      bindDraft($('#inboxText'), 'inbox:new:body');
+      if ($('#inboxText').value || $('#inboxSubject').value) form.hidden = false;
       $('#inboxNewBtn').onclick = () => { form.hidden = false; $('#inboxSubject').focus(); };
       $('#inboxCancel').onclick = () => { form.hidden = true; };
       form.onsubmit = async (event) => {
@@ -3040,6 +3314,7 @@
         </div>
       </form>` : `<div class="empty-card inbox-closed">Konverzace je uzavřená.${data.canClose ? ' <button type="button" class="btn ghost small" id="inboxReopen">Znovu otevřít</button>' : ''}</div>`}`;
     const form = $('#inboxReply');
+    bindDraft($('#inboxReplyText'), `inbox:reply:${thread.id}`);
     if (form) form.onsubmit = async (event) => {
       event.preventDefault();
       const submit = form.querySelector('[type="submit"]');
@@ -3154,6 +3429,7 @@
     $('#leaveStart').onchange = () => {
       if ($('#leaveEnd').value < $('#leaveStart').value) $('#leaveEnd').value = $('#leaveStart').value;
     };
+    bindDraft($('#leaveReason'), 'leave:reason');
     $('#leaveSubmitBtn').onclick = submitLeave;
     $$('[data-leave-end]', container).forEach((button) => button.onclick = () => endLeave(button));
   }
@@ -3477,6 +3753,7 @@
     });
     $('#calDeptInput').onchange = () => discordPing.setDepartment($('#calDeptInput').value || null);
     $('#calTitleInput').addEventListener('input', () => discordPing.refresh());
+    bindDraft($('#calDescInput'), `calendar:${event?.id || 'new'}:desc`);
     $('#calCancelBtn').onclick = () => { panel.innerHTML = ''; };
     $('#calSaveBtn').onclick = async () => {
       const errorBox = $('#calError');
@@ -4508,6 +4785,34 @@
   }
 
   // ---------- Administrace → Zálohy ----------
+  function renderSessionsAdmin() {
+    $('#adminList').innerHTML = `
+      <div class="sessions-admin">
+        <ul class="edit-note-list">
+          <li><b>Přihlášení vydrží 7 dní</b> od poslední návštěvy. Kdo web týden neotevře, přihlásí se znovu přes Discord.</li>
+          <li><b>Role se kontrolují každé 2 hodiny.</b> Když někomu na Discordu seberete roli pro přístup, web ho nejpozději do 2 hodin pustí ven.</li>
+          <li><b>Odhlásit všechny</b> použij, když máš podezření, že se někdo dostal k cizímu účtu. Každý (kromě tebe) se pak musí znovu přihlásit přes Discord. Nic se tím nesmaže.</li>
+        </ul>
+        <div class="sessions-danger">
+          <div><b>Odhlásit všechny</b><span>Platí okamžitě pro všechna zařízení. Rozepsaný text v prohlížečích lidem zůstane.</span></div>
+          <button type="button" class="btn danger" id="logoutAllBtn">Odhlásit všechny</button>
+        </div>
+      </div>`;
+    $('#logoutAllBtn').onclick = async (event) => {
+      if (!confirm('Opravdu odhlásit všechny? Každý se bude muset znovu přihlásit přes Discord.')) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await postJson('/api/admin/sessions/logout-all', {});
+        showToast('Všichni jsou odhlášení. Ty zůstáváš přihlášený/á.');
+      } catch (error) {
+        alert(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
+
   async function renderBackupsAdmin() {
     const list = $('#adminList');
     let result;
@@ -6532,9 +6837,47 @@
         <span class="level-pill">Otevřít</span>
       </button>`;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje poznámky</h1><p>Poznámky vidíš jen ty, jsou vázané na tvůj Discord účet.</p></header>
-      <div class="admin-list">${noted.length ? groupedTopicsHtml(noted, rowHtml) : '<div class="empty-card">Zatím žádné poznámky. U tématu napiš text do „📝 Moje poznámka“, uloží se automaticky.</div>'}</div>`;
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje poznámky</h1><p>Poznámky a zvýraznění vidíš jen ty, jsou vázané na tvůj Discord účet.</p></header>
+      <div class="admin-list">${noted.length ? groupedTopicsHtml(noted, rowHtml) : '<div class="empty-card">Zatím žádné poznámky. U tématu napiš text do „📝 Moje poznámka“, uloží se automaticky.</div>'}</div>
+      <section class="hl-saved" id="hlSaved" hidden></section>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
+    loadSavedHighlights();
+  }
+
+  async function loadSavedHighlights() {
+    const box = $('#hlSaved');
+    let result;
+    try {
+      const response = await fetch('/api/highlights', { credentials: 'same-origin', cache: 'no-store' });
+      result = await response.json();
+      if (!response.ok || !result.ok) return;
+    } catch {
+      return;
+    }
+    if (!box?.isConnected) return;
+    const byTopic = new Map();
+    result.highlights.forEach((item) => {
+      if (!topicById.has(item.topicId)) return;
+      if (!byTopic.has(item.topicId)) byTopic.set(item.topicId, []);
+      byTopic.get(item.topicId).push(item);
+    });
+    box.hidden = false;
+    box.innerHTML = `<h2>🖍 Zvýraznění</h2>
+      ${byTopic.size ? [...byTopic].map(([topicId, items]) => {
+        const topic = topicById.get(topicId);
+        return `<article class="hl-saved-topic">
+          <a href="#topic/${escapeHtml(topicId)}"><span>${topicIcon(topic)}</span>${escapeHtml(topic.title)}</a>
+          <ul>${items.map((item) => `<li><mark class="hl-mark">${escapeHtml(item.text.length > 280 ? `${item.text.slice(0, 280)}…` : item.text)}</mark><button type="button" class="hl-saved-remove" data-hl-forget="${escapeHtml(item.id)}" aria-label="Odebrat zvýraznění" title="Odebrat">✕</button></li>`).join('')}</ul>
+        </article>`;
+      }).join('') : '<div class="empty-card">Zatím nic. V materiálech označ myší (na mobilu podržením) kus textu a klikni na „🖍 Zvýraznit“.</div>'}`;
+    $$('[data-hl-forget]', box).forEach((button) => button.onclick = async () => {
+      try {
+        await postJson('/api/highlights', { id: button.dataset.hlForget }, 'DELETE');
+        loadSavedHighlights();
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
   }
 
   const ADMIN_SECTIONS = [
@@ -6552,6 +6895,7 @@
     { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
     { key: 'backups', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
+    { key: 'sessions', label: 'Přihlášení', desc: 'Jak dlouho přihlášení vydrží a nouzové odhlášení všech.', superOnly: true },
     { key: 'guide', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
   ];
 
@@ -6598,7 +6942,7 @@
     ['Lidé', ['users', 'leaves']],
     ['Služba', ['msu', 'pricing', 'expenses']],
     ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
-    ['Systém', ['notifications', 'backups', 'activity', 'guide']],
+    ['Systém', ['notifications', 'backups', 'sessions', 'activity', 'guide']],
   ];
 
   function adminNavHtml() {
@@ -6664,6 +7008,7 @@
     else if (state.adminTab === 'users') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : loadAdminUsers());
     else if (state.adminTab === 'activity') await loadActivityLog();
     else if (state.adminTab === 'backups') await renderBackupsAdmin();
+    else if (state.adminTab === 'sessions') renderSessionsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'expenses') await renderExpensesAdmin();
@@ -6790,6 +7135,7 @@
     ['pricing', 'Ceník ošetření a úkonů, ze kterého počítá kalkulačka faktury (menu Ceník).', 'Přidej sekci (např. Zlomeniny, Střelné rány) a do ní úkony s cenou v celých dolarech a případnou poznámkou. Každé pole se uloží samo, jakmile ho opustíš; šipkami měníš pořadí. Smazání sekce smaže i její úkony.'],
     ['leaves', 'Aktuální a nadcházející omluvenky a ty, které skončily za posledních 14 dní.', 'Omluvenka platí hned; tlačítkem „Přijímám“ jen potvrdíš, že o ní vedení ví — dotyčnému přijde upozornění.'],
     ['notifications', 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku. „Synchronizace rolí a přezdívek“ dole nechá bota tyhle role lidem na serveru přidávat a odebírat podle webu a nastavovat přezdívku s volačkou (hned při změně i každou noc v 6:00); „Zkontrolovat role“ ukáže rozdíly a srovná je. Úplně dole je test bota: vyber člověka a ověř, že bot vidí členy serveru a umí měnit přezdívky.'],
+    ['sessions', 'Přihlášení drží 7 dní od poslední návštěvy, role z Discordu se ověřují každé 2 hodiny.', '„Odhlásit všechny“ je nouzová brzda, třeba při podezření na zneužitý účet. Všichni kromě tebe se musí znovu přihlásit, data zůstanou.'],
     ['backups', 'Noční zálohy databáze za posledních 14 dní.', 'Zkontroluj, že poslední záloha je „Kompletní“. Stažený soubor slouží k obnově — tu udělá správce webu.'],
     ['activity', 'Záznam změn, které admini na webu udělali.', 'Slouží ke kontrole a dohledání, kdo co změnil, včetně úprav textu materiálů. Vidí ho jen super admin.'],
   ];
@@ -8508,6 +8854,7 @@
       preview: () => `Oznámení: ${$('#announcementMessageInput').value.trim() || 'text oznámení'}`,
     });
 
+    bindDraft($('#announcementMessageInput'), 'announcement:text');
     const updatePreview = () => {
       const text = $('#announcementMessageInput').value.trim();
       $('#announcementCharCount').textContent = `${$('#announcementMessageInput').value.length}/300`;

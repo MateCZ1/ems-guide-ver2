@@ -37,7 +37,13 @@ function resolveRealms(roles) {
 export default {
   async fetch(request, env) {
     try {
-      return await route(request, env);
+      const response = await route(request, env);
+      // a login renewed on the way in gets its new cookie on the way out
+      const renewed = pendingSessionCookies.get(request);
+      if (!renewed) return response;
+      const copy = new Response(response.body, response);
+      copy.headers.append('Set-Cookie', renewed);
+      return copy;
     } catch (error) {
       const { pathname } = new URL(request.url);
       console.error(`EMS error (${request.method} ${pathname}):`, error?.message || error);
@@ -106,7 +112,8 @@ async function route(request, env) {
   // Button clicks from Discord: signed by Discord, no web login involved.
   if (url.pathname === '/discord/interactions' && request.method === 'POST') return discordInteraction(request, env);
 
-  const session = await readSession(request, env);
+  let session = await readSession(request, env);
+  if (session?.stale) session = await renewStaleSession(request, env, session);
   if (!session) {
     if (url.pathname === '/api/session') return json({ authenticated: false }, 401);
     if (url.pathname.startsWith('/api/')) {
@@ -154,12 +161,16 @@ async function route(request, env) {
     });
   }
   if (url.pathname === '/api/session/refresh' && request.method === 'POST') return refreshSession(request, env, session);
+  if (url.pathname === '/api/admin/sessions/logout-all' && request.method === 'POST') return logoutEveryone(request, env, session);
   if (url.pathname === '/api/test' && request.method === 'GET') return getActiveTest(env, session, activeTestId);
   if (url.pathname === '/api/test/submit' && request.method === 'POST') return submitActiveTest(request, env, session, activeTestId);
   if (url.pathname === '/api/report' && request.method === 'POST') {
     return reportInaccuracy(request, env, session);
   }
   if (url.pathname === '/api/userdata' && request.method === 'GET') return getUserData(env, session);
+  if (url.pathname === '/api/highlights' && request.method === 'GET') return listHighlights(url, env, session);
+  if (url.pathname === '/api/highlights' && request.method === 'POST') return saveHighlight(request, env, session);
+  if (url.pathname === '/api/highlights' && request.method === 'DELETE') return deleteHighlight(request, env, session);
   if (url.pathname === '/api/userdata' && request.method === 'POST') return saveUserData(request, env, session);
   if (url.pathname === '/api/questions' && request.method === 'GET') return getTopicQuestions(request, env, session, activeTestId);
   if (url.pathname === '/api/practice' && request.method === 'GET') return getPracticeQuestions(request, env, session, activeTestId);
@@ -3550,7 +3561,7 @@ async function setupProfile(request, env, session) {
   const token = await sign(payload, env.SESSION_SECRET);
   await logActivity(env, payload, 'profile.setup', nick, null);
   const headers = new Headers(securityHeaders('application/json; charset=utf-8'));
-  headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, hours * 3600, request));
+  headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, REMEMBER_SECONDS, request));
   return new Response(JSON.stringify({ ok: true, nick }), { status: 200, headers });
 }
 
@@ -7729,6 +7740,7 @@ async function finishLogin(request, env) {
     realms: resolveRealms(roles),
     superAdmin: roles.includes(SUPER_ADMIN_ROLE),
     verifiedAt: now(),
+    issuedAt: now(), // logins from before a "log everyone out" stop working
     exp: now() + hours * 3600,
   };
   const existedBefore = env.DB ? Boolean(await env.DB.prepare('SELECT 1 FROM users WHERE discord_id = ?1').bind(sessionPayload.sub).first()) : true;
@@ -7741,7 +7753,7 @@ async function finishLogin(request, env) {
   const separator = returnTo.includes('?') ? '&' : '?';
   const welcomeFlag = existedBefore ? 'back' : 'first';
   const headers = new Headers({ Location: `${returnTo}${separator}welcome=${welcomeFlag}`, 'Cache-Control': 'no-store' });
-  headers.append('Set-Cookie', cookie(SESSION_COOKIE, session, hours * 3600, request));
+  headers.append('Set-Cookie', cookie(SESSION_COOKIE, session, REMEMBER_SECONDS, request));
   headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, request));
   return new Response(null, { status: 302, headers });
 }
@@ -7826,43 +7838,72 @@ function endSession(request, message) {
 // re-signing the old ones — otherwise a revoked role (or someone who left the
 // server) would keep access for as long as a tab stays open.
 async function refreshSession(request, env, session) {
-  const hours = sessionHours(env.SESSION_TTL_HOURS);
-  const live = await fetchLiveGuildMember(env, session.sub);
-  let payload;
-  if (live.status === 'gone') {
-    return endSession(request, 'Už nejsi členem Discord serveru.');
-  } else if (live.status === 'ok') {
-    const roles = Array.isArray(live.member.roles) ? live.member.roles.map(String) : [];
-    const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
-    if (requiredRole && !roles.includes(requiredRole)) return endSession(request, 'Na Discordu už nemáš roli potřebnou pro přístup.');
-    payload = {
-      ...session,
-      displayName: nameFromNick(live.member.nick, live.member.user?.global_name || session.displayName),
-      realms: resolveRealms(roles),
-      superAdmin: roles.includes(SUPER_ADMIN_ROLE),
-      verifiedAt: now(),
-      exp: now() + hours * 3600,
-    };
-  } else {
-    if (!Number.isFinite(session.verifiedAt) || now() - session.verifiedAt > ROLE_RECHECK_GRACE_SECONDS) {
-      return endSession(request, 'Přihlášení vypršelo. Přihlas se prosím znovu.');
-    }
-    payload = { ...session, exp: now() + hours * 3600 };
-  }
+  const result = await rebuildSession(env, session);
+  if (!result.payload) return endSession(request, result.end);
+  const payload = result.payload;
   payload.needsProfile = !(await hasActiveRosterRow(env, session.sub));
   const token = await sign(payload, env.SESSION_SECRET);
   const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' });
-  headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, hours * 3600, request));
+  headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, REMEMBER_SECONDS, request));
   return new Response(JSON.stringify({ ok: true, expiresAt: new Date(payload.exp * 1000).toISOString() }), { status: 200, headers });
+}
+
+// "Stay logged in": the session token still expires after SESSION_TTL_HOURS
+// (and is refreshed while the site is open), but the cookie lives 7 days. An
+// expired token inside that window is re-checked with Discord (still on the
+// server, still has the role) and silently renewed — no new Discord login.
+const REMEMBER_SECONDS = 7 * 24 * 3600;
+const pendingSessionCookies = new WeakMap();
+
+// A super admin can end every login at once ("Odhlásit všechny"): tokens
+// issued before this moment stop working. Cached briefly per database.
+const sessionCutoffCache = new WeakMap();
+async function sessionCutoff(env) {
+  if (!env.DB) return 0;
+  const cached = sessionCutoffCache.get(env.DB);
+  if (cached && Date.now() - cached.at < 30000) return cached.value;
+  let value = 0;
+  try {
+    const row = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'sessions_valid_after'").first();
+    value = Number(row?.value) || 0;
+  } catch { /* table missing in a bare setup */ }
+  sessionCutoffCache.set(env.DB, { value, at: Date.now() });
+  return value;
 }
 
 async function readSession(request, env) {
   if (!env.SESSION_SECRET || !env.DISCORD_GUILD_ID) return null;
-  const session = await verify(cookies(request)[SESSION_COOKIE], env.SESSION_SECRET, 'session');
+  const session = await verify(cookies(request)[SESSION_COOKIE], env.SESSION_SECRET, 'session', REMEMBER_SECONDS);
   if (!session || session.guild !== env.DISCORD_GUILD_ID.trim()) return null;
   if (String(session.requiredRole || '') !== String(env.DISCORD_REQUIRED_ROLE_ID || '').trim()) return null;
   if (!Array.isArray(session.realms)) return null;
+  if ((Number(session.issuedAt) || 0) < await sessionCutoff(env)) return null;
+  if (session.exp <= now()) return { ...session, stale: true };
   return session;
+}
+
+// Re-confirms a session with Discord and gives it a new expiry, or says why not.
+async function rebuildSession(env, session) {
+  const hours = sessionHours(env.SESSION_TTL_HOURS);
+  const live = await fetchLiveGuildMember(env, session.sub);
+  const { stale, ...base } = session;
+  if (live.status === 'gone') return { end: 'Už nejsi členem Discord serveru.' };
+  if (live.status === 'ok') {
+    const roles = Array.isArray(live.member.roles) ? live.member.roles.map(String) : [];
+    const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
+    if (requiredRole && !roles.includes(requiredRole)) return { end: 'Na Discordu už nemáš roli potřebnou pro přístup.' };
+    return { payload: { ...base, displayName: nameFromNick(live.member.nick, live.member.user?.global_name || base.displayName), realms: resolveRealms(roles), superAdmin: roles.includes(SUPER_ADMIN_ROLE), verifiedAt: now(), exp: now() + hours * 3600 } };
+  }
+  if (!Number.isFinite(base.verifiedAt) || now() - base.verifiedAt > ROLE_RECHECK_GRACE_SECONDS) return { end: 'Přihlášení vypršelo. Přihlas se prosím znovu.' };
+  return { payload: { ...base, exp: now() + hours * 3600 } };
+}
+
+async function renewStaleSession(request, env, session) {
+  const result = await rebuildSession(env, session);
+  if (!result.payload) return null;
+  const token = await sign(result.payload, env.SESSION_SECRET);
+  pendingSessionCookies.set(request, cookie(SESSION_COOKIE, token, REMEMBER_SECONDS, request));
+  return result.payload;
 }
 
 async function sign(payload, secret) {
@@ -7870,13 +7911,13 @@ async function sign(payload, secret) {
   return `${body}.${await signature(body, secret)}`;
 }
 
-async function verify(token, secret, kind) {
+async function verify(token, secret, kind, staleSeconds = 0) {
   if (!token || typeof token !== 'string') return null;
   const [body, received, extra] = token.split('.');
   if (!body || !received || extra || !same(received, await signature(body, secret))) return null;
   try {
     const payload = JSON.parse(new TextDecoder().decode(decode(body)));
-    return payload.kind === kind && Number.isFinite(payload.exp) && payload.exp > now() ? payload : null;
+    return payload.kind === kind && Number.isFinite(payload.exp) && payload.exp + staleSeconds > now() ? payload : null;
   } catch {
     return null;
   }
@@ -8879,4 +8920,74 @@ async function saveMsuSettings(request, env, session) {
   await env.DB.batch([upsert('msu_time_limit_ms', String(limitMs)), upsert('msu_role', roleId)]);
   await logActivity(env, session, 'msu.settings', `limit ${formatRaceTime(limitMs)}`, null);
   return json({ ok: true, limitMs });
+}
+
+
+// Super admin: end every login now. The super admin who does it is issued a
+// fresh token and stays logged in; everyone else has to log in again.
+async function logoutEveryone(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const cutoff = now();
+  await env.DB.prepare(
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('sessions_valid_after', ?1, ?2, ?3)
+     ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`
+  ).bind(String(cutoff), new Date().toISOString(), session.displayName || null).run();
+  sessionCutoffCache.set(env.DB, { value: cutoff, at: Date.now() });
+  await logActivity(env, session, 'sessions.logout_all', 'Všichni odhlášeni', null);
+  const { stale, ...base } = session;
+  const token = await sign({ ...base, issuedAt: cutoff, exp: now() + sessionHours(env.SESSION_TTL_HOURS) * 3600 }, env.SESSION_SECRET);
+  const headers = new Headers(securityHeaders('application/json; charset=utf-8'));
+  headers.append('Set-Cookie', cookie(SESSION_COOKIE, token, REMEMBER_SECONDS, request));
+  return new Response(JSON.stringify({ ok: true, at: new Date(cutoff * 1000).toISOString() }), { status: 200, headers });
+}
+
+// ---------- zvýrazňovač v materiálech ----------
+// Private highlights: the marked text plus where it sits (content block and
+// which occurrence of that text), so it survives page reloads.
+const HIGHLIGHT_MAX_PER_USER = 500;
+
+async function listHighlights(url, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const topicId = String(url.searchParams.get('topic') || '').trim();
+  const { results } = topicId
+    ? await env.DB.prepare('SELECT id, topic_id, block_index, text, occurrence, created_at FROM user_highlights WHERE discord_id = ?1 AND topic_id = ?2 ORDER BY created_at ASC').bind(session.sub, topicId).all()
+    : await env.DB.prepare('SELECT id, topic_id, block_index, text, occurrence, created_at FROM user_highlights WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 500').bind(session.sub).all();
+  return json({ ok: true, highlights: (results || []).map((row) => ({ id: row.id, topicId: row.topic_id, block: row.block_index, text: row.text, occurrence: row.occurrence, createdAt: row.created_at })) });
+}
+
+async function saveHighlight(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const topicId = String(body?.topicId || '').slice(0, 200).trim();
+  const block = Number(body?.block);
+  const occurrence = Number(body?.occurrence || 0);
+  const text = String(body?.text || '').slice(0, 1000);
+  if (!topicId || !Number.isInteger(block) || block < 0 || !Number.isInteger(occurrence) || occurrence < 0 || text.trim().length < 2) {
+    return json({ ok: false, error: 'Označ v textu aspoň pár písmen.' }, 400);
+  }
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM user_highlights WHERE discord_id = ?1').bind(session.sub).first();
+  if ((count?.n || 0) >= HIGHLIGHT_MAX_PER_USER) return json({ ok: false, error: `Zvýraznit jde nejvýš ${HIGHLIGHT_MAX_PER_USER} pasáží — nějaké starší odeber.` }, 400);
+  const id = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO user_highlights (id, discord_id, topic_id, block_index, text, occurrence, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
+    .bind(id, session.sub, topicId, block, text, occurrence, new Date().toISOString()).run();
+  return json({ ok: true, id });
+}
+
+async function deleteHighlight(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const removed = await env.DB.prepare('DELETE FROM user_highlights WHERE id = ?1 AND discord_id = ?2').bind(String(body?.id || ''), session.sub).run();
+  if (!removed?.meta?.changes) return json({ ok: false, error: 'Zvýraznění nenalezeno.' }, 404);
+  return json({ ok: true });
 }
