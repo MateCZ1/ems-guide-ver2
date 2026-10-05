@@ -3096,3 +3096,4 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .bonus-state { justify-self: start; padding: 3px 10px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 11.5px; font-weight: 800; }
 .bonus-row.paid .bonus-state { background: color-mix(in srgb, #3ecf8e 14%, transparent); color: #3ecf8e; }
 @media (max-width: 720px) { .bonus-row.member { grid-template-columns: minmax(0, 1fr) auto; } .bonus-row.member .bonus-state { grid-column: 1 / -1; } }
+.exp-form-grid .optional { color: var(--subtle); font-weight: 500; }

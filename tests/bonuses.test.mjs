@@ -13,7 +13,10 @@ test('prémie zapisuje jen admin; vyplaceno se propíše do výdajů, zrušit ho
 
   const admin = await login(ctx, '100', ADMIN);
   const boss = await login(ctx, '101', SUPER);
-  assert.equal((await call(ctx, admin, 'POST', '/api/admin/bonuses', { discordId: '2', amount: 500, reason: '', awardedOn: '2026-09-17' })).status, 400, 'bez důvodu ne');
+  const noReason = await call(ctx, admin, 'POST', '/api/admin/bonuses', { discordId: '2', amount: 20, reason: '', awardedOn: '2026-09-30' });
+  assert.equal(noReason.status, 200, 'důvod je nepovinný');
+  await call(ctx, admin, 'POST', '/api/admin/bonuses/paid', { id: noReason.body.id, paid: true, paidOn: '2026-09-30' });
+  assert.equal((await call(ctx, admin, 'GET', '/api/admin/expenses?week=2026-09-30')).body.expenses[0].note, 'Prémie');
   assert.equal((await call(ctx, admin, 'POST', '/api/admin/bonuses', { discordId: 'nikdo', amount: 500, reason: 'x', awardedOn: '2026-09-17' })).status, 400, 'jen zaměstnanci');
   const created = await call(ctx, admin, 'POST', '/api/admin/bonuses', { discordId: '2', amount: 500, reason: 'Školení PD', awardedOn: '2026-09-17' });
   assert.equal(created.status, 200);

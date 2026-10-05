@@ -5414,7 +5414,7 @@
           </select></label>
           <label>Částka<span class="price-input"><span>$</span><input type="text" id="bonusAmount" inputmode="numeric" maxlength="9" value="${escapeHtml(String(form.amount))}" placeholder="0" required></span></label>
           <label>Udělena<input type="date" id="bonusDate" value="${escapeHtml(form.awardedOn)}" max="${todayYmd()}" required></label>
-          <label class="full">Za co<input type="text" id="bonusReason" maxlength="300" value="${escapeHtml(form.reason)}" placeholder="např. vedení školení PD, 50 hodin ve službě" required></label>
+          <label class="full">Za co <span class="optional">(nepovinné)</span><input type="text" id="bonusReason" maxlength="300" value="${escapeHtml(form.reason)}" placeholder="např. vedení školení PD, 50 hodin ve službě"></label>
         </div>
         ${editing?.paidOn ? '<p class="exp-muted">Prémie už je vyplacená — změna částky nebo příjemce se upraví i ve Výdajích nemocnice.</p>' : ''}
         <div class="exp-form-actions">
@@ -5433,7 +5433,7 @@
             </label>
             <span class="bonus-main">
               <b>${escapeHtml(item.memberName)}</b>
-              <small>${escapeHtml(item.reason)}</small>
+              ${item.reason ? `<small>${escapeHtml(item.reason)}</small>` : ''}
               <small class="exp-by">udělena ${escapeHtml(expenseDay(item.awardedOn, true))}${item.createdBy ? ` · zapsal/a ${escapeHtml(item.createdBy)}` : ''}${item.paidOn ? ` · <span class="bonus-paid-note">vyplaceno ${escapeHtml(expenseDay(item.paidOn, true))}${item.paidBy ? ` (${escapeHtml(item.paidBy)})` : ''}</span>` : ''}</small>
             </span>
             <b class="exp-amount">${formatDollars(item.amount)}</b>
@@ -6580,7 +6580,7 @@
         <div class="exp-list">${result.bonuses.map((item) => `
           <div class="bonus-row member${item.paidOn ? ' paid' : ''}">
             <span class="bonus-state">${item.paidOn ? 'Vyplaceno' : 'Čeká'}</span>
-            <span class="bonus-main"><b>${escapeHtml(item.reason)}</b><small class="exp-by">udělena ${escapeHtml(day(item.awardedOn))}${item.paidOn ? ` · vyplaceno ${escapeHtml(day(item.paidOn))}` : ' · vyplatí se při nejbližší týdenní výplatě'}</small></span>
+            <span class="bonus-main"><b>${escapeHtml(item.reason || 'Prémie')}</b><small class="exp-by">udělena ${escapeHtml(day(item.awardedOn))}${item.paidOn ? ` · vyplaceno ${escapeHtml(day(item.paidOn))}` : ' · vyplatí se při nejbližší týdenní výplatě'}</small></span>
             <b class="exp-amount">${formatDollars(item.amount)}</b>
           </div>`).join('')}</div>`
         : '<div class="empty-card">Zatím jsi žádnou prémii nedostal/a.</div>';

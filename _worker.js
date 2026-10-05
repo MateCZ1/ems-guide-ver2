@@ -8683,7 +8683,7 @@ async function bonusMember(env, discordId) {
   return member ? `${member.tag}-${member.number} ${member.full_name}` : null;
 }
 
-const bonusExpenseNote = (reason) => `Prémie: ${reason}`.slice(0, 300);
+const bonusExpenseNote = (reason) => (reason ? `Prémie: ${reason}` : 'Prémie').slice(0, 300);
 
 const bonusJson = (row) => ({
   id: row.id, discordId: row.discord_id, memberName: row.member_name, amount: row.amount, reason: row.reason, awardedOn: row.awarded_on,
@@ -8749,11 +8749,10 @@ async function saveBonus(request, env, session) {
   if (!isYmd(awardedOn)) return json({ ok: false, error: 'Vyplň datum, kdy prémii dostal/a.' }, 400);
   if (awardedOn > addDaysYmd(pragueDate(), 1)) return json({ ok: false, error: 'Datum nemůže být v budoucnu.' }, 400);
   if (!Number.isInteger(amount) || amount < 1 || amount > EXPENSE_MAX) return json({ ok: false, error: 'Částka musí být celé číslo v dolarech (1 až 10 000 000).' }, 400);
-  if (!reason) return json({ ok: false, error: 'Napiš, za co prémie je.' }, 400);
   const memberName = await bonusMember(env, discordId);
   if (!memberName) return json({ ok: false, error: 'Vyber člověka ze seznamu zaměstnanců.' }, 400);
   const nowIso = new Date().toISOString();
-  const label = `$${amount} — ${memberName}: ${reason}`;
+  const label = `$${amount} — ${memberName}${reason ? `: ${reason}` : ''}`;
   const id = String(body?.id || '').trim();
   if (id) {
     const existing = await env.DB.prepare('SELECT id, expense_id FROM bonuses WHERE id = ?1').bind(id).first();
@@ -8791,7 +8790,7 @@ async function setBonusPaid(request, env, session) {
   const row = await env.DB.prepare('SELECT * FROM bonuses WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Prémie nenalezena.' }, 404);
   const nowIso = new Date().toISOString();
-  const label = `$${row.amount} — ${row.member_name}: ${row.reason}`;
+  const label = `$${row.amount} — ${row.member_name}${row.reason ? `: ${row.reason}` : ''}`;
   if (body?.paid === true) {
     if (row.paid_on) return json({ ok: true, expenseId: row.expense_id, paidOn: row.paid_on });
     const paidOn = isYmd(String(body?.paidOn || '')) ? String(body.paidOn) : pragueDate();
@@ -8833,7 +8832,7 @@ async function deleteBonus(request, env, session) {
     ...(row.expense_id ? [env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.expense_id)] : []),
     env.DB.prepare('DELETE FROM bonuses WHERE id = ?1').bind(row.id),
   ]);
-  await logActivity(env, session, 'bonus.delete', `$${row.amount} — ${row.member_name}: ${row.reason}`, { id: row.id });
+  await logActivity(env, session, 'bonus.delete', `$${row.amount} — ${row.member_name}${row.reason ? `: ${row.reason}` : ''}`, { id: row.id });
   return json({ ok: true });
 }
 
