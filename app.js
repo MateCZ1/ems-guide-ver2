@@ -213,6 +213,7 @@
 
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
+  ICON_PATHS.dollar = '<path d="M12 3.5v17"/><path d="M16.5 7.5c-.8-1.4-2.5-2.2-4.5-2.2-2.6 0-4.3 1.3-4.3 3.2 0 4.5 9 2.6 9 7 0 2-1.9 3.4-4.7 3.4-2.1 0-3.9-.9-4.7-2.4"/>';
   ICON_PATHS.gauge = '<path d="M4.5 16.5a7.5 7.5 0 1 1 15 0"/><path d="m12 16.5 3.5-4.5"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/>';
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   ICON_PATHS.user = '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>';
@@ -2362,6 +2363,7 @@
     else if (type === 'mytests') renderMyTests();
     else if (type === 'practice') renderPracticeMenu();
     else if (type === 'myactivity') renderMyActivity();
+    else if (type === 'mybonuses') renderMyBonuses();
     else if (type === 'scenarios') renderScenariosList();
     else if (type === 'board') renderDepartmentBoard();
     else if (type === 'meds') renderMedications();
@@ -4735,7 +4737,7 @@
   }
 
   // ---------- Moje: one page that branches into the personal sub-pages ----------
-  const MY_SUBPAGES = new Set(['bookmarks', 'notes', 'mytests', 'myactivity', 'leave']);
+  const MY_SUBPAGES = new Set(['bookmarks', 'notes', 'mytests', 'myactivity', 'leave', 'mybonuses']);
 
   async function renderMe() {
     document.title = 'Moje · EMS Internal System';
@@ -4773,6 +4775,8 @@
       { href: '#mytests', icon: 'clipboard', title: 'Moje testy', text: me.tests.inProgress ? 'Máš rozpracovaný test' : me.tests.total ? `${czechCount(me.tests.total, 'test', 'testy', 'testů')}${me.tests.lastGrade ? ` · poslední známka ${me.tests.lastGrade}` : ''}` : 'Zatím žádné', alert: me.tests.inProgress },
       { href: '#bookmarks', icon: 'star', title: 'Uložené', text: state.bookmarks.size ? czechCount(state.bookmarks.size, 'uložené téma', 'uložená témata', 'uložených témat') : 'Nic uloženého' },
       { href: '#notes', icon: 'note', title: 'Poznámky a zvýraznění', text: noteCount ? czechCount(noteCount, 'poznámka', 'poznámky', 'poznámek') : 'Žádné poznámky' },
+      { href: '#mybonuses', icon: 'dollar', title: 'Moje prémie', text: !me.bonuses?.total ? 'Zatím žádná prémie' : me.bonuses.unpaid ? `Čeká na vyplacení ${formatDollars(me.bonuses.unpaid)}` : `${czechCount(me.bonuses.total, 'prémie', 'prémie', 'prémií')}, vše vyplacené` },
+      { href: '#badges', icon: 'award', title: 'Odznaky', text: 'Tvoje odznaky a série' },
       { href: '#myactivity', icon: 'book', title: 'Moje historie', text: `Přečteno ${czechCount(readCount, 'téma', 'témata', 'témat')}` },
     ];
     body.innerHTML = `
@@ -5362,54 +5366,43 @@
   }
 
   // ---------- Administrace → Prémie ----------
-  // Who was awarded which bonus and why. Ticking "Vyplaceno" writes the bonus
-  // into Výdaje nemocnice (dated the day it was paid); un-ticking removes it.
-  let bonusFilter = 'unpaid';
-  let bonusQuery = '';
+  // Who was awarded which bonus and why, week by week (Wednesday → Tuesday,
+  // bonuses are paid weekly). Ticking "Vyplaceno" writes the bonus into
+  // Výdaje nemocnice; only a super admin can undo that or delete a bonus.
+  let bonusWeek = null; // any day of the shown week; null = this week
   let bonusEditing = null;
 
   async function renderBonusesAdmin() {
     const list = $('#adminList');
     let data;
     try {
-      const response = await fetch('/api/admin/bonuses', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await fetch(`/api/admin/bonuses${bonusWeek ? `?week=${bonusWeek}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Prémie se nepodařilo načíst.');
     } catch (error) {
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
+    const { week, overdue } = data;
     const editing = bonusEditing ? data.bonuses.find((item) => item.id === bonusEditing) : null;
-    const form = editing || { discordId: '', amount: '', reason: '', awardedOn: todayYmd() };
+    const form = editing || { discordId: '', amount: '', reason: '', awardedOn: week.current ? todayYmd() : week.start };
     const paidCount = data.bonuses.length - data.unpaidCount;
-    const draw = () => {
-      const query = bonusQuery.trim().toLocaleLowerCase('cs');
-      const rows = data.bonuses
-        .filter((item) => bonusFilter === 'all' || (bonusFilter === 'paid' ? item.paidOn : !item.paidOn))
-        .filter((item) => !query || `${item.memberName} ${item.reason}`.toLocaleLowerCase('cs').includes(query));
-      $('#bonusRows').innerHTML = rows.length ? rows.map((item) => `
-        <div class="bonus-row${item.paidOn ? ' paid' : ''}${item.id === bonusEditing ? ' editing' : ''}">
-          <label class="bonus-paid" title="${item.paidOn ? 'Zrušit vyplacení' : 'Označit jako vyplacené'}">
-            <input type="checkbox" data-bonus-paid="${escapeHtml(item.id)}"${item.paidOn ? ' checked' : ''}>
-            <span>Vyplaceno</span>
-          </label>
-          <span class="bonus-main">
-            <b>${escapeHtml(item.memberName)}</b>
-            <small>${escapeHtml(item.reason)}</small>
-            <small class="exp-by">udělena ${escapeHtml(expenseDay(item.awardedOn, true))}${item.createdBy ? ` · zapsal/a ${escapeHtml(item.createdBy)}` : ''}${item.paidOn ? ` · <span class="bonus-paid-note">vyplaceno ${escapeHtml(expenseDay(item.paidOn, true))}${item.paidBy ? ` (${escapeHtml(item.paidBy)})` : ''}</span>` : ''}</small>
-          </span>
-          <b class="exp-amount">${formatDollars(item.amount)}</b>
-          <span class="exp-tools"><button type="button" class="btn ghost small" data-bonus-edit="${escapeHtml(item.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-bonus-delete="${escapeHtml(item.id)}">Smazat</button></span>
-        </div>`).join('') : `<div class="empty-card">${query ? 'Nic neodpovídá hledání.' : bonusFilter === 'unpaid' ? 'Všechny prémie jsou vyplacené. 👌' : 'Zatím tu nic není.'}</div>`;
-      bindRows();
-    };
-
     list.innerHTML = `
+      ${overdue.count ? `<div class="leave-banner warn bonus-overdue" role="alert">
+        <b>⚠ Z minulých týdnů ${overdue.count === 1 ? 'visí 1 nevyplacená prémie' : `visí ${czechCount(overdue.count, 'nevyplacená prémie', 'nevyplacené prémie', 'nevyplacených prémií')}`} za ${formatDollars(overdue.total)}.</b>
+        <span>${overdue.weeks.map((start) => `<button type="button" class="btn ghost small" data-bonus-goto="${escapeHtml(start)}"${start === week.start ? ' disabled' : ''}>Týden od ${escapeHtml(expenseDay(start))}</button>`).join('')}</span>
+      </div>` : ''}
+      <div class="exp-week">
+        <button type="button" class="btn ghost small" data-bonus-week="-7" aria-label="Předchozí týden">←</button>
+        <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : 'Týden od středy do úterý'}</small></div>
+        <button type="button" class="btn ghost small" data-bonus-week="7" aria-label="Další týden"${week.current ? ' disabled' : ''}>→</button>
+        ${week.current ? '' : '<button type="button" class="btn ghost small" data-bonus-week="now">Tento týden</button>'}
+      </div>
       <div class="exp-summary bonus-summary">
         <section class="exp-total">
-          <span>Čeká na vyplacení</span>
-          <b>${formatDollars(data.unpaidTotal)}</b>
-          <small>${data.unpaidCount ? czechCount(data.unpaidCount, 'prémie', 'prémie', 'prémií') : 'Nic nevisí'} · už vyplaceno: ${paidCount}</small>
+          <span>Prémie za týden</span>
+          <b>${formatDollars(data.total)}</b>
+          <small>${data.unpaidCount ? `Čeká na vyplacení ${formatDollars(data.unpaidTotal)} (${czechCount(data.unpaidCount, 'prémie', 'prémie', 'prémií')})` : data.bonuses.length ? 'Všechno vyplacené 👌' : 'Zatím nic'}${paidCount ? ` · vyplaceno: ${paidCount}` : ''}</small>
         </section>
       </div>
       <form class="exp-form" id="bonusForm">
@@ -5430,59 +5423,70 @@
         </div>
       </form>
       <section class="exp-list-wrap">
-        <div class="bonus-toolbar">
-          <div class="admin-subtabs" role="tablist">
-            ${[['unpaid', `Nevyplacené (${data.unpaidCount})`], ['paid', `Vyplacené (${paidCount})`], ['all', 'Vše']].map(([key, label]) => `<button type="button" role="tab" class="admin-subtab${bonusFilter === key ? ' active' : ''}" aria-selected="${bonusFilter === key}" data-bonus-filter="${key}">${escapeHtml(label)}</button>`).join('')}
-          </div>
-          <input type="search" id="bonusSearch" placeholder="Hledat jméno nebo důvod…" value="${escapeHtml(bonusQuery)}" aria-label="Hledat v prémiích">
-        </div>
-        <div class="exp-list" id="bonusRows"></div>
+        <h3>Prémie v tomto týdnu</h3>
+        ${data.bonuses.length ? `<div class="exp-list">${data.bonuses.map((item) => {
+          const locked = item.paidOn && !data.canUndo;
+          return `<div class="bonus-row${item.paidOn ? ' paid' : ''}${item.id === bonusEditing ? ' editing' : ''}">
+            <label class="bonus-paid${locked ? ' locked' : ''}" title="${locked ? 'Vyplacení může zrušit jen super admin' : item.paidOn ? 'Zrušit vyplacení' : 'Označit jako vyplacené'}">
+              <input type="checkbox" data-bonus-paid="${escapeHtml(item.id)}"${item.paidOn ? ' checked' : ''}${locked ? ' disabled' : ''}>
+              <span>Vyplaceno</span>
+            </label>
+            <span class="bonus-main">
+              <b>${escapeHtml(item.memberName)}</b>
+              <small>${escapeHtml(item.reason)}</small>
+              <small class="exp-by">udělena ${escapeHtml(expenseDay(item.awardedOn, true))}${item.createdBy ? ` · zapsal/a ${escapeHtml(item.createdBy)}` : ''}${item.paidOn ? ` · <span class="bonus-paid-note">vyplaceno ${escapeHtml(expenseDay(item.paidOn, true))}${item.paidBy ? ` (${escapeHtml(item.paidBy)})` : ''}</span>` : ''}</small>
+            </span>
+            <b class="exp-amount">${formatDollars(item.amount)}</b>
+            <span class="exp-tools"><button type="button" class="btn ghost small" data-bonus-edit="${escapeHtml(item.id)}">Upravit</button>${data.canUndo ? `<button type="button" class="btn ghost small danger" data-bonus-delete="${escapeHtml(item.id)}">Smazat</button>` : ''}</span>
+          </div>`;
+        }).join('')}</div>` : '<div class="empty-card">V tomhle týdnu zatím není zapsaná žádná prémie.</div>'}
+        ${data.canUndo ? '' : '<p class="exp-muted bonus-perm-note">Smazat prémii nebo zrušit „Vyplaceno“ může jen super admin.</p>'}
       </section>`;
 
-    function bindRows() {
-      $$('[data-bonus-paid]', list).forEach((box) => {
-        box.onchange = async () => {
-          const item = data.bonuses.find((row) => row.id === box.dataset.bonusPaid);
-          if (!box.checked && !confirm(`Zrušit vyplacení prémie ${formatDollars(item.amount)} — ${item.memberName}?\nVýdaj ve Výdajích nemocnice se smaže.`)) { box.checked = true; return; }
-          box.disabled = true;
-          try {
-            await postJson('/api/admin/bonuses/paid', { id: item.id, paid: box.checked });
-            showToast(box.checked ? 'Vyplaceno — zapsáno do Výdajů nemocnice.' : 'Vyplacení zrušeno, výdaj smazán.');
-            renderBonusesAdmin();
-          } catch (error) {
-            alert(error.message);
-            box.checked = !box.checked;
-            box.disabled = false;
-          }
-        };
-      });
-      $$('[data-bonus-edit]', list).forEach((button) => {
-        button.onclick = () => { bonusEditing = button.dataset.bonusEdit; renderBonusesAdmin().then(() => $('#bonusForm')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); };
-      });
-      $$('[data-bonus-delete]', list).forEach((button) => {
-        button.onclick = async () => {
-          const item = data.bonuses.find((row) => row.id === button.dataset.bonusDelete);
-          if (!confirm(`Smazat prémii ${formatDollars(item.amount)} — ${item.memberName}?${item.paidOn ? '\nJe vyplacená, takže se smaže i výdaj ve Výdajích nemocnice.' : ''}`)) return;
-          try {
-            await postJson('/api/admin/bonuses', { id: item.id }, 'DELETE');
-            showToast('Prémie smazána.');
-            if (bonusEditing === item.id) bonusEditing = null;
-            renderBonusesAdmin();
-          } catch (error) {
-            alert(error.message);
-          }
-        };
-      });
-    }
-
-    $$('[data-bonus-filter]', list).forEach((button) => {
+    $$('[data-bonus-week]', list).forEach((button) => {
       button.onclick = () => {
-        bonusFilter = button.dataset.bonusFilter;
-        $$('[data-bonus-filter]', list).forEach((tab) => { tab.classList.toggle('active', tab === button); tab.setAttribute('aria-selected', String(tab === button)); });
-        draw();
+        const step = button.dataset.bonusWeek;
+        bonusWeek = step === 'now' ? null : shiftYmd(week.start, Number(step));
+        bonusEditing = null;
+        renderBonusesAdmin();
       };
     });
-    $('#bonusSearch').oninput = (event) => { bonusQuery = event.target.value; draw(); };
+    $$('[data-bonus-goto]', list).forEach((button) => {
+      button.onclick = () => { bonusWeek = button.dataset.bonusGoto; bonusEditing = null; renderBonusesAdmin(); };
+    });
+    $$('[data-bonus-paid]', list).forEach((box) => {
+      box.onchange = async () => {
+        const item = data.bonuses.find((row) => row.id === box.dataset.bonusPaid);
+        if (!box.checked && !confirm(`Zrušit vyplacení prémie ${formatDollars(item.amount)} — ${item.memberName}?\nVýdaj ve Výdajích nemocnice se smaže.`)) { box.checked = true; return; }
+        box.disabled = true;
+        try {
+          await postJson('/api/admin/bonuses/paid', { id: item.id, paid: box.checked });
+          showToast(box.checked ? 'Vyplaceno — zapsáno do Výdajů nemocnice.' : 'Vyplacení zrušeno, výdaj smazán.');
+          renderBonusesAdmin();
+        } catch (error) {
+          alert(error.message);
+          box.checked = !box.checked;
+          box.disabled = false;
+        }
+      };
+    });
+    $$('[data-bonus-edit]', list).forEach((button) => {
+      button.onclick = () => { bonusEditing = button.dataset.bonusEdit; renderBonusesAdmin().then(() => $('#bonusForm')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); };
+    });
+    $$('[data-bonus-delete]', list).forEach((button) => {
+      button.onclick = async () => {
+        const item = data.bonuses.find((row) => row.id === button.dataset.bonusDelete);
+        if (!confirm(`Smazat prémii ${formatDollars(item.amount)} — ${item.memberName}?${item.paidOn ? '\nJe vyplacená, takže se smaže i výdaj ve Výdajích nemocnice.' : ''}`)) return;
+        try {
+          await postJson('/api/admin/bonuses', { id: item.id }, 'DELETE');
+          showToast('Prémie smazána.');
+          if (bonusEditing === item.id) bonusEditing = null;
+          renderBonusesAdmin();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+    });
     $('#bonusForm').onsubmit = async (event) => {
       event.preventDefault();
       const amount = Number(String($('#bonusAmount').value).replace(/[\s$]/g, ''));
@@ -5492,6 +5496,8 @@
         await postJson('/api/admin/bonuses', { id: editing?.id, discordId: $('#bonusMember').value, amount, reason: $('#bonusReason').value, awardedOn: $('#bonusDate').value });
         showToast(editing ? 'Prémie upravena.' : 'Prémie zapsána.');
         bonusEditing = null;
+        const awarded = $('#bonusDate').value;
+        if (awarded < week.start || awarded > week.end) bonusWeek = awarded; // jump to the week it landed in
         renderBonusesAdmin();
       } catch (error) {
         alert(error.message);
@@ -5500,7 +5506,6 @@
     };
     const cancel = $('#bonusCancel');
     if (cancel) cancel.onclick = () => { bonusEditing = null; renderBonusesAdmin(); };
-    draw();
   }
 
   // ---------- Administrace → Výdaje nemocnice ----------
@@ -5576,7 +5581,7 @@
             <span class="exp-date">${escapeHtml(expenseDay(item.spentOn))}</span>
             <span class="exp-main"><b>${escapeHtml(item.recipient.name || 'Bez příjemce')}</b><small><span class="exp-chip">${escapeHtml(categories[item.category] || item.category)}</span>${item.fromBonus ? '<a class="exp-chip exp-chip-link" href="#admin/bonuses">ze seznamu prémií</a>' : ''}${item.note ? ` ${escapeHtml(item.note)}` : ''}</small><small class="exp-by">zapsal/a ${escapeHtml(item.createdBy)}${item.updatedAt !== item.createdAt ? ` · upravil/a ${escapeHtml(item.updatedBy)}` : ''}</small></span>
             <b class="exp-amount">${formatDollars(item.amount)}</b>
-            <span class="exp-tools">${item.fromBonus ? '<a class="btn ghost small" href="#admin/bonuses" title="Částku a příjemce uprav v Prémiích">Upravit v Prémiích</a>' : `<button type="button" class="btn ghost small" data-exp-edit="${escapeHtml(item.id)}">Upravit</button>`}<button type="button" class="btn ghost small danger" data-exp-delete="${escapeHtml(item.id)}">Smazat</button></span>
+            <span class="exp-tools">${item.fromBonus ? '<a class="btn ghost small" href="#admin/bonuses" title="Částku a příjemce uprav v Prémiích">Upravit v Prémiích</a>' : `<button type="button" class="btn ghost small" data-exp-edit="${escapeHtml(item.id)}">Upravit</button>`}${item.fromBonus && !state.isSuperAdmin ? '' : `<button type="button" class="btn ghost small danger" data-exp-delete="${escapeHtml(item.id)}">Smazat</button>`}</span>
           </div>`).join('')}</div>` : '<div class="empty-card">V tomhle týdnu zatím není zapsaný žádný výdaj.</div>'}
       </section>
       <details class="exp-payees"${recipients.payees.length ? '' : ' open'}>
@@ -6552,6 +6557,38 @@
     link.click();
   }
 
+  async function renderMyBonuses() {
+    document.title = 'Moje prémie · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje prémie</h1><p>Prémie, které ti vedení udělilo, a jestli už jsou vyplacené. Prémie se vyplácejí jednou týdně.</p></header>
+      <div id="myBonusList"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    const box = $('#myBonusList');
+    try {
+      const response = await fetch('/api/bonuses/mine', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst prémie.');
+      if (!box?.isConnected) return;
+      const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
+      box.innerHTML = result.bonuses.length ? `
+        <div class="exp-summary bonus-summary">
+          <section class="exp-total">
+            <span>Celkem jsi dostal/a</span>
+            <b>${formatDollars(result.total)}</b>
+            <small>${result.unpaidTotal ? `Z toho čeká na vyplacení ${formatDollars(result.unpaidTotal)}` : 'Všechno máš vyplacené'} · ${czechCount(result.bonuses.length, 'prémie', 'prémie', 'prémií')}</small>
+          </section>
+        </div>
+        <div class="exp-list">${result.bonuses.map((item) => `
+          <div class="bonus-row member${item.paidOn ? ' paid' : ''}">
+            <span class="bonus-state">${item.paidOn ? 'Vyplaceno' : 'Čeká'}</span>
+            <span class="bonus-main"><b>${escapeHtml(item.reason)}</b><small class="exp-by">udělena ${escapeHtml(day(item.awardedOn))}${item.paidOn ? ` · vyplaceno ${escapeHtml(day(item.paidOn))}` : ' · vyplatí se při nejbližší týdenní výplatě'}</small></span>
+            <b class="exp-amount">${formatDollars(item.amount)}</b>
+          </div>`).join('')}</div>`
+        : '<div class="empty-card">Zatím jsi žádnou prémii nedostal/a.</div>';
+    } catch (error) {
+      if (box) box.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
   async function renderMyActivity() {
     document.title = 'Moje historie · EMS Internal System';
     $('#specialView').innerHTML = `
@@ -7128,7 +7165,7 @@
   }
 
   function myNavHtml() {
-    const onMe = /^#\/?(me|bookmarks|notes|mytests|myactivity|leave)(\/|$)/.test(location.hash);
+    const onMe = /^#\/?(me|bookmarks|notes|mytests|myactivity|leave|mybonuses)(\/|$)/.test(location.hash);
     return `<a class="nav-link${onMe ? ' active' : ''}" href="#me" data-special="me"><span>${icon('user')}</span>Moje</a>`;
   }
 
@@ -11133,7 +11170,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['msu', 'MSU certifikace', 'gauge'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['msu', 'MSU certifikace', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -11245,7 +11282,7 @@
         state.adminSub = sub;
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 

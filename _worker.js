@@ -308,6 +308,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/expenses' && request.method === 'DELETE') return deleteExpense(request, env, session);
   if (url.pathname === '/api/admin/expenses/payees' && request.method === 'POST') return saveExpensePayee(request, env, session);
   if (url.pathname === '/api/admin/bonuses' && request.method === 'GET') return listBonuses(url, env, session);
+  if (url.pathname === '/api/bonuses/mine' && request.method === 'GET') return listMyBonuses(env, session);
   if (url.pathname === '/api/admin/bonuses' && request.method === 'POST') return saveBonus(request, env, session);
   if (url.pathname === '/api/admin/bonuses' && request.method === 'DELETE') return deleteBonus(request, env, session);
   if (url.pathname === '/api/admin/bonuses/paid' && request.method === 'POST') return setBonusPaid(request, env, session);
@@ -7487,7 +7488,7 @@ async function getMe(env, session) {
   const nowIso = new Date().toISOString();
   const today = pragueDate();
   const viewer = await vehicleViewer(env, session);
-  const [member, positions, deptResult, vehicleResult, assignmentResult, defectResult, leaveResult, eventResult, promotion, testResult, msuCert, msuRequest, inbox] = await Promise.all([
+  const [member, positions, deptResult, vehicleResult, assignmentResult, defectResult, leaveResult, eventResult, promotion, testResult, msuCert, msuRequest, inbox, bonusRow] = await Promise.all([
     env.DB.prepare('SELECT tag, number, full_name, phone, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     loadRosterPositions(env),
     env.DB.prepare('SELECT d.department_id, d.is_chief, r.name FROM roster_member_departments d JOIN roster_departments r ON r.id = d.department_id WHERE d.discord_id = ?1 ORDER BY r.name ASC').bind(session.sub).all(),
@@ -7503,6 +7504,7 @@ async function getMe(env, session) {
     env.DB.prepare('SELECT certified_at, revoked_at FROM msu_certs WHERE discord_id = ?1').bind(session.sub).first(),
     env.DB.prepare("SELECT created_at FROM msu_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first(),
     env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status != 'closed' THEN 1 ELSE 0 END) AS open, SUM(author_unread) AS unread FROM leadership_threads WHERE author_id = ?1").bind(session.sub).first(),
+    env.DB.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN paid_on IS NULL THEN amount ELSE 0 END) AS unpaid, MAX(awarded_on) AS last FROM bonuses WHERE discord_id = ?1').bind(session.sub).first(),
   ]);
   const assignments = new Map();
   for (const row of (assignmentResult.results || [])) {
@@ -7532,6 +7534,7 @@ async function getMe(env, session) {
     tests: { total: tests.length, inProgress: tests.some((row) => row.status === 'in_progress'), lastGrade: tests.find((row) => row.grade)?.grade || null },
     msu: { certified: Boolean(msuCert && !msuCert.revoked_at), certifiedAt: msuCert && !msuCert.revoked_at ? msuCert.certified_at : null, revoked: Boolean(msuCert?.revoked_at), pending: Boolean(msuRequest) },
     inbox: { total: inbox?.total || 0, open: inbox?.open || 0, unread: inbox?.unread || 0 },
+    bonuses: { total: bonusRow?.total || 0, unpaid: bonusRow?.unpaid || 0, last: bonusRow?.last || null },
   });
 }
 
@@ -8659,6 +8662,9 @@ async function deleteExpense(request, env, session) {
   }
   const row = await env.DB.prepare('SELECT * FROM expenses WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Výdaj nenalezen.' }, 404);
+  if (!isSuperAdmin(session) && await env.DB.prepare('SELECT 1 AS x FROM bonuses WHERE expense_id = ?1').bind(row.id).first()) {
+    return json({ ok: false, error: 'Tenhle výdaj je vyplacená prémie — smazat ho (a zrušit vyplacení) může jen super admin.' }, 403);
+  }
   await env.DB.batch([
     env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.id),
     // a bonus paid through this expense goes back to "not paid"
@@ -8679,24 +8685,51 @@ async function bonusMember(env, discordId) {
 
 const bonusExpenseNote = (reason) => `Prémie: ${reason}`.slice(0, 300);
 
+const bonusJson = (row) => ({
+  id: row.id, discordId: row.discord_id, memberName: row.member_name, amount: row.amount, reason: row.reason, awardedOn: row.awarded_on,
+  createdBy: row.created_by_name || '', paidOn: row.paid_on || null, paidBy: row.paid_by_name || '', expenseId: row.expense_id || null,
+});
+
+// Bonuses are paid weekly, so they're listed by the week they were awarded in
+// (Wednesday → Tuesday, same as the expense ledger). Anything still unpaid
+// from an earlier week is reported separately so it can't slip through.
 async function listBonuses(url, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
-  const [{ results }, recipients] = await Promise.all([
-    env.DB.prepare('SELECT * FROM bonuses ORDER BY (paid_on IS NOT NULL) ASC, awarded_on DESC, created_at DESC LIMIT 1000').all(),
+  const asked = String(url.searchParams.get('week') || '');
+  const current = expenseWeekStart(pragueDate());
+  const start = expenseWeekStart(isYmd(asked) ? asked : pragueDate());
+  const end = addDaysYmd(start, 6);
+  const [{ results }, { results: overdue }, recipients] = await Promise.all([
+    env.DB.prepare('SELECT * FROM bonuses WHERE awarded_on >= ?1 AND awarded_on <= ?2 ORDER BY (paid_on IS NOT NULL) ASC, awarded_on DESC, created_at DESC').bind(start, end).all(),
+    env.DB.prepare('SELECT * FROM bonuses WHERE paid_on IS NULL AND awarded_on < ?1 ORDER BY awarded_on ASC').bind(current).all(),
     expenseRecipients(env),
   ]);
   const rows = results || [];
-  const unpaid = rows.filter((row) => !row.paid_on);
+  const late = overdue || [];
   return json({
     ok: true,
-    bonuses: rows.map((row) => ({
-      id: row.id, discordId: row.discord_id, memberName: row.member_name, amount: row.amount, reason: row.reason, awardedOn: row.awarded_on,
-      createdBy: row.created_by_name || '', paidOn: row.paid_on || null, paidBy: row.paid_by_name || '', expenseId: row.expense_id || null,
-    })),
-    unpaidTotal: unpaid.reduce((sum, row) => sum + row.amount, 0),
-    unpaidCount: unpaid.length,
+    week: { start, end, current: start === current },
+    bonuses: rows.map(bonusJson),
+    total: rows.reduce((sum, row) => sum + row.amount, 0),
+    unpaidTotal: rows.filter((row) => !row.paid_on).reduce((sum, row) => sum + row.amount, 0),
+    unpaidCount: rows.filter((row) => !row.paid_on).length,
+    overdue: { count: late.length, total: late.reduce((sum, row) => sum + row.amount, 0), oldestWeek: late[0] ? expenseWeekStart(late[0].awarded_on) : null, weeks: [...new Set(late.map((row) => expenseWeekStart(row.awarded_on)))] },
+    canUndo: isSuperAdmin(session),
     members: recipients.members,
+  });
+}
+
+// Every member sees their own bonuses (nobody else's).
+async function listMyBonuses(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const { results } = await env.DB.prepare('SELECT * FROM bonuses WHERE discord_id = ?1 ORDER BY awarded_on DESC, created_at DESC LIMIT 500').bind(session.sub).all();
+  const rows = results || [];
+  return json({
+    ok: true,
+    bonuses: rows.map((row) => ({ id: row.id, amount: row.amount, reason: row.reason, awardedOn: row.awarded_on, paidOn: row.paid_on || null })),
+    total: rows.reduce((sum, row) => sum + row.amount, 0),
+    unpaidTotal: rows.filter((row) => !row.paid_on).reduce((sum, row) => sum + row.amount, 0),
   });
 }
 
@@ -8775,6 +8808,7 @@ async function setBonusPaid(request, env, session) {
     return json({ ok: true, expenseId, paidOn });
   }
   if (!row.paid_on) return json({ ok: true });
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Vyplacení může zrušit jen super admin.' }, 403);
   await env.DB.batch([
     ...(row.expense_id ? [env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.expense_id)] : []),
     env.DB.prepare('UPDATE bonuses SET paid_on = NULL, paid_by_name = NULL, expense_id = NULL, updated_at = ?2 WHERE id = ?1').bind(row.id, nowIso),
@@ -8792,6 +8826,7 @@ async function deleteBonus(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Prémie může mazat jen super admin.' }, 403);
   const row = await env.DB.prepare('SELECT * FROM bonuses WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Prémie nenalezena.' }, 404);
   await env.DB.batch([
