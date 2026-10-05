@@ -77,3 +77,13 @@ test('Discord připomínka v neděli v 18:00, jen když kasa chybí', async () =
   await cron(ctx, pragueAt('2026-09-21', 12));
   assert.equal(ctx.sent.filter((m) => m.content?.includes('Chybí stav kasy')).length, 0, 'zapsáno → pondělní připomínka nepřijde');
 });
+
+test('neděle před začátkem povinnosti (cash_required_from) se nehlásí jako chybějící', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const sunday = lastSunday(pragueToday());
+  ctx.db.prepare("INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('cash_required_from', ?, 'x', NULL)").run(shift(sunday, 7));
+  assert.equal((await call(ctx, admin, 'GET', '/api/admin/cash/status')).body.due, false);
+  ctx.db.prepare("UPDATE bot_config SET value = ? WHERE key = 'cash_required_from'").run(sunday);
+  assert.equal((await call(ctx, admin, 'GET', '/api/admin/cash/status')).body.due, true);
+});

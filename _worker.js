@@ -8869,10 +8869,16 @@ const CASH_MAX = 10_000_000_000;
 const isSunday = (ymd) => new Date(`${ymd}T12:00:00Z`).getUTCDay() === 0;
 const lastSunday = (ymd = pragueDate()) => addDaysYmd(ymd, -new Date(`${ymd}T12:00:00Z`).getUTCDay());
 
+// bot_config 'cash_required_from' (YYYY-MM-DD): Sundays before it are never
+// reported as missing — set when the requirement started.
 async function cashDue(env, today = pragueDate()) {
   const sunday = lastSunday(today);
-  const row = await env.DB.prepare('SELECT 1 AS x FROM cash_balances WHERE sunday = ?1').bind(sunday).first();
-  return { due: !row, sunday };
+  const [row, from] = await Promise.all([
+    env.DB.prepare('SELECT 1 AS x FROM cash_balances WHERE sunday = ?1').bind(sunday).first(),
+    env.DB.prepare("SELECT value FROM bot_config WHERE key = 'cash_required_from'").first(),
+  ]);
+  const requiredFrom = isYmd(String(from?.value || '')) ? from.value : null;
+  return { due: !row && !(requiredFrom && sunday < requiredFrom), sunday };
 }
 
 async function getCashStatus(env, session) {
