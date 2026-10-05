@@ -62,3 +62,25 @@ test('proplacený letecký průkaz: přehled vrací, komu už byl proplacen', as
   assert.deepEqual(Object.keys(paid), ['member:2'], 'i z dřívějších týdnů, jen průkazy');
   assert.equal(paid['member:2'][0].amount, 1200);
 });
+
+test('finance: příjmy (dotace) se zapisují vedle výdajů a počítají zvlášť', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/expenses', { spentOn: '2026-09-17', amount: 5000, category: 'subsidy', recipient: { kind: 'none' }, note: 'Dotace města' })).status, 200);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/expenses', { spentOn: '2026-09-17', amount: 100, category: 'income_other', recipient: { kind: 'none' } })).status, 400, 'jiný příjem chce poznámku');
+  await call(ctx, admin, 'POST', '/api/admin/expenses', { spentOn: '2026-09-18', amount: 1200, category: 'invoice', recipient: { kind: 'none' }, note: 'Dodávka obvazů' });
+  await call(ctx, admin, 'POST', '/api/admin/expenses', { spentOn: '2026-09-10', amount: 700, category: 'donation', recipient: { kind: 'none' } });
+  const week = (await call(ctx, admin, 'GET', '/api/admin/expenses?week=2026-09-18')).body;
+  assert.equal(week.income, 5000);
+  assert.equal(week.total, 1200, 'výdaje bez příjmů');
+  assert.equal(week.previousIncome, 700);
+  assert.deepEqual(week.incomeByCategory.map((row) => [row.label, row.total]), [['Dotace', 5000]]);
+  assert.deepEqual(week.byCategory.map((row) => row.key), ['invoice'], 'příjmy nejsou mezi výdaji');
+  assert.deepEqual(week.expenses.map((row) => row.direction).sort(), ['in', 'out']);
+  // switching an item from income to expense flips its direction
+  const subsidy = week.expenses.find((row) => row.direction === 'in');
+  await call(ctx, admin, 'POST', '/api/admin/expenses', { id: subsidy.id, spentOn: '2026-09-17', amount: 5000, category: 'invoice', recipient: { kind: 'none' }, note: 'omyl' });
+  const after = (await call(ctx, admin, 'GET', '/api/admin/expenses?week=2026-09-18')).body;
+  assert.equal(after.income, 0);
+  assert.equal(after.total, 6200);
+});

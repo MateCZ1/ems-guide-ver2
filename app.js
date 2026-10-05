@@ -812,7 +812,7 @@
       const [me, promotions, vehicles, calendar, leaves, roster, cash] = await Promise.all([get('/api/me'), get('/api/promotions'), get('/api/vehicles'), get('/api/calendar'), state.isAdmin ? get('/api/leave') : {}, get('/api/roster'), state.isAdmin ? get('/api/admin/cash/status') : {}]);
       const firstName = (me.profile?.fullName || state.displayName || '').split(' ')[0];
       const todo = [];
-      if (cash?.due) todo.push({ icon: 'dollar', text: `Zapiš nedělní stav kasy EMS (k ${czDay(cash.sunday)})`, action: 'Zapsat', href: '#admin/cash', urgent: true });
+      if (cash?.due) todo.push({ icon: 'dollar', text: `Zapiš nedělní stav kasy EMS (k ${czDay(cash.sunday)})`, action: 'Zapsat', href: '#admin/finance/cash', urgent: true });
       for (const request of (promotions.pendingRequests || []).filter((item) => item.canVote && !item.myVote)) {
         todo.push({ icon: 'rankup', text: `Hlasování o povýšení: ${request.applicantName} → ${request.desiredPosition}`, action: 'Hlasovat', href: '#promotions', urgent: true });
       }
@@ -5380,9 +5380,9 @@
       `Stav kasy k neděli ${cashDay(entry.sunday)}: ${formatDollars(entry.amount)}`,
     ];
     if (entry.change !== null) {
-      lines.push(`Změna za týden: ${signedDollars(entry.change)}`);
+      lines.push(`Příjmy: ${formatDollars(entry.income)}`);
       lines.push(`Výdaje: ${formatDollars(entry.expenses)}${entry.bonuses ? ` (z toho prémie ${formatDollars(entry.bonuses)})` : ''}`);
-      lines.push(`Příjmy (dopočet): ${formatDollars(entry.income)}`);
+      lines.push(`Změna kasy: ${signedDollars(entry.change)}${entry.difference ? ` (nezapsáno ${signedDollars(entry.difference)})` : ''}`);
     }
     if (entry.note) lines.push(`Poznámka: ${entry.note}`);
     return lines.join('\n');
@@ -5427,15 +5427,16 @@
           <h3>Týdenní report</h3>
           ${latest ? '<button type="button" class="btn ghost small" id="cashCopy">Kopírovat poslední report</button>' : ''}
         </div>
-        <p class="exp-muted">Týden = pondělí až neděle. <b>Příjmy</b> se dopočítají: změna kasy + výdaje zapsané ve Výdajích nemocnice za ten týden.</p>
+        <p class="exp-muted">Týden = pondělí až neděle. Pod změnou kasy je, o kolik se měla změnit <b>podle zápisů</b> (příjmy − výdaje ze záložky Příjmy a výdaje). <b>Nezapsáno</b> = o kolik se skutečnost liší od zápisů — peníze, které nikdo nezapsal (nebo chyba v počítání).</p>
         ${data.entries.length ? `<div class="cash-table-wrap"><table class="cash-table">
-          <thead><tr><th scope="col">Neděle</th><th scope="col">Stav kasy</th><th scope="col">Změna</th><th scope="col">Výdaje</th><th scope="col">Příjmy</th><th scope="col"><span class="sr-only">Akce</span></th></tr></thead>
+          <thead><tr><th scope="col">Neděle</th><th scope="col">Stav kasy</th><th scope="col">Příjmy</th><th scope="col">Výdaje</th><th scope="col">Změna kasy</th><th scope="col">Nezapsáno</th><th scope="col"><span class="sr-only">Akce</span></th></tr></thead>
           <tbody>${data.entries.map((entry) => `<tr>
             <th scope="row">${escapeHtml(cashDay(entry.sunday))}<small>${escapeHtml(entry.recordedBy)}${entry.updatedAt !== entry.recordedAt ? ` · upravil/a ${escapeHtml(entry.updatedBy)}` : ''}</small>${entry.note ? `<small class="cash-note">${escapeHtml(entry.note)}</small>` : ''}</th>
             <td><b>${formatDollars(entry.amount)}</b></td>
-            <td class="${entry.change > 0 ? 'up' : entry.change < 0 ? 'down' : ''}">${entry.change === null ? '—' : signedDollars(entry.change)}</td>
-            <td>${entry.expenses === null ? '—' : `${formatDollars(entry.expenses)}${entry.bonuses ? `<small>prémie ${formatDollars(entry.bonuses)}</small>` : ''}`}</td>
-            <td>${entry.income === null ? '—' : formatDollars(entry.income)}</td>
+            <td class="${entry.income ? 'up' : ''}">${entry.income === null ? '—' : formatDollars(entry.income)}</td>
+            <td class="${entry.expenses ? 'down' : ''}">${entry.expenses === null ? '—' : `${formatDollars(entry.expenses)}${entry.bonuses ? `<small>prémie <span class="nw">${formatDollars(entry.bonuses)}</span></small>` : ''}`}</td>
+            <td class="${entry.change > 0 ? 'up' : entry.change < 0 ? 'down' : ''}">${entry.change === null ? '—' : `${signedDollars(entry.change)}<small>podle zápisů <span class="nw">${signedDollars(entry.expected)}</span></small>`}</td>
+            <td class="${entry.difference ? 'diff' : 'ok'}">${entry.difference === null ? '—' : entry.difference ? signedDollars(entry.difference) : 'sedí ✓'}</td>
             <td class="cash-tools"><button type="button" class="btn ghost small" data-cash-edit="${entry.sunday}">Upravit</button>${data.canDelete ? `<button type="button" class="btn ghost small danger" data-cash-delete="${entry.sunday}">Smazat</button>` : ''}</td>
           </tr>`).join('')}</tbody>
         </table></div>` : '<div class="empty-card">Zatím žádný zápis. Report se ukáže od druhé zapsané neděle (je potřeba s čím srovnávat).</div>'}
@@ -5499,7 +5500,7 @@
   // ---------- Administrace → Prémie ----------
   // Who was awarded which bonus and why, week by week (Wednesday → Tuesday,
   // bonuses are paid weekly). Ticking "Vyplaceno" writes the bonus into
-  // Výdaje nemocnice; only a super admin can undo that or delete a bonus.
+  // Finance nemocnice; only a super admin can undo that or delete a bonus.
   let bonusWeek = null; // any day of the shown week; null = this week
   let bonusEditing = null;
 
@@ -5547,7 +5548,7 @@
           <label>Udělena<input type="date" id="bonusDate" value="${escapeHtml(form.awardedOn)}" max="${todayYmd()}" required></label>
           <label class="full"><span>Za co <span class="optional">(nepovinné)</span></span><input type="text" id="bonusReason" maxlength="300" value="${escapeHtml(form.reason)}" placeholder="např. vedení školení PD, 50 hodin ve službě"></label>
         </div>
-        ${editing?.paidOn ? '<p class="exp-muted">Prémie už je vyplacená — změna částky nebo příjemce se upraví i ve Výdajích nemocnice.</p>' : ''}
+        ${editing?.paidOn ? '<p class="exp-muted">Prémie už je vyplacená — změna částky nebo příjemce se upraví i ve Financích nemocnice.</p>' : ''}
         <div class="exp-form-actions">
           ${editing ? '<button type="button" class="btn ghost small" id="bonusCancel">Zrušit úpravu</button>' : ''}
           <button type="submit" class="btn primary small">${editing ? 'Uložit změny' : 'Zapsat prémii'}</button>
@@ -5588,11 +5589,11 @@
     $$('[data-bonus-paid]', list).forEach((box) => {
       box.onchange = async () => {
         const item = data.bonuses.find((row) => row.id === box.dataset.bonusPaid);
-        if (!box.checked && !confirm(`Zrušit vyplacení prémie ${formatDollars(item.amount)} — ${item.memberName}?\nVýdaj ve Výdajích nemocnice se smaže.`)) { box.checked = true; return; }
+        if (!box.checked && !confirm(`Zrušit vyplacení prémie ${formatDollars(item.amount)} — ${item.memberName}?\nVýdaj ve Financích nemocnice se smaže.`)) { box.checked = true; return; }
         box.disabled = true;
         try {
           await postJson('/api/admin/bonuses/paid', { id: item.id, paid: box.checked });
-          showToast(box.checked ? 'Vyplaceno — zapsáno do Výdajů nemocnice.' : 'Vyplacení zrušeno, výdaj smazán.');
+          showToast(box.checked ? 'Vyplaceno — zapsáno do Financí nemocnice.' : 'Vyplacení zrušeno, výdaj smazán.');
           renderBonusesAdmin();
         } catch (error) {
           alert(error.message);
@@ -5607,7 +5608,7 @@
     $$('[data-bonus-delete]', list).forEach((button) => {
       button.onclick = async () => {
         const item = data.bonuses.find((row) => row.id === button.dataset.bonusDelete);
-        if (!confirm(`Smazat prémii ${formatDollars(item.amount)} — ${item.memberName}?${item.paidOn ? '\nJe vyplacená, takže se smaže i výdaj ve Výdajích nemocnice.' : ''}`)) return;
+        if (!confirm(`Smazat prémii ${formatDollars(item.amount)} — ${item.memberName}?${item.paidOn ? '\nJe vyplacená, takže se smaže i výdaj ve Financích nemocnice.' : ''}`)) return;
         try {
           await postJson('/api/admin/bonuses', { id: item.id }, 'DELETE');
           showToast('Prémie smazána.');
@@ -5645,6 +5646,8 @@
   // such as the mechanic, who isn't on the roster.
   let expensesWeek = null; // any day of the shown week (YYYY-MM-DD); null = this week
   let expenseEditing = null;
+  let expenseDirection = 'out'; // which side the empty form starts on
+  let cashStatusCache = null;
 
   const expenseDay = (ymd, withYear = false) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
   const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Prague' }).format(new Date());
@@ -5653,79 +5656,112 @@
     const list = $('#adminList');
     let data;
     try {
-      const response = await fetch(`/api/admin/expenses${expensesWeek ? `?week=${expensesWeek}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
+      const [response, cash] = await Promise.all([
+        fetch(`/api/admin/expenses${expensesWeek ? `?week=${expensesWeek}` : ''}`, { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/admin/cash/status', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null),
+      ]);
+      cashStatusCache = cash;
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Výdaje se nepodařilo načíst.');
     } catch (error) {
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { week, categories, recipients } = data;
+    const { week, categories, incomeCategories, recipients } = data;
+    const allCategories = { ...categories, ...incomeCategories };
     const editing = expenseEditing ? data.expenses.find((item) => item.id === expenseEditing) : null;
-    const form = editing || { spentOn: week.current ? todayYmd() : week.start, amount: '', category: 'bonus', recipient: { kind: 'member', id: '' }, note: '' };
+    const form = editing || { direction: expenseDirection, spentOn: week.current ? todayYmd() : week.start, amount: '', category: expenseDirection === 'in' ? 'subsidy' : 'bonus', recipient: { kind: expenseDirection === 'in' ? 'none' : 'member', id: '' }, note: '' };
+    const direction = form.direction || 'out';
     const recipientValue = form.recipient.kind === 'none' ? 'none:' : `${form.recipient.kind}:${form.recipient.id}`;
     const activePayees = recipients.payees.filter((payee) => payee.active || (form.recipient.kind === 'payee' && payee.id === form.recipient.id));
-    const diff = data.total - data.previousTotal;
+    const balance = data.income - data.total;
+    const previousBalance = data.previousIncome - data.previousTotal;
+    const versus = (now, before) => (now || before ? ` · minulý týden ${formatDollars(before)}` : '');
     const breakdown = (rows) => rows.length
       ? `<ul class="exp-breakdown">${rows.map((row) => `<li><span>${escapeHtml(row.label)}<small>${czechCount(row.count, 'položka', 'položky', 'položek')}</small></span><b>${formatDollars(row.total)}</b></li>`).join('')}</ul>`
       : '<p class="exp-muted">Nic.</p>';
+    const categoryOptions = (dir, selected) => Object.entries(dir === 'in' ? incomeCategories : categories).map(([key, label]) => `<option value="${key}"${selected === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
     list.innerHTML = `
+      ${cashStatusCache?.due ? `<a class="leave-banner warn cash-due-banner" href="#admin/finance/cash"><b>⚠ Chybí nedělní stav kasy (k ${escapeHtml(czDay(cashStatusCache.sunday))}).</b><span>Zapiš ho v záložce Kasa a týdenní report →</span></a>` : ''}
       <div class="exp-week">
         <button type="button" class="btn ghost small" data-exp-week="-7" aria-label="Předchozí týden">←</button>
         <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : 'Týden od středy do úterý'}</small></div>
         <button type="button" class="btn ghost small" data-exp-week="7" aria-label="Další týden"${week.current ? ' disabled' : ''}>→</button>
         ${week.current ? '' : '<button type="button" class="btn ghost small" data-exp-week="now">Tento týden</button>'}
       </div>
-      <div class="exp-summary">
-        <section class="exp-total">
-          <span>Výdaje za týden</span>
-          <b>${formatDollars(data.total)}</b>
-          <small>Předchozí týden ${formatDollars(data.previousTotal)}${data.previousTotal || data.total ? ` · ${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${formatDollars(Math.abs(diff))}` : ''}</small>
-        </section>
-        <section class="exp-card"><h3>Podle druhu</h3>${breakdown(data.byCategory)}</section>
-        <section class="exp-card"><h3>Podle lidí</h3>${breakdown(data.byRecipient)}</section>
+      <div class="fin-totals">
+        <section class="fin-total in"><span>Příjmy</span><b>+${formatDollars(data.income)}</b><small>${versus(data.income, data.previousIncome).replace(/^ · /, '') || 'Zatím nic'}</small></section>
+        <section class="fin-total out"><span>Výdaje</span><b>−${formatDollars(data.total)}</b><small>${versus(data.total, data.previousTotal).replace(/^ · /, '') || 'Zatím nic'}</small></section>
+        <section class="fin-total ${balance > 0 ? 'in' : balance < 0 ? 'out' : ''}"><span>Bilance týdne</span><b>${signedDollars(balance)}</b><small>minulý týden ${signedDollars(previousBalance)}</small></section>
+      </div>
+      <div class="exp-summary fin-breakdowns">
+        <section class="exp-card"><h3>Příjmy podle druhu</h3>${breakdown(data.incomeByCategory)}</section>
+        <section class="exp-card"><h3>Výdaje podle druhu</h3>${breakdown(data.byCategory)}</section>
+        <section class="exp-card"><h3>Výdaje podle lidí</h3>${breakdown(data.byRecipient)}</section>
       </div>
       <form class="exp-form" id="expForm">
-        <h3>${editing ? 'Upravit výdaj' : 'Zapsat výdaj'}</h3>
+        <div class="fin-form-head">
+          <h3>${editing ? 'Upravit položku' : 'Zapsat pohyb'}</h3>
+          <div class="fin-dir" role="radiogroup" aria-label="Příjem nebo výdaj">
+            <label class="out"><input type="radio" name="expDir" value="out"${direction === 'out' ? ' checked' : ''}${editing?.fromBonus ? ' disabled' : ''}><span>− Výdaj</span></label>
+            <label class="in"><input type="radio" name="expDir" value="in"${direction === 'in' ? ' checked' : ''}${editing?.fromBonus ? ' disabled' : ''}><span>+ Příjem</span></label>
+          </div>
+        </div>
         <div class="exp-form-grid">
           <label>Datum<input type="date" id="expDate" value="${escapeHtml(form.spentOn)}" max="${todayYmd()}" required></label>
-          <label>Za co<select id="expCategory">${Object.entries(categories).map(([key, label]) => `<option value="${key}"${form.category === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
-          <label class="wide">Komu<select id="expRecipient" required>
+          <label><span id="expCategoryLabel">${direction === 'in' ? 'Druh příjmu' : 'Za co'}</span><select id="expCategory">${categoryOptions(direction, form.category)}</select></label>
+          <label class="wide"><span id="expRecipientLabel">${direction === 'in' ? 'Od koho' : 'Komu'}</span><select id="expRecipient" required>
             <option value="">— vyber —</option>
+            <option value="none:"${recipientValue === 'none:' ? ' selected' : ''}>Nikdo konkrétní (stát, firma, faktura…)</option>
             <optgroup label="Zaměstnanci">${recipients.members.map((member) => `<option value="member:${escapeHtml(member.id)}"${recipientValue === `member:${member.id}` ? ' selected' : ''}>${escapeHtml(member.callsign)} · ${escapeHtml(member.name)}</option>`).join('')}</optgroup>
-            ${activePayees.length ? `<optgroup label="Další příjemci">${activePayees.map((payee) => `<option value="payee:${escapeHtml(payee.id)}"${recipientValue === `payee:${payee.id}` ? ' selected' : ''}>${escapeHtml(payee.name)}${payee.label ? ` (${escapeHtml(payee.label)})` : ''}</option>`).join('')}</optgroup>` : ''}
-            <option value="none:"${recipientValue === 'none:' ? ' selected' : ''}>Bez příjemce (např. faktura firmě)</option>
+            ${activePayees.length ? `<optgroup label="Další osoby a firmy">${activePayees.map((payee) => `<option value="payee:${escapeHtml(payee.id)}"${recipientValue === `payee:${payee.id}` ? ' selected' : ''}>${escapeHtml(payee.name)}${payee.label ? ` (${escapeHtml(payee.label)})` : ''}</option>`).join('')}</optgroup>` : ''}
           </select></label>
           <label>Částka<span class="price-input"><span>$</span><input type="text" id="expAmount" inputmode="numeric" maxlength="9" value="${escapeHtml(String(form.amount))}" placeholder="0" required></span></label>
-          <label class="wider">Poznámka<input type="text" id="expNote" maxlength="300" value="${escapeHtml(form.note)}" placeholder="např. prémie za školení PD, letecký průkaz — kurz 12. 9."></label>
+          <label class="wider"><span>Poznámka <span class="optional" id="expNoteHint">(nepovinné)</span></span><input type="text" id="expNote" maxlength="300" value="${escapeHtml(form.note)}" placeholder="${direction === 'in' ? 'např. dotace od města na vybavení' : 'např. prémie za školení PD, letecký průkaz — kurz 12. 9.'}"></label>
         </div>
         <p class="exp-warn" id="expLicenseWarn" role="status" hidden></p>
         <div class="exp-form-actions">
           ${editing ? '<button type="button" class="btn ghost small" id="expCancel">Zrušit úpravu</button>' : ''}
-          <button type="submit" class="btn primary small">${editing ? 'Uložit změny' : 'Zapsat výdaj'}</button>
+          <button type="submit" class="btn primary small" id="expSubmit">${editing ? 'Uložit změny' : direction === 'in' ? 'Zapsat příjem' : 'Zapsat výdaj'}</button>
         </div>
       </form>
       <section class="exp-list-wrap">
-        <h3>Výdaje v tomto týdnu</h3>
+        <h3>Pohyby v tomto týdnu</h3>
         ${data.expenses.length ? `<div class="exp-list">${data.expenses.map((item) => `
-          <div class="exp-row${item.id === expenseEditing ? ' editing' : ''}">
+          <div class="exp-row ${item.direction}${item.id === expenseEditing ? ' editing' : ''}">
             <span class="exp-date">${escapeHtml(expenseDay(item.spentOn))}</span>
-            <span class="exp-main"><b>${escapeHtml(item.recipient.name || 'Bez příjemce')}</b><small><span class="exp-chip">${escapeHtml(categories[item.category] || item.category)}</span>${item.fromBonus ? '<a class="exp-chip exp-chip-link" href="#admin/bonuses">ze seznamu prémií</a>' : ''}${item.note ? ` ${escapeHtml(item.note)}` : ''}</small><small class="exp-by">zapsal/a ${escapeHtml(item.createdBy)}${item.updatedAt !== item.createdAt ? ` · upravil/a ${escapeHtml(item.updatedBy)}` : ''}</small></span>
-            <b class="exp-amount">${formatDollars(item.amount)}</b>
+            <span class="exp-main"><b>${escapeHtml(item.recipient.name || allCategories[item.category] || (item.direction === 'in' ? 'Příjem' : 'Výdaj'))}</b><small><span class="exp-chip ${item.direction}">${escapeHtml(allCategories[item.category] || item.category)}</span>${item.fromBonus ? '<a class="exp-chip exp-chip-link" href="#admin/bonuses">ze seznamu prémií</a>' : ''}${item.note ? ` ${escapeHtml(item.note)}` : ''}</small><small class="exp-by">zapsal/a ${escapeHtml(item.createdBy)}${item.updatedAt !== item.createdAt ? ` · upravil/a ${escapeHtml(item.updatedBy)}` : ''}</small></span>
+            <b class="exp-amount ${item.direction}">${item.direction === 'in' ? '+' : '−'}${formatDollars(item.amount)}</b>
             <span class="exp-tools">${item.fromBonus ? '<a class="btn ghost small" href="#admin/bonuses" title="Částku a příjemce uprav v Prémiích">Upravit v Prémiích</a>' : `<button type="button" class="btn ghost small" data-exp-edit="${escapeHtml(item.id)}">Upravit</button>`}${item.fromBonus && !state.isSuperAdmin ? '' : `<button type="button" class="btn ghost small danger" data-exp-delete="${escapeHtml(item.id)}">Smazat</button>`}</span>
-          </div>`).join('')}</div>` : '<div class="empty-card">V tomhle týdnu zatím není zapsaný žádný výdaj.</div>'}
+          </div>`).join('')}</div>` : '<div class="empty-card">V tomhle týdnu zatím není zapsaný žádný příjem ani výdaj.</div>'}
       </section>
       <details class="exp-payees"${recipients.payees.length ? '' : ' open'}>
-        <summary>Další příjemci mimo tabulky zaměstnanců (${recipients.payees.filter((payee) => payee.active).length})</summary>
-        <p class="exp-muted">Lidé, kterým nemocnice platí, ale nejsou v Zaměstnancích — třeba údržbář. Vyřazený příjemce zmizí z výběru, jeho staré výdaje zůstanou.</p>
+        <summary>Další osoby a firmy mimo Zaměstnance (${recipients.payees.filter((payee) => payee.active).length})</summary>
+        <p class="exp-muted">Komu nemocnice platí nebo kdo platí jí, ale není v Zaměstnancích — třeba údržbář nebo firma. Vyřazený zmizí z výběru, jeho staré položky zůstanou.</p>
         ${recipients.payees.length ? `<ul class="exp-payee-list">${recipients.payees.map((payee) => `<li class="${payee.active ? '' : 'archived'}"><span><b>${escapeHtml(payee.name)}</b>${payee.label ? ` <small>${escapeHtml(payee.label)}</small>` : ''}</span><button type="button" class="btn ghost small" data-payee-toggle="${escapeHtml(payee.id)}" data-active="${payee.active ? '1' : '0'}">${payee.active ? 'Vyřadit' : 'Vrátit'}</button></li>`).join('')}</ul>` : ''}
         <form class="exp-payee-form" id="payeeForm">
           <input type="text" id="payeeName" maxlength="80" placeholder="Jméno, např. Joe Wrench" required>
           <input type="text" id="payeeLabel" maxlength="60" placeholder="Označení, např. Údržbář">
-          <button type="submit" class="btn ghost small">Přidat příjemce</button>
+          <button type="submit" class="btn ghost small">Přidat</button>
         </form>
       </details>`;
 
+    // switching income ↔ expense swaps the category list and wording
+    const syncDirection = () => {
+      const dir = $('input[name="expDir"]:checked')?.value || 'out';
+      const current = $('#expCategory').value;
+      $('#expCategory').innerHTML = categoryOptions(dir, current);
+      $('#expCategoryLabel').textContent = dir === 'in' ? 'Druh příjmu' : 'Za co';
+      $('#expRecipientLabel').textContent = dir === 'in' ? 'Od koho' : 'Komu';
+      $('#expNote').placeholder = dir === 'in' ? 'např. dotace od města na vybavení' : 'např. prémie za školení PD, letecký průkaz — kurz 12. 9.';
+      if (!editing) $('#expSubmit').textContent = dir === 'in' ? 'Zapsat příjem' : 'Zapsat výdaj';
+      updateNoteHint();
+      updateLicenseWarning();
+    };
+    const updateNoteHint = () => { $('#expNoteHint').textContent = ['other', 'income_other'].includes($('#expCategory').value) ? '(povinné u „Jiné“)' : '(nepovinné)'; };
+    $$('input[name="expDir"]', list).forEach((radio) => radio.addEventListener('change', () => { expenseDirection = radio.value; syncDirection(); }));
+    $('#expCategory').addEventListener('change', updateNoteHint);
+    updateNoteHint();
     $$('[data-exp-week]', list).forEach((button) => {
       button.onclick = () => {
         const step = button.dataset.expWeek;
@@ -5753,14 +5789,14 @@
     $('#expForm').onsubmit = async (event) => {
       event.preventDefault();
       const [kind, id] = $('#expRecipient').value.split(':');
-      if (!kind) { alert('Vyber, komu se platí.'); return; }
+      if (!kind) { alert($('input[name="expDir"]:checked')?.value === 'in' ? 'Vyber, od koho peníze jsou (nebo „Nikdo konkrétní“).' : 'Vyber, komu se platí (nebo „Nikdo konkrétní“).'); return; }
       if (earlierLicenses().length && !confirm(`${$('#expLicenseWarn').textContent.replace(/^⚠ /, '')}\n\nOpravdu ho proplatit znovu?`)) return;
       const amount = Number(String($('#expAmount').value).replace(/[\s$]/g, ''));
       const submit = $('#expForm [type="submit"]');
       submit.disabled = true;
       try {
         await postJson('/api/admin/expenses', { id: editing?.id, spentOn: $('#expDate').value, amount, category: $('#expCategory').value, recipient: { kind, id }, note: $('#expNote').value });
-        showToast(editing ? 'Výdaj upraven.' : 'Výdaj zapsán.');
+        showToast(editing ? 'Položka upravena.' : $('input[name="expDir"]:checked')?.value === 'in' ? 'Příjem zapsán.' : 'Výdaj zapsán.');
         expenseEditing = null;
         const spent = $('#expDate').value;
         if (spent < week.start || spent > week.end) expensesWeek = spent; // jump to the week it landed in
@@ -5778,10 +5814,10 @@
     $$('[data-exp-delete]', list).forEach((button) => {
       button.onclick = async () => {
         const item = data.expenses.find((row) => row.id === button.dataset.expDelete);
-        if (!confirm(`Smazat výdaj ${formatDollars(item.amount)} — ${item.recipient.name || 'bez příjemce'}?${item.fromBonus ? '\nPrémie v seznamu prémií se vrátí mezi nevyplacené.' : ''}`)) return;
+        if (!confirm(`Smazat ${item.direction === 'in' ? 'příjem' : 'výdaj'} ${formatDollars(item.amount)} — ${item.recipient.name || 'bez jména'}?${item.fromBonus ? '\nPrémie v seznamu prémií se vrátí mezi nevyplacené.' : ''}`)) return;
         try {
           await postJson('/api/admin/expenses', { id: item.id }, 'DELETE');
-          showToast('Výdaj smazán.');
+          showToast('Smazáno.');
           if (expenseEditing === item.id) expenseEditing = null;
           renderExpensesAdmin();
         } catch (error) {
@@ -5793,7 +5829,7 @@
       event.preventDefault();
       try {
         await postJson('/api/admin/expenses/payees', { name: $('#payeeName').value, label: $('#payeeLabel').value });
-        showToast('Příjemce přidán.');
+        showToast('Přidáno.');
         renderExpensesAdmin().then(() => { const details = $('.exp-payees'); if (details) details.open = true; });
       } catch (error) {
         alert(error.message);
@@ -7215,9 +7251,8 @@
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
     { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
-    { key: 'cash', label: 'Stav kasy', desc: 'Každou neděli se zapisuje, kolik je v kase EMS. Z toho vzniká týdenní report: změna kasy, výdaje a příjmy.' },
-    { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Výdajů nemocnice.' },
-    { key: 'expenses', label: 'Výdaje nemocnice', desc: 'Prémie, proplacené letecké průkazy, faktury a další výdaje mimo automatickou výplatu. Týden se počítá od středy do středy.' },
+    { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
+    { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Týden se počítá od středy do úterý. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
     { key: 'backups', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
@@ -7267,7 +7302,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['users', 'leaves']],
-    ['Služba', ['msu', 'pricing', 'cash', 'bonuses', 'expenses']],
+    ['Služba', ['msu', 'pricing', 'bonuses', 'finance']],
     ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
     ['Systém', ['notifications', 'backups', 'sessions', 'activity', 'guide']],
   ];
@@ -7338,9 +7373,8 @@
     else if (state.adminTab === 'sessions') renderSessionsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
-    else if (state.adminTab === 'expenses') await renderExpensesAdmin();
+    else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
     else if (state.adminTab === 'bonuses') await renderBonusesAdmin();
-    else if (state.adminTab === 'cash') await renderCashAdmin();
     else if (state.adminTab === 'msu') await renderMsuAdmin();
     else if (state.adminTab === 'notifications') {
       await renderBotSettings();
@@ -9351,7 +9385,7 @@
         { value: result.totalUsers, label: 'Sledovaných uživatelů', jump: 'users' },
         { value: result.totalScenarios, label: 'Modelových situací', jump: 'scenarios' },
       ];
-      container.innerHTML = `${cash?.due ? `<a class="leave-banner warn cash-due-banner" href="#admin/cash"><b>⚠ Chybí nedělní stav kasy EMS (k ${escapeHtml(czDay(cash.sunday))}).</b><span>Zapiš ho v sekci Stav kasy →</span></a>` : ''}<div class="overview-grid">${cards.map((card) => `
+      container.innerHTML = `${cash?.due ? `<a class="leave-banner warn cash-due-banner" href="#admin/finance/cash"><b>⚠ Chybí nedělní stav kasy EMS (k ${escapeHtml(czDay(cash.sunday))}).</b><span>Zapiš ho ve Financích nemocnice → Kasa →</span></a>` : ''}<div class="overview-grid">${cards.map((card) => `
         <button class="overview-card" type="button" data-jump="${card.jump}">
           <span class="overview-value">${card.value}</span>
           <span class="overview-label">${escapeHtml(card.label)}</span>
@@ -11412,7 +11446,7 @@
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/')) {
         // Pages that were merged keep their old links working.
-        const moved = { inactive: ['users', 'inactive'], progress: ['stats', 'progress'], accuracy: ['stats', 'accuracy'], bot: ['notifications', null] };
+        const moved = { inactive: ['users', 'inactive'], progress: ['stats', 'progress'], accuracy: ['stats', 'accuracy'], bot: ['notifications', null], expenses: ['finance', 'moves'], cash: ['finance', 'cash'] };
         let [, key = 'overview', sub = null] = hash.split('/');
         if (moved[key]) [key, sub] = moved[key];
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';

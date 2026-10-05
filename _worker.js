@@ -8541,6 +8541,10 @@ async function deleteCoronerPhoto(request, env, session) {
 // in-game salary. A week runs Wednesday → Tuesday (the next Wednesday starts
 // a new one). Amounts are whole dollars like the price list.
 const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', other: 'Jiné' };
+// money coming in — same ledger, direction 'in'
+const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', donation: 'Dar', income_other: 'Jiný příjem' };
+const FINANCE_LABELS = { ...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES };
+const financeDirection = (category) => (INCOME_CATEGORIES[category] ? 'in' : 'out');
 const EXPENSE_MAX = 10_000_000;
 
 function expenseWeekStart(ymd) {
@@ -8565,14 +8569,17 @@ async function listExpenses(url, env, session) {
   const asked = String(url.searchParams.get('week') || '');
   const start = expenseWeekStart(isYmd(asked) ? asked : pragueDate());
   const end = addDaysYmd(start, 6);
-  const [{ results }, recipients, previous, { results: licenses }] = await Promise.all([
+  const [{ results }, recipients, previous, { results: licenses }, previousIn] = await Promise.all([
     env.DB.prepare('SELECT e.*, b.id AS bonus_id FROM expenses e LEFT JOIN bonuses b ON b.expense_id = e.id WHERE e.spent_on >= ?1 AND e.spent_on <= ?2 ORDER BY e.spent_on DESC, e.created_at DESC').bind(start, end).all(),
     expenseRecipients(env),
-    env.DB.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE spent_on >= ?1 AND spent_on <= ?2').bind(addDaysYmd(start, -7), addDaysYmd(start, -1)).first(),
+    env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE direction = 'out' AND spent_on >= ?1 AND spent_on <= ?2").bind(addDaysYmd(start, -7), addDaysYmd(start, -1)).first(),
     // every pilot licence ever reimbursed — the form warns before paying one twice
     env.DB.prepare("SELECT id, recipient_kind, recipient_id, spent_on, amount, created_by_name FROM expenses WHERE category = 'license' AND recipient_kind != 'none' ORDER BY spent_on DESC").all(),
+    env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE direction = 'in' AND spent_on >= ?1 AND spent_on <= ?2").bind(addDaysYmd(start, -7), addDaysYmd(start, -1)).first(),
   ]);
-  const rows = results || [];
+  const all = results || [];
+  const rows = all.filter((row) => row.direction !== 'in');
+  const incoming = all.filter((row) => row.direction === 'in');
   const sumBy = (key) => Object.values(rows.reduce((acc, row) => {
     const id = key(row);
     acc[id.key] = acc[id.key] || { ...id, total: 0, count: 0 };
@@ -8585,15 +8592,25 @@ async function listExpenses(url, env, session) {
     week: { start, end, current: start === expenseWeekStart(pragueDate()) },
     total: rows.reduce((sum, row) => sum + row.amount, 0),
     previousTotal: previous?.total || 0,
+    income: incoming.reduce((sum, row) => sum + row.amount, 0),
+    previousIncome: previousIn?.total || 0,
     byCategory: sumBy((row) => ({ key: row.category, label: EXPENSE_CATEGORIES[row.category] || row.category })),
     byRecipient: sumBy((row) => ({ key: `${row.recipient_kind}:${row.recipient_id || ''}`, label: row.recipient_name || 'Bez příjemce' })),
-    expenses: rows.map((row) => ({
+    incomeByCategory: Object.values(incoming.reduce((acc, row) => {
+      acc[row.category] = acc[row.category] || { key: row.category, label: INCOME_CATEGORIES[row.category] || row.category, total: 0, count: 0 };
+      acc[row.category].total += row.amount;
+      acc[row.category].count += 1;
+      return acc;
+    }, {})).sort((x, y) => y.total - x.total),
+    expenses: all.map((row) => ({
+      direction: row.direction === 'in' ? 'in' : 'out',
       id: row.id, spentOn: row.spent_on, amount: row.amount, category: row.category,
       recipient: { kind: row.recipient_kind, id: row.recipient_id || '', name: row.recipient_name || '' },
       note: row.note || '', createdBy: row.created_by_name || '', createdAt: row.created_at, updatedBy: row.updated_by_name || '', updatedAt: row.updated_at,
       fromBonus: Boolean(row.bonus_id),
     })),
     categories: EXPENSE_CATEGORIES,
+    incomeCategories: INCOME_CATEGORIES,
     recipients,
     licensesPaid: (licenses || []).reduce((acc, row) => {
       const key = `${row.recipient_kind}:${row.recipient_id}`;
@@ -8619,8 +8636,9 @@ async function saveExpense(request, env, session) {
   if (!isYmd(spentOn)) return json({ ok: false, error: 'Vyplň datum výdaje.' }, 400);
   if (spentOn > addDaysYmd(pragueDate(), 1)) return json({ ok: false, error: 'Výdaj nemůže být v budoucnu.' }, 400);
   if (!Number.isInteger(amount) || amount < 1 || amount > EXPENSE_MAX) return json({ ok: false, error: 'Částka musí být celé číslo v dolarech (1 až 10 000 000).' }, 400);
-  if (!EXPENSE_CATEGORIES[category]) return json({ ok: false, error: 'Vyber, za co se platí.' }, 400);
-  if (category === 'other' && !note) return json({ ok: false, error: 'U „Jiné“ napiš do poznámky, za co to je.' }, 400);
+  if (!FINANCE_LABELS[category]) return json({ ok: false, error: 'Vyber, o jaký příjem nebo výdaj jde.' }, 400);
+  if ((category === 'other' || category === 'income_other') && !note) return json({ ok: false, error: 'U „Jiné“ napiš do poznámky, o co jde.' }, 400);
+  const direction = financeDirection(category);
 
   const kind = String(body?.recipient?.kind || 'none');
   const recipientId = String(body?.recipient?.id || '').trim();
@@ -8639,20 +8657,20 @@ async function saveExpense(request, env, session) {
 
   const nowIso = new Date().toISOString();
   const id = String(body?.id || '').trim();
-  const label = `${EXPENSE_CATEGORIES[category]} $${amount}${recipientName ? ` — ${recipientName}` : ''}`;
+  const label = `${direction === 'in' ? '+' : '−'} ${FINANCE_LABELS[category]} $${amount}${recipientName ? ` — ${recipientName}` : ''}`;
   if (id) {
     const existing = await env.DB.prepare('SELECT id FROM expenses WHERE id = ?1').bind(id).first();
-    if (!existing) return json({ ok: false, error: 'Výdaj nenalezen.' }, 404);
-    await env.DB.prepare('UPDATE expenses SET spent_on = ?2, amount = ?3, category = ?4, recipient_kind = ?5, recipient_id = ?6, recipient_name = ?7, note = ?8, updated_by_name = ?9, updated_at = ?10 WHERE id = ?1')
-      .bind(id, spentOn, amount, category, kind, kind === 'none' ? null : recipientId, recipientName, note || null, session.displayName || null, nowIso).run();
+    if (!existing) return json({ ok: false, error: 'Položka nenalezena.' }, 404);
+    await env.DB.prepare('UPDATE expenses SET spent_on = ?2, amount = ?3, category = ?4, recipient_kind = ?5, recipient_id = ?6, recipient_name = ?7, note = ?8, updated_by_name = ?9, updated_at = ?10, direction = ?11 WHERE id = ?1')
+      .bind(id, spentOn, amount, category, kind, kind === 'none' ? null : recipientId, recipientName, note || null, session.displayName || null, nowIso, direction).run();
     await logActivity(env, session, 'expense.update', label, { id, spentOn });
     return json({ ok: true, id });
   }
   const newId = crypto.randomUUID();
   await env.DB.prepare(
-    `INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, recipient_id, recipient_name, note, created_by_id, created_by_name, created_at, updated_by_name, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?10, ?11)`
-  ).bind(newId, spentOn, amount, category, kind, kind === 'none' ? null : recipientId, recipientName, note || null, session.sub, session.displayName || null, nowIso).run();
+    `INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, recipient_id, recipient_name, note, created_by_id, created_by_name, created_at, updated_by_name, updated_at, direction)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?10, ?11, ?12)`
+  ).bind(newId, spentOn, amount, category, kind, kind === 'none' ? null : recipientId, recipientName, note || null, session.sub, session.displayName || null, nowIso, direction).run();
   await logActivity(env, session, 'expense.create', label, { id: newId, spentOn });
   return json({ ok: true, id: newId });
 }
@@ -8676,7 +8694,7 @@ async function deleteExpense(request, env, session) {
     // a bonus paid through this expense goes back to "not paid"
     env.DB.prepare('UPDATE bonuses SET paid_on = NULL, paid_by_name = NULL, expense_id = NULL, updated_at = ?2 WHERE expense_id = ?1').bind(row.id, new Date().toISOString()),
   ]);
-  await logActivity(env, session, 'expense.delete', `${EXPENSE_CATEGORIES[row.category] || row.category} $${row.amount}${row.recipient_name ? ` — ${row.recipient_name}` : ''} (${row.spent_on})`, { id: row.id });
+  await logActivity(env, session, 'expense.delete', `${FINANCE_LABELS[row.category] || row.category} $${row.amount}${row.recipient_name ? ` — ${row.recipient_name}` : ''} (${row.spent_on})`, { id: row.id });
   return json({ ok: true });
 }
 
@@ -8869,7 +8887,7 @@ async function getCashReport(env, session) {
   const { results } = await env.DB.prepare('SELECT * FROM cash_balances ORDER BY sunday DESC LIMIT 53').all();
   const rows = (results || []).slice().reverse(); // oldest first
   const since = rows[0]?.sunday || pragueDate();
-  const { results: spent } = await env.DB.prepare('SELECT spent_on, amount, category FROM expenses WHERE spent_on > ?1').bind(since).all();
+  const { results: spent } = await env.DB.prepare('SELECT spent_on, amount, category, direction FROM expenses WHERE spent_on > ?1').bind(since).all();
   const entries = rows.map((row, index) => {
     const previous = rows[index - 1] || null;
     const base = {
@@ -8877,13 +8895,19 @@ async function getCashReport(env, session) {
       recordedBy: row.recorded_by_name || '', recordedAt: row.recorded_at, updatedBy: row.updated_by_name || '', updatedAt: row.updated_at,
       previousSunday: previous?.sunday || null,
     };
-    if (!previous) return { ...base, change: null, expenses: null, bonuses: null, income: null };
+    if (!previous) return { ...base, change: null, expenses: null, bonuses: null, income: null, expected: null, difference: null };
     // window: Monday after the previous Sunday … this Sunday
     const inWindow = (spent || []).filter((item) => item.spent_on > previous.sunday && item.spent_on <= row.sunday);
-    const expenses = inWindow.reduce((sum, item) => sum + item.amount, 0);
-    const bonuses = inWindow.filter((item) => item.category === 'bonus').reduce((sum, item) => sum + item.amount, 0);
+    const sum = (items) => items.reduce((total, item) => total + item.amount, 0);
+    const outgoing = inWindow.filter((item) => item.direction !== 'in');
+    const expenses = sum(outgoing);
+    const income = sum(inWindow.filter((item) => item.direction === 'in'));
+    const bonuses = sum(outgoing.filter((item) => item.category === 'bonus'));
     const change = row.amount - previous.amount;
-    return { ...base, change, expenses, bonuses, income: change + expenses };
+    // what the ledger says should have happened vs what the cash box shows;
+    // the difference is money nobody wrote down (e.g. unrecorded income)
+    const expected = income - expenses;
+    return { ...base, change, expenses, bonuses, income, expected, difference: change - expected };
   }).reverse(); // newest first
   return json({ ok: true, ...(await cashDue(env)), entries, canDelete: isSuperAdmin(session) });
 }
@@ -8937,7 +8961,7 @@ async function remindCashBalance(env, now) {
   if (!((weekday === 0 && hour === 18) || (weekday === 1 && hour === 12))) return;
   const { due, sunday } = await cashDue(env, pragueDate(now));
   if (!due) return;
-  await botNotify(env, 'cash_reminder', [], `💰 **Chybí stav kasy EMS k neděli ${czDay(sunday)}.** Zapiš ho prosím v administraci: ${siteLink(env, 'admin/cash')}`);
+  await botNotify(env, 'cash_reminder', [], `💰 **Chybí stav kasy EMS k neděli ${czDay(sunday)}.** Zapiš ho prosím v administraci: ${siteLink(env, 'admin/finance/cash')}`);
 }
 
 async function saveExpensePayee(request, env, session) {

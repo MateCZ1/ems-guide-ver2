@@ -3103,10 +3103,10 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .cash-head h3 { margin: 0; }
 .cash-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 .cash-table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
-.cash-table th, .cash-table td { padding: 11px 14px; border-top: 1px solid var(--line); text-align: right; vertical-align: top; white-space: nowrap; }
+.cash-table th, .cash-table td { padding: 10px 11px; border-top: 1px solid var(--line); text-align: right; vertical-align: top; white-space: nowrap; }
 .cash-table thead th { border-top: 0; color: var(--subtle); font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 .cash-table th[scope="row"], .cash-table thead th:first-child { text-align: left; }
-.cash-table th[scope="row"] { font-weight: 800; white-space: normal; min-width: 150px; }
+.cash-table th[scope="row"] { font-weight: 800; white-space: normal; min-width: 120px; }
 .cash-table small { display: block; color: var(--subtle); font-size: 11.5px; font-weight: 500; }
 .cash-table .cash-note { color: var(--muted); white-space: normal; }
 .cash-table td.up { color: #3ecf8e; font-weight: 800; }
@@ -3114,3 +3114,33 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .cash-tools { display: flex; justify-content: flex-end; gap: 6px; }
 .cash-due-banner { color: var(--text); text-decoration: none; }
 .cash-due-banner:hover { border-color: var(--red); }
+
+/* ---------- Finance nemocnice (příjmy + výdaje) ---------- */
+.fin-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.fin-total { display: grid; gap: 4px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.fin-total span { color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.fin-total b { font: 800 30px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.fin-total small { color: var(--muted); font-size: 12.5px; }
+.fin-total.in { border-color: color-mix(in srgb, #3ecf8e 40%, var(--line)); }
+.fin-total.in b { color: #3ecf8e; }
+.fin-total.out { border-color: color-mix(in srgb, #ff5c67 35%, var(--line)); }
+.fin-total.out b { color: #ff7a82; }
+.fin-form-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.fin-form-head h3 { margin: 0; }
+.fin-dir { display: inline-flex; padding: 3px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg-deep); }
+.fin-dir label { position: relative; cursor: pointer; }
+.fin-dir input { position: absolute; opacity: 0; pointer-events: none; }
+.fin-dir span { display: block; padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 800; }
+.fin-dir input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fin-dir .out input:checked + span { background: color-mix(in srgb, #ff5c67 18%, transparent); color: #ff7a82; }
+.fin-dir .in input:checked + span { background: color-mix(in srgb, #3ecf8e 18%, transparent); color: #3ecf8e; }
+.fin-dir input:disabled + span { cursor: not-allowed; opacity: .6; }
+.exp-amount.in { color: #3ecf8e; }
+.exp-amount.out { color: var(--text); }
+.exp-chip.in { background: color-mix(in srgb, #3ecf8e 14%, transparent); color: #3ecf8e; }
+.exp-row.in { box-shadow: inset 3px 0 0 #3ecf8e; }
+.cash-table td.diff { color: var(--amber); font-weight: 800; }
+.cash-table td.ok { color: #3ecf8e; }
+@media (max-width: 900px) { .fin-totals { grid-template-columns: 1fr; } }
+.cash-table td small { white-space: normal; min-width: 70px; }
+.cash-table .nw { white-space: nowrap; }

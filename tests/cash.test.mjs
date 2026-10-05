@@ -40,7 +40,7 @@ test('stav kasy: jen admin, jen k neděli; dokud chybí, hlásí se jako nevyř�
   assert.equal((await call(ctx, boss, 'DELETE', '/api/admin/cash', { sunday })).status, 200);
 });
 
-test('týdenní report: změna kasy, výdaje mezi nedělemi a dopočtený příjem', async () => {
+test('týdenní report: změna kasy, zapsané příjmy a výdaje a nezapsaný rozdíl', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
   await call(ctx, admin, 'POST', '/api/admin/cash', { sunday: '2026-09-13', amount: 10000 });
@@ -50,13 +50,16 @@ test('týdenní report: změna kasy, výdaje mezi nedělemi a dopočtený příj
   await expense('2026-09-14', 1000, 'bonus');
   await expense('2026-09-20', 500, 'invoice');
   await expense('2026-09-21', 777, 'invoice'); // už další týden
+  await call(ctx, admin, 'POST', '/api/admin/expenses', { spentOn: '2026-09-16', amount: 3000, category: 'subsidy', recipient: { kind: 'none' }, note: 'Dotace od státu' });
   const report = (await call(ctx, admin, 'GET', '/api/admin/cash')).body;
   const [latest, first] = report.entries;
   assert.equal(latest.sunday, '2026-09-20');
   assert.equal(latest.change, 2000);
   assert.equal(latest.expenses, 1500);
   assert.equal(latest.bonuses, 1000);
-  assert.equal(latest.income, 3500, 'kasa +2000 a vydáno 1500 → přišlo 3500');
+  assert.equal(latest.income, 3000, 'zapsaná dotace');
+  assert.equal(latest.expected, 1500, '+3000 − 1500');
+  assert.equal(latest.difference, 500, 'kasa +2000, podle zápisů +1500 → 500 nikdo nezapsal');
   assert.equal(first.change, null, 'nejstarší zápis nemá s čím srovnat');
 });
 
