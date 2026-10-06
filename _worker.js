@@ -5408,10 +5408,11 @@ async function getCalendar(request, env, session) {
   const nowIso = new Date().toISOString();
   const from = parseEventTime(url.searchParams.get('from'));
   const to = parseEventTime(url.searchParams.get('to'));
-  const [departments, myDeptRows, managed] = await Promise.all([
+  const [departments, myDeptRows, managed, viewer] = await Promise.all([
     loadRosterDepartments(env),
     env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
     managedDepartmentIds(env, session),
+    announcementViewer(env, session),
   ]);
   const myDepts = new Set((myDeptRows.results || []).map((row) => row.department_id));
   const deptName = new Map(departments.map((department) => [department.id, department.name]));
@@ -5423,7 +5424,13 @@ async function getCalendar(request, env, session) {
       : { results: [] },
     env.DB.prepare('SELECT * FROM calendar_events WHERE COALESCE(ends_at, starts_at) >= ?1 ORDER BY starts_at ASC LIMIT 5').bind(nowIso).all(),
   ]);
-  const rows = new Map([...(rangeRows.results || []), ...(upcomingRows.results || [])].map((row) => [row.id, row]));
+  // An event limited to picked roles/people is hidden from everyone else;
+  // admins (and whoever may edit it) still see it, marked as limited.
+  const canManageEvent = (row) => admin || row.created_by_id === session.sub || (row.department_id && managed.has(row.department_id));
+  const visible = (row) => announcementVisibleTo(row, viewer) || canManageEvent(row);
+  const rangeVisible = (rangeRows.results || []).filter(visible);
+  const upcomingVisible = (upcomingRows.results || []).filter((row) => announcementVisibleTo(row, viewer));
+  const rows = new Map([...rangeVisible, ...upcomingVisible].map((row) => [row.id, row]));
   const ids = [...rows.keys()];
   const signups = new Map(ids.map((id) => [id, []]));
   if (ids.length) {
@@ -5434,7 +5441,10 @@ async function getCalendar(request, env, session) {
   const shape = (row) => {
     const list = signups.get(row.id) || [];
     const past = (row.ends_at || row.starts_at) < nowIso;
-    const allowed = !row.department_id || admin || myDepts.has(row.department_id);
+    const invited = announcementVisibleTo(row, viewer);
+    const allowed = invited && (!row.department_id || admin || myDepts.has(row.department_id));
+    let pick = null;
+    try { pick = row.audience_pick ? JSON.parse(row.audience_pick) : null; } catch { pick = null; }
     return {
       id: row.id, title: row.title, description: row.description || '', location: row.location || '',
       startsAt: row.starts_at, endsAt: row.ends_at || null,
@@ -5442,14 +5452,17 @@ async function getCalendar(request, env, session) {
       capacity: row.capacity || null, createdByName: row.created_by_name || '',
       signups: list, signedUp: list.some((item) => item.id === session.sub),
       canSignUp: allowed && !past && (!row.capacity || list.length < row.capacity),
-      canEdit: admin || row.created_by_id === session.sub || (row.department_id && managed.has(row.department_id)),
+      canEdit: canManageEvent(row),
+      audienceLabel: row.audience ? (row.audience_label || 'vybrané') : null,
+      invited,
+      audiencePick: canManageEvent(row) ? pick : null,
       past,
     };
   };
   return json({
     ok: true,
-    events: (rangeRows.results || []).map((row) => shape(row)),
-    upcoming: (upcomingRows.results || []).map((row) => shape(row)),
+    events: rangeVisible.map((row) => shape(row)),
+    upcoming: upcomingVisible.map((row) => shape(row)),
     canCreate: admin || managed.size > 0,
     createDepartments: admin
       ? departments.map((department) => ({ id: department.id, name: department.name }))
@@ -5492,6 +5505,9 @@ async function saveCalendarEvent(request, env, session) {
   }
   const ping = await resolveAuthorPing(env, session, body?.discordPing);
   if (ping?.error) return json({ ok: false, error: ping.error }, 403);
+  // the picked roles/people also limit who sees the event and may sign up
+  const target = ping ? await announcementAudience(env, ping) : null;
+  const pick = ping && (ping.roles.length || ping.users.length || ping.everyone) ? JSON.stringify({ roles: ping.roles, users: ping.users, everyone: ping.everyone }) : null;
   const nowIso = new Date().toISOString();
   const eventLine = `**${title}** — ${czDateTime(startsAt.toISOString())}${location ? `, ${location}` : ''}${department ? ` (${department.name})` : ''}`;
 
@@ -5504,19 +5520,25 @@ async function saveCalendarEvent(request, env, session) {
     await env.DB.prepare(
       `UPDATE calendar_events SET title = ?2, description = ?3, location = ?4, starts_at = ?5, ends_at = ?6, department_id = ?7, capacity = ?8${moved ? ', reminded_at = NULL' : ''} WHERE id = ?1`
     ).bind(id, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity).run();
+    // no picks sent (the form couldn't load them) → keep who it's for
+    if (ping) {
+      await env.DB.prepare('UPDATE calendar_events SET audience = ?2, audience_label = ?3, audience_pick = ?4 WHERE id = ?1')
+        .bind(id, target ? JSON.stringify(target.audience) : null, target ? target.label : null, pick).run();
+    }
     await logActivity(env, session, 'calendar.update', title, { id });
     // Editing never pings again unless the author asked to announce the change.
-    if (ping?.send) await botNotify(env, 'event_created', [], `✏️ Změna akce: ${eventLine}\n${siteLink(env, `calendar/${id}`)}`, null, ping);
+    if (ping?.send) await botNotify(env, 'event_created', [], `✏️ Změna akce: ${eventLine}${target ? ` (jen pro ${target.label})` : ''}\n${siteLink(env, `calendar/${id}`)}`, null, ping);
     return json({ ok: true, id });
   }
 
   const newId = crypto.randomUUID();
   await env.DB.prepare(
-    `INSERT INTO calendar_events (id, title, description, location, starts_at, ends_at, department_id, capacity, created_by_id, created_by_name, created_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
-  ).bind(newId, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity, session.sub, session.displayName || null, nowIso).run();
+    `INSERT INTO calendar_events (id, title, description, location, starts_at, ends_at, department_id, capacity, created_by_id, created_by_name, created_at, audience, audience_label, audience_pick)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`
+  ).bind(newId, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity, session.sub, session.displayName || null, nowIso,
+    target ? JSON.stringify(target.audience) : null, target ? target.label : null, pick).run();
   await logActivity(env, session, 'calendar.create', title, { id: newId, departmentId });
-  await botNotify(env, 'event_created', [], `📆 Nová akce: ${eventLine}\nPřihlásit se můžeš na webu: ${siteLink(env, `calendar/${newId}`)}`, null, ping);
+  await botNotify(env, 'event_created', [], `📆 Nová akce: ${eventLine}${target ? ` (jen pro ${target.label})` : ''}\nPřihlásit se můžeš na webu: ${siteLink(env, `calendar/${newId}`)}`, null, ping);
   return json({ ok: true, id: newId });
 }
 
@@ -5568,6 +5590,9 @@ async function signUpCalendarEvent(request, env, session) {
   if (event.department_id && !(await canViewDepartment(env, session, event.department_id))) {
     return json({ ok: false, error: 'Na tuhle akci se můžou přihlásit jen lidé z jejího oddělení.' }, 403);
   }
+  if (event.audience && !announcementVisibleTo({ audience: event.audience }, await announcementViewer(env, session))) {
+    return json({ ok: false, error: `Na tuhle akci se můžou přihlásit jen označení (${event.audience_label || 'vybraní lidé'}).` }, 403);
+  }
   const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
   if (!member) return json({ ok: false, error: 'Nemáš v seznamu zaměstnanců volačku.' }, 400);
   if (event.capacity) {
@@ -5613,18 +5638,34 @@ async function remindPromotionVoters(env, now = new Date()) {
 
 async function remindCalendarEvents(env, now = new Date()) {
   const { results } = await env.DB.prepare(
-    'SELECT id, title, starts_at, location, department_id FROM calendar_events WHERE reminded_at IS NULL AND starts_at > ?1 AND starts_at <= ?2'
+    'SELECT id, title, starts_at, location, department_id, audience, audience_pick FROM calendar_events WHERE reminded_at IS NULL AND starts_at > ?1 AND starts_at <= ?2'
   ).bind(now.toISOString(), new Date(now.getTime() + EVENT_REMINDER_MINUTES * 60e3).toISOString()).all();
   for (const event of (results || [])) {
     const claimed = await env.DB.prepare('UPDATE calendar_events SET reminded_at = ?2 WHERE id = ?1 AND reminded_at IS NULL').bind(event.id, now.toISOString()).run();
     if (!claimed?.meta?.changes) continue;
     // An event for the whole EMS reminds every active member, signed up or
-    // not; a department event only the people who signed up.
+    // not (only those it's for, when limited to picked roles/people); a
+    // department event only the people who signed up.
     const wholeEms = !event.department_id;
     const { results: people } = wholeEms
       ? await env.DB.prepare('SELECT discord_id FROM roster_members WHERE active = 1').all()
       : await env.DB.prepare('SELECT discord_id FROM calendar_signups WHERE event_id = ?1').bind(event.id).all();
-    const ids = [...new Set((people || []).map((row) => row.discord_id))];
+    let ids = [...new Set((people || []).map((row) => row.discord_id))];
+    if (wholeEms && event.audience) {
+      // two queries for everyone instead of a lookup per member
+      const [{ results: members }, { results: memberships }] = await Promise.all([
+        env.DB.prepare('SELECT discord_id, tag FROM roster_members WHERE active = 1').all(),
+        env.DB.prepare('SELECT discord_id, department_id, is_chief FROM roster_member_departments').all(),
+      ]);
+      const viewers = new Map((members || []).map((row) => [row.discord_id, { id: row.discord_id, tag: row.tag, departments: new Set(), chiefOf: new Set() }]));
+      for (const row of (memberships || [])) {
+        const viewer = viewers.get(row.discord_id);
+        if (!viewer) continue;
+        viewer.departments.add(row.department_id);
+        if (row.is_chief) viewer.chiefOf.add(row.department_id);
+      }
+      ids = ids.filter((discordId) => viewers.has(discordId) && announcementVisibleTo({ audience: event.audience }, viewers.get(discordId)));
+    }
     if (!ids.length) continue;
     const text = `Připomínka: „${event.title}“ začíná ${czDateTime(event.starts_at)}${event.location ? `, ${event.location}` : ''}.`;
     await env.DB.batch(ids.map((discordId) => env.DB.prepare(
@@ -5632,8 +5673,12 @@ async function remindCalendarEvents(env, now = new Date()) {
     ).bind(crypto.randomUUID(), discordId, 'event_reminder', text, `calendar/${event.id}`, now.toISOString())));
     // Posted to a channel, the whole-EMS reminder pings the general EMS role
     // instead of tagging every member one by one.
-    const employeeRole = wholeEms ? (await loadBotConfig(env)).employeeRole : '';
-    const ping = /^\d{5,25}$/.test(employeeRole || '') ? { send: true, roles: [employeeRole], users: [], everyone: null } : null;
+    let pickRoles = [];
+    try { pickRoles = event.audience_pick ? (JSON.parse(event.audience_pick).roles || []) : []; } catch { pickRoles = []; }
+    const employeeRole = wholeEms && !event.audience ? (await loadBotConfig(env)).employeeRole : '';
+    const ping = wholeEms && event.audience && pickRoles.length
+      ? { send: true, roles: pickRoles, users: [], everyone: null }
+      : /^\d{5,25}$/.test(employeeRole || '') ? { send: true, roles: [employeeRole], users: [], everyone: null } : null;
     await botNotify(env, 'event_reminder', ids, `⏰ ${text}\n${siteLink(env, `calendar/${event.id}`)}`, null, ping);
   }
 }
@@ -7567,7 +7612,7 @@ async function searchEverything(request, env, session) {
     env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
     env.DB.prepare('SELECT id, callsign, model, plate, status, kind FROM vehicles').all(),
     env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
-    env.DB.prepare('SELECT id, title, location, starts_at, department_id FROM calendar_events WHERE starts_at >= ?1 ORDER BY starts_at ASC').bind(since).all(),
+    env.DB.prepare('SELECT id, title, location, starts_at, department_id, audience, created_by_id FROM calendar_events WHERE starts_at >= ?1 ORDER BY starts_at ASC').bind(since).all(),
     env.DB.prepare('SELECT id, department_id, parent_id, title FROM department_sections').all(),
     loadRosterDepartments(env),
     vehicleViewer(env, session),
@@ -7589,8 +7634,9 @@ async function searchEverything(request, env, session) {
     .filter((row) => (admin || vehicleRoleFor(assignments.get(row.id) || [], viewer, row.kind)) && matches(row.callsign, row.model, row.plate))
     .slice(0, 5)
     .map((row) => ({ id: row.id, callsign: row.callsign, model: row.model || '', status: row.status }));
+  const eventViewer = await announcementViewer(env, session);
   const events = (eventResult.results || [])
-    .filter((row) => matches(row.title, row.location, departmentName.get(row.department_id)))
+    .filter((row) => (admin || announcementVisibleTo(row, eventViewer)) && matches(row.title, row.location, departmentName.get(row.department_id)))
     .slice(0, 5)
     .map((row) => ({ id: row.id, title: row.title, startsAt: row.starts_at, departmentName: row.department_id ? departmentName.get(row.department_id) || '' : '' }));
   const pages = [

@@ -3575,7 +3575,7 @@
       calendarMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     }
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení.</p><p class="special-note">Zhruba hodinu před začátkem pošle bot připomínku — u akce pro celé EMS všem, u akce oddělení přihlášeným.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení.</p><p class="special-note">Zhruba hodinu před začátkem pošle bot připomínku — u akce pro celé EMS všem (u akce jen pro vybrané role jen jim), u akce oddělení přihlášeným. Akci jen pro vybrané role nebo lidi ostatní v kalendáři nevidí.</p></header>
       <div id="calendarBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadCalendar();
   }
@@ -3617,6 +3617,7 @@
         <div class="cal-event-head">
           <h3>${escapeHtml(event.title)}</h3>
           <span class="cal-scope${event.departmentId ? '' : ' hospital'}">${escapeHtml(event.departmentName || 'Celá nemocnice')}</span>
+          ${event.audienceLabel ? `<span class="cal-scope limited" title="Akci vidí a přihlásit se můžou jen označení">🔒 Jen pro ${escapeHtml(event.audienceLabel)}</span>` : ''}
         </div>
         <p class="cal-event-meta">${icon('clock')}<span>${escapeHtml(eventWhen(event.startsAt))}${event.endsAt ? ` – ${escapeHtml(new Date(event.endsAt).toDateString() === start.toDateString() ? eventClock(event.endsAt) : eventWhen(event.endsAt))}` : ''}</span>${event.location ? `<span class="cal-dot">·</span><span>${escapeHtml(event.location)}</span>` : ''}</p>
         ${event.description ? `<p class="cal-event-desc">${escapeHtml(event.description).replace(/\n/g, '<br>')}</p>` : ''}
@@ -3627,7 +3628,7 @@
         <div class="cal-event-actions">
           ${event.signedUp && !event.past ? `<button type="button" class="btn ghost small" data-cal-signup="${escapeHtml(event.id)}" data-join="0">Odhlásit se</button>` : ''}
           ${!event.signedUp && event.canSignUp ? `<button type="button" class="btn primary small" data-cal-signup="${escapeHtml(event.id)}" data-join="1">Přihlásit se</button>` : ''}
-          ${!event.signedUp && !event.canSignUp && !event.past ? `<small class="cal-closed">${event.capacity && event.signups.length >= event.capacity ? 'Akce je plná.' : 'Jen pro členy oddělení.'}</small>` : ''}
+          ${!event.signedUp && !event.canSignUp && !event.past ? `<small class="cal-closed">${event.invited === false ? 'Nejsi mezi označenými — přihlásit se nemůžeš.' : event.capacity && event.signups.length >= event.capacity ? 'Akce je plná.' : 'Jen pro členy oddělení.'}</small>` : ''}
           ${event.canEdit ? `<button type="button" class="btn ghost small" data-cal-edit="${escapeHtml(event.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-cal-delete="${escapeHtml(event.id)}">Smazat</button>` : ''}
         </div>
       </div>
@@ -3761,9 +3762,18 @@
       </div>`;
     panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('#calTitleInput').focus();
+    // The picked roles/people also decide who sees the event and may sign up.
     const discordPing = mountDiscordPing($('[data-ping-host]', panel), 'event_created', {
       isEdit: Boolean(event),
       departmentId: $('#calDeptInput').value || null,
+      audience: true,
+      canHide: false,
+      departmentDefault: !event,
+      initial: event?.audiencePick || null,
+      audienceText: {
+        hint: (posting) => `Akci v kalendáři uvidí a přihlásit se na ni můžou jen vybraní${posting ? ' (bot je při oznámení na Discordu označí)' : ''}. Ostatní ji neuvidí. Nikdo vybraný = akce pro všechny.`,
+        summary: 'Akci uvidí a přihlásit se můžou:',
+      },
       preview: () => `${event ? 'Změna akce' : 'Nová akce'}: ${$('#calTitleInput').value.trim() || 'název akce'}`,
     });
     $('#calDeptInput').onchange = () => discordPing.setDepartment($('#calDeptInput').value || null);
@@ -3835,7 +3845,9 @@
   // the discordPing payload for the API (undefined until options load).
   // With `audience: true` (announcements) the picks also decide who sees it on
   // the web, so they stay available even when nothing is posted to Discord.
-  function mountDiscordPing(host, eventKey, { isEdit = false, departmentId = null, preview = () => '', audience = false, lockDefault = false } = {}) {
+  // `initial` prefills picks (editing), `audienceText` rewords the "who sees it"
+  // hint and `canHide` offers the "don't post the text" option (announcements).
+  function mountDiscordPing(host, eventKey, { isEdit = false, departmentId = null, preview = () => '', audience = false, lockDefault = false, initial = null, audienceText = null, canHide = true, departmentDefault = false } = {}) {
     let options = null;
     let selected = new Set();
     let people = [];
@@ -3884,7 +3896,7 @@
             : `<label class="ping-send"><input type="checkbox" data-ping-send${send ? ' checked' : ''}> ${isEdit ? 'Poslat na Discord aktualizaci' : 'Oznámit na Discordu'}${options.channelName ? ` <span>→ #${escapeHtml(options.channelName)}</span>` : ''}</label>`)
           : `<p class="ping-off">${icon('megaphone')}<span>${offNote()}</span></p>`}
         ${showPicks ? `<div class="ping-body">
-          ${audience ? `<div class="ping-label">Pro koho</div><p class="ping-hint">Kdo je vybraný, ten oznámení uvidí ve zvonečku${posting ? ' a bot ho na Discordu označí' : ''}. Nikdo vybraný = všichni.</p>` : ''}
+          ${audience ? `<div class="ping-label">Pro koho</div><p class="ping-hint">${audienceText ? escapeHtml(audienceText.hint(posting)) : `Kdo je vybraný, ten oznámení uvidí ve zvonečku${posting ? ' a bot ho na Discordu označí' : ''}. Nikdo vybraný = všichni.`}</p>` : ''}
           ${chips.length ? `<div class="ping-label">${audience ? 'Role' : 'Koho upozornit na Discordu'}</div><div class="ping-chips">${chips.join('')}</div>` : (audience ? '' : '<p class="ping-empty">Nemáš žádnou roli, kterou bys mohl/a označit.</p>')}
           ${options.people?.length ? `<div class="ping-label">${audience ? 'Lidé' : 'Označit lidi'}</div>
           <div class="ping-chips">
@@ -3894,8 +3906,8 @@
               ${options.people.filter((person) => !people.includes(person.id)).map((person) => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.callsign)} · ${escapeHtml(person.name)}</option>`).join('')}
             </select>
           </div>` : ''}
-          ${summary ? `<p class="ping-audience">${icon('users')}<span>Na webu uvidí: <b>${escapeHtml(summary.text)}</b>${summary.warn ? `<small>${escapeHtml(summary.warn)}</small>` : ''}</span></p>` : ''}
-          ${send && audience ? `<label class="ping-hide"><input type="checkbox" data-ping-hide${hideText ? ' checked' : ''}> Na Discordu nepsat text — jen upozornit, že je na webu nové oznámení</label>` : ''}
+          ${summary ? `<p class="ping-audience">${icon('users')}<span>${audienceText ? escapeHtml(audienceText.summary) : 'Na webu uvidí:'} <b>${escapeHtml(summary.text)}</b>${summary.warn ? `<small>${escapeHtml(summary.warn)}</small>` : ''}</span></p>` : ''}
+          ${send && audience && canHide ? `<label class="ping-hide"><input type="checkbox" data-ping-hide${hideText ? ' checked' : ''}> Na Discordu nepsat text — jen upozornit, že je na webu nové oznámení</label>` : ''}
           ${send ? `<div class="ping-preview">${tags.map((tag) => `<span class="ping-tag">${escapeHtml(tag)}</span>`).join(' ')} ${hideText && audience ? 'Na webu je nové oznámení — přečti si ho ve zvonečku.' : escapeHtml(preview() || '')}</div>` : ''}
         </div>` : ''}`;
       $('[data-ping-send]', host)?.addEventListener('change', render);
@@ -3928,7 +3940,13 @@
         if (!result.ok) return;
         options = { roles: [], people: [], departmentRoles: {}, roleAudience: {}, ...result };
         // An announcement is for everyone unless someone is picked on purpose.
-        selected = audience ? new Set() : defaultSelection(departmentId);
+        selected = audience && !departmentDefault ? new Set() : (audience ? new Set(departmentId && options.departmentRoles[departmentId] ? [options.departmentRoles[departmentId]] : []) : defaultSelection(departmentId));
+        if (initial) {
+          // only roles this author may pick (others would be refused on save)
+          selected = new Set((initial.roles || []).filter((id) => options.roles.some((role) => role.id === id)));
+          people = [...(initial.users || [])];
+          everyone = initial.everyone || null;
+        }
         host.hidden = false;
         render();
       })
@@ -3942,8 +3960,12 @@
         return { send, roles: [...new Set([...selected, ...(locked() ? [locked()] : [])])], users: [...people], everyone, hideText };
       },
       setDepartment(deptId) {
-        if (!options || audience) return;
-        selected = defaultSelection(deptId);
+        if (!options || (audience && !departmentDefault)) return;
+        // audience mode: swap only the department role, keep other picks
+        if (audience) {
+          Object.values(options.departmentRoles).forEach((roleId) => selected.delete(roleId));
+          if (deptId && options.departmentRoles[deptId]) selected.add(options.departmentRoles[deptId]);
+        } else selected = defaultSelection(deptId);
         render();
       },
       refresh() { if (options) render(); },
