@@ -1,15 +1,19 @@
 // Výdaje nemocnice — against real SQLite (see tests/support/real-worker.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { READER, ADMIN, makeEnv, login, call } from './support/real-worker.mjs';
+import { READER, ADMIN, SUPER, makeEnv, login, call } from './support/real-worker.mjs';
 
-test('výdaje zapisuje a vidí jen admin; týden běží od středy do úterý', async () => {
+test('výdaje zapisuje a vidí jen admin; týden podle nastavení super admina (tady středa–úterý)', async () => {
   const ctx = makeEnv();
   const reader = await login(ctx, '2', READER);
   assert.equal((await call(ctx, reader, 'GET', '/api/admin/expenses')).status, 403);
   assert.equal((await call(ctx, reader, 'POST', '/api/admin/expenses', { spentOn: '2026-09-16', amount: 100, category: 'bonus' })).status, 403);
 
   const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/expenses/settings', { weekStartDay: 3 })).status, 403, 'jen super admin');
+  const boss = await login(ctx, '101', SUPER);
+  assert.equal((await call(ctx, admin, 'GET', '/api/admin/expenses?week=2026-09-18')).body.week.start, '2026-09-14', 'výchozí pondělí');
+  assert.equal((await call(ctx, boss, 'POST', '/api/admin/expenses/settings', { weekStartDay: 3 })).status, 200);
   const add = (spentOn, amount, extra = {}) => call(ctx, admin, 'POST', '/api/admin/expenses', { spentOn, amount, category: 'bonus', recipient: { kind: 'member', id: '2' }, ...extra });
   for (const [day, amount] of [['2026-09-15', 1], ['2026-09-16', 10], ['2026-09-22', 100], ['2026-09-23', 1000]]) assert.equal((await add(day, amount)).status, 200);
 

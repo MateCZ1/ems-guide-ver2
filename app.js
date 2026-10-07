@@ -5608,6 +5608,36 @@
     };
   }
 
+  // Week ranges (bonuses, finance) start on a day the super admin picks.
+  const WEEKDAY_NAMES = ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'];
+  const WEEKDAY_FROM = ['neděle', 'pondělí', 'úterý', 'středy', 'čtvrtka', 'pátku', 'soboty'];
+  const WEEKDAY_TO = ['neděle', 'pondělí', 'úterý', 'středu', 'čtvrtek', 'pátek', 'sobotu'];
+  const WEEKDAY_ON = ['v neděli', 'v pondělí', 'v úterý', 've středu', 've čtvrtek', 'v pátek', 'v sobotu'];
+  const weekRuleText = (startDay) => `Týden od ${WEEKDAY_FROM[startDay]} do ${WEEKDAY_TO[(startDay + 6) % 7]}`;
+  function weekStartControlHtml(id, label, startDay, canConfigure) {
+    if (!canConfigure) return `<span class="bonus-week-rule">${escapeHtml(weekRuleText(startDay))}</span>`;
+    return `<label class="bonus-week-setting">${escapeHtml(label)}
+      <select id="${id}">${[1, 2, 3, 4, 5, 6, 0].map((day) => `<option value="${day}"${day === startDay ? ' selected' : ''}>${WEEKDAY_NAMES[day]}</option>`).join('')}</select>
+      <small>končí ${WEEKDAY_ON[(startDay + 6) % 7]}</small>
+    </label>`;
+  }
+  function bindWeekStartControl(id, startDay, endpoint, what, onSaved) {
+    const select = $(`#${id}`);
+    if (!select) return;
+    select.onchange = async () => {
+      const day = Number(select.value);
+      if (!confirm(`Změnit začátek týdne ${what} na ${WEEKDAY_NAMES[day]}? Položky se podle toho jinak rozdělí do týdnů (žádná se nesmaže ani nezmění).`)) { select.value = String(startDay); return; }
+      try {
+        await postJson(endpoint, { weekStartDay: day });
+        showToast(`Týden ${what} teď začíná: ${WEEKDAY_NAMES[day]}.`);
+        onSaved();
+      } catch (error) {
+        alert(error.message);
+        select.value = String(startDay);
+      }
+    };
+  }
+
   // ---------- Administrace → Prémie ----------
   // Who was awarded which bonus and why, week by week (Wednesday → Tuesday,
   // bonuses are paid weekly). Ticking "Vyplaceno" writes the bonus into
@@ -5627,12 +5657,8 @@
       return;
     }
     const { week, overdue } = data;
-    const DAYS = ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'];
-    const DAYS_FROM = ['neděle', 'pondělí', 'úterý', 'středy', 'čtvrtka', 'pátku', 'soboty'];
-    const DAYS_TO = ['neděle', 'pondělí', 'úterý', 'středu', 'čtvrtek', 'pátek', 'sobotu'];
     const startDay = data.weekStartDay ?? 1;
-    const endDay = (startDay + 6) % 7;
-    const weekRule = `Týden od ${DAYS_FROM[startDay]} do ${DAYS_TO[endDay]}`;
+    const weekRule = weekRuleText(startDay);
     const editing = bonusEditing ? data.bonuses.find((item) => item.id === bonusEditing) : null;
     const form = editing || { discordId: '', amount: '', reason: '', awardedOn: week.current ? todayYmd() : week.start };
     const paidCount = data.bonuses.length - data.unpaidCount;
@@ -5646,10 +5672,7 @@
         <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : escapeHtml(weekRule)}</small></div>
         <button type="button" class="btn ghost small" data-bonus-week="7" aria-label="Další týden"${week.current ? ' disabled' : ''}>→</button>
         ${week.current ? '' : '<button type="button" class="btn ghost small" data-bonus-week="now">Tento týden</button>'}
-        ${data.canConfigure ? `<label class="bonus-week-setting">Týden prémií začíná
-          <select id="bonusWeekStart">${[1, 2, 3, 4, 5, 6, 0].map((day) => `<option value="${day}"${day === startDay ? ' selected' : ''}>${DAYS[day]}</option>`).join('')}</select>
-          <small>končí ${['v neděli', 'v pondělí', 'v úterý', 've středu', 've čtvrtek', 'v pátek', 'v sobotu'][endDay]}</small>
-        </label>` : `<span class="bonus-week-rule">${escapeHtml(weekRule)}</span>`}
+        ${weekStartControlHtml('bonusWeekStart', 'Týden prémií začíná', startDay, data.canConfigure)}
       </div>
       <div class="exp-summary bonus-summary">
         <section class="exp-total">
@@ -5704,20 +5727,7 @@
         renderBonusesAdmin();
       };
     });
-    const weekStartSelect = $('#bonusWeekStart');
-    if (weekStartSelect) weekStartSelect.onchange = async () => {
-      const day = Number(weekStartSelect.value);
-      if (!confirm(`Změnit začátek týdne prémií na ${DAYS[day]}? Prémie se podle toho jinak rozdělí do týdnů (žádná se nesmaže ani nezmění).`)) { weekStartSelect.value = String(startDay); return; }
-      try {
-        await postJson('/api/admin/bonuses/settings', { weekStartDay: day });
-        showToast(`Týden prémií teď začíná: ${DAYS[day]}.`);
-        bonusWeek = null;
-        renderBonusesAdmin();
-      } catch (error) {
-        alert(error.message);
-        weekStartSelect.value = String(startDay);
-      }
-    };
+    bindWeekStartControl('bonusWeekStart', startDay, '/api/admin/bonuses/settings', 'prémií', () => { bonusWeek = null; renderBonusesAdmin(); });
     $$('[data-bonus-goto]', list).forEach((button) => {
       button.onclick = () => { bonusWeek = button.dataset.bonusGoto; bonusEditing = null; renderBonusesAdmin(); };
     });
@@ -5820,9 +5830,10 @@
       ${cashStatusCache?.due ? `<a class="leave-banner warn cash-due-banner" href="#admin/finance/cash"><b>⚠ Chybí nedělní stav kasy (k ${escapeHtml(czDay(cashStatusCache.sunday))}).</b><span>Zapiš ho v záložce Kasa a týdenní report →</span></a>` : ''}
       <div class="exp-week">
         <button type="button" class="btn ghost small" data-exp-week="-7" aria-label="Předchozí týden">←</button>
-        <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : 'Týden od středy do úterý'}</small></div>
+        <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : escapeHtml(weekRuleText(data.weekStartDay ?? 1))}</small></div>
         <button type="button" class="btn ghost small" data-exp-week="7" aria-label="Další týden"${week.current ? ' disabled' : ''}>→</button>
         ${week.current ? '' : '<button type="button" class="btn ghost small" data-exp-week="now">Tento týden</button>'}
+        ${weekStartControlHtml('financeWeekStart', 'Týden financí začíná', data.weekStartDay ?? 1, data.canConfigure)}
       </div>
       <div class="fin-totals">
         <section class="fin-total in"><span>Příjmy</span><b>+${formatDollars(data.income)}</b><small>${versus(data.income, data.previousIncome).replace(/^ · /, '') || 'Zatím nic'}</small></section>
@@ -5881,6 +5892,7 @@
         </form>
       </details>`;
 
+    bindWeekStartControl('financeWeekStart', data.weekStartDay ?? 1, '/api/admin/expenses/settings', 'financí', () => { expensesWeek = null; renderExpensesAdmin(); });
     // switching income ↔ expense swaps the category list and wording
     const syncDirection = () => {
       const dir = $('input[name="expDir"]:checked')?.value || 'out';
@@ -7387,7 +7399,7 @@
     { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
-    { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Týden se počítá od středy do úterý. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
+    { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
     { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
     { key: 'backups', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },

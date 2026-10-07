@@ -317,6 +317,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/bonuses' && request.method === 'DELETE') return deleteBonus(request, env, session);
   if (url.pathname === '/api/admin/bonuses/paid' && request.method === 'POST') return setBonusPaid(request, env, session);
   if (url.pathname === '/api/admin/bonuses/settings' && request.method === 'POST') return saveBonusSettings(request, env, session);
+  if (url.pathname === '/api/admin/expenses/settings' && request.method === 'POST') return saveBonusSettings(request, env, session, 'finance_week_start', 'financí');
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'DELETE') return deletePriceItem(request, env, session);
   if (url.pathname === '/api/admin/pricing/move' && request.method === 'POST') return movePriceEntry(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'GET') return getUniforms(request, env, session);
@@ -8583,10 +8584,10 @@ async function deleteCoronerPhoto(request, env, session) {
   return json({ ok: true });
 }
 
-// ---------- výdaje nemocnice ----------
-// Admin-only ledger of what the hospital pays out on top of the automatic
-// in-game salary. A week runs Wednesday → Tuesday (the next Wednesday starts
-// a new one). Amounts are whole dollars like the price list.
+// ---------- finance nemocnice (dříve výdaje) ----------
+// Admin-only ledger of money in and out on top of the automatic in-game
+// salary. The week starts on a day the super admin picks (bot_config
+// 'finance_week_start', default Monday). Amounts are whole dollars.
 const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', other: 'Jiné' };
 // money coming in — same ledger, direction 'in'
 const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', donation: 'Dar', income_other: 'Jiný příjem' };
@@ -8594,10 +8595,6 @@ const FINANCE_LABELS = { ...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES };
 const financeDirection = (category) => (INCOME_CATEGORIES[category] ? 'in' : 'out');
 const EXPENSE_MAX = 10_000_000;
 
-function expenseWeekStart(ymd) {
-  const weekday = new Date(`${ymd}T12:00:00Z`).getUTCDay(); // 0 = Sunday, 3 = Wednesday
-  return addDaysYmd(ymd, -((weekday - 3 + 7) % 7));
-}
 
 async function expenseRecipients(env) {
   const [{ results: members }, { results: payees }] = await Promise.all([
@@ -8614,7 +8611,8 @@ async function listExpenses(url, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const asked = String(url.searchParams.get('week') || '');
-  const start = expenseWeekStart(isYmd(asked) ? asked : pragueDate());
+  const startDay = await financeWeekStartDay(env);
+  const start = weekStartOn(isYmd(asked) ? asked : pragueDate(), startDay);
   const end = addDaysYmd(start, 6);
   const [{ results }, recipients, previous, { results: licenses }, previousIn] = await Promise.all([
     env.DB.prepare('SELECT e.*, b.id AS bonus_id FROM expenses e LEFT JOIN bonuses b ON b.expense_id = e.id WHERE e.spent_on >= ?1 AND e.spent_on <= ?2 ORDER BY e.spent_on DESC, e.created_at DESC').bind(start, end).all(),
@@ -8636,7 +8634,9 @@ async function listExpenses(url, env, session) {
   }, {})).sort((a, b) => b.total - a.total);
   return json({
     ok: true,
-    week: { start, end, current: start === expenseWeekStart(pragueDate()) },
+    week: { start, end, current: start === weekStartOn(pragueDate(), startDay) },
+    weekStartDay: startDay,
+    canConfigure: isSuperAdmin(session),
     total: rows.reduce((sum, row) => sum + row.amount, 0),
     previousTotal: previous?.total || 0,
     income: incoming.reduce((sum, row) => sum + row.amount, 0),
@@ -8763,15 +8763,18 @@ function weekStartOn(ymd, startDay) {
   const weekday = new Date(`${ymd}T12:00:00Z`).getUTCDay();
   return addDaysYmd(ymd, -((weekday - startDay + 7) % 7));
 }
-async function bonusWeekStartDay(env) {
-  const row = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'bonus_week_start'").first();
+async function configuredWeekStart(env, key) {
+  const row = await env.DB.prepare('SELECT value FROM bot_config WHERE key = ?1').bind(key).first();
   const day = Number(row?.value);
   return Number.isInteger(day) && day >= 0 && day <= 6 && row?.value !== '' && row?.value != null ? day : BONUS_DEFAULT_WEEK_START;
 }
+const bonusWeekStartDay = (env) => configuredWeekStart(env, 'bonus_week_start');
+// Finance nemocnice has its own setting (same default: Monday).
+const financeWeekStartDay = (env) => configuredWeekStart(env, 'finance_week_start');
 const CZ_WEEKDAY_NAMES = ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'];
 
-async function saveBonusSettings(request, env, session) {
-  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Začátek týdne prémií mění jen super admin.' }, 403);
+async function saveBonusSettings(request, env, session, key = 'bonus_week_start', label = 'prémií') {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: `Začátek týdne ${label} mění jen super admin.` }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -8782,10 +8785,10 @@ async function saveBonusSettings(request, env, session) {
   const day = Number(body?.weekStartDay);
   if (!Number.isInteger(day) || day < 0 || day > 6) return json({ ok: false, error: 'Vyber den v týdnu.' }, 400);
   await env.DB.prepare(
-    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('bonus_week_start', ?1, ?2, ?3)
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES (?4, ?1, ?2, ?3)
      ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`
-  ).bind(String(day), new Date().toISOString(), session.displayName || null).run();
-  await logActivity(env, session, 'bonus.week_start', `Týden prémií začíná: ${CZ_WEEKDAY_NAMES[day]}`, null);
+  ).bind(String(day), new Date().toISOString(), session.displayName || null, key).run();
+  await logActivity(env, session, key === 'bonus_week_start' ? 'bonus.week_start' : 'finance.week_start', `Týden ${label} začíná: ${CZ_WEEKDAY_NAMES[day]}`, null);
   return json({ ok: true });
 }
 
