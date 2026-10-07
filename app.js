@@ -5627,6 +5627,12 @@
       return;
     }
     const { week, overdue } = data;
+    const DAYS = ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'];
+    const DAYS_FROM = ['neděle', 'pondělí', 'úterý', 'středy', 'čtvrtka', 'pátku', 'soboty'];
+    const DAYS_TO = ['neděle', 'pondělí', 'úterý', 'středu', 'čtvrtek', 'pátek', 'sobotu'];
+    const startDay = data.weekStartDay ?? 1;
+    const endDay = (startDay + 6) % 7;
+    const weekRule = `Týden od ${DAYS_FROM[startDay]} do ${DAYS_TO[endDay]}`;
     const editing = bonusEditing ? data.bonuses.find((item) => item.id === bonusEditing) : null;
     const form = editing || { discordId: '', amount: '', reason: '', awardedOn: week.current ? todayYmd() : week.start };
     const paidCount = data.bonuses.length - data.unpaidCount;
@@ -5637,9 +5643,13 @@
       </div>` : ''}
       <div class="exp-week">
         <button type="button" class="btn ghost small" data-bonus-week="-7" aria-label="Předchozí týden">←</button>
-        <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : 'Týden od středy do úterý'}</small></div>
+        <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : escapeHtml(weekRule)}</small></div>
         <button type="button" class="btn ghost small" data-bonus-week="7" aria-label="Další týden"${week.current ? ' disabled' : ''}>→</button>
         ${week.current ? '' : '<button type="button" class="btn ghost small" data-bonus-week="now">Tento týden</button>'}
+        ${data.canConfigure ? `<label class="bonus-week-setting">Týden prémií začíná
+          <select id="bonusWeekStart">${[1, 2, 3, 4, 5, 6, 0].map((day) => `<option value="${day}"${day === startDay ? ' selected' : ''}>${DAYS[day]}</option>`).join('')}</select>
+          <small>končí ${['v neděli', 'v pondělí', 'v úterý', 've středu', 've čtvrtek', 'v pátek', 'v sobotu'][endDay]}</small>
+        </label>` : `<span class="bonus-week-rule">${escapeHtml(weekRule)}</span>`}
       </div>
       <div class="exp-summary bonus-summary">
         <section class="exp-total">
@@ -5694,6 +5704,20 @@
         renderBonusesAdmin();
       };
     });
+    const weekStartSelect = $('#bonusWeekStart');
+    if (weekStartSelect) weekStartSelect.onchange = async () => {
+      const day = Number(weekStartSelect.value);
+      if (!confirm(`Změnit začátek týdne prémií na ${DAYS[day]}? Prémie se podle toho jinak rozdělí do týdnů (žádná se nesmaže ani nezmění).`)) { weekStartSelect.value = String(startDay); return; }
+      try {
+        await postJson('/api/admin/bonuses/settings', { weekStartDay: day });
+        showToast(`Týden prémií teď začíná: ${DAYS[day]}.`);
+        bonusWeek = null;
+        renderBonusesAdmin();
+      } catch (error) {
+        alert(error.message);
+        weekStartSelect.value = String(startDay);
+      }
+    };
     $$('[data-bonus-goto]', list).forEach((button) => {
       button.onclick = () => { bonusWeek = button.dataset.bonusGoto; bonusEditing = null; renderBonusesAdmin(); };
     });

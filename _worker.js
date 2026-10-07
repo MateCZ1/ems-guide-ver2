@@ -316,6 +316,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/bonuses' && request.method === 'POST') return saveBonus(request, env, session);
   if (url.pathname === '/api/admin/bonuses' && request.method === 'DELETE') return deleteBonus(request, env, session);
   if (url.pathname === '/api/admin/bonuses/paid' && request.method === 'POST') return setBonusPaid(request, env, session);
+  if (url.pathname === '/api/admin/bonuses/settings' && request.method === 'POST') return saveBonusSettings(request, env, session);
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'DELETE') return deletePriceItem(request, env, session);
   if (url.pathname === '/api/admin/pricing/move' && request.method === 'POST') return movePriceEntry(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'GET') return getUniforms(request, env, session);
@@ -8755,6 +8756,39 @@ async function bonusMember(env, discordId) {
 
 const bonusExpenseNote = (reason) => (reason ? `Prémie: ${reason}` : 'Prémie').slice(0, 300);
 
+// Bonuses are paid weekly; the week starts on a day the super admin picks
+// (bot_config 'bonus_week_start', 0 = Sunday … 6 = Saturday, default Monday).
+const BONUS_DEFAULT_WEEK_START = 1;
+function weekStartOn(ymd, startDay) {
+  const weekday = new Date(`${ymd}T12:00:00Z`).getUTCDay();
+  return addDaysYmd(ymd, -((weekday - startDay + 7) % 7));
+}
+async function bonusWeekStartDay(env) {
+  const row = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'bonus_week_start'").first();
+  const day = Number(row?.value);
+  return Number.isInteger(day) && day >= 0 && day <= 6 && row?.value !== '' && row?.value != null ? day : BONUS_DEFAULT_WEEK_START;
+}
+const CZ_WEEKDAY_NAMES = ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'];
+
+async function saveBonusSettings(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Začátek týdne prémií mění jen super admin.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const day = Number(body?.weekStartDay);
+  if (!Number.isInteger(day) || day < 0 || day > 6) return json({ ok: false, error: 'Vyber den v týdnu.' }, 400);
+  await env.DB.prepare(
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('bonus_week_start', ?1, ?2, ?3)
+     ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`
+  ).bind(String(day), new Date().toISOString(), session.displayName || null).run();
+  await logActivity(env, session, 'bonus.week_start', `Týden prémií začíná: ${CZ_WEEKDAY_NAMES[day]}`, null);
+  return json({ ok: true });
+}
+
 const bonusJson = (row) => ({
   id: row.id, discordId: row.discord_id, memberName: row.member_name, amount: row.amount, reason: row.reason, awardedOn: row.awarded_on,
   createdBy: row.created_by_name || '', paidOn: row.paid_on || null, paidBy: row.paid_by_name || '', expenseId: row.expense_id || null,
@@ -8767,8 +8801,10 @@ async function listBonuses(url, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const asked = String(url.searchParams.get('week') || '');
-  const current = expenseWeekStart(pragueDate());
-  const start = expenseWeekStart(isYmd(asked) ? asked : pragueDate());
+  const startDay = await bonusWeekStartDay(env);
+  const weekOf = (ymd) => weekStartOn(ymd, startDay);
+  const current = weekOf(pragueDate());
+  const start = weekOf(isYmd(asked) ? asked : pragueDate());
   const end = addDaysYmd(start, 6);
   const [{ results }, { results: overdue }, recipients] = await Promise.all([
     env.DB.prepare('SELECT * FROM bonuses WHERE awarded_on >= ?1 AND awarded_on <= ?2 ORDER BY (paid_on IS NOT NULL) ASC, awarded_on DESC, created_at DESC').bind(start, end).all(),
@@ -8784,7 +8820,9 @@ async function listBonuses(url, env, session) {
     total: rows.reduce((sum, row) => sum + row.amount, 0),
     unpaidTotal: rows.filter((row) => !row.paid_on).reduce((sum, row) => sum + row.amount, 0),
     unpaidCount: rows.filter((row) => !row.paid_on).length,
-    overdue: { count: late.length, total: late.reduce((sum, row) => sum + row.amount, 0), oldestWeek: late[0] ? expenseWeekStart(late[0].awarded_on) : null, weeks: [...new Set(late.map((row) => expenseWeekStart(row.awarded_on)))] },
+    overdue: { count: late.length, total: late.reduce((sum, row) => sum + row.amount, 0), oldestWeek: late[0] ? weekOf(late[0].awarded_on) : null, weeks: [...new Set(late.map((row) => weekOf(row.awarded_on)))] },
+    weekStartDay: startDay,
+    canConfigure: isSuperAdmin(session),
     canUndo: isSuperAdmin(session),
     members: recipients.members,
   });

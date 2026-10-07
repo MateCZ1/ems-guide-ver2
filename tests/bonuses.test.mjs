@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { READER, ADMIN, SUPER, makeEnv, login, call, pragueToday, shift } from './support/real-worker.mjs';
 
-const WEEK = '/api/admin/bonuses?week=2026-09-17'; // týden 16. 9. (st) – 22. 9. (út)
+const WEEK = '/api/admin/bonuses?week=2026-09-17'; // týden 14. 9. (po) – 20. 9. (ne)
 
 test('prémie zapisuje jen admin; vyplaceno se propíše do výdajů, zrušit ho smí jen super admin', async () => {
   const ctx = makeEnv();
@@ -23,7 +23,8 @@ test('prémie zapisuje jen admin; vyplaceno se propíše do výdajů, zrušit ho
   const id = created.body.id;
 
   let list = (await call(ctx, admin, 'GET', WEEK)).body;
-  assert.deepEqual(list.week, { start: '2026-09-16', end: '2026-09-22', current: false });
+  assert.deepEqual(list.week, { start: '2026-09-14', end: '2026-09-20', current: false }, 'výchozí týden pondělí–neděle');
+  assert.equal(list.weekStartDay, 1);
   assert.equal(list.unpaidTotal, 500);
   assert.equal(list.bonuses[0].memberName, 'EMT-1 Diego Ramirez');
   assert.equal(list.canUndo, false);
@@ -91,4 +92,20 @@ test('člen vidí jen svoje prémie', async () => {
   const me = (await call(ctx, diego, 'GET', '/api/me')).body;
   assert.equal(me.bonuses.total, 1);
   assert.equal(me.bonuses.unpaid, 300);
+});
+
+test('začátek týdne prémií mění jen super admin a týden se podle něj přepočítá', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const boss = await login(ctx, '101', SUPER);
+  await call(ctx, admin, 'POST', '/api/admin/bonuses', { discordId: '2', amount: 100, reason: 'x', awardedOn: '2026-09-15' }); // úterý
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/bonuses/settings', { weekStartDay: 3 })).status, 403);
+  assert.equal((await call(ctx, boss, 'POST', '/api/admin/bonuses/settings', { weekStartDay: 9 })).status, 400);
+  assert.equal((await call(ctx, boss, 'POST', '/api/admin/bonuses/settings', { weekStartDay: 3 })).status, 200);
+  const list = (await call(ctx, admin, 'GET', '/api/admin/bonuses?week=2026-09-15')).body;
+  assert.deepEqual(list.week, { start: '2026-09-09', end: '2026-09-15', current: false }, 'středa–úterý');
+  assert.equal(list.bonuses.length, 1);
+  assert.equal(list.weekStartDay, 3);
+  assert.equal((await call(ctx, boss, 'POST', '/api/admin/bonuses/settings', { weekStartDay: 0 })).status, 200);
+  assert.deepEqual((await call(ctx, admin, 'GET', '/api/admin/bonuses?week=2026-09-15')).body.week, { start: '2026-09-13', end: '2026-09-19', current: false }, 'neděle–sobota');
 });
