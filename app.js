@@ -214,6 +214,7 @@
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
   ICON_PATHS.dollar = '<path d="M12 3.5v17"/><path d="M16.5 7.5c-.8-1.4-2.5-2.2-4.5-2.2-2.6 0-4.3 1.3-4.3 3.2 0 4.5 9 2.6 9 7 0 2-1.9 3.4-4.7 3.4-2.1 0-3.9-.9-4.7-2.4"/>';
+  ICON_PATHS.scale = '<path d="M12 4v16M8 20h8M5 7h14"/><path d="m5 7-3 6a3 3 0 0 0 6 0z"/><path d="m19 7-3 6a3 3 0 0 0 6 0z"/>';
   ICON_PATHS.gauge = '<path d="M4.5 16.5a7.5 7.5 0 1 1 15 0"/><path d="m12 16.5 3.5-4.5"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/>';
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   ICON_PATHS.user = '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>';
@@ -692,6 +693,7 @@
       <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nábory</a>
       <div class="nav-heading">Tým</div>
       <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
+      <a class="nav-link" href="#rules" data-special="rules"><span>${icon('scale')}</span>Interní předpisy</a>
       <a class="nav-link" href="#promotions" data-special="promotions"><span>${icon('rankup')}</span>Povýšení<em class="nav-badge" data-nav-badge="promotions" hidden></em></a>
       <a class="nav-link" href="#inbox" data-special="inbox"><span>${icon('mail')}</span>Zpráva vedení<em class="nav-badge" data-nav-badge="inbox" hidden></em></a>
       ${state.myDepartments.length ? departmentsNavHtml() : ''}
@@ -2370,6 +2372,7 @@
     else if (type === 'meds') renderMedications();
     else if (type === 'promotions') renderPromotions();
     else if (type === 'changelog') renderChangelog();
+    else if (type === 'rules') renderRules();
     else if (type === 'uniforms') renderUniforms();
     else if (type === 'pricing') renderPricing();
     else if (type === 'calls') renderCalls(arg);
@@ -4891,6 +4894,122 @@
   }
 
   // ---------- changelog ("Co je nového") ----------
+  // ---------- Interní předpisy ----------
+  // Chapters of the SAMS internal rules. Super admins write and reorder them
+  // right here; everyone else reads. Text is markdown via the rich editor.
+  let rulesCache = null;
+  let rulesEditing = null; // chapter id, 'new' or null
+
+  async function renderRules() {
+    document.title = 'Interní předpisy · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Interní předpisy</h1><p>Pravidla, povinnosti a práva zaměstnanců San Andreas Medical Services.</p><p class="special-note">Předpisy vydává vedení nemocnice. Platí vždy v souladu se zákoníkem státu San Andreas.</p></header>
+      <div id="rulesBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const response = await fetch('/api/rules', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Předpisy se nepodařilo načíst.');
+      rulesCache = result;
+      drawRules();
+    } catch (error) {
+      $('#rulesBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function rulesEditorHtml(section) {
+    return `<div class="content-editor rules-editor" data-rules-editor="${escapeHtml(section?.id || 'new')}">
+      <div class="content-editor-head"><b>${section ? 'Upravit kapitolu' : 'Nová kapitola'}</b></div>
+      <input type="text" class="content-editor-title" id="rulesTitle" maxlength="160" placeholder="Název kapitoly, např. Povinnosti zaměstnance" value="${escapeHtml(section?.title || '')}">
+      <textarea class="content-editor-text" id="rulesText" spellcheck="true" lang="cs" aria-label="Text kapitoly">${escapeHtml(section?.content || '')}</textarea>
+      <p class="content-editor-error" role="alert" hidden></p>
+      <div class="content-editor-actions">
+        <button class="btn primary small" type="button" data-rules-save>${section ? 'Uložit změny' : 'Přidat kapitolu'}</button>
+        <button class="btn ghost small" type="button" data-rules-cancel>Zrušit</button>
+      </div>
+    </div>`;
+  }
+
+  function drawRules() {
+    const body = $('#rulesBody');
+    if (!body || !rulesCache) return;
+    const { sections, canEdit } = rulesCache;
+    const last = sections.reduce((latest, section) => (!latest || section.updatedAt > latest.updatedAt ? section : latest), null);
+    body.innerHTML = `
+      ${canEdit ? `<div class="rules-toolbar">${rulesEditing === 'new' ? '' : '<button type="button" class="btn ghost" data-rules-new>+ Nová kapitola</button>'}<small>Předpisy upravují jen super admini. Každá změna se zapíše do logu aktivity.</small></div>` : ''}
+      ${rulesEditing === 'new' ? rulesEditorHtml(null) : ''}
+      ${sections.length ? `
+        ${sections.length > 1 ? `<nav class="rules-toc" aria-label="Obsah předpisů"><b>Obsah</b><ol>${sections.map((section) => `<li><a href="#rules" data-rules-jump="${escapeHtml(section.id)}">${escapeHtml(section.title)}</a></li>`).join('')}</ol></nav>` : ''}
+        <div class="rules-list">${sections.map((section, index) => (rulesEditing === section.id ? rulesEditorHtml(section) : `
+          <article class="rules-section" id="rules-${escapeHtml(section.id)}">
+            <div class="rules-section-head">
+              <h2><span>${index + 1}.</span> ${escapeHtml(section.title)}</h2>
+              ${canEdit ? `<div class="rules-tools">
+                <button type="button" class="btn ghost small" data-rules-move="${escapeHtml(section.id)}" data-dir="-1"${index === 0 ? ' disabled' : ''} aria-label="Posunout výš">↑</button>
+                <button type="button" class="btn ghost small" data-rules-move="${escapeHtml(section.id)}" data-dir="1"${index === sections.length - 1 ? ' disabled' : ''} aria-label="Posunout níž">↓</button>
+                <button type="button" class="btn ghost small" data-rules-edit="${escapeHtml(section.id)}">Upravit</button>
+                <button type="button" class="btn ghost small danger" data-rules-delete="${escapeHtml(section.id)}">Smazat</button>
+              </div>` : ''}
+            </div>
+            <div class="rules-text">${section.content ? markdownToHtml(section.content, `rules-${section.id}`) : '<p class="exp-muted">Kapitola je zatím prázdná.</p>'}</div>
+          </article>`)).join('')}</div>
+        ${last ? `<p class="rules-updated">Naposledy upraveno ${escapeHtml(formatEditDate(last.updatedAt))}${last.updatedBy ? ` · ${escapeHtml(last.updatedBy)}` : ''}</p>` : ''}`
+        : (rulesEditing === 'new' ? '' : `<div class="empty-card">${canEdit ? 'Zatím tu není žádná kapitola. Přidej první tlačítkem „+ Nová kapitola“.' : 'Interní předpisy se připravují. Jakmile je vedení zveřejní, najdeš je tady.'}</div>`)}`;
+
+    const editor = $('[data-rules-editor]', body);
+    if (editor) {
+      enhanceMarkdownEditor(editor);
+      $('#rulesTitle').focus();
+      $('[data-rules-cancel]', editor).onclick = () => { rulesEditing = null; drawRules(); };
+      $('[data-rules-save]', editor).onclick = async (event) => {
+        const button = event.currentTarget;
+        const errorBox = $('.content-editor-error', editor);
+        errorBox.hidden = true;
+        button.disabled = true;
+        try {
+          const id = editor.dataset.rulesEditor === 'new' ? undefined : editor.dataset.rulesEditor;
+          await postJson('/api/rules', { id, title: $('#rulesTitle').value, content: $('#rulesText').value });
+          showToast(id ? 'Kapitola uložena.' : 'Kapitola přidána.');
+          rulesEditing = null;
+          renderRules();
+        } catch (error) {
+          errorBox.textContent = error.message;
+          errorBox.hidden = false;
+          button.disabled = false;
+        }
+      };
+    }
+    $('[data-rules-new]', body)?.addEventListener('click', () => { rulesEditing = 'new'; drawRules(); });
+    $$('[data-rules-edit]', body).forEach((button) => button.onclick = () => {
+      rulesEditing = button.dataset.rulesEdit;
+      drawRules();
+      $('[data-rules-editor]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    $$('[data-rules-move]', body).forEach((button) => button.onclick = async () => {
+      try {
+        await postJson('/api/rules/move', { id: button.dataset.rulesMove, direction: Number(button.dataset.dir) });
+        renderRules();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+    $$('[data-rules-delete]', body).forEach((button) => button.onclick = async () => {
+      const section = rulesCache.sections.find((item) => item.id === button.dataset.rulesDelete);
+      if (!confirm(`Smazat kapitolu „${section.title}“ i s jejím textem? Nejde to vzít zpátky.`)) return;
+      try {
+        await postJson('/api/rules', { id: section.id }, 'DELETE');
+        showToast('Kapitola smazána.');
+        renderRules();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+    $$('[data-rules-jump]', body).forEach((link) => link.onclick = (event) => {
+      event.preventDefault();
+      $(`#rules-${CSS.escape(link.dataset.rulesJump)}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
   let changelogCache = null;
 
   async function renderChangelog() {
@@ -11488,7 +11607,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['msu', 'MSU certifikace', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['msu', 'MSU certifikace', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -11600,7 +11719,7 @@
         state.adminSub = sub;
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 

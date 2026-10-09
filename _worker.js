@@ -286,6 +286,10 @@ async function route(request, env) {
   if (url.pathname === '/api/promotions/vote' && request.method === 'POST') return votePromotionRequest(request, env, session);
   if (url.pathname === '/api/promotions/execute' && request.method === 'POST') return executePromotionRequest(request, env, session);
   if (url.pathname === '/api/promotions/delete' && request.method === 'POST') return deletePromotionRequest(request, env, session);
+  if (url.pathname === '/api/rules' && request.method === 'GET') return getInternalRules(env, session);
+  if (url.pathname === '/api/rules' && request.method === 'POST') return saveInternalRule(request, env, session);
+  if (url.pathname === '/api/rules' && request.method === 'DELETE') return deleteInternalRule(request, env, session);
+  if (url.pathname === '/api/rules/move' && request.method === 'POST') return moveInternalRule(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
   if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
@@ -6209,6 +6213,85 @@ async function prunePromotionVoters(env, guildMembers) {
   }
   for (const requestId of touched) await closePromotionVoteIfComplete(env, requestId);
   return removed;
+}
+
+// ---------- interní předpisy ----------
+// Chapters of SAMS internal rules. Everyone reads them; only a super admin
+// writes them, straight on the web (the text is markdown like elsewhere).
+async function getInternalRules(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const { results } = await env.DB.prepare('SELECT id, title, content, updated_at, updated_by_name FROM internal_rules ORDER BY sort_order ASC, created_at ASC').all();
+  return json({
+    ok: true,
+    sections: (results || []).map((row) => ({ id: row.id, title: row.title, content: row.content, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '' })),
+    canEdit: isSuperAdmin(session),
+  });
+}
+
+async function saveInternalRule(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravuje jen super admin.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const title = String(body?.title || '').slice(0, 160).trim();
+  const content = String(body?.content || '').slice(0, 40000).trim();
+  if (!title) return json({ ok: false, error: 'Kapitola musí mít název.' }, 400);
+  const nowIso = new Date().toISOString();
+  const id = String(body?.id || '').trim();
+  if (id) {
+    const existing = await env.DB.prepare('SELECT id FROM internal_rules WHERE id = ?1').bind(id).first();
+    if (!existing) return json({ ok: false, error: 'Kapitola nenalezena.' }, 404);
+    await env.DB.prepare('UPDATE internal_rules SET title = ?2, content = ?3, updated_at = ?4, updated_by_name = ?5 WHERE id = ?1')
+      .bind(id, title, content, nowIso, session.displayName || null).run();
+    await logActivity(env, session, 'rules.update', title, { id });
+    return json({ ok: true, id });
+  }
+  const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM internal_rules').first();
+  const newId = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO internal_rules (id, title, content, sort_order, created_at, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)')
+    .bind(newId, title, content, (last?.n || 0) + 10, nowIso, session.displayName || null).run();
+  await logActivity(env, session, 'rules.create', title, { id: newId });
+  return json({ ok: true, id: newId });
+}
+
+async function moveInternalRule(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravuje jen super admin.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const { results } = await env.DB.prepare('SELECT id, sort_order FROM internal_rules ORDER BY sort_order ASC, created_at ASC').all();
+  const rows = results || [];
+  const index = rows.findIndex((row) => row.id === String(body?.id || ''));
+  const target = index + (Number(body?.direction) < 0 ? -1 : 1);
+  if (index < 0) return json({ ok: false, error: 'Kapitola nenalezena.' }, 404);
+  if (target < 0 || target >= rows.length) return json({ ok: true });
+  [rows[index], rows[target]] = [rows[target], rows[index]];
+  await env.DB.batch(rows.map((row, position) => env.DB.prepare('UPDATE internal_rules SET sort_order = ?2 WHERE id = ?1').bind(row.id, (position + 1) * 10)));
+  return json({ ok: true });
+}
+
+async function deleteInternalRule(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravuje jen super admin.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const row = await env.DB.prepare('SELECT id, title FROM internal_rules WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Kapitola nenalezena.' }, 404);
+  await env.DB.prepare('DELETE FROM internal_rules WHERE id = ?1').bind(row.id).run();
+  await logActivity(env, session, 'rules.delete', row.title, { id: row.id });
+  return json({ ok: true });
 }
 
 // ---------- user-facing changelog ("Co je nového") ----------
