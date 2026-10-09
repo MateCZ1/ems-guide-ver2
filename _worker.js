@@ -6216,20 +6216,20 @@ async function prunePromotionVoters(env, guildMembers) {
 }
 
 // ---------- interní předpisy ----------
-// Chapters of SAMS internal rules. Everyone reads them; only a super admin
-// writes them, straight on the web (the text is markdown like elsewhere).
+// Chapters of SAMS internal rules. Everyone reads them; admins write them
+// straight on the web (the text is markdown like elsewhere).
 async function getInternalRules(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const { results } = await env.DB.prepare('SELECT id, title, content, updated_at, updated_by_name FROM internal_rules ORDER BY sort_order ASC, created_at ASC').all();
   return json({
     ok: true,
     sections: (results || []).map((row) => ({ id: row.id, title: row.title, content: row.content, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '' })),
-    canEdit: isSuperAdmin(session),
+    canEdit: isAdmin(session),
   });
 }
 
 async function saveInternalRule(request, env, session) {
-  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravuje jen super admin.' }, 403);
+  if (!isAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravují jen správci.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -6259,7 +6259,7 @@ async function saveInternalRule(request, env, session) {
 }
 
 async function moveInternalRule(request, env, session) {
-  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravuje jen super admin.' }, 403);
+  if (!isAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravují jen správci.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -6279,7 +6279,7 @@ async function moveInternalRule(request, env, session) {
 }
 
 async function deleteInternalRule(request, env, session) {
-  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravuje jen super admin.' }, 403);
+  if (!isAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravují jen správci.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -7639,7 +7639,7 @@ async function getMe(env, session) {
     env.DB.prepare('SELECT status, grade, assigned_at FROM tests WHERE discord_id = ?1 ORDER BY assigned_at DESC').bind(session.sub).all(),
     env.DB.prepare('SELECT certified_at, revoked_at FROM msu_certs WHERE discord_id = ?1').bind(session.sub).first(),
     env.DB.prepare("SELECT created_at FROM msu_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first(),
-    env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status != 'closed' THEN 1 ELSE 0 END) AS open, SUM(author_unread) AS unread FROM leadership_threads WHERE author_id = ?1").bind(session.sub).first(),
+    leadershipAnonKey(env, session.sub).then((key) => env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status != 'closed' THEN 1 ELSE 0 END) AS open, SUM(author_unread) AS unread FROM leadership_threads WHERE (anonymous = 0 AND author_id = ?1) OR (anonymous = 1 AND author_key = ?2)").bind(session.sub, key).first()),
     env.DB.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN paid_on IS NULL THEN amount ELSE 0 END) AS unpaid, MAX(awarded_on) AS last FROM bonuses WHERE discord_id = ?1').bind(session.sub).first(),
   ]);
   const assignments = new Map();
@@ -8223,11 +8223,19 @@ function secure(response, protectedContent, cache = null) {
 // to its author and to admins — never to other members. Discord gets only a
 // "new message" ping (author + subject + link), never the text itself.
 const LEADERSHIP_MAX_OPEN = 5;
+const ANON_NAME = 'Anonym';
+
+// Anonymous threads store no author; the author recognises theirs by this key.
+async function leadershipAnonKey(env, discordId) {
+  return signature(`leadership-anon:${discordId}`, env.SESSION_SECRET);
+}
+const ownsLeadershipThread = (thread, session, key) => (thread.anonymous ? Boolean(key) && thread.author_key === key : thread.author_id === session.sub);
 
 function leadershipThreadView(row) {
   return {
     id: row.id, subject: row.subject, status: row.status,
-    author: { id: row.author_id, name: row.author_name || 'Neznámý člen' },
+    author: row.anonymous ? { id: null, name: ANON_NAME } : { id: row.author_id, name: row.author_name || 'Neznámý člen' },
+    anonymous: Boolean(row.anonymous),
     authorUnread: Boolean(row.author_unread),
     createdAt: row.created_at, updatedAt: row.updated_at,
     lastMessage: row.last_body ? { body: String(row.last_body).slice(0, 160), fromLeadership: Boolean(row.last_from_leadership) } : null,
@@ -8242,8 +8250,9 @@ const LEADERSHIP_LIST_SQL = `SELECT t.*,
 async function listLeadershipThreads(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const admin = isAdmin(session);
+  const key = await leadershipAnonKey(env, session.sub);
   const [{ results: mine }, all] = await Promise.all([
-    env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE t.author_id = ?1 ORDER BY t.updated_at DESC LIMIT 100`).bind(session.sub).all(),
+    env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE (t.anonymous = 0 AND t.author_id = ?1) OR (t.anonymous = 1 AND t.author_key = ?2) ORDER BY t.updated_at DESC LIMIT 100`).bind(session.sub, key).all(),
     admin ? env.DB.prepare(`${LEADERSHIP_LIST_SQL} ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END, t.updated_at DESC LIMIT 300`).all() : null,
   ]);
   return json({
@@ -8258,8 +8267,10 @@ async function listLeadershipThreads(env, session) {
 
 async function loadLeadershipThread(env, session, id) {
   const thread = id ? await env.DB.prepare('SELECT * FROM leadership_threads WHERE id = ?1').bind(id).first() : null;
+  if (!thread) return null;
+  thread.own = ownsLeadershipThread(thread, session, thread.anonymous ? await leadershipAnonKey(env, session.sub) : null);
   // someone else's conversation looks exactly like a missing one
-  if (!thread || (thread.author_id !== session.sub && !isAdmin(session))) return null;
+  if (!thread.own && !isAdmin(session)) return null;
   return thread;
 }
 
@@ -8268,7 +8279,7 @@ async function getLeadershipThread(url, env, session) {
   const thread = await loadLeadershipThread(env, session, String(url.searchParams.get('id') || '').trim());
   if (!thread) return json({ ok: false, error: 'Zpráva nenalezena.' }, 404);
   const { results } = await env.DB.prepare('SELECT * FROM leadership_messages WHERE thread_id = ?1 ORDER BY created_at ASC').bind(thread.id).all();
-  const own = thread.author_id === session.sub;
+  const own = thread.own;
   if (own && thread.author_unread) {
     await env.DB.prepare('UPDATE leadership_threads SET author_unread = 0 WHERE id = ?1').bind(thread.id).run();
     thread.author_unread = 0;
@@ -8277,7 +8288,7 @@ async function getLeadershipThread(url, env, session) {
   return json({
     ok: true,
     thread: leadershipThreadView(thread),
-    messages: (results || []).map((row) => ({ id: row.id, body: row.body, fromLeadership: Boolean(row.from_leadership), sender: row.sender_name || '', createdAt: row.created_at })),
+    messages: (results || []).map((row) => ({ id: row.id, body: row.body, fromLeadership: Boolean(row.from_leadership), sender: !row.from_leadership && thread.anonymous ? ANON_NAME : row.sender_name || '', createdAt: row.created_at })),
     canReply: thread.status !== 'closed' && (admin || own),
     canClose: admin,
     isAuthor: own,
@@ -8295,26 +8306,32 @@ async function createLeadershipThread(request, env, session) {
   const subject = String(body?.subject || '').replace(/\s+/g, ' ').slice(0, 120).trim();
   const text = String(body?.body || '').slice(0, 4000).trim();
   if (!subject || !text) return json({ ok: false, error: 'Vyplň předmět i zprávu.' }, 400);
-  const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM leadership_threads WHERE author_id = ?1 AND status != 'closed'").bind(session.sub).first();
+  const anonymous = body?.anonymous === true;
+  const key = await leadershipAnonKey(env, session.sub);
+  const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM leadership_threads WHERE ((anonymous = 0 AND author_id = ?1) OR (anonymous = 1 AND author_key = ?2)) AND status != 'closed'").bind(session.sub, key).first();
   if ((open?.n || 0) >= LEADERSHIP_MAX_OPEN) return json({ ok: false, error: `Máš otevřených už ${LEADERSHIP_MAX_OPEN} zpráv. Pokračuj v některé z nich nebo počkej, až je vedení uzavře.` }, 400);
-  const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
-  const authorName = member?.full_name || session.displayName || 'Neznámý člen';
+  const member = anonymous ? null : await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  const authorName = anonymous ? ANON_NAME : member?.full_name || session.displayName || 'Neznámý člen';
+  // an anonymous thread keeps nothing that points at the author
+  const authorId = anonymous ? 'anonymous' : session.sub;
   const nowIso = new Date().toISOString();
   const id = crypto.randomUUID();
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO leadership_threads (id, author_id, author_name, subject, status, author_unread, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6)')
-      .bind(id, session.sub, authorName, subject, 'open', nowIso),
+    env.DB.prepare('INSERT INTO leadership_threads (id, author_id, author_name, subject, status, author_unread, created_at, updated_at, anonymous, author_key) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6, ?7, ?8)')
+      .bind(id, authorId, authorName, subject, 'open', nowIso, anonymous ? 1 : 0, anonymous ? key : null),
     env.DB.prepare('INSERT INTO leadership_messages (id, thread_id, sender_id, sender_name, from_leadership, body, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)')
-      .bind(crypto.randomUUID(), id, session.sub, authorName, text, nowIso),
+      .bind(crypto.randomUUID(), id, authorId, authorName, text, nowIso),
   ]);
-  const who = member ? `${authorName} (${member.tag}-${member.number})` : authorName;
-  await tellLeadership(env, session, id, `✉️ Nová zpráva vedení od **${who}**: „${subject}“`, `Nová zpráva vedení od ${who}: „${subject}“`);
+  const who = anonymous ? '🕶 anonymního člena' : member ? `${authorName} (${member.tag}-${member.number})` : authorName;
+  await tellLeadership(env, session, id, `✉️ Nová zpráva vedení od **${who}**: „${subject}“`, `Nová zpráva vedení od ${who}: „${subject}“`, anonymous);
   return json({ ok: true, id });
 }
 
 // Web bell for every admin + the "Zpráva vedení" Discord post.
-async function tellLeadership(env, session, threadId, discordText, bellText) {
-  const admins = (await adminDiscordIds(env)).filter((discordId) => discordId !== session.sub);
+async function tellLeadership(env, session, threadId, discordText, bellText, anonymous = false) {
+  // an anonymous author who is an admin still gets the bell, or skipping
+  // them would give them away
+  const admins = (await adminDiscordIds(env)).filter((discordId) => anonymous || discordId !== session.sub);
   for (const discordId of admins) await notify(env, discordId, 'leadership_message', bellText, `inbox/${threadId}`);
   await botNotify(env, 'leadership_message', [], `${discordText}\nOdpovědět na webu: ${siteLink(env, `inbox/${threadId}`)}`);
 }
@@ -8332,25 +8349,30 @@ async function replyLeadershipThread(request, env, session) {
   const text = String(body?.body || '').slice(0, 4000).trim();
   if (!text) return json({ ok: false, error: 'Napiš odpověď.' }, 400);
   if (thread.status === 'closed') return json({ ok: false, error: 'Tahle konverzace je uzavřená.' }, 400);
-  const own = thread.author_id === session.sub;
+  const own = thread.own;
   // An admin writing in their own conversation is still the one asking.
   const asLeadership = !own && isAdmin(session);
-  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
-  const senderName = member?.full_name || session.displayName || (asLeadership ? 'Vedení' : 'Neznámý člen');
+  const hidden = own && thread.anonymous;
+  const member = hidden ? null : await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  const senderName = hidden ? ANON_NAME : member?.full_name || session.displayName || (asLeadership ? 'Vedení' : 'Neznámý člen');
   const nowIso = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare('INSERT INTO leadership_messages (id, thread_id, sender_id, sender_name, from_leadership, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
-      .bind(crypto.randomUUID(), thread.id, session.sub, senderName, asLeadership ? 1 : 0, text, nowIso),
+      .bind(crypto.randomUUID(), thread.id, hidden ? 'anonymous' : session.sub, senderName, asLeadership ? 1 : 0, text, nowIso),
     env.DB.prepare('UPDATE leadership_threads SET status = ?2, author_unread = ?3, updated_at = ?4 WHERE id = ?1')
       .bind(thread.id, asLeadership ? 'answered' : 'open', asLeadership ? 1 : 0, nowIso),
   ]);
   if (asLeadership) {
     await logActivity(env, session, 'leadership.reply', thread.subject.slice(0, 80), { threadId: thread.id });
-    const message = `Vedení ti odpovědělo na zprávu „${thread.subject}“.`;
-    await notify(env, thread.author_id, 'leadership_reply', message, `inbox/${thread.id}`);
-    await botNotify(env, 'leadership_reply', [thread.author_id], `✉️ ${message} Přečíst: ${siteLink(env, `inbox/${thread.id}`)}`);
+    // an anonymous author can't be reached — they see the reply on the web
+    if (!thread.anonymous) {
+      const message = `Vedení ti odpovědělo na zprávu „${thread.subject}“.`;
+      await notify(env, thread.author_id, 'leadership_reply', message, `inbox/${thread.id}`);
+      await botNotify(env, 'leadership_reply', [thread.author_id], `✉️ ${message} Přečíst: ${siteLink(env, `inbox/${thread.id}`)}`);
+    }
   } else {
-    await tellLeadership(env, session, thread.id, `✉️ **${thread.author_name}** doplnil/a zprávu vedení „${thread.subject}“`, `${thread.author_name} doplnil/a zprávu vedení „${thread.subject}“`);
+    const who = thread.anonymous ? '🕶 Anonymní člen' : thread.author_name;
+    await tellLeadership(env, session, thread.id, `✉️ **${who}** doplnil/a zprávu vedení „${thread.subject}“`, `${who} doplnil/a zprávu vedení „${thread.subject}“`, Boolean(thread.anonymous));
   }
   return json({ ok: true });
 }

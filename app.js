@@ -3220,7 +3220,7 @@
     if (threadId) { renderInboxThread(threadId); return; }
     document.title = 'Zpráva vedení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Zpráva vedení</h1><p>Napiš vedení soukromou zprávu — dotaz, problém nebo návrh. Uvidíš ji jen ty a vedení, odpověď ti přijde do zvonečku i na Discord.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Zpráva vedení</h1><p>Napiš vedení soukromou zprávu — dotaz, problém nebo návrh. Uvidíš ji jen ty a vedení, odpověď ti přijde do zvonečku i na Discord.</p><p class="special-note">Stížnost nebo citlivou věc můžeš poslat i anonymně — vedení pak neuvidí, kdo ji psal.</p></header>
       <div id="inboxBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let data;
     try {
@@ -3238,7 +3238,7 @@
       const [label, cls] = inboxStatus(thread.status);
       const fresh = showAuthor ? thread.status === 'open' : thread.authorUnread;
       return `<a class="inbox-row${fresh ? ' fresh' : ''}" href="#inbox/${encodeURIComponent(thread.id)}">
-        <span class="inbox-row-main"><b>${escapeHtml(thread.subject)}</b><small>${showAuthor ? `${escapeHtml(thread.author.name)} · ` : ''}${thread.lastMessage ? `${thread.lastMessage.fromLeadership ? 'Vedení: ' : ''}${escapeHtml(thread.lastMessage.body)}` : ''}</small></span>
+        <span class="inbox-row-main"><b>${thread.anonymous ? '<span class="inbox-anon-tag" title="Anonymní zpráva">🕶</span> ' : ''}${escapeHtml(thread.subject)}</b><small>${showAuthor ? `${escapeHtml(thread.author.name)} · ` : ''}${thread.lastMessage ? `${thread.lastMessage.fromLeadership ? 'Vedení: ' : ''}${escapeHtml(thread.lastMessage.body)}` : ''}</small></span>
         <span class="inbox-chip ${cls}">${!showAuthor && thread.authorUnread ? 'Nová odpověď' : label}</span>
         <time>${escapeHtml(inboxWhen(thread.updatedAt))}</time>
       </a>`;
@@ -3260,6 +3260,7 @@
           <form class="inbox-compose" id="inboxCompose" hidden>
             <label>Předmět<input id="inboxSubject" maxlength="120" required placeholder="např. Žádost o volno, problém ve službě…" autocomplete="off"></label>
             <label>Zpráva<textarea id="inboxText" rows="6" maxlength="4000" required placeholder="Napiš, co potřebuješ. Vidí to jen vedení."></textarea></label>
+            <label class="inbox-anon"><input type="checkbox" id="inboxAnon"> <span><b>🕶 Poslat anonymně</b><small>Vedení neuvidí tvé jméno a web si ho nikam neuloží. Odpověď uvidíš jen tady (tečka u Zprávy vedení), nepřijde ti do zvonečku ani na Discord. Nepiš do zprávy nic, podle čeho by šlo poznat, kdo jsi.</small></span></label>
             <div class="inbox-compose-actions"><button type="button" class="btn ghost" id="inboxCancel">Zrušit</button><button type="submit" class="btn primary">Odeslat vedení</button></div>
           </form>
           ${data.mine.length ? `<div class="inbox-list">${data.mine.map((thread) => row(thread, false)).join('')}</div>` : '<div class="empty-card">Zatím jsi vedení nic nepsal/a.</div>'}
@@ -3276,8 +3277,9 @@
         const submit = form.querySelector('[type="submit"]');
         submit.disabled = true;
         try {
-          const result = await postJson('/api/leadership', { subject: $('#inboxSubject').value, body: $('#inboxText').value });
-          showToast('Zpráva odeslána vedení.');
+          const anonymous = $('#inboxAnon').checked;
+          const result = await postJson('/api/leadership', { subject: $('#inboxSubject').value, body: $('#inboxText').value, anonymous });
+          showToast(anonymous ? 'Anonymní zpráva odeslána vedení.' : 'Zpráva odeslána vedení.');
           navBadgesCache = null;
           location.hash = `inbox/${result.id}`;
         } catch (error) {
@@ -3314,7 +3316,7 @@
       <header class="special-head inbox-head">
         <div class="eyebrow"><span></span>ZPRÁVA VEDENÍ${data.isAuthor ? '' : ` · OD ${escapeHtml(thread.author.name.toUpperCase())}`}</div>
         <h1>${escapeHtml(thread.subject)}</h1>
-        <p><span class="inbox-chip ${cls}">${label}</span> Založeno ${escapeHtml(inboxWhen(thread.createdAt))}</p>
+        <p><span class="inbox-chip ${cls}">${label}</span> Založeno ${escapeHtml(inboxWhen(thread.createdAt))}${thread.anonymous ? ` · <span class="inbox-anon-note">🕶 ${data.isAuthor ? 'Posláno anonymně — vedení nevidí, kdo jsi. Odpověď se ukáže jen tady.' : 'Anonymní zpráva — autor není známý ani webu. Odpověď uvidí jen tady.'}</span>` : ''}</p>
       </header>
       <div class="inbox-messages">${messages.map((message) => {
         const mine = data.isAuthor ? !message.fromLeadership : message.fromLeadership;
@@ -4936,7 +4938,7 @@
     const { sections, canEdit } = rulesCache;
     const last = sections.reduce((latest, section) => (!latest || section.updatedAt > latest.updatedAt ? section : latest), null);
     body.innerHTML = `
-      ${canEdit ? `<div class="rules-toolbar">${rulesEditing === 'new' ? '' : '<button type="button" class="btn ghost" data-rules-new>+ Nová kapitola</button>'}<small>Předpisy upravují jen super admini. Každá změna se zapíše do logu aktivity.</small></div>` : ''}
+      ${canEdit ? `<div class="rules-toolbar">${rulesEditing === 'new' ? '' : '<button type="button" class="btn ghost" data-rules-new>+ Nová kapitola</button>'}<small>Předpisy upravují správci. Každá změna se zapíše do logu aktivity.</small></div>` : ''}
       ${rulesEditing === 'new' ? rulesEditorHtml(null) : ''}
       ${sections.length ? `
         ${sections.length > 1 ? `<nav class="rules-toc" aria-label="Obsah předpisů"><b>Obsah</b><ol>${sections.map((section) => `<li><a href="#rules" data-rules-jump="${escapeHtml(section.id)}">${escapeHtml(section.title)}</a></li>`).join('')}</ol></nav>` : ''}

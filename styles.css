@@ -3197,3 +3197,12 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .rules-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .rules-text { line-height: 1.65; }
 .rules-updated { margin: 14px 0 0; color: var(--subtle); font-size: 12px; }
+
+/* ---------- Zpráva vedení: anonymně ---------- */
+.inbox-anon { display: flex !important; flex-direction: row !important; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; cursor: pointer; }
+.inbox-anon input { width: 18px !important; height: 18px; margin: 2px 0 0; padding: 0 !important; flex: none; accent-color: var(--accent); }
+.inbox-anon span { display: grid; gap: 3px; }
+.inbox-anon b { color: var(--text); font-size: 13.5px; }
+.inbox-anon small { color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.45; }
+.inbox-anon-tag { font-style: normal; }
+.inbox-anon-note { color: var(--muted); }

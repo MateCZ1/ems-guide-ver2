@@ -66,3 +66,39 @@ test('prázdnou zprávu nepošleš a otevřených zpráv je nejvýš 5', async (
   for (let i = 0; i < 5; i += 1) assert.equal((await call(ctx, diego, 'POST', '/api/leadership', { subject: `S${i}`, body: 'x' })).status, 200);
   assert.equal((await call(ctx, diego, 'POST', '/api/leadership', { subject: 'S5', body: 'x' })).status, 400);
 });
+
+test('anonymní zpráva: vedení nevidí autora nikde, autor ji najde, vedení odpoví', async () => {
+  const ctx = makeEnv();
+  const diego = await login(ctx, '2', READER);
+  const olga = await login(ctx, '4', READER);
+  const created = await call(ctx, diego, 'POST', '/api/leadership', { subject: 'Šikana na směně', body: 'Nechci psát jménem.', anonymous: true });
+  assert.equal(created.status, 200);
+  const id = created.body.id;
+
+  // nothing in the database points at Diego
+  const row = ctx.db.prepare('SELECT author_id, author_name, author_key FROM leadership_threads WHERE id = ?').get(id);
+  assert.equal(row.author_id, 'anonymous');
+  assert.equal(row.author_name, 'Anonym');
+  assert.ok(row.author_key && !row.author_key.includes('2'));
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM leadership_messages WHERE thread_id = ? AND sender_id = ?').get(id, '2').n, 0);
+
+  const mine = (await call(ctx, diego, 'GET', '/api/leadership')).body.mine;
+  assert.deepEqual(mine.map((t) => [t.subject, t.anonymous]), [['Šikana na směně', true]]);
+  assert.equal((await call(ctx, olga, 'GET', `/api/leadership/thread?id=${id}`)).status, 404, 'cizí ji nevidí');
+
+  const admin = await login(ctx, '100', ADMIN);
+  const seen = (await call(ctx, admin, 'GET', `/api/leadership/thread?id=${id}`)).body;
+  assert.equal(seen.thread.author.name, 'Anonym');
+  assert.equal(seen.thread.author.id, null);
+  assert.deepEqual(seen.messages.map((m) => m.sender), ['Anonym']);
+  assert.ok(!JSON.stringify(seen).includes('Diego'));
+  assert.ok(notificationsOf(ctx, '100').some((n) => n.message.includes('anonymního')));
+
+  assert.equal((await call(ctx, admin, 'POST', '/api/leadership/reply', { id, body: 'Děkujeme, prověříme to.' })).status, 200);
+  assert.equal(notificationsOf(ctx, '2').length, 0, 'anonymnímu autorovi se nedá nic poslat');
+  assert.equal((await call(ctx, diego, 'GET', '/api/leadership')).body.unread, 1, 'odpověď uvidí na webu');
+  assert.equal((await call(ctx, diego, 'POST', '/api/leadership/reply', { id, body: 'Stalo se to znovu.' })).status, 200);
+  const after = (await call(ctx, admin, 'GET', `/api/leadership/thread?id=${id}`)).body;
+  assert.deepEqual(after.messages.map((m) => m.sender), ['Anonym', after.messages[1].sender, 'Anonym']);
+  assert.ok(!JSON.stringify(after).includes('Diego'));
+});
