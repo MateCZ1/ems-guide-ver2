@@ -82,7 +82,7 @@ async function route(request, env) {
   }
   if (url.pathname === '/assets/server-icon.png') return secure(await env.ASSETS.fetch(request), false);
   // contracts are readable (and signable) by the other party without a login
-  if (url.pathname === '/contract.css') return secure(await env.ASSETS.fetch(request), false);
+  if (url.pathname === '/contract.css' || url.pathname === '/contract.js') return secure(await env.ASSETS.fetch(request), false);
   const contractRoute = url.pathname.match(/^\/smlouva\/([^/]+)$/);
   if (contractRoute && ['GET', 'HEAD', 'POST'].includes(request.method)) return publicContract(request, env, contractRoute[1]);
   const contractVerify = url.pathname.match(/^\/smlouva\/([a-f0-9]{36})\/overit$/);
@@ -8811,7 +8811,9 @@ function evaluateContractExpression(expression, numbers) {
 function contractContext(contract) {
   const fields = Array.isArray(contract.fields) ? contract.fields : [];
   const values = contract.values || {};
-  const months = contract.validTo ? contractMonths(contract.validFrom, contract.validTo) : 1;
+  // the text keeps the term it was signed with, even after employment is ended early
+  const termTo = contract.endKind ? contract.signedTermTo : contract.validTo;
+  const months = termTo ? contractMonths(contract.validFrom, termTo) : 1;
   const builtins = {
     cislo: contract.number || 'SAMS-SM-…',
     sams_zastupce: contract.issuedByName || '',
@@ -8821,8 +8823,8 @@ function contractContext(contract) {
     strana_zastupce: contract.partyRep || '',
     strana_funkce: contract.partyRepRole || '',
     od: czDateLong(contract.validFrom),
-    do: contract.validTo ? czDateLong(contract.validTo) : 'odvolání (na dobu neurčitou)',
-    doba: contract.validTo ? `na dobu určitou do ${czDateLong(contract.validTo)}` : 'na dobu neurčitou',
+    do: termTo ? czDateLong(termTo) : 'odvolání (na dobu neurčitou)',
+    doba: termTo ? `na dobu určitou do ${czDateLong(termTo)}` : 'na dobu neurčitou',
     mesice: String(months),
     dnes: czDateLong(pragueDate()),
   };
@@ -8939,7 +8941,7 @@ function renderContractSheet(contract) {
     : state === 'expired' ? `Smlouva pozbyla platnosti dne ${czDateLong(contract.validTo)}`
     : state === 'cancelled' ? `Smlouva zrušena dne ${czDateLong(pragueDate(new Date(contract.cancelledAt)))}` : '';
   return `<article class="ct-paper${voidLabel ? ' void' : ''}">
-    ${voidLabel ? `<div class="ct-void" role="note">${escapeHtml(voidLabel.toUpperCase())}</div>` : ''}
+    ${voidLabel ? `<div class="ct-void" role="note">${escapeHtml(voidLabel.toUpperCase()).replace(' – ', '<br>')}</div>` : ''}
     <div class="ct-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center · Los Santos · licence HC-96</small></div><div class="ct-num">Číslo smlouvy<b>${escapeHtml(contract.number || 'SAMS-SM-…')}</b></div></div>
     <h1 class="ct-title">${escapeHtml(contract.title)}</h1>
     ${contract.subtitle ? `<p class="ct-subtitle">${escapeHtml(contract.subtitle)}</p>` : ''}
@@ -9017,7 +9019,7 @@ function contractFromRow(row) {
     createdAt: row.created_at, signedAt: row.signed_at || null, signedName: row.signed_name || '', signedRole: row.signed_role || '',
     cancelledAt: row.cancelled_at || null, cancelledBy: row.cancelled_by_name || '', cancelReason: row.cancel_reason || '', publicToken: row.public_token,
     signerOnlineId: row.signer_online_id || '', signedOnlineId: row.signed_online_id || '', signedOnlineName: row.signed_online_name || '',
-    endKind: row.end_kind || '', endReason: row.end_reason || '', endedByName: row.ended_by_name || '', endRecordedAt: row.end_recorded_at || null,
+    endKind: row.end_kind || '', signedTermTo: row.end_prev_valid_to || null, endReason: row.end_reason || '', endedByName: row.ended_by_name || '', endRecordedAt: row.end_recorded_at || null,
     isEmployment: isEmploymentContract(row.party_kind, fields),
   };
 }
@@ -9288,7 +9290,7 @@ function contractPublicPage(contract, { message = '', error = '', signer = null 
   }[state];
   const party = contract.partyKind === 'person';
   return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
-<title>Smlouva ${escapeHtml(contract.number)} · San Andreas Medical Services</title><link rel="stylesheet" href="/contract.css"></head>
+<title>Smlouva ${escapeHtml(contract.number)} · San Andreas Medical Services</title><link rel="stylesheet" href="/contract.css"><script src="/contract.js"></script></head>
 <body class="ct-public"><main class="ct-shell">
   <header class="ct-brand"><b>San Andreas Medical Services</b><span>Smlouva č. ${escapeHtml(contract.number)}</span></header>
   <div class="ct-banner ${banner[0]}"><span aria-hidden="true">${banner[1]}</span><div><b>${escapeHtml(banner[2])}</b><p>${escapeHtml(banner[3])}</p></div></div>
@@ -9314,8 +9316,8 @@ function contractPublicPage(contract, { message = '', error = '', signer = null 
 <script>
   document.addEventListener('contextmenu', function (e) { if (e.target.closest('.ct-sheet-wrap')) e.preventDefault(); });
   document.addEventListener('keydown', function (e) { var k = (e.key || '').toLowerCase(); if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'p')) e.preventDefault(); });
-  function fit() { var wrap = document.querySelector('.ct-sheet-wrap'), paper = document.querySelector('.ct-paper'); if (!wrap || !paper) return; paper.style.zoom = 1; paper.style.zoom = Math.min(1, (wrap.clientWidth - 24) / paper.offsetWidth); }
-  window.addEventListener('resize', fit); fit();
+  var wrap = document.querySelector('.ct-sheet-wrap');
+  if (window.SamsContract) { window.SamsContract.render(wrap); window.addEventListener('resize', function () { window.SamsContract.fit(wrap); }); }
 </script>
 </body></html>`;
 }

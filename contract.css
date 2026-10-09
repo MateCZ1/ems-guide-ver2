@@ -47,6 +47,27 @@
 .ct-current small { color: #555; font-size: 8pt; }
 .ct-ending { border-color: rgba(180, 20, 30, .55); background: #fbf2f2; }
 
+/* ---------- A4 pages (contract.js splits the sheet) ---------- */
+.ct-pages { display: grid; gap: 14px; justify-content: center; }
+.ct-page { display: flex; flex-direction: column; height: 297mm; padding: 14mm 20mm 10mm; }
+.ct-page > .ct-top { flex: none; }
+.ct-run { flex: none; display: flex; justify-content: space-between; gap: 12px; padding-bottom: 2.5mm; border-bottom: 1px solid #c5cbd8; color: #1b2a55; font: 700 8pt Arial, sans-serif; letter-spacing: .04em; }
+.ct-run span:last-child { color: #555; font-weight: 400; letter-spacing: 0; text-align: right; }
+.ct-page-body { flex: 1 1 auto; min-height: 0; overflow: hidden; padding-top: 1mm; }
+.ct-page-body > :first-child, .ct-page-body > .ct-art:first-child { margin-top: 4mm; }
+.ct-page > .ct-top + .ct-page-body > .ct-title:first-child { margin-top: 12mm; }
+.ct-art.ct-cont { margin-top: 0; }
+.ct-page-foot { flex: none; display: flex; justify-content: space-between; gap: 12px; padding-top: 2.5mm; border-top: 1px solid #ccc; color: #666; font: 8pt Arial, sans-serif; }
+.ct-page-no { white-space: nowrap; font-weight: 700; color: #333; }
+.ct-page .ct-signs { margin-top: 10mm; }
+.ct-page .ct-current { margin-top: 5mm; }
+.ct-page > .ct-void { width: 125%; font-size: 18pt; }
+@media print {
+  body:not(.ct-public) .ct-pages { display: block; zoom: 1 !important; }
+  body:not(.ct-public) .ct-page { height: 296mm; margin: 0; box-shadow: none; break-after: page; }
+  body:not(.ct-public) .ct-page:last-child { break-after: auto; }
+}
+
 /* ---------- public page (no login) ---------- */
 body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .ct-shell { display: grid; gap: 14px; max-width: 900px; margin: 0 auto; padding: 18px 16px 48px; }

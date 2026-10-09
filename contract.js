@@ -1,0 +1,155 @@
+/* Smlouvy SAMS — splits the contract sheet into A4 pages with a running
+   header, a footer and page numbers. Shared by the internal app, the public
+   page (/smlouva/<token>) and the print view. Without JavaScript the sheet
+   stays one continuous document. */
+(function () {
+  'use strict';
+
+  function blocksOf(paper) {
+    var blocks = [];
+    var listSeq = 0;
+    var sectionSeq = 0;
+    function pushList(list, section) {
+      var id = ++listSeq;
+      Array.prototype.forEach.call(list.children, function (li, index) {
+        blocks.push({ kind: 'li', el: li, list: id, tag: list.tagName, type: list.getAttribute('type'), index: index, section: section });
+      });
+    }
+    Array.prototype.forEach.call(paper.children, function (child) {
+      if (child.matches('.ct-top, .ct-foot, .ct-void')) return;
+      if (!child.classList.contains('ct-body')) { blocks.push({ kind: 'block', el: child }); return; }
+      Array.prototype.forEach.call(child.children, function (part) {
+        if (part.matches('section.ct-art')) {
+          var section = ++sectionSeq;
+          Array.prototype.forEach.call(part.children, function (item) {
+            if (item.tagName === 'H2') blocks.push({ kind: 'heading', el: item, section: section });
+            else if (item.tagName === 'OL' || item.tagName === 'UL') pushList(item, section);
+            else blocks.push({ kind: 'block', el: item, section: section });
+          });
+        } else if (part.tagName === 'OL' || part.tagName === 'UL') pushList(part, 0);
+        else blocks.push({ kind: 'block', el: part, section: 0 });
+      });
+    });
+    return blocks;
+  }
+
+  function paginate(wrap) {
+    var paper = wrap && wrap.querySelector(':scope > .ct-paper');
+    if (!paper) return;
+    var top = paper.querySelector('.ct-top');
+    var stamp = paper.querySelector('.ct-void');
+    var numberEl = paper.querySelector('.ct-num b');
+    var number = numberEl ? numberEl.textContent : '';
+    var title = (paper.querySelector('.ct-title') || {}).textContent || '';
+    var blocks = blocksOf(paper);
+
+    var book = document.createElement('div');
+    book.className = 'ct-pages';
+    paper.replaceWith(book);
+
+    var pages = [];
+    var page = null;
+    var body = null;
+
+    function newPage() {
+      page = document.createElement('article');
+      page.className = 'ct-paper ct-page' + (paper.classList.contains('void') ? ' void' : '');
+      if (stamp) page.appendChild(stamp.cloneNode(true));
+      if (!pages.length && top) page.appendChild(top.cloneNode(true));
+      else {
+        var run = document.createElement('header');
+        run.className = 'ct-run';
+        run.innerHTML = '<span>SAN ANDREAS MEDICAL SERVICES</span><span></span>';
+        run.lastChild.textContent = (title ? title + ' · ' : '') + 'č. ' + number;
+        page.appendChild(run);
+      }
+      body = document.createElement('div');
+      body.className = 'ct-body ct-page-body';
+      page.appendChild(body);
+      var foot = document.createElement('footer');
+      foot.className = 'ct-page-foot';
+      foot.innerHTML = '<span></span><span class="ct-page-no"></span>';
+      foot.firstChild.textContent = 'Smlouva č. ' + number + ' · vedeno elektronicky v systému San Andreas Medical Services';
+      page.appendChild(foot);
+      book.appendChild(page);
+      pages.push(page);
+    }
+
+    function overflowing() { return body.scrollHeight > body.clientHeight + 1; }
+
+    // where a block goes on the current page: its article (continued on a
+    // new page without the heading) and, for list items, the same list
+    function containerFor(block) {
+      var host = body;
+      if (block.section) {
+        var last = body.lastElementChild;
+        if (!last || last.dataset.section !== String(block.section)) {
+          last = document.createElement('section');
+          last.className = 'ct-art' + (block.kind === 'heading' ? '' : ' ct-cont');
+          last.dataset.section = String(block.section);
+          body.appendChild(last);
+        }
+        host = last;
+      }
+      if (block.kind !== 'li') return host;
+      var list = host.lastElementChild;
+      if (!list || list.dataset.list !== String(block.list)) {
+        list = document.createElement(block.tag);
+        list.dataset.list = String(block.list);
+        if (block.type) list.setAttribute('type', block.type);
+        if (block.tag === 'OL' && block.index) list.setAttribute('start', String(block.index + 1));
+        host.appendChild(list);
+      }
+      return list;
+    }
+
+    function removeBlock(block) {
+      var parent = block.el.parentNode;
+      block.el.remove();
+      // drop wrappers the block created and left empty
+      while (parent && parent !== body && !parent.children.length) {
+        var up = parent.parentNode;
+        parent.remove();
+        parent = up;
+      }
+    }
+
+    newPage();
+    var placed = [];
+    blocks.forEach(function (block) {
+      containerFor(block).appendChild(block.el);
+      block.page = page;
+      if (!overflowing()) { placed.push(block); return; }
+      var onPage = placed.filter(function (item) { return item.page === page; });
+      if (!onPage.length) { placed.push(block); return; } // taller than a page: leave it
+      removeBlock(block);
+      // keep an article heading together with what follows it
+      var carry = [];
+      var prev = onPage[onPage.length - 1];
+      if (prev.kind === 'heading' && onPage.length > 1) { removeBlock(prev); carry.push(prev); }
+      newPage();
+      carry.concat([block]).forEach(function (item) { containerFor(item).appendChild(item.el); item.page = page; });
+      placed.push(block);
+    });
+
+    pages.forEach(function (sheet, index) {
+      sheet.querySelector('.ct-page-no').textContent = 'Strana ' + (index + 1) + ' z ' + pages.length;
+    });
+  }
+
+  function fit(wrap) {
+    var book = wrap && wrap.querySelector('.ct-pages, .ct-paper');
+    if (!book) return;
+    book.style.zoom = 1;
+    var width = book.classList.contains('ct-pages') ? (book.firstElementChild || book).offsetWidth : book.offsetWidth;
+    book.style.zoom = Math.min(1, (wrap.clientWidth - 24) / width);
+  }
+
+  function render(wrap) {
+    if (!wrap) return;
+    try { paginate(wrap); } catch (error) { console.error('contract pagination failed', error); }
+    fit(wrap);
+  }
+
+  window.SamsContract = { render: render, fit: fit };
+})();

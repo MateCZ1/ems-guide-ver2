@@ -5806,11 +5806,9 @@
   const ctDay = (ymd) => (ymd ? ymd.split('-').map(Number).reverse().join('. ') : '');
   const addMonthsYmd = (ymd, months) => { const date = new Date(`${ymd}T12:00:00Z`); date.setUTCMonth(date.getUTCMonth() + months); date.setUTCDate(date.getUTCDate() - 1); return date.toISOString().slice(0, 10); };
 
+  // Splits the sheet into A4 pages (contract.js) and scales it to the box.
   function fitContractPaper(wrap) {
-    const paper = $('.ct-paper', wrap);
-    if (!paper) return;
-    paper.style.zoom = 1;
-    paper.style.zoom = Math.min(1, (wrap.clientWidth - 24) / paper.offsetWidth);
+    if (window.SamsContract) window.SamsContract.render(wrap);
   }
 
   async function loadContracts() {
@@ -5953,7 +5951,7 @@
     $('[data-ct-print]', list).onclick = () => {
       const win = window.open('', '_blank');
       if (!win) return;
-      win.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>${escapeHtml(c.number)}</title><link rel="stylesheet" href="${location.origin}/contract.css"><style>body{margin:0;background:#fff}.ct-paper{box-shadow:none;margin:0}@page{size:A4;margin:0}</style></head><body class="ct-final">${data.html}<script>setTimeout(function(){print()},400)<\/script></body></html>`);
+      win.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>${escapeHtml(c.number)}</title><link rel="stylesheet" href="${location.origin}/contract.css"><script src="${location.origin}/contract.js"><\/script><style>body{margin:0;background:#fff}.ct-paper{box-shadow:none;margin:0}.ct-pages{gap:0}@page{size:A4;margin:0}</style></head><body class="ct-final"><div id="ctPrint">${data.html}</div><script>window.SamsContract.render(document.getElementById('ctPrint'));setTimeout(function(){print()},400)<\/script></body></html>`);
       win.document.close();
     };
     $('[data-ct-renew]', list)?.addEventListener('click', () => {

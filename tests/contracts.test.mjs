@@ -233,7 +233,8 @@ test('ukončení pracovního poměru: způsob, poslední den, razítko po konci,
   ctx.db.prepare('UPDATE contracts SET valid_to = ? WHERE id = ?').run(shift(today, -1), made.id);
   detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
   assert.equal(detail.contract.state, 'expired');
-  assert.match(detail.html, /PRACOVNÍ POMĚR SKONČIL DNE .* – VÝPOVĚDÍ ZAMĚSTNANCE/);
+  assert.match(detail.html, /PRACOVNÍ POMĚR SKONČIL DNE .*<br>VÝPOVĚDÍ ZAMĚSTNANCE/);
+  assert.match(detail.html, /uzavírá se <span class="ct-fill">na dobu neurčitou/, 'text smlouvy se ukončením nemění');
   const page = await (await worker.fetch(new Request(made.publicUrl), ctx.env, { waitUntil() {} })).text();
   assert.match(page, /Pracovní poměr skončil/);
   assert.match(page, /odchod k SAFR/, 'důvod vidí i zaměstnanec');
