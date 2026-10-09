@@ -8970,13 +8970,14 @@ async function attachContractCurrentPosition(env, contract) {
   if (!(contract.fields || []).some((field) => field.key === 'funkce')) return contract;
   try {
     const [member, departments, promotion, positions] = await Promise.all([
-      env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(memberId).first(),
+      env.DB.prepare('SELECT tag, active FROM roster_members WHERE discord_id = ?1').bind(memberId).first(),
       env.DB.prepare('SELECT d.name FROM roster_member_departments md JOIN roster_departments d ON d.id = md.department_id WHERE md.discord_id = ?1 ORDER BY md.is_chief DESC, d.name ASC').bind(memberId).all(),
       env.DB.prepare("SELECT decided_at FROM promotion_requests WHERE discord_id = ?1 AND status = 'approved' AND decided_at IS NOT NULL ORDER BY decided_at DESC LIMIT 1").bind(memberId).first(),
       loadRosterPositions(env),
     ]);
-    if (!member) {
-      contract.currentPosition = { missing: true, asOf: pragueDate() };
+    // new hires sign before they get web access, so "not in the roster yet" is normal
+    if (!member || !member.active) {
+      contract.currentPosition = { missing: member ? 'left' : 'pending', asOf: pragueDate() };
       return contract;
     }
     const rank = positions.find((position) => position.tag === member.tag)?.name || member.tag || '';
@@ -8993,8 +8994,8 @@ async function attachContractCurrentPosition(env, contract) {
 
 function contractCurrentPositionHtml(current) {
   if (!current) return '';
-  const body = current.missing
-    ? 'Zaměstnanec už není veden v seznamu zaměstnanců SAMS.'
+  const body = current.missing === 'pending' ? 'Zaměstnanec zatím nebyl zařazen do seznamu zaměstnanců SAMS. Funkce a pracovní zařazení se zde ukážou po jeho zařazení.'
+    : current.missing ? 'Zaměstnanec už není veden v seznamu zaměstnanců SAMS.'
     : `Funkce: <b>${escapeHtml(current.rank || '—')}</b>${current.promotedOn ? ` (od ${escapeHtml(czDateLong(current.promotedOn))})` : ''} · pracovní zařazení: <b>${escapeHtml(current.departments.length ? current.departments.join(', ') : 'bez zařazení do oddělení')}</b>`;
   return `<aside class="ct-current"><div class="ct-role">Aktuální stav podle IS SAMS ke dni ${escapeHtml(czDateLong(current.asOf))}</div><p>${body}</p><small>Změny funkce a zařazení provádí vedení v informačním systému SAMS podle článku I smlouvy; text smlouvy se jimi nemění.</small></aside>`;
 }

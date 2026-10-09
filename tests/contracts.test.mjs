@@ -186,7 +186,10 @@ test('pracovní smlouva: po podpisu ukazuje aktuální funkci a zařazení podle
   assert.doesNotMatch(detail.html, /ct-current/, 'před podpisem se neukazuje');
 
   ctx.db.prepare("UPDATE contracts SET signed_at = ?, signed_name = 'Jane Carter', signed_online_id = '777000111222333444' WHERE id = ?").run(new Date(Date.now() - 86400e3).toISOString(), made.id);
-  ctx.db.prepare("UPDATE roster_members SET tag = 'PAR' WHERE discord_id = '777000111222333444'").run();
+  ctx.db.prepare("DELETE FROM roster_members WHERE discord_id = '777000111222333444'").run();
+  detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
+  assert.match(detail.html, /zatím nebyl zařazen/, 'nový člen podepisuje dřív, než dostane přístup na web');
+  ctx.db.prepare("INSERT INTO roster_members (discord_id, tag, number, full_name, active, assigned_at, updated_at) VALUES ('777000111222333444', 'PAR', 12, 'Jane Carter', 1, ?, ?)").run(now, now);
   ctx.db.prepare("INSERT INTO roster_member_departments (discord_id, department_id, is_chief, assigned_at) VALUES ('777000111222333444', 'd-ls', 0, ?)").run(now);
   ctx.db.prepare("INSERT INTO promotion_requests (id, discord_id, applicant_name, current_position, desired_position, status, created_at, decided_at) VALUES ('pr1', '777000111222333444', 'Jane Carter', 'EMT', 'Paramedic', 'approved', ?, ?)").run(now, now);
   detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
