@@ -5940,6 +5940,43 @@
     return `<label for="${id}">${escapeHtml(field.label)}${field.type === 'money' ? ' ($)' : ''}${field.type === 'list' ? ' <span class="optional">(každá položka na nový řádek)</span>' : ''}${input}</label>`;
   }
 
+  // Person contracts (e.g. the employment contract) can pick a member from the
+  // roster: fills the IC name, the online ID that may sign, and the
+  // funkce/oddeleni fields when the template has them.
+  let contractRoster = null;
+  async function fillContractMemberPicker(form) {
+    const select = $('#ctMember', form);
+    if (!select) return;
+    try {
+      if (!contractRoster) {
+        const response = await fetch('/api/roster', { credentials: 'same-origin', cache: 'no-store' });
+        const data = await response.json();
+        if (!data.ok) return;
+        const rankName = new Map();
+        (data.positions || []).forEach((position) => { if (!rankName.has(position.tag)) rankName.set(position.tag, position.name); });
+        contractRoster = (data.members || []).map((member) => ({
+          id: member.discordId, name: member.fullName || member.discordUsername || member.callsign, callsign: member.callsign,
+          rank: rankName.get(member.tag) || member.tag || '', department: member.departments?.[0]?.name || '',
+        })).sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+      }
+    } catch { return; }
+    if (!select.isConnected) return;
+    select.insertAdjacentHTML('beforeend', contractRoster.map((member) => `<option value="${escapeHtml(member.id)}">${escapeHtml(member.name)} · ${escapeHtml(member.callsign)}${member.rank ? ` · ${escapeHtml(member.rank)}` : ''}</option>`).join(''));
+    const current = $('#ctSignerId', form).value.trim();
+    if (contractRoster.some((member) => member.id === current)) select.value = current;
+    select.onchange = () => {
+      const member = contractRoster.find((item) => item.id === select.value);
+      if (!member) return;
+      $('#ctPartyName', form).value = member.name;
+      $('#ctSignerId', form).value = member.id;
+      const funkce = form.querySelector('[data-ct-field="funkce"]');
+      if (funkce && member.rank) funkce.value = member.rank;
+      const oddeleni = form.querySelector('[data-ct-field="oddeleni"]');
+      if (oddeleni && member.department) oddeleni.value = member.department;
+      form.dispatchEvent(new Event('input'));
+    };
+  }
+
   function drawContractForm(list) {
     const { templates, me } = contractsCache;
     if (!contractDraft?.templateId || !templates.some((t) => t.id === contractDraft.templateId)) {
@@ -5948,7 +5985,7 @@
       $$('[data-ct-pick]', list).forEach((button) => button.onclick = () => {
         const tpl = templates.find((t) => t.id === button.dataset.ctPick);
         const from = todayYmd();
-        contractDraft = { templateId: tpl.id, partyKind: 'org', values: {}, validFrom: from, validTo: tpl.defaultMonths ? addMonthsYmd(from, tpl.defaultMonths) : '', indefinite: !tpl.defaultMonths };
+        contractDraft = { templateId: tpl.id, partyKind: tpl.partyLabel === 'Zaměstnanec' ? 'person' : 'org', values: {}, validFrom: from, validTo: tpl.defaultMonths ? addMonthsYmd(from, tpl.defaultMonths) : '', indefinite: !tpl.defaultMonths };
         drawContractForm(list);
       });
       return;
@@ -5962,6 +5999,7 @@
           <div class="ct-auto"><span>Za SAMS jedná: <b>${escapeHtml(me.name)}</b> <small>(doplněno podle přihlášeného)</small></span><label>Funkce<input id="ctSamsRole" value="${escapeHtml(d.samsRole ?? me.role ?? '')}" placeholder="např. ředitel SAMS"></label></div>
           <fieldset><legend>${escapeHtml(tpl.partyLabel)}</legend>
             <label>Typ<select id="ctPartyKind"><option value="org"${d.partyKind !== 'person' ? ' selected' : ''}>Organizace / složka</option><option value="person"${d.partyKind === 'person' ? ' selected' : ''}>Fyzická osoba</option></select></label>
+            <label class="ct-person-only"${d.partyKind === 'person' ? '' : ' hidden'}>Člen EMS <span class="optional">(nepovinné — doplní jméno, online ID a funkci)</span><select id="ctMember"><option value="">— vybrat ze seznamu zaměstnanců —</option></select></label>
             <label>Název / jméno<input id="ctPartyName" value="${escapeHtml(d.partyName || '')}" placeholder="např. San Andreas State Police"></label>
             <div class="ct-two ct-org-only"><label>Zastoupen(a)<input id="ctPartyRep" value="${escapeHtml(d.partyRep || '')}"></label><label>Funkce<input id="ctPartyRepRole" value="${escapeHtml(d.partyRepRole || '')}"></label></div>
             <label>Sídlo / adresa<input id="ctPartyAddress" value="${escapeHtml(d.partyAddress || '')}" placeholder="např. Mission Row, Los Santos"></label>
@@ -5988,8 +6026,10 @@
         values: Object.fromEntries($$('[data-ct-field]', form).map((input) => [input.dataset.ctField, input.value])),
       };
       $$('.ct-org-only', form).forEach((row) => { row.hidden = contractDraft.partyKind === 'person'; });
+      $$('.ct-person-only', form).forEach((row) => { row.hidden = contractDraft.partyKind !== 'person'; });
       return contractDraft;
     };
+    fillContractMemberPicker(form);
     let timer = null;
     const preview = () => {
       clearTimeout(timer);

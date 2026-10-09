@@ -47,7 +47,7 @@ test('vedení vystaví smlouvu z předlohy; číslo, výpočty a vystavitel se d
   assert.equal((await call(ctx, plainAdmin, 'GET', '/api/contracts')).status, 403, 'před vydáním jen super admin');
   assert.equal((await call(ctx, plainAdmin, 'GET', '/api/contract-templates')).status, 403);
   const list = (await call(ctx, admin, 'GET', '/api/contracts')).body;
-  assert.equal(list.templates.length, 6, 'šest výchozích předloh');
+  assert.equal(list.templates.length, 7, 'sedm výchozích předloh');
   assert.equal((await issue(ctx, admin, { partyName: '' })).status, 400);
   assert.equal((await issue(ctx, admin, { values: { pocet: '25' } })).status, 400, 'chybí povinná pole');
   const made = await issue(ctx, admin);
