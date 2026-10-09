@@ -74,3 +74,6 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
   body.ct-public * { visibility: hidden !important; }
   body.ct-public::before { content: "Tuto smlouvu nelze tisknout — je dostupná pouze online."; visibility: visible; display: block; padding: 40px; font: 16pt Arial, sans-serif; color: #000; }
 }
+.ct-verified { color: #3ecf8e !important; font-weight: 800; }
+.ct-button { justify-self: start; display: inline-flex; align-items: center; min-height: 42px; padding: 0 18px; border-radius: 11px; background: #3ecfb4; color: #062a24; font-weight: 800; text-decoration: none; }
+.ct-button:hover { filter: brightness(1.08); }

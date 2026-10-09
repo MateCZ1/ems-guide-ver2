@@ -5890,14 +5890,14 @@
         <span class="promo-status ${cls}">${escapeHtml(label)}</span>
       </div>
       <div class="ct-link-box">
-        <div><b>Odkaz pro druhou stranu</b><small>Otevře se bez přihlášení, ve stejné podobě jako tady.${c.state === 'awaiting' ? ' Druhá strana na něm smlouvu podepíše.' : ''} Stáhnout ani vytisknout ji tam nejde.</small></div>
+        <div><b>Odkaz pro druhou stranu</b><small>Otevře se bez přihlášení, ve stejné podobě jako tady.${c.state === 'awaiting' ? ' Druhá strana na něm smlouvu podepíše po ověření online ID a napíše své IC jméno.' : ''} Stáhnout ani vytisknout ji tam nejde.</small></div>
         <input type="text" readonly value="${escapeHtml(data.publicUrl)}" aria-label="Odkaz na smlouvu">
         <div class="ct-actions">
           <button type="button" class="btn primary small" data-ct-copy>Kopírovat odkaz</button>
           <a class="btn ghost small" href="${escapeHtml(data.publicUrl)}" target="_blank" rel="noopener">Otevřít jako druhá strana</a>
         </div>
       </div>
-      ${c.signedAt ? `<p class="ct-signed-note">✍️ Podepsala druhá strana (${escapeHtml(c.partyShort)}): <b>${escapeHtml(c.signedName)}</b>${c.signedRole ? `, ${escapeHtml(c.signedRole)}` : ''} · ${escapeHtml(formatEditDate(c.signedAt))}</p>` : ''}
+      ${c.signedAt ? `<p class="ct-signed-note">✍️ Podepsala druhá strana (${escapeHtml(c.partyShort)}): <b>${escapeHtml(c.signedName)}</b>${c.signedRole ? `, ${escapeHtml(c.signedRole)}` : ''} · ${escapeHtml(formatEditDate(c.signedAt))}${c.signedOnlineId ? `<small>Ověřeno online ID: ${escapeHtml(c.signedOnlineName ? `@${c.signedOnlineName}` : '')} (${escapeHtml(c.signedOnlineId)})</small>` : ''}</p>` : c.signerOnlineId && !c.cancelledAt ? `<p class="ct-signed-note wait">🔐 Podepsat smí jen online ID ${escapeHtml(c.signerOnlineId)}.</p>` : ''}
       ${c.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(c.cancelledAt))}${c.cancelledBy ? ` (${escapeHtml(c.cancelledBy)})` : ''}${c.cancelReason ? ` — ${escapeHtml(c.cancelReason)}` : ''}</p>` : ''}
       <div class="ct-actions ct-detail-actions">
         <button type="button" class="btn ghost small" data-ct-renew>${c.state === 'expired' || c.state === 'cancelled' ? 'Vystavit znovu' : 'Prodloužit (nová smlouva)'}</button>
@@ -5921,7 +5921,7 @@
     $('[data-ct-renew]', list).onclick = () => {
       const from = c.validTo && c.state !== 'expired' && c.state !== 'cancelled' ? shiftYmd(c.validTo, 1) : todayYmd();
       const months = c.validTo ? Math.max(1, Math.round((new Date(`${c.validTo}T12:00:00Z`) - new Date(`${c.validFrom}T12:00:00Z`)) / 86400e3 / 30.44)) : 0;
-      contractDraft = { templateId: c.templateId, partyKind: c.partyKind, partyName: c.partyName, partyAddress: c.partyAddress, partyRep: c.partyRep, partyRepRole: c.partyRepRole, values: { ...c.values }, validFrom: from, validTo: months ? addMonthsYmd(from, months) : '', indefinite: !months };
+      contractDraft = { templateId: c.templateId, partyKind: c.partyKind, partyName: c.partyName, partyAddress: c.partyAddress, partyRep: c.partyRep, partyRepRole: c.partyRepRole, signerOnlineId: c.signedOnlineId || c.signerOnlineId || '', values: { ...c.values }, validFrom: from, validTo: months ? addMonthsYmd(from, months) : '', indefinite: !months };
       location.hash = 'admin/contracts/new';
     };
     $('[data-ct-cancel]', list)?.addEventListener('click', async () => {
@@ -5979,6 +5979,8 @@
             <label>Název / jméno<input id="ctPartyName" value="${escapeHtml(d.partyName || '')}" placeholder="např. San Andreas State Police"></label>
             <div class="ct-two ct-org-only"><label>Zastoupen(a)<input id="ctPartyRep" value="${escapeHtml(d.partyRep || '')}"></label><label>Funkce<input id="ctPartyRepRole" value="${escapeHtml(d.partyRepRole || '')}"></label></div>
             <label>Sídlo / adresa<input id="ctPartyAddress" value="${escapeHtml(d.partyAddress || '')}" placeholder="např. Mission Row, Los Santos"></label>
+            <label>Online ID toho, kdo podepisuje <span class="optional">(nepovinné — Discord ID)</span><input id="ctSignerId" inputmode="numeric" value="${escapeHtml(d.signerOnlineId || '')}" placeholder="např. 123456789012345678"></label>
+            <small class="ct-hint">Podepsat pak půjde jen tímto účtem. Bez vyplnění podepíše kdokoli s odkazem, ale vždy po ověření online ID. ID zjistíš na Discordu: Nastavení → Pokročilé → Režim vývojáře, pak pravým na člověka → Kopírovat ID uživatele.</small>
           </fieldset>
           ${tpl.fields.length ? `<fieldset><legend>Údaje smlouvy</legend>${tpl.fields.map((field) => contractFieldInput(field, d.values?.[field.key])).join('')}</fieldset>` : ''}
           <fieldset><legend>Platnost</legend>
@@ -5996,6 +5998,7 @@
       contractDraft = {
         templateId: tpl.id, samsRole: $('#ctSamsRole').value, partyKind: $('#ctPartyKind').value, partyName: $('#ctPartyName').value, partyAddress: $('#ctPartyAddress').value,
         partyRep: $('#ctPartyRep').value, partyRepRole: $('#ctPartyRepRole').value, validFrom: $('#ctFrom').value, validTo: $('#ctTo').value, indefinite: $('#ctIndefinite').checked,
+        signerOnlineId: $('#ctSignerId').value.trim(),
         values: Object.fromEntries($$('[data-ct-field]', form).map((input) => [input.dataset.ctField, input.value])),
       };
       $$('.ct-org-only', form).forEach((row) => { row.hidden = contractDraft.partyKind === 'person'; });

@@ -85,6 +85,12 @@ async function route(request, env) {
   if (url.pathname === '/contract.css') return secure(await env.ASSETS.fetch(request), false);
   const contractRoute = url.pathname.match(/^\/smlouva\/([^/]+)$/);
   if (contractRoute && ['GET', 'HEAD', 'POST'].includes(request.method)) return publicContract(request, env, contractRoute[1]);
+  const contractVerify = url.pathname.match(/^\/smlouva\/([a-f0-9]{36})\/overit$/);
+  if (contractVerify && request.method === 'GET') {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (await rateLimited(env, 'LOGIN_LIMITER', ip)) return htmlPage(messagePageHtml('Příliš mnoho pokusů', 'Zkus to znovu za chvíli.'), 429);
+    return beginContractVerification(request, env, contractVerify[1]);
+  }
 
   if (url.pathname === '/auth/login' || url.pathname === '/auth/callback') {
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
@@ -8302,6 +8308,23 @@ async function personalizedData(request, env, session, activeTestId) {
   }));
 }
 
+const SIGNER_COOKIE = 'ems_contract_signer';
+
+// "Ověřit online ID": a Discord sign-in used only to learn who is signing a
+// contract (scope identify). It never creates a site session.
+async function beginContractVerification(request, env, contractToken) {
+  const missing = missingConfig(env);
+  if (missing.length) return configPage(missing);
+  const state = await sign({ kind: 'oauth', purpose: 'contract', contract: contractToken, nonce: randomValue(), exp: now() + 600 }, env.SESSION_SECRET);
+  const target = new URL(AUTHORIZE_URL);
+  target.searchParams.set('client_id', env.DISCORD_CLIENT_ID.trim());
+  target.searchParams.set('response_type', 'code');
+  target.searchParams.set('redirect_uri', callbackUrl(request, env));
+  target.searchParams.set('scope', 'identify');
+  target.searchParams.set('state', state);
+  return new Response(null, { status: 302, headers: { Location: target.toString(), 'Set-Cookie': cookie(STATE_COOKIE, state, 600, request), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+}
+
 async function beginLogin(request, env) {
   const missing = missingConfig(env);
   if (missing.length) return configPage(missing);
@@ -8365,6 +8388,17 @@ async function finishLogin(request, env) {
   }
   const token = await tokenResponse.json();
   const auth = { Authorization: `Bearer ${token.access_token}` };
+  if (state.purpose === 'contract' && CONTRACT_TOKEN_RE.test(String(state.contract || ''))) {
+    // contract signing: remember who verified for 15 minutes, nothing else
+    const userResponse = await fetch(`${API}/users/@me`, { headers: auth });
+    if (!userResponse.ok) return messagePage('Online ID nelze ověřit', 'Nepodařilo se načíst údaje účtu. Zkus to znovu.', 502);
+    const user = await userResponse.json();
+    const signer = await sign({ kind: 'signer', contract: state.contract, id: String(user.id), username: String(user.username || ''), exp: now() + 900 }, env.SESSION_SECRET);
+    const headers = new Headers({ Location: `/smlouva/${state.contract}#podpis`, 'Cache-Control': 'no-store' });
+    headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, request));
+    headers.append('Set-Cookie', cookie(SIGNER_COOKIE, signer, 900, request));
+    return new Response(null, { status: 302, headers });
+  }
   const [userResponse, memberResponse] = await Promise.all([
     fetch(`${API}/users/@me`, { headers: auth }),
     fetch(`${API}/users/@me/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID.trim())}/member`, { headers: auth }),
@@ -8911,7 +8945,7 @@ function renderContractSheet(contract) {
         <div class="ct-who"><b>${escapeHtml(contract.issuedByName || '')}</b><span>${escapeHtml(contract.issuedByRole || '')}<br>za SAMS (${escapeHtml(contract.samsLabel.toLocaleLowerCase('cs'))})</span></div></div>
       <div class="ct-sign"><div class="ct-place">${contract.signedAt ? `V Los Santos dne ${escapeHtml(czDateLong(pragueDate(new Date(contract.signedAt))))}` : 'V Los Santos dne ____________'}</div>
         <div class="ct-line">${contract.signedAt ? `<span class="ct-sig">${escapeHtml(String(contract.signedName).trim().split(/\s+/).pop())}</span>` : '<span class="ct-unsigned">čeká na podpis</span>'}</div>
-        <div class="ct-who"><b>${escapeHtml(contract.signedName || (party ? contract.partyName : contract.partyRep) || '')}</b><span>${escapeHtml(contract.signedRole || (party ? '' : contract.partyRepRole) || '')}${party ? '' : `<br>za ${escapeHtml(contract.partyName || '')}`} (${escapeHtml(contract.partyShort)})</span>${contract.signedAt ? `<small>Podepsáno elektronicky ${escapeHtml(czDateTime(contract.signedAt))}</small>` : ''}</div></div>
+        <div class="ct-who"><b>${escapeHtml(contract.signedName || (party ? contract.partyName : contract.partyRep) || '')}</b><span>${escapeHtml(contract.signedRole || (party ? '' : contract.partyRepRole) || '')}${party ? '' : `<br>za ${escapeHtml(contract.partyName || '')}`} (${escapeHtml(contract.partyShort)})</span>${contract.signedAt ? `<small>Podepsáno elektronicky ${escapeHtml(czDateTime(contract.signedAt))}${contract.signedOnlineId ? ' · ověřeno přes online ID' : ''}</small>` : ''}</div></div>
     </div>
     <div class="ct-foot"><span>Smlouva č. ${escapeHtml(contract.number || '')}</span><span>Vedeno elektronicky v systému San Andreas Medical Services</span></div>
   </article>`;
@@ -8929,6 +8963,7 @@ function contractFromRow(row) {
     validFrom: row.valid_from, validTo: row.valid_to || null, issuedByName: row.issued_by_name, issuedByRole: row.issued_by_role || '',
     createdAt: row.created_at, signedAt: row.signed_at || null, signedName: row.signed_name || '', signedRole: row.signed_role || '',
     cancelledAt: row.cancelled_at || null, cancelledBy: row.cancelled_by_name || '', cancelReason: row.cancel_reason || '', publicToken: row.public_token,
+    signerOnlineId: row.signer_online_id || '', signedOnlineId: row.signed_online_id || '', signedOnlineName: row.signed_online_name || '',
   };
 }
 
@@ -9014,6 +9049,8 @@ async function issueContract(request, env, session) {
   if (draft.validTo && draft.validTo < draft.validFrom) return json({ ok: false, error: 'Konec platnosti musí být po jejím začátku.' }, 400);
   const missing = draft.fields.filter((field) => !String(draft.values[field.key] || '').trim()).map((field) => field.label);
   if (missing.length) return json({ ok: false, error: `Vyplň: ${missing.join(', ')}.` }, 400);
+  const signerId = String(body?.signerOnlineId || '').trim();
+  if (signerId && !/^\d{15,22}$/.test(signerId)) return json({ ok: false, error: 'Online ID podepisujícího je číslo (Discord ID, 17–19 číslic).' }, 400);
   const year = pragueDate().slice(0, 4);
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM contracts WHERE number LIKE ?1').bind(`SAMS-SM-${year}-%`).first();
   const number = `SAMS-SM-${year}-${String((count?.n || 0) + 1).padStart(3, '0')}`;
@@ -9021,10 +9058,10 @@ async function issueContract(request, env, session) {
   const token = Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) => byte.toString(16).padStart(2, '0')).join('');
   await env.DB.prepare(
     `INSERT INTO contracts (id, number, template_id, title, subtitle, sams_label, party_label, party_short, body, values_json, party_kind, party_name, party_address, party_rep, party_rep_role,
-       valid_from, valid_to, issued_by_id, issued_by_name, issued_by_role, created_at, public_token, fields_json)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)`
+       valid_from, valid_to, issued_by_id, issued_by_name, issued_by_role, created_at, public_token, fields_json, signer_online_id)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)`
   ).bind(id, number, draft.templateId, draft.title, draft.subtitle, draft.samsLabel, draft.partyLabel, draft.partyShort, draft.body, JSON.stringify(draft.values), draft.partyKind, draft.partyName,
-    draft.partyAddress || null, draft.partyRep || null, draft.partyRepRole || null, draft.validFrom, draft.validTo, session.sub, draft.issuedByName, draft.issuedByRole || null, draft.createdAt, token, JSON.stringify(draft.fields)).run();
+    draft.partyAddress || null, draft.partyRep || null, draft.partyRepRole || null, draft.validFrom, draft.validTo, session.sub, draft.issuedByName, draft.issuedByRole || null, draft.createdAt, token, JSON.stringify(draft.fields), signerId || null).run();
   await logActivity(env, session, 'contract.issue', `${number} — ${draft.title} (${draft.partyName})`, { id });
   return json({ ok: true, id, number, publicUrl: contractPublicUrl(env, token, request) });
 }
@@ -9132,7 +9169,7 @@ async function archiveContractTemplate(request, env, session) {
 // --- public page (no login) ---
 const CONTRACT_TOKEN_RE = /^[a-f0-9]{36}$/;
 
-function contractPublicPage(contract, { message = '', error = '' } = {}) {
+function contractPublicPage(contract, { message = '', error = '', signer = null } = {}) {
   const state = contractState(contract);
   const banner = {
     awaiting: ['wait', '✍️', 'Smlouva čeká na podpis', 'Přečti si ji a pokud souhlasíš, podepiš ji dole pod smlouvou.'],
@@ -9149,15 +9186,21 @@ function contractPublicPage(contract, { message = '', error = '' } = {}) {
   <div class="ct-banner ${banner[0]}"><span aria-hidden="true">${banner[1]}</span><div><b>${escapeHtml(banner[2])}</b><p>${escapeHtml(banner[3])}</p></div></div>
   ${message ? `<div class="ct-banner ok"><span aria-hidden="true">✔</span><div><b>${escapeHtml(message)}</b></div></div>` : ''}
   <div class="ct-sheet-wrap">${renderContractSheet(contract)}</div>
-  ${state === 'awaiting' ? `<form class="ct-signform" method="post">
+  ${state === 'awaiting' ? (signer && (!contract.signerOnlineId || signer.id === contract.signerOnlineId) ? `<form class="ct-signform" id="podpis" method="post">
     <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
-    <p>Podpisem potvrzuješ, že ${party ? 'souhlasíš' : `jsi oprávněn/a jednat za ${escapeHtml(contract.partyName)} a souhlasíš`} se zněním smlouvy výše.</p>
+    <p class="ct-verified">✔ Ověřeno přes online ID</p>
+    <p>Napiš své IC jméno — tak bude uvedeno ve smlouvě. Podpisem potvrzuješ, že ${party ? 'souhlasíš' : `jsi oprávněn/a jednat za ${escapeHtml(contract.partyName)} a souhlasíš`} se zněním smlouvy výše.</p>
     ${error ? `<p class="ct-error" role="alert">${escapeHtml(error)}</p>` : ''}
-    <label>Jméno a příjmení<input name="name" required maxlength="80" value="${escapeHtml(party ? contract.partyName : contract.partyRep)}" autocomplete="off"></label>
+    <label>IC jméno a příjmení<input name="name" required maxlength="80" value="${escapeHtml(party ? contract.partyName : contract.partyRep)}" autocomplete="off"></label>
     ${party ? '' : `<label>Funkce<input name="role" maxlength="80" value="${escapeHtml(contract.partyRepRole)}" autocomplete="off"></label>`}
     <label class="ct-check"><input type="checkbox" name="agree" value="1" required> Přečetl/a jsem smlouvu a souhlasím s ní.</label>
     <button type="submit">Podepsat smlouvu</button>
-  </form>` : ''}
+  </form>` : `<div class="ct-signform" id="podpis">
+    <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
+    ${signer ? `<p class="ct-error" role="alert">Tuto smlouvu může podepsat jen určená osoba. Ověřil ses jiným online ID — přihlas se účtem, kterému byla smlouva určena.</p>` : `<p>${contract.signerOnlineId ? 'Smlouvu podepisuje určená osoba.' : 'Smlouvu podepisuje zástupce druhé strany.'} Před podpisem je potřeba ověřit online ID (přihlášení přes Discord slouží jen k ověření totožnosti a nedává přístup k systému SAMS).</p>`}
+    ${error ? `<p class="ct-error" role="alert">${escapeHtml(error)}</p>` : ''}
+    <a class="ct-button" href="/smlouva/${escapeHtml(contract.publicToken)}/overit">${signer ? 'Ověřit jiným online ID' : 'Ověřit online ID a podepsat'}</a>
+  </div>`) : ''}
   <p class="ct-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online na tomto odkazu.</p>
 </main>
 <script>
@@ -9178,9 +9221,12 @@ async function publicContract(request, env, token) {
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE public_token = ?1').bind(token).first();
   if (!row) return htmlPage(messagePageHtml('Smlouva nenalezena', 'Odkaz je neplatný nebo smlouva už neexistuje.'), 404);
   const contract = contractFromRow(row);
+  const signerRaw = cookies(request)[SIGNER_COOKIE];
+  const verifiedSigner = signerRaw ? await verify(signerRaw, env.SESSION_SECRET, 'signer') : null;
+  const signer = verifiedSigner && verifiedSigner.contract === token ? verifiedSigner : null;
   if (request.method !== 'POST') {
     const url = new URL(request.url);
-    return htmlPage(contractPublicPage(contract, { message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : '' }));
+    return htmlPage(contractPublicPage(contract, { signer, message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : '' }));
   }
   // signing
   const fetchSite = request.headers.get('Sec-Fetch-Site');
@@ -9188,20 +9234,24 @@ async function publicContract(request, env, token) {
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   if (await rateLimited(env, 'LOGIN_LIMITER', ip)) return htmlPage(contractPublicPage(contract, { error: 'Příliš mnoho pokusů, zkus to za chvíli.' }), 429);
   if (contractState(row) !== 'awaiting') return htmlPage(contractPublicPage(contract, { error: 'Tuhle smlouvu už podepsat nejde.' }), 400);
+  if (!signer) return htmlPage(contractPublicPage(contract, { error: 'Ověření online ID vypršelo nebo chybí. Ověř se prosím znovu.' }), 403);
+  if (row.signer_online_id && signer.id !== row.signer_online_id) return htmlPage(contractPublicPage(contract, { signer }), 403);
   const form = await request.formData().catch(() => null);
   const name = String(form?.get('name') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
   const role = String(form?.get('role') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
-  if (form?.get('agree') !== '1') return htmlPage(contractPublicPage(contract, { error: 'Pro podpis je potřeba zaškrtnout souhlas se smlouvou.' }), 400);
-  if (name.length < 3) return htmlPage(contractPublicPage(contract, { error: 'Napiš své jméno a příjmení.' }), 400);
+  if (form?.get('agree') !== '1') return htmlPage(contractPublicPage(contract, { signer, error: 'Pro podpis je potřeba zaškrtnout souhlas se smlouvou.' }), 400);
+  if (name.length < 3) return htmlPage(contractPublicPage(contract, { signer, error: 'Napiš své IC jméno a příjmení.' }), 400);
   const nowIso = new Date().toISOString();
-  const updated = await env.DB.prepare('UPDATE contracts SET signed_at = ?2, signed_name = ?3, signed_role = ?4 WHERE id = ?1 AND signed_at IS NULL AND cancelled_at IS NULL')
-    .bind(row.id, nowIso, name, role || null).run();
+  const updated = await env.DB.prepare('UPDATE contracts SET signed_at = ?2, signed_name = ?3, signed_role = ?4, signed_online_id = ?5, signed_online_name = ?6 WHERE id = ?1 AND signed_at IS NULL AND cancelled_at IS NULL')
+    .bind(row.id, nowIso, name, role || null, signer.id, signer.username || null).run();
   if (updated?.meta?.changes) {
     const text = `Smlouva ${row.number} (${row.title}) byla podepsána za ${row.party_name}: ${name}${role ? `, ${role}` : ''}.`;
     if (row.issued_by_id) await notify(env, row.issued_by_id, 'contract_signed', text, 'admin/contracts');
     await botNotify(env, 'contract_signed', [], `✍️ ${text}`);
   }
-  return new Response(null, { status: 303, headers: { Location: `/smlouva/${token}?podepsano=1`, 'Cache-Control': 'no-store' } });
+  const done = new Headers({ Location: `/smlouva/${token}?podepsano=1`, 'Cache-Control': 'no-store' });
+  done.append('Set-Cookie', cookie(SIGNER_COOKIE, '', 0, request));
+  return new Response(null, { status: 303, headers: done });
 }
 
 function messagePageHtml(title, text) {

@@ -10,6 +10,34 @@ const issue = (ctx, cookie, extra = {}) => call(ctx, cookie, 'POST', '/api/contr
 });
 const publicGet = async (ctx, path, init = {}) => worker.fetch(new Request(`https://ems.test${path}`, init), ctx.env, { waitUntil() {} });
 
+// "Ověřit online ID": the Discord sign-in used only to prove who signs
+async function verifySigner(ctx, path, discordId) {
+  const start = await publicGet(ctx, `${path}/overit`);
+  assert.equal(start.status, 302);
+  const location = new URL(start.headers.get('location'));
+  assert.equal(location.searchParams.get('scope'), 'identify', 'jen jméno a ID, nic víc');
+  const state = location.searchParams.get('state');
+  const stateCookie = start.headers.getSetCookie().find((v) => v.startsWith('ems_oauth_state=')).split(';')[0];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/api/oauth2/token')) return Response.json({ access_token: 'token' });
+    if (url.endsWith('/users/@me')) return Response.json({ id: discordId, username: `discord_${discordId}` });
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  try {
+    const callback = await publicGet(ctx, `/auth/callback?code=x&state=${encodeURIComponent(state)}`, { headers: { Cookie: stateCookie } });
+    assert.equal(callback.status, 302);
+    assert.equal(callback.headers.get('location'), `${path}#podpis`);
+    const cookies = callback.headers.getSetCookie();
+    assert.ok(!cookies.some((v) => v.startsWith('ems_session=') && !v.includes('Max-Age=0')), 'podpis nedává přístup na web');
+    return cookies.find((v) => v.startsWith('ems_contract_signer=')).split(';')[0];
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+const signForm = (ctx, path, cookie, fields) => publicGet(ctx, path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'same-origin', ...(cookie ? { Cookie: cookie } : {}) }, body: new URLSearchParams(fields).toString() });
+
 test('vedení vystaví smlouvu z předlohy; číslo, výpočty a vystavitel se doplní sami', async () => {
   const ctx = makeEnv();
   const reader = await login(ctx, '2', READER);
@@ -44,19 +72,28 @@ test('veřejná stránka bez přihlášení: stejná smlouva, podpis druhé stra
   const html = await page.text();
   assert.match(html, /Smlouva čeká na podpis/);
   assert.match(html, /San Andreas State Police/);
-  assert.match(html, /name="agree"/);
+  assert.match(html, /Ověřit online ID a podepsat/);
+  assert.doesNotMatch(html, /name="agree"/, 'bez ověření se formulář neukáže');
   assert.equal((await publicGet(ctx, '/smlouva/neexistuje')).status, 404);
   assert.equal((await publicGet(ctx, `/smlouva/${'0'.repeat(36)}`)).status, 404);
 
-  const sign = (fields) => publicGet(ctx, path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'same-origin' }, body: new URLSearchParams(fields).toString() });
-  assert.equal((await sign({ name: 'Robert Hale' })).status, 400, 'bez souhlasu ne');
-  assert.equal((await publicGet(ctx, path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'cross-site' }, body: 'name=X&agree=1' })).status, 403);
-  const signed = await sign({ name: 'Robert Hale', role: 'Commissioner', agree: '1' });
+  assert.equal((await signForm(ctx, path, null, { name: 'Robert Hale', agree: '1' })).status, 403, 'bez ověření online ID nejde podepsat');
+  const signer = await verifySigner(ctx, path, '555000111222333444');
+  assert.match(await (await publicGet(ctx, path, { headers: { Cookie: signer } })).text(), /Ověřeno přes online ID/);
+  assert.equal((await signForm(ctx, path, signer, { name: 'Robert Hale' })).status, 400, 'bez souhlasu ne');
+  assert.equal((await publicGet(ctx, path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'cross-site', Cookie: signer }, body: 'name=X&agree=1' })).status, 403);
+  const signed = await signForm(ctx, path, signer, { name: 'Robert Hale', role: 'Commissioner', agree: '1' });
   assert.equal(signed.status, 303);
+  const detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body.contract;
+  assert.equal(detail.signedName, 'Robert Hale', 'IC jméno, ne Discord jméno');
+  assert.equal(detail.signedOnlineId, '555000111222333444');
+  assert.equal(detail.signedOnlineName, 'discord_555000111222333444', 'Discord jméno vidí jen SAMS');
   assert.ok(notificationsOf(ctx, '100').some((n) => n.kind === 'contract_signed'));
   const after = await (await publicGet(ctx, path)).text();
   assert.match(after, /Platná smlouva/);
   assert.match(after, /Podepsáno elektronicky/);
+  assert.match(after, /ověřeno přes online ID/);
+  assert.doesNotMatch(after, /discord_555/, 'veřejně se Discord jméno neukazuje');
   assert.doesNotMatch(after, /name="agree"/, 'podruhé podepsat nejde');
 
   // ended yesterday → the sheet says so for everyone
@@ -112,4 +149,20 @@ test('předlohy jdou upravit na webu; vystavené smlouvy se tím nezmění', asy
   assert.equal(created.status, 200);
   assert.equal((await call(ctx, admin, 'DELETE', '/api/contract-templates', { id: created.body.id })).status, 200);
   assert.ok(!(await call(ctx, admin, 'GET', '/api/contracts')).body.templates.some((t) => t.title === 'Vlastní předloha'), 'archivovaná se nenabízí');
+});
+
+test('určené online ID: podepsat smí jen ten účet', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await issue(ctx, admin, { signerOnlineId: 'abc' })).status, 400);
+  const made = (await issue(ctx, admin, { signerOnlineId: '111222333444555666' })).body;
+  const path = new URL(made.publicUrl).pathname;
+  const wrong = await verifySigner(ctx, path, '999888777666555444');
+  assert.match(await (await publicGet(ctx, path, { headers: { Cookie: wrong } })).text(), /může podepsat jen určená osoba/);
+  assert.equal((await signForm(ctx, path, wrong, { name: 'Podvodník', agree: '1' })).status, 403);
+  const right = await verifySigner(ctx, path, '111222333444555666');
+  assert.equal((await signForm(ctx, path, right, { name: 'Robert Hale', agree: '1' })).status, 303);
+  // the verification cookie is only good for its own contract
+  const other = (await issue(ctx, admin)).body;
+  assert.equal((await signForm(ctx, new URL(other.publicUrl).pathname, right, { name: 'X Y', agree: '1' })).status, 403);
 });
