@@ -1,0 +1,76 @@
+/* Smlouvy SAMS — the contract sheet. Shared by the internal app and the
+   public page (/smlouva/<token>) so both show exactly the same document. */
+
+/* ---------- the sheet ---------- */
+.ct-paper { position: relative; box-sizing: border-box; width: 210mm; max-width: none; margin: 0 auto; padding: 20mm 22mm 16mm; overflow: hidden; background: #fff; color: #161616; font: 10.5pt/1.55 Georgia, "Times New Roman", serif; box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
+.ct-paper > * { position: relative; }
+.ct-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 2px solid #1b2a55; font-family: Arial, Helvetica, sans-serif; }
+.ct-org { color: #1b2a55; font-weight: 800; font-size: 12.5pt; line-height: 1.25; }
+.ct-org small { display: block; color: #555; font-weight: 400; font-size: 8pt; }
+.ct-num { text-align: right; color: #444; font-size: 8.5pt; }
+.ct-num b { display: block; color: #111; font: 700 10.5pt "Courier New", monospace; }
+.ct-title { margin: 14mm 0 2mm; text-align: center; font: 700 17pt/1.25 Georgia, serif; letter-spacing: .5px; text-transform: uppercase; text-wrap: balance; }
+.ct-subtitle { margin: 0 0 8mm; text-align: center; color: #444; font-style: italic; font-size: 10pt; }
+.ct-parties { display: grid; gap: 3mm; margin-bottom: 6mm; }
+.ct-party { padding: 3mm 4mm; border-left: 3px solid #1b2a55; background: #f5f6f9; }
+.ct-role { color: #1b2a55; font: 700 8pt Arial, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+.ct-party b { font-size: 11pt; }
+.ct-and { text-align: center; color: #555; font-style: italic; }
+.ct-body p { margin: 0 0 3mm; text-align: justify; }
+.ct-art { margin-top: 6mm; }
+.ct-art h2 { margin: 0 0 2mm; text-align: center; font: 700 10.5pt Arial, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+.ct-art h2 span { display: block; color: #555; font-weight: 400; font-size: 9pt; letter-spacing: .02em; text-transform: none; }
+.ct-body ol, .ct-body ul { margin: 0 0 2mm; padding-left: 7mm; text-align: justify; }
+.ct-body li { margin-bottom: 1.6mm; }
+.ct-body li ol { margin-top: 1.2mm; }
+.ct-fill { padding: 0 1px; border-bottom: 1px dotted #888; background: #fff8d6; }
+.ct-fill.empty { color: #b06d00; font-style: italic; }
+.ct-public .ct-fill, .ct-final .ct-fill { border-bottom: 0; background: none; }
+.ct-signs { display: grid; grid-template-columns: 1fr 1fr; gap: 12mm; margin-top: 14mm; break-inside: avoid; }
+.ct-sign { display: grid; gap: 1.5mm; font: 9.5pt Arial, sans-serif; }
+.ct-place { color: #444; }
+.ct-line { position: relative; height: 22mm; border-bottom: 1px solid #222; }
+.ct-sig { position: absolute; left: 0; bottom: 2mm; color: #1b2a55; font: italic 19pt/1 "Segoe Script", "Brush Script MT", "Snell Roundhand", cursive; }
+.ct-unsigned { position: absolute; left: 0; bottom: 3mm; color: #999; font-style: italic; }
+.ct-stamp { position: absolute; right: -2mm; bottom: -6mm; width: 30mm; height: 30mm; opacity: .9; }
+.ct-who { display: grid; gap: 1px; }
+.ct-who b { font-size: 10pt; }
+.ct-who span { color: #444; }
+.ct-who small { color: #1d7a4a; font-size: 8pt; }
+.ct-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 10mm; padding-top: 2mm; border-top: 1px solid #ccc; color: #666; font: 8pt Arial, sans-serif; }
+/* ended or cancelled: a red stamp across the sheet */
+.ct-void { position: absolute !important; top: 48%; left: 50%; z-index: 2; width: 150%; transform: translate(-50%, -50%) rotate(-28deg); padding: 6mm 0; border-top: 3px solid rgba(180, 20, 30, .75); border-bottom: 3px solid rgba(180, 20, 30, .75); color: rgba(180, 20, 30, .78); text-align: center; font: 800 22pt/1.2 Arial, sans-serif; letter-spacing: .08em; pointer-events: none; }
+.ct-paper.void .ct-body, .ct-paper.void .ct-parties { opacity: .82; }
+
+/* ---------- public page (no login) ---------- */
+body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.ct-shell { display: grid; gap: 14px; max-width: 900px; margin: 0 auto; padding: 18px 16px 48px; }
+.ct-brand { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(150, 177, 204, .2); color: #9db0c6; font-size: 13px; }
+.ct-brand b { color: #e8eef6; }
+.ct-banner { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid rgba(150, 177, 204, .25); border-radius: 14px; background: #0f1d2f; }
+.ct-banner > span { font-size: 24px; }
+.ct-banner b { display: block; font-size: 16px; }
+.ct-banner p { margin: 2px 0 0; color: #9db0c6; font-size: 13.5px; }
+.ct-banner.ok { border-color: rgba(62, 207, 142, .5); }
+.ct-banner.ok b { color: #3ecf8e; }
+.ct-banner.wait { border-color: rgba(245, 165, 36, .55); }
+.ct-banner.wait b { color: #f5a524; }
+.ct-banner.bad { border-color: rgba(255, 107, 116, .55); }
+.ct-banner.bad b { color: #ff6b74; }
+.ct-sheet-wrap { overflow-x: auto; padding: 12px; border-radius: 14px; background: #2b3036; }
+.ct-public .ct-sheet-wrap { -webkit-user-select: none; user-select: none; }
+.ct-signform { display: grid; gap: 10px; padding: 16px; border: 1px solid rgba(62, 207, 180, .45); border-radius: 14px; background: #0f1d2f; }
+.ct-signform h2 { margin: 0; font-size: 17px; }
+.ct-signform p { margin: 0; color: #9db0c6; font-size: 13.5px; }
+.ct-signform label { display: grid; gap: 4px; color: #9db0c6; font-size: 12.5px; font-weight: 700; }
+.ct-signform input:not([type="checkbox"]) { min-height: 40px; padding: 0 12px; border: 1px solid rgba(150, 177, 204, .35); border-radius: 10px; background: #0b1626; color: #e8eef6; font: inherit; }
+.ct-signform .ct-check { display: flex; align-items: center; gap: 8px; color: #e8eef6; font-size: 14px; font-weight: 600; }
+.ct-signform .ct-check input { width: 18px; height: 18px; accent-color: #3ecfb4; }
+.ct-signform button { justify-self: start; min-height: 42px; padding: 0 18px; border: 0; border-radius: 11px; background: #3ecfb4; color: #062a24; font: inherit; font-weight: 800; cursor: pointer; }
+.ct-error { color: #ff6b74 !important; font-weight: 700; }
+.ct-note { margin: 0; color: #6f8399; font-size: 12px; text-align: center; }
+/* the other party only reads it online — no printing or saving the sheet */
+@media print {
+  body.ct-public * { visibility: hidden !important; }
+  body.ct-public::before { content: "Tuto smlouvu nelze tisknout — je dostupná pouze online."; visibility: visible; display: block; padding: 40px; font: 16pt Arial, sans-serif; color: #000; }
+}

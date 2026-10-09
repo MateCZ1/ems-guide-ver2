@@ -81,6 +81,10 @@ async function route(request, env) {
     return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }
   if (url.pathname === '/assets/server-icon.png') return secure(await env.ASSETS.fetch(request), false);
+  // contracts are readable (and signable) by the other party without a login
+  if (url.pathname === '/contract.css') return secure(await env.ASSETS.fetch(request), false);
+  const contractRoute = url.pathname.match(/^\/smlouva\/([^/]+)$/);
+  if (contractRoute && ['GET', 'HEAD', 'POST'].includes(request.method)) return publicContract(request, env, contractRoute[1]);
 
   if (url.pathname === '/auth/login' || url.pathname === '/auth/callback') {
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
@@ -296,6 +300,15 @@ async function route(request, env) {
   if (url.pathname === '/api/promotions/vote' && request.method === 'POST') return votePromotionRequest(request, env, session);
   if (url.pathname === '/api/promotions/execute' && request.method === 'POST') return executePromotionRequest(request, env, session);
   if (url.pathname === '/api/promotions/delete' && request.method === 'POST') return deletePromotionRequest(request, env, session);
+  if (url.pathname === '/api/contracts' && request.method === 'GET') return listContracts(request, env, session);
+  if (url.pathname === '/api/contracts' && request.method === 'POST') return issueContract(request, env, session);
+  if (url.pathname === '/api/contracts' && request.method === 'DELETE') return deleteContract(request, env, session);
+  if (url.pathname === '/api/contracts/detail' && request.method === 'GET') return getContractDetail(url, env, session, request);
+  if (url.pathname === '/api/contracts/preview' && request.method === 'POST') return previewContract(request, env, session);
+  if (url.pathname === '/api/contracts/cancel' && request.method === 'POST') return cancelContract(request, env, session);
+  if (url.pathname === '/api/contract-templates' && request.method === 'GET') return listContractTemplates(env, session);
+  if (url.pathname === '/api/contract-templates' && request.method === 'POST') return saveContractTemplate(request, env, session);
+  if (url.pathname === '/api/contract-templates' && request.method === 'DELETE') return archiveContractTemplate(request, env, session);
   if (url.pathname === '/api/rules' && request.method === 'GET') return getInternalRules(env, session);
   if (url.pathname === '/api/rules' && request.method === 'POST') return saveInternalRule(request, env, session);
   if (url.pathname === '/api/rules' && request.method === 'DELETE') return deleteInternalRule(request, env, session);
@@ -4680,6 +4693,8 @@ const BOT_EVENTS = [
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
   { key: 'msu_request', audience: 'channel', label: 'Žádost o zkoušku MSU', who: 'Když si někdo zažádá o zkoušku MSU.' },
   { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
+  { key: 'contract_expiring', audience: 'channel', label: 'Smlouva brzy končí', who: '7 dní před koncem platnosti smlouvy (v 9:00). Vyber kanál vedení.' },
+  { key: 'contract_signed', audience: 'channel', label: 'Smlouva podepsána druhou stranou', who: 'Když druhá strana podepíše smlouvu přes odkaz.' },
   { key: 'activity_check', audience: 'channel', label: 'Kontrola aktivity vyhlášena', who: 'Když admin vyhlásí kontrolu aktivity (označí obecnou roli EMS).' },
   { key: 'rules_published', audience: 'channel', label: 'Nové znění interních předpisů', who: 'Když admin zveřejní novou verzi předpisů, kterou musí všichni potvrdit.' },
   { key: 'cash_reminder', audience: 'channel', label: 'Chybí stav kasy', who: 'V neděli v 18:00 a v pondělí ve 12:00, jen když ještě nikdo nezapsal stav kasy k té neděli. Vyber kanál a roli adminů.' },
@@ -6217,6 +6232,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('event reminders', () => remindCalendarEvents(env, now));
   await run('cash reminder', () => remindCashBalance(env, now));
   await run('activity check reminder', () => remindActivityCheck(env, now));
+  await run('contract expiry', () => remindExpiringContracts(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
   await run('backup', () => backupSlot(env, now));
   if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));
@@ -8693,6 +8709,521 @@ function secure(response, protectedContent, cache = null) {
   result.headers.set('X-Frame-Options', 'DENY');
   result.headers.set('X-Robots-Tag', 'noindex, nofollow');
   return result;
+}
+
+// ---------- smlouvy ----------
+// Leadership issues contracts from templates edited on the web. A contract is
+// readable by the other party without logging in (unguessable link), can be
+// signed there, and shows "pozbyla platnosti" by itself once it ends.
+const CONTRACT_FIELD_TYPES = new Set(['text', 'textarea', 'number', 'money', 'date', 'select', 'list']);
+const CONTRACT_KEY_RE = /^[a-z][a-z0-9_]{0,29}$/;
+const CONTRACT_BUILTIN_KEYS = new Set(['cislo', 'sams_zastupce', 'sams_funkce', 'strana', 'strana_adresa', 'strana_zastupce', 'strana_funkce', 'od', 'do', 'doba', 'mesice', 'dnes']);
+
+const czDateLong = (ymd) => {
+  if (!isYmd(String(ymd || ''))) return '';
+  const [y, m, d] = ymd.split('-').map(Number);
+  return `${d}. ${m}. ${y}`;
+};
+const formatMoney = (value) => `${Math.round(Number(value) || 0).toLocaleString('cs-CZ').replace(/ /g, ' ')} $`;
+const contractNumberValue = (raw) => Number(String(raw ?? '').replace(/\s/g, '').replace(',', '.').replace(/[^0-9.\-]/g, '')) || 0;
+
+function contractMonths(from, to) {
+  if (!isYmd(from) || !isYmd(to || '')) return 1;
+  const days = (new Date(`${to}T12:00:00Z`) - new Date(`${from}T12:00:00Z`)) / 86400e3 + 1;
+  return Math.max(1, Math.round(days / 30.44));
+}
+
+// {{= pocet * cena * mesice | $}} — only numbers, field names and + - * / ( )
+function evaluateContractExpression(expression, numbers) {
+  const tokens = String(expression).match(/\d+(?:[.,]\d+)?|[a-z][a-z0-9_]*|[-+*/()]/gi) || [];
+  if (tokens.join('') !== String(expression).replace(/\s+/g, '')) return null;
+  let index = 0;
+  const peek = () => tokens[index];
+  const factor = () => {
+    const token = tokens[index++];
+    if (token === '(') { const value = sum(); index++; return value; }
+    if (token === '-') return -factor();
+    if (/^\d/.test(token || '')) return Number(token.replace(',', '.'));
+    if (/^[a-z]/i.test(token || '')) return numbers[token] ?? 0;
+    throw new Error('bad');
+  };
+  const product = () => {
+    let value = factor();
+    while (peek() === '*' || peek() === '/') { const op = tokens[index++]; const right = factor(); value = op === '*' ? value * right : (right ? value / right : 0); }
+    return value;
+  };
+  const sum = () => {
+    let value = product();
+    while (peek() === '+' || peek() === '-') { const op = tokens[index++]; const right = product(); value = op === '+' ? value + right : value - right; }
+    return value;
+  };
+  try {
+    const value = sum();
+    return index === tokens.length && Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function contractContext(contract) {
+  const fields = Array.isArray(contract.fields) ? contract.fields : [];
+  const values = contract.values || {};
+  const months = contract.validTo ? contractMonths(contract.validFrom, contract.validTo) : 1;
+  const builtins = {
+    cislo: contract.number || 'SAMS-SM-…',
+    sams_zastupce: contract.issuedByName || '',
+    sams_funkce: contract.issuedByRole || '',
+    strana: contract.partyName || '',
+    strana_adresa: contract.partyAddress || '',
+    strana_zastupce: contract.partyRep || '',
+    strana_funkce: contract.partyRepRole || '',
+    od: czDateLong(contract.validFrom),
+    do: contract.validTo ? czDateLong(contract.validTo) : 'odvolání (na dobu neurčitou)',
+    doba: contract.validTo ? `na dobu určitou do ${czDateLong(contract.validTo)}` : 'na dobu neurčitou',
+    mesice: String(months),
+    dnes: czDateLong(pragueDate()),
+  };
+  const numbers = { mesice: months };
+  for (const field of fields) numbers[field.key] = contractNumberValue(values[field.key]);
+  return { fields, values, builtins, numbers };
+}
+
+const fillSpan = (text) => `<span class="ct-fill">${escapeHtml(text)}</span>`;
+const missingSpan = (label) => `<span class="ct-fill empty">[${escapeHtml(label)}]</span>`;
+
+function contractPlaceholder(raw, ctx) {
+  const inner = raw.trim();
+  if (inner.startsWith('=')) {
+    const [expression, format] = inner.slice(1).split('|').map((part) => part.trim());
+    const value = evaluateContractExpression(expression, ctx.numbers);
+    if (value === null) return missingSpan('chyba ve výpočtu');
+    return fillSpan(format === '$' ? formatMoney(value) : Number(value.toFixed(2)).toLocaleString('cs-CZ'));
+  }
+  const [key, filter] = inner.split('|').map((part) => part.trim());
+  if (CONTRACT_BUILTIN_KEYS.has(key)) {
+    const value = ctx.builtins[key];
+    return value ? fillSpan(value) : missingSpan(key);
+  }
+  const field = ctx.fields.find((item) => item.key === key);
+  if (!field) return missingSpan(`neznámé pole ${key}`);
+  const value = String(ctx.values[key] ?? '').trim();
+  if (!value) return missingSpan(field.label);
+  if (field.type === 'money') return fillSpan(formatMoney(contractNumberValue(value)));
+  if (field.type === 'date') return fillSpan(czDateLong(value) || value);
+  if (field.type === 'list') return fillSpan(value.split('\n').map((item) => item.trim()).filter(Boolean).join(', '));
+  if (filter === 'velka') return fillSpan(value.toLocaleUpperCase('cs'));
+  return fillSpan(value);
+}
+
+// Template text → HTML: escape, expand {{list|seznam}} lines, fill
+// placeholders, then a tiny markdown (## articles, 1. items, nested - items).
+function renderContractBody(body, ctx) {
+  const lines = [];
+  for (const rawLine of String(body || '').split('\n')) {
+    const listMatch = rawLine.match(/^(\s*)\{\{\s*([a-z][a-z0-9_]*)\s*\|\s*seznam\s*\}\}\s*$/);
+    if (listMatch) {
+      const value = String(ctx.values[listMatch[2]] ?? '');
+      const items = value.split('\n').map((item) => item.trim()).filter(Boolean);
+      const field = ctx.fields.find((item) => item.key === listMatch[2]);
+      if (!items.length) lines.push(`${listMatch[1] || '   '}- ${missingSpan(field?.label || listMatch[2])}`);
+      for (const item of items) lines.push(`${listMatch[1] || '   '}- ${fillSpan(item)}`);
+      continue;
+    }
+    lines.push(escapeHtml(rawLine).replace(/\{\{([^}]{1,120})\}\}/g, (_, inner) => contractPlaceholder(inner, ctx)));
+  }
+  const inline = (text) => text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*(?!\s)(.+?)\*(?=[\s).,;:]|$)/g, '$1<em>$2</em>');
+  let html = '';
+  let inArticle = false;
+  let list = null; // 'ol' | 'ul'
+  let item = null;
+  let sub = false;
+  const closeSub = () => { if (sub) { item += '</ol>'; sub = false; } };
+  const closeItem = () => { if (item !== null) { closeSub(); html += `<li>${item}</li>`; item = null; } };
+  const closeList = () => { closeItem(); if (list) { html += `</${list}>`; list = null; } };
+  for (const line of lines) {
+    const heading = line.match(/^##\s+(.+)$/);
+    const numbered = line.match(/^\d+\.\s+(.*)$/);
+    const bullet = line.match(/^-\s+(.*)$/);
+    const nested = line.match(/^\s{2,}-\s+(.*)$/);
+    if (heading) {
+      closeList();
+      if (inArticle) html += '</section>';
+      const [title, subtitle] = heading[1].split('|').map((part) => part.trim());
+      html += `<section class="ct-art"><h2>${inline(title)}${subtitle ? `<span>${inline(subtitle)}</span>` : ''}</h2>`;
+      inArticle = true;
+    } else if (numbered || bullet) {
+      const kind = numbered ? 'ol' : 'ul';
+      if (list !== kind) { closeList(); html += `<${kind}>`; list = kind; }
+      closeItem();
+      item = inline((numbered || bullet)[1]);
+    } else if (nested && item !== null) {
+      if (!sub) { item += '<ol type="a">'; sub = true; }
+      item += `<li>${inline(nested[1])}</li>`;
+    } else if (!line.trim()) {
+      closeList();
+    } else if (item !== null && /^\s+/.test(line)) {
+      closeSub();
+      item += ` ${inline(line.trim())}`;
+    } else {
+      closeList();
+      html += `<p>${inline(line.trim())}</p>`;
+    }
+  }
+  closeList();
+  if (inArticle) html += '</section>';
+  return html;
+}
+
+const SAMS_STAMP_SVG = `<svg class="ct-stamp" viewBox="0 0 200 200" aria-hidden="true"><defs><path id="ctStampPath" d="M100,100 m-72,0 a72,72 0 1,1 144,0 a72,72 0 1,1 -144,0"/></defs><g fill="none" stroke="#1b3a8a"><circle cx="100" cy="100" r="92" stroke-width="5"/><circle cx="100" cy="100" r="58" stroke-width="2.5"/></g><text fill="#1b3a8a" font-family="Arial, sans-serif" font-weight="700" font-size="15" letter-spacing="2.4"><textPath href="#ctStampPath">SAN ANDREAS MEDICAL SERVICES • SAMS •</textPath></text><g fill="#1b3a8a" transform="translate(100 100)"><rect x="-8" y="-32" width="16" height="64" rx="2"/><rect x="-8" y="-32" width="16" height="64" rx="2" transform="rotate(60)"/><rect x="-8" y="-32" width="16" height="64" rx="2" transform="rotate(-60)"/></g></svg>`;
+
+function contractState(row, today = pragueDate()) {
+  if (row.cancelled_at || row.cancelledAt) return 'cancelled';
+  const to = row.valid_to ?? row.validTo;
+  if (to && today > to) return 'expired';
+  const from = row.valid_from ?? row.validFrom;
+  if (!(row.signed_at || row.signedAt)) return 'awaiting';
+  if (from && today < from) return 'upcoming';
+  return 'active';
+}
+
+// The contract sheet — identical for leadership and for the other party.
+function renderContractSheet(contract) {
+  const ctx = contractContext(contract);
+  const state = contractState(contract);
+  const surname = String(contract.issuedByName || '').trim().split(/\s+/).pop() || '';
+  const party = contract.partyKind === 'person';
+  const voidLabel = state === 'expired' ? `Smlouva pozbyla platnosti dne ${czDateLong(contract.validTo)}`
+    : state === 'cancelled' ? `Smlouva zrušena dne ${czDateLong(pragueDate(new Date(contract.cancelledAt)))}` : '';
+  return `<article class="ct-paper${voidLabel ? ' void' : ''}">
+    ${voidLabel ? `<div class="ct-void" role="note">${escapeHtml(voidLabel.toUpperCase())}</div>` : ''}
+    <div class="ct-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center · Los Santos · licence HC-96</small></div><div class="ct-num">Číslo smlouvy<b>${escapeHtml(contract.number || 'SAMS-SM-…')}</b></div></div>
+    <h1 class="ct-title">${escapeHtml(contract.title)}</h1>
+    ${contract.subtitle ? `<p class="ct-subtitle">${escapeHtml(contract.subtitle)}</p>` : ''}
+    <div class="ct-parties">
+      <div class="ct-party"><div class="ct-role">${escapeHtml(contract.samsLabel)}</div><b>San Andreas Medical Services</b><br>se sídlem Pillbox Hill Medical Center, Los Santos<br>zastoupená: ${contract.issuedByName ? fillSpan(contract.issuedByName) : missingSpan('kdo vystavuje')}${contract.issuedByRole ? `, ${fillSpan(contract.issuedByRole)}` : ''}<br><i>(dále jen „SAMS“)</i></div>
+      <div class="ct-and">a</div>
+      <div class="ct-party"><div class="ct-role">${escapeHtml(contract.partyLabel)}</div><b>${contract.partyName ? fillSpan(contract.partyName) : missingSpan(party ? 'jméno a příjmení' : 'název')}</b><br>${party ? 'bytem' : 'se sídlem'} ${contract.partyAddress ? fillSpan(contract.partyAddress) : missingSpan('adresa')}${!party && (contract.partyRep || contract.partyRepRole) ? `<br>zastoupená: ${contract.partyRep ? fillSpan(contract.partyRep) : missingSpan('zástupce')}${contract.partyRepRole ? `, ${fillSpan(contract.partyRepRole)}` : ''}` : ''}<br><i>(dále jen „${escapeHtml(contract.partyShort)}“)</i></div>
+    </div>
+    <div class="ct-body">${renderContractBody(contract.body, ctx)}</div>
+    <div class="ct-signs">
+      <div class="ct-sign"><div class="ct-place">V Los Santos dne ${escapeHtml(czDateLong(pragueDate(new Date(contract.createdAt || Date.now()))))}</div>
+        <div class="ct-line"><span class="ct-sig">${escapeHtml(surname)}</span>${SAMS_STAMP_SVG}</div>
+        <div class="ct-who"><b>${escapeHtml(contract.issuedByName || '')}</b><span>${escapeHtml(contract.issuedByRole || '')}<br>za SAMS (${escapeHtml(contract.samsLabel.toLocaleLowerCase('cs'))})</span></div></div>
+      <div class="ct-sign"><div class="ct-place">${contract.signedAt ? `V Los Santos dne ${escapeHtml(czDateLong(pragueDate(new Date(contract.signedAt))))}` : 'V Los Santos dne ____________'}</div>
+        <div class="ct-line">${contract.signedAt ? `<span class="ct-sig">${escapeHtml(String(contract.signedName).trim().split(/\s+/).pop())}</span>` : '<span class="ct-unsigned">čeká na podpis</span>'}</div>
+        <div class="ct-who"><b>${escapeHtml(contract.signedName || (party ? contract.partyName : contract.partyRep) || '')}</b><span>${escapeHtml(contract.signedRole || (party ? '' : contract.partyRepRole) || '')}${party ? '' : `<br>za ${escapeHtml(contract.partyName || '')}`} (${escapeHtml(contract.partyShort)})</span>${contract.signedAt ? `<small>Podepsáno elektronicky ${escapeHtml(czDateTime(contract.signedAt))}</small>` : ''}</div></div>
+    </div>
+    <div class="ct-foot"><span>Smlouva č. ${escapeHtml(contract.number || '')}</span><span>Vedeno elektronicky v systému San Andreas Medical Services</span></div>
+  </article>`;
+}
+
+function contractFromRow(row) {
+  let values = {};
+  let fields = [];
+  try { values = JSON.parse(row.values_json || '{}'); } catch { values = {}; }
+  try { fields = JSON.parse(row.fields_json || '[]'); } catch { fields = []; }
+  return {
+    id: row.id, number: row.number, templateId: row.template_id, title: row.title, subtitle: row.subtitle || '',
+    samsLabel: row.sams_label, partyLabel: row.party_label, partyShort: row.party_short, body: row.body, values, fields,
+    partyKind: row.party_kind, partyName: row.party_name, partyAddress: row.party_address || '', partyRep: row.party_rep || '', partyRepRole: row.party_rep_role || '',
+    validFrom: row.valid_from, validTo: row.valid_to || null, issuedByName: row.issued_by_name, issuedByRole: row.issued_by_role || '',
+    createdAt: row.created_at, signedAt: row.signed_at || null, signedName: row.signed_name || '', signedRole: row.signed_role || '',
+    cancelledAt: row.cancelled_at || null, cancelledBy: row.cancelled_by_name || '', cancelReason: row.cancel_reason || '', publicToken: row.public_token,
+  };
+}
+
+function contractPublicUrl(env, token, request) {
+  const base = String(env.SITE_URL || '').trim().replace(/\/+$/, '') || (request ? new URL(request.url).origin : '');
+  return `${base}/smlouva/${token}`;
+}
+
+function parseTemplateFields(raw) {
+  let fields = raw;
+  if (typeof raw === 'string') { try { fields = JSON.parse(raw); } catch { fields = []; } }
+  return (Array.isArray(fields) ? fields : []).slice(0, 30).map((field) => ({
+    key: String(field?.key || '').trim(),
+    label: String(field?.label || '').slice(0, 120).trim(),
+    type: CONTRACT_FIELD_TYPES.has(field?.type) ? field.type : 'text',
+    default: String(field?.default ?? '').slice(0, 2000),
+    options: field?.type === 'select' ? (Array.isArray(field.options) ? field.options : String(field.options || '').split('\n')).map((option) => String(option).slice(0, 200).trim()).filter(Boolean).slice(0, 20) : undefined,
+  })).filter((field) => CONTRACT_KEY_RE.test(field.key) && !CONTRACT_BUILTIN_KEYS.has(field.key) && field.label);
+}
+
+function templateView(row) {
+  return {
+    id: row.id, title: row.title, subtitle: row.subtitle || '', description: row.description || '',
+    samsLabel: row.sams_label, partyLabel: row.party_label, partyShort: row.party_short, defaultMonths: row.default_months,
+    fields: parseTemplateFields(row.fields), body: row.body, active: Boolean(row.active), updatedAt: row.updated_at, updatedBy: row.updated_by_name || '',
+  };
+}
+
+async function issuerRole(env, session) {
+  const [member, positions] = await Promise.all([
+    env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1').bind(session.sub).first(),
+    loadRosterPositions(env),
+  ]);
+  return member ? resolveCurrentPositionName(positions, member.tag) : '';
+}
+
+async function issuerName(env, session) {
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  return member?.full_name || session.displayName || 'SAMS';
+}
+
+// Builds an (unsaved) contract from a form payload + its template.
+async function contractDraft(env, session, body) {
+  let template = null;
+  if (body?.template && typeof body.template === 'object') {
+    template = { title: String(body.template.title || 'Smlouva'), subtitle: String(body.template.subtitle || ''), sams_label: String(body.template.samsLabel || 'SAMS'),
+      party_label: String(body.template.partyLabel || 'Druhá strana'), party_short: String(body.template.partyShort || 'druhá strana'), fields: body.template.fields, body: String(body.template.body || ''), id: null };
+  } else {
+    template = await env.DB.prepare('SELECT * FROM contract_templates WHERE id = ?1').bind(String(body?.templateId || '')).first();
+  }
+  if (!template) return null;
+  const fields = parseTemplateFields(template.fields);
+  const rawValues = body?.values && typeof body.values === 'object' ? body.values : {};
+  const values = Object.fromEntries(fields.map((field) => [field.key, String(rawValues[field.key] ?? '').slice(0, 4000)]));
+  const validFrom = isYmd(String(body?.validFrom || '')) ? body.validFrom : pragueDate();
+  const validTo = body?.indefinite ? null : (isYmd(String(body?.validTo || '')) ? body.validTo : null);
+  return {
+    templateId: template.id, title: String(body?.title || template.title).slice(0, 160).trim() || template.title, subtitle: template.subtitle || '',
+    samsLabel: template.sams_label, partyLabel: template.party_label, partyShort: template.party_short, body: template.body, fields, values,
+    partyKind: body?.partyKind === 'person' ? 'person' : 'org', partyName: String(body?.partyName || '').slice(0, 160).trim(),
+    partyAddress: String(body?.partyAddress || '').slice(0, 200).trim(), partyRep: String(body?.partyRep || '').slice(0, 120).trim(), partyRepRole: String(body?.partyRepRole || '').slice(0, 120).trim(),
+    validFrom, validTo, issuedByName: await issuerName(env, session), issuedByRole: String(body?.samsRole ?? '').slice(0, 120).trim() || await issuerRole(env, session),
+    createdAt: new Date().toISOString(), number: null, signedAt: null, cancelledAt: null,
+  };
+}
+
+async function previewContract(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Smlouvy vystavuje vedení (správci).' }, 403);
+  const body = await readBody(request);
+  const draft = await contractDraft(env, session, body);
+  if (!draft) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
+  return json({ ok: true, html: renderContractSheet(draft), issuedByName: draft.issuedByName, issuedByRole: draft.issuedByRole });
+}
+
+async function issueContract(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Smlouvy vystavuje vedení (správci).' }, 403);
+  const body = await readBody(request);
+  const draft = await contractDraft(env, session, body);
+  if (!draft) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
+  if (!draft.partyName) return json({ ok: false, error: 'Vyplň druhou smluvní stranu.' }, 400);
+  if (!draft.partyAddress) return json({ ok: false, error: 'Vyplň sídlo / adresu druhé strany.' }, 400);
+  if (!body?.indefinite && !draft.validTo) return json({ ok: false, error: 'Vyplň, do kdy smlouva platí (nebo zaškrtni „na dobu neurčitou“).' }, 400);
+  if (draft.validTo && draft.validTo < draft.validFrom) return json({ ok: false, error: 'Konec platnosti musí být po jejím začátku.' }, 400);
+  const missing = draft.fields.filter((field) => !String(draft.values[field.key] || '').trim()).map((field) => field.label);
+  if (missing.length) return json({ ok: false, error: `Vyplň: ${missing.join(', ')}.` }, 400);
+  const year = pragueDate().slice(0, 4);
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM contracts WHERE number LIKE ?1').bind(`SAMS-SM-${year}-%`).first();
+  const number = `SAMS-SM-${year}-${String((count?.n || 0) + 1).padStart(3, '0')}`;
+  const id = crypto.randomUUID();
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  await env.DB.prepare(
+    `INSERT INTO contracts (id, number, template_id, title, subtitle, sams_label, party_label, party_short, body, values_json, party_kind, party_name, party_address, party_rep, party_rep_role,
+       valid_from, valid_to, issued_by_id, issued_by_name, issued_by_role, created_at, public_token, fields_json)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)`
+  ).bind(id, number, draft.templateId, draft.title, draft.subtitle, draft.samsLabel, draft.partyLabel, draft.partyShort, draft.body, JSON.stringify(draft.values), draft.partyKind, draft.partyName,
+    draft.partyAddress || null, draft.partyRep || null, draft.partyRepRole || null, draft.validFrom, draft.validTo, session.sub, draft.issuedByName, draft.issuedByRole || null, draft.createdAt, token, JSON.stringify(draft.fields)).run();
+  await logActivity(env, session, 'contract.issue', `${number} — ${draft.title} (${draft.partyName})`, { id });
+  return json({ ok: true, id, number, publicUrl: contractPublicUrl(env, token, request) });
+}
+
+async function listContracts(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  const [{ results }, { results: templates }] = await Promise.all([
+    env.DB.prepare('SELECT * FROM contracts ORDER BY created_at DESC LIMIT 300').all(),
+    env.DB.prepare('SELECT * FROM contract_templates WHERE active = 1 ORDER BY sort_order ASC, title ASC').all(),
+  ]);
+  const today = pragueDate();
+  return json({
+    ok: true,
+    contracts: (results || []).map((row) => ({
+      id: row.id, number: row.number, title: row.title, partyName: row.party_name, validFrom: row.valid_from, validTo: row.valid_to || null,
+      state: contractState(row, today), signedName: row.signed_name || '', signedAt: row.signed_at || null, issuedBy: row.issued_by_name, createdAt: row.created_at,
+      daysLeft: row.valid_to ? Math.round((new Date(`${row.valid_to}T12:00:00Z`) - new Date(`${today}T12:00:00Z`)) / 86400e3) : null,
+      publicUrl: contractPublicUrl(env, row.public_token, request),
+    })),
+    templates: (templates || []).map(templateView),
+    me: { name: await issuerName(env, session), role: await issuerRole(env, session) },
+  });
+}
+
+async function getContractDetail(url, env, session, request) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(url.searchParams.get('id') || '')).first();
+  if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  const contract = contractFromRow(row);
+  const { body, publicToken, ...rest } = contract;
+  return json({ ok: true, contract: { ...rest, state: contractState(row) }, html: renderContractSheet(contract), publicUrl: contractPublicUrl(env, row.public_token, request) });
+}
+
+async function cancelContract(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  if (row.cancelled_at) return json({ ok: false, error: 'Smlouva už je zrušená.' }, 400);
+  await env.DB.prepare('UPDATE contracts SET cancelled_at = ?2, cancelled_by_name = ?3, cancel_reason = ?4 WHERE id = ?1')
+    .bind(row.id, new Date().toISOString(), session.displayName || null, String(body?.reason || '').slice(0, 300).trim() || null).run();
+  await logActivity(env, session, 'contract.cancel', `${row.number} — ${row.title}`, { id: row.id });
+  return json({ ok: true });
+}
+
+async function deleteContract(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  // a signed contract is a record — it can be cancelled, deleted only by a super admin
+  if (row.signed_at && !isSuperAdmin(session)) return json({ ok: false, error: 'Podepsanou smlouvu může smazat jen super admin. Můžeš ji zrušit.' }, 403);
+  await env.DB.prepare('DELETE FROM contracts WHERE id = ?1').bind(row.id).run();
+  await logActivity(env, session, 'contract.delete', `${row.number} — ${row.title}`, { id: row.id });
+  return json({ ok: true });
+}
+
+async function listContractTemplates(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  const { results } = await env.DB.prepare('SELECT * FROM contract_templates ORDER BY active DESC, sort_order ASC, title ASC').all();
+  return json({ ok: true, templates: (results || []).map(templateView) });
+}
+
+async function saveContractTemplate(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Předlohy upravuje vedení (správci).' }, 403);
+  const body = await readBody(request);
+  const title = String(body?.title || '').slice(0, 160).trim();
+  const text = String(body?.body || '').slice(0, 30000);
+  if (!title || !text.trim()) return json({ ok: false, error: 'Předloha musí mít název a text.' }, 400);
+  const fields = parseTemplateFields(body?.fields);
+  const keys = fields.map((field) => field.key);
+  if (new Set(keys).size !== keys.length) return json({ ok: false, error: 'Dvě pole mají stejný klíč.' }, 400);
+  const months = Number(body?.defaultMonths);
+  const values = [title, String(body?.subtitle || '').slice(0, 300).trim() || null, String(body?.description || '').slice(0, 300).trim() || null,
+    String(body?.samsLabel || 'SAMS').slice(0, 40).trim() || 'SAMS', String(body?.partyLabel || 'Druhá strana').slice(0, 40).trim() || 'Druhá strana',
+    String(body?.partyShort || 'druhá strana').slice(0, 40).trim() || 'druhá strana', Number.isInteger(months) && months >= 0 && months <= 36 ? months : 1,
+    JSON.stringify(fields), text, new Date().toISOString(), session.displayName || null];
+  const id = String(body?.id || '').trim();
+  if (id) {
+    const existing = await env.DB.prepare('SELECT id FROM contract_templates WHERE id = ?1').bind(id).first();
+    if (!existing) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
+    await env.DB.prepare('UPDATE contract_templates SET title = ?2, subtitle = ?3, description = ?4, sams_label = ?5, party_label = ?6, party_short = ?7, default_months = ?8, fields = ?9, body = ?10, updated_at = ?11, updated_by_name = ?12, active = 1 WHERE id = ?1')
+      .bind(id, ...values).run();
+    await logActivity(env, session, 'contract.template_update', title, { id });
+    return json({ ok: true, id });
+  }
+  const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM contract_templates').first();
+  const newId = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO contract_templates (id, key, title, subtitle, description, sams_label, party_label, party_short, default_months, fields, body, updated_at, updated_by_name, sort_order, active) VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)')
+    .bind(newId, ...values, (last?.n || 0) + 10).run();
+  await logActivity(env, session, 'contract.template_create', title, { id: newId });
+  return json({ ok: true, id: newId });
+}
+
+async function archiveContractTemplate(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Předlohy upravuje vedení (správci).' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT id, title FROM contract_templates WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
+  await env.DB.prepare('UPDATE contract_templates SET active = 0 WHERE id = ?1').bind(row.id).run();
+  await logActivity(env, session, 'contract.template_archive', row.title, { id: row.id });
+  return json({ ok: true });
+}
+
+// --- public page (no login) ---
+const CONTRACT_TOKEN_RE = /^[a-f0-9]{36}$/;
+
+function contractPublicPage(contract, { message = '', error = '' } = {}) {
+  const state = contractState(contract);
+  const banner = {
+    awaiting: ['wait', '✍️', 'Smlouva čeká na podpis', 'Přečti si ji a pokud souhlasíš, podepiš ji dole pod smlouvou.'],
+    upcoming: ['ok', '✅', 'Podepsaná smlouva', `Platí od ${czDateLong(contract.validFrom)}.`],
+    active: ['ok', '✅', 'Platná smlouva', contract.validTo ? `Platí do ${czDateLong(contract.validTo)}.` : 'Platí na dobu neurčitou.'],
+    expired: ['bad', '⌛', 'Smlouva pozbyla platnosti', `Platnost skončila ${czDateLong(contract.validTo)}.`],
+    cancelled: ['bad', '⛔', 'Smlouva byla zrušena', `Zrušena ${czDateLong(pragueDate(new Date(contract.cancelledAt)))}${contract.cancelReason ? ` — ${contract.cancelReason}` : ''}.`],
+  }[state];
+  const party = contract.partyKind === 'person';
+  return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
+<title>Smlouva ${escapeHtml(contract.number)} · San Andreas Medical Services</title><link rel="stylesheet" href="/contract.css"></head>
+<body class="ct-public"><main class="ct-shell">
+  <header class="ct-brand"><b>San Andreas Medical Services</b><span>Smlouva č. ${escapeHtml(contract.number)}</span></header>
+  <div class="ct-banner ${banner[0]}"><span aria-hidden="true">${banner[1]}</span><div><b>${escapeHtml(banner[2])}</b><p>${escapeHtml(banner[3])}</p></div></div>
+  ${message ? `<div class="ct-banner ok"><span aria-hidden="true">✔</span><div><b>${escapeHtml(message)}</b></div></div>` : ''}
+  <div class="ct-sheet-wrap">${renderContractSheet(contract)}</div>
+  ${state === 'awaiting' ? `<form class="ct-signform" method="post">
+    <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
+    <p>Podpisem potvrzuješ, že ${party ? 'souhlasíš' : `jsi oprávněn/a jednat za ${escapeHtml(contract.partyName)} a souhlasíš`} se zněním smlouvy výše.</p>
+    ${error ? `<p class="ct-error" role="alert">${escapeHtml(error)}</p>` : ''}
+    <label>Jméno a příjmení<input name="name" required maxlength="80" value="${escapeHtml(party ? contract.partyName : contract.partyRep)}" autocomplete="off"></label>
+    ${party ? '' : `<label>Funkce<input name="role" maxlength="80" value="${escapeHtml(contract.partyRepRole)}" autocomplete="off"></label>`}
+    <label class="ct-check"><input type="checkbox" name="agree" value="1" required> Přečetl/a jsem smlouvu a souhlasím s ní.</label>
+    <button type="submit">Podepsat smlouvu</button>
+  </form>` : ''}
+  <p class="ct-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online na tomto odkazu.</p>
+</main>
+<script>
+  document.addEventListener('contextmenu', function (e) { if (e.target.closest('.ct-sheet-wrap')) e.preventDefault(); });
+  document.addEventListener('keydown', function (e) { var k = (e.key || '').toLowerCase(); if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'p')) e.preventDefault(); });
+  function fit() { var wrap = document.querySelector('.ct-sheet-wrap'), paper = document.querySelector('.ct-paper'); if (!wrap || !paper) return; paper.style.zoom = 1; paper.style.zoom = Math.min(1, (wrap.clientWidth - 24) / paper.offsetWidth); }
+  window.addEventListener('resize', fit); fit();
+</script>
+</body></html>`;
+}
+
+function htmlPage(html, status = 200) {
+  return new Response(html, { status, headers: securityHeaders('text/html; charset=utf-8') });
+}
+
+async function publicContract(request, env, token) {
+  if (!env.DB || !CONTRACT_TOKEN_RE.test(token)) return htmlPage(messagePageHtml('Smlouva nenalezena', 'Odkaz je neplatný nebo smlouva už neexistuje.'), 404);
+  const row = await env.DB.prepare('SELECT * FROM contracts WHERE public_token = ?1').bind(token).first();
+  if (!row) return htmlPage(messagePageHtml('Smlouva nenalezena', 'Odkaz je neplatný nebo smlouva už neexistuje.'), 404);
+  const contract = contractFromRow(row);
+  if (request.method !== 'POST') {
+    const url = new URL(request.url);
+    return htmlPage(contractPublicPage(contract, { message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : '' }));
+  }
+  // signing
+  const fetchSite = request.headers.get('Sec-Fetch-Site');
+  if (fetchSite && !['same-origin', 'none'].includes(fetchSite)) return htmlPage(messagePageHtml('Nepovolený požadavek', 'Smlouvu podepiš přímo na její stránce.'), 403);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (await rateLimited(env, 'LOGIN_LIMITER', ip)) return htmlPage(contractPublicPage(contract, { error: 'Příliš mnoho pokusů, zkus to za chvíli.' }), 429);
+  if (contractState(row) !== 'awaiting') return htmlPage(contractPublicPage(contract, { error: 'Tuhle smlouvu už podepsat nejde.' }), 400);
+  const form = await request.formData().catch(() => null);
+  const name = String(form?.get('name') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
+  const role = String(form?.get('role') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
+  if (form?.get('agree') !== '1') return htmlPage(contractPublicPage(contract, { error: 'Pro podpis je potřeba zaškrtnout souhlas se smlouvou.' }), 400);
+  if (name.length < 3) return htmlPage(contractPublicPage(contract, { error: 'Napiš své jméno a příjmení.' }), 400);
+  const nowIso = new Date().toISOString();
+  const updated = await env.DB.prepare('UPDATE contracts SET signed_at = ?2, signed_name = ?3, signed_role = ?4 WHERE id = ?1 AND signed_at IS NULL AND cancelled_at IS NULL')
+    .bind(row.id, nowIso, name, role || null).run();
+  if (updated?.meta?.changes) {
+    const text = `Smlouva ${row.number} (${row.title}) byla podepsána za ${row.party_name}: ${name}${role ? `, ${role}` : ''}.`;
+    if (row.issued_by_id) await notify(env, row.issued_by_id, 'contract_signed', text, 'admin/contracts');
+    await botNotify(env, 'contract_signed', [], `✍️ ${text}`);
+  }
+  return new Response(null, { status: 303, headers: { Location: `/smlouva/${token}?podepsano=1`, 'Cache-Control': 'no-store' } });
+}
+
+function messagePageHtml(title, text) {
+  return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><link rel="stylesheet" href="/contract.css"></head>
+<body class="ct-public"><main class="ct-shell"><div class="ct-banner bad"><span aria-hidden="true">❓</span><div><b>${escapeHtml(title)}</b><p>${escapeHtml(text)}</p></div></div></main></body></html>`;
+}
+
+// 9:00 Prague: Discord heads-up a week before a contract ends
+async function remindExpiringContracts(env, now) {
+  if (pragueHour(now) !== 9) return;
+  const today = pragueDate(now);
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM contracts WHERE cancelled_at IS NULL AND reminded_at IS NULL AND valid_to IS NOT NULL AND valid_to >= ?1 AND valid_to <= ?2'
+  ).bind(today, addDaysYmd(today, 7)).all();
+  for (const row of (results || [])) {
+    const claimed = await env.DB.prepare('UPDATE contracts SET reminded_at = ?2 WHERE id = ?1 AND reminded_at IS NULL').bind(row.id, now.toISOString()).run();
+    if (!claimed?.meta?.changes) continue;
+    const days = Math.round((new Date(`${row.valid_to}T12:00:00Z`) - new Date(`${today}T12:00:00Z`)) / 86400e3);
+    const text = `Smlouva ${row.number} „${row.title}“ s ${row.party_name} končí ${czDateLong(row.valid_to)}${days ? ` (za ${days} ${days === 1 ? 'den' : days < 5 ? 'dny' : 'dní'})` : ' (dnes)'}. Prodloužit?`;
+    if (row.issued_by_id) await notify(env, row.issued_by_id, 'contract_expiring', text, 'admin/contracts');
+    await botNotify(env, 'contract_expiring', [], `📄 ${text}\n${siteLink(env, 'admin/contracts')}`);
+  }
 }
 
 // ---------- zpráva vedení ----------

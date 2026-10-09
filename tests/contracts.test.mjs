@@ -1,0 +1,115 @@
+// Smlouvy — against real SQLite (see tests/support/real-worker.mjs).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+import { READER, ADMIN, SUPER, makeEnv, login, call, cron, pragueToday, shift, notificationsOf } from './support/real-worker.mjs';
+
+const issue = (ctx, cookie, extra = {}) => call(ctx, cookie, 'POST', '/api/contracts', {
+  templateId: 'tpl-pojisteni', partyKind: 'org', partyName: 'San Andreas State Police', partyAddress: 'Mission Row, Los Santos', partyRep: 'Robert Hale', partyRepRole: 'Commissioner',
+  validFrom: pragueToday(), validTo: shift(pragueToday(), 30), values: { rozsah: 'příslušníky SASP mimo službu', pocet: '25', cena: '500', kryti: 'přednostní ošetření\nhospitalizace', splatnost: 'do 7. dne každého měsíce' }, ...extra,
+});
+const publicGet = async (ctx, path, init = {}) => worker.fetch(new Request(`https://ems.test${path}`, init), ctx.env, { waitUntil() {} });
+
+test('vedení vystaví smlouvu z předlohy; číslo, výpočty a vystavitel se doplní sami', async () => {
+  const ctx = makeEnv();
+  const reader = await login(ctx, '2', READER);
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, reader, 'GET', '/api/contracts')).status, 403);
+  const list = (await call(ctx, admin, 'GET', '/api/contracts')).body;
+  assert.equal(list.templates.length, 6, 'šest výchozích předloh');
+  assert.equal((await issue(ctx, admin, { partyName: '' })).status, 400);
+  assert.equal((await issue(ctx, admin, { values: { pocet: '25' } })).status, 400, 'chybí povinná pole');
+  const made = await issue(ctx, admin);
+  assert.equal(made.status, 200);
+  assert.match(made.body.number, /^SAMS-SM-\d{4}-001$/);
+  assert.match(made.body.publicUrl, /\/smlouva\/[a-f0-9]{36}$/);
+
+  const detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.body.id}`)).body;
+  assert.equal(detail.contract.state, 'awaiting');
+  assert.match(detail.html, /12 500 \$/, '25 × 500 $ měsíčně');
+  assert.match(detail.html, /Emily/, 'za SAMS jedná ten, kdo vystavil');
+  assert.match(detail.html, /přednostní ošetření/);
+  assert.match(detail.html, /čeká na podpis/);
+  assert.equal((await issue(ctx, admin)).body.number.endsWith('-002'), true);
+});
+
+test('veřejná stránka bez přihlášení: stejná smlouva, podpis druhé strany, po konci „pozbyla platnosti“', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const made = (await issue(ctx, admin)).body;
+  const path = new URL(made.publicUrl).pathname;
+
+  const page = await publicGet(ctx, path);
+  assert.equal(page.status, 200, 'bez cookie');
+  const html = await page.text();
+  assert.match(html, /Smlouva čeká na podpis/);
+  assert.match(html, /San Andreas State Police/);
+  assert.match(html, /name="agree"/);
+  assert.equal((await publicGet(ctx, '/smlouva/neexistuje')).status, 404);
+  assert.equal((await publicGet(ctx, `/smlouva/${'0'.repeat(36)}`)).status, 404);
+
+  const sign = (fields) => publicGet(ctx, path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'same-origin' }, body: new URLSearchParams(fields).toString() });
+  assert.equal((await sign({ name: 'Robert Hale' })).status, 400, 'bez souhlasu ne');
+  assert.equal((await publicGet(ctx, path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Sec-Fetch-Site': 'cross-site' }, body: 'name=X&agree=1' })).status, 403);
+  const signed = await sign({ name: 'Robert Hale', role: 'Commissioner', agree: '1' });
+  assert.equal(signed.status, 303);
+  assert.ok(notificationsOf(ctx, '100').some((n) => n.kind === 'contract_signed'));
+  const after = await (await publicGet(ctx, path)).text();
+  assert.match(after, /Platná smlouva/);
+  assert.match(after, /Podepsáno elektronicky/);
+  assert.doesNotMatch(after, /name="agree"/, 'podruhé podepsat nejde');
+
+  // ended yesterday → the sheet says so for everyone
+  ctx.db.prepare('UPDATE contracts SET valid_from = ?, valid_to = ? WHERE id = ?').run(shift(pragueToday(), -40), shift(pragueToday(), -1), made.id);
+  const ended = await (await publicGet(ctx, path)).text();
+  assert.match(ended, /SMLOUVA POZBYLA PLATNOSTI DNE/);
+  assert.match((await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body.html, /POZBYLA PLATNOSTI/);
+});
+
+test('zrušení, mazání podepsané jen super admin, upozornění 7 dní před koncem', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const boss = await login(ctx, '101', SUPER);
+  await call(ctx, boss, 'POST', '/api/admin/bot-settings', { settings: [{ key: 'contract_expiring', enabled: true, target: '1200000000000000901' }] });
+  const soon = (await issue(ctx, admin, { validTo: shift(pragueToday(), 6) })).body;
+  const later = (await issue(ctx, admin, { validTo: shift(pragueToday(), 60) })).body;
+  ctx.db.prepare('UPDATE contracts SET signed_at = ?, signed_name = ? WHERE id = ?').run(new Date().toISOString(), 'Robert Hale', later.id);
+
+  ctx.sent.length = 0;
+  let nine = null;
+  for (let h = 0; h < 24; h += 1) {
+    const when = new Date(`${pragueToday()}T${String(h).padStart(2, '0')}:00:00Z`);
+    if (Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', hour: '2-digit', hourCycle: 'h23' }).format(when)) === 9) nine = when;
+  }
+  await cron(ctx, nine);
+  const reminders = ctx.sent.filter((m) => m.content?.includes('končí'));
+  assert.equal(reminders.length, 1, 'jen ta, co končí do 7 dní');
+  assert.match(reminders[0].content, new RegExp(soon.number));
+  await cron(ctx, nine);
+  assert.equal(ctx.sent.filter((m) => m.content?.includes('končí')).length, 1, 'jen jednou');
+
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/contracts', { id: later.id })).status, 403, 'podepsanou admin nesmaže');
+  assert.equal((await call(ctx, admin, 'POST', '/api/contracts/cancel', { id: later.id, reason: 'Dohoda stran' })).status, 200);
+  assert.match((await call(ctx, admin, 'GET', `/api/contracts/detail?id=${later.id}`)).body.html, /SMLOUVA ZRUŠENA/);
+  assert.equal((await call(ctx, boss, 'DELETE', '/api/contracts', { id: later.id })).status, 200);
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/contracts', { id: soon.id })).status, 200, 'nepodepsanou smaže i admin');
+});
+
+test('předlohy jdou upravit na webu; vystavené smlouvy se tím nezmění', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const made = (await issue(ctx, admin)).body;
+  const tpl = (await call(ctx, admin, 'GET', '/api/contract-templates')).body.templates.find((t) => t.id === 'tpl-pojisteni');
+  const saved = await call(ctx, admin, 'POST', '/api/contract-templates', { ...tpl, body: '## Článek I | Nový text\n1. Úplně nové znění {{pocet}}.' });
+  assert.equal(saved.status, 200);
+  assert.equal((await call(ctx, admin, 'POST', '/api/contract-templates', { ...tpl, fields: [...tpl.fields, { ...tpl.fields[0] }] })).status, 400, 'duplicitní klíč');
+  assert.doesNotMatch((await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body.html, /Úplně nové znění/, 'stará smlouva drží své znění');
+  const fresh = (await issue(ctx, admin)).body;
+  assert.match((await call(ctx, admin, 'GET', `/api/contracts/detail?id=${fresh.id}`)).body.html, /Úplně nové znění/);
+  const preview = await call(ctx, admin, 'POST', '/api/contracts/preview', { template: { title: 'Test', body: 'Cena {{= a * 2 | $}}', fields: [{ key: 'a', label: 'A', type: 'number' }] }, values: { a: '21' }, partyName: 'X' });
+  assert.match(preview.body.html, /42 \$/);
+  const created = await call(ctx, admin, 'POST', '/api/contract-templates', { title: 'Vlastní předloha', body: 'Text {{x}}', fields: [{ key: 'x', label: 'X', type: 'text' }] });
+  assert.equal(created.status, 200);
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/contract-templates', { id: created.body.id })).status, 200);
+  assert.ok(!(await call(ctx, admin, 'GET', '/api/contracts')).body.templates.some((t) => t.title === 'Vlastní předloha'), 'archivovaná se nenabízí');
+});

@@ -5795,6 +5795,393 @@
     };
   }
 
+  // ---------- Administrace → Smlouvy ----------
+  // Leadership issues contracts from templates (editable here), sends the
+  // other party a public link to read and sign, and sees what ends soon.
+  let contractsCache = null;
+  let contractOpenId = null;
+  let contractFilter = 'all';
+  let contractDraft = null; // { templateId, ... } while filling a new contract
+  let contractTemplateEditing = null; // template id, 'new' or null
+
+  const CONTRACT_STATES = {
+    awaiting: ['Čeká na podpis', 'pending'], upcoming: ['Podepsaná · začne později', 'approved'], active: ['Platná', 'approved'],
+    expired: ['Pozbyla platnosti', 'rejected'], cancelled: ['Zrušená', 'rejected'],
+  };
+  const ctDay = (ymd) => (ymd ? ymd.split('-').map(Number).reverse().join('. ') : '');
+  const addMonthsYmd = (ymd, months) => { const date = new Date(`${ymd}T12:00:00Z`); date.setUTCMonth(date.getUTCMonth() + months); date.setUTCDate(date.getUTCDate() - 1); return date.toISOString().slice(0, 10); };
+
+  function fitContractPaper(wrap) {
+    const paper = $('.ct-paper', wrap);
+    if (!paper) return;
+    paper.style.zoom = 1;
+    paper.style.zoom = Math.min(1, (wrap.clientWidth - 24) / paper.offsetWidth);
+  }
+
+  async function loadContracts() {
+    const response = await fetch('/api/contracts', { credentials: 'same-origin', cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Smlouvy se nepodařilo načíst.');
+    contractsCache = result;
+    return result;
+  }
+
+  async function renderContractsAdmin(section) {
+    const list = $('#adminList');
+    try {
+      await loadContracts();
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const tab = adminSubTab(section);
+    if (tab === 'new') return drawContractForm(list);
+    if (tab === 'templates') return drawContractTemplates(list);
+    if (contractOpenId) return drawContractDetail(list, contractOpenId);
+    drawContractList(list);
+  }
+
+  function drawContractList(list) {
+    const { contracts } = contractsCache;
+    const FILTERS = [
+      ['all', 'Vše', () => true],
+      ['awaiting', 'Čekají na podpis', (c) => c.state === 'awaiting'],
+      ['active', 'Platné', (c) => c.state === 'active' || c.state === 'upcoming'],
+      ['soon', 'Končí do 7 dní', (c) => ['active', 'upcoming', 'awaiting'].includes(c.state) && c.daysLeft !== null && c.daysLeft <= 7],
+      ['ended', 'Skončené a zrušené', (c) => c.state === 'expired' || c.state === 'cancelled'],
+    ];
+    const filter = FILTERS.find(([key]) => key === contractFilter) || FILTERS[0];
+    const rows = contracts.filter(filter[2]);
+    list.innerHTML = `
+      <div class="ct-toolbar">
+        <div class="admin-subtabs" role="tablist">${FILTERS.map(([key, label, test]) => `<button type="button" class="admin-subtab${key === filter[0] ? ' active' : ''}" data-ct-filter="${key}">${escapeHtml(label)} (${contracts.filter(test).length})</button>`).join('')}</div>
+      </div>
+      ${rows.length ? `<div class="ct-list">${rows.map((c) => {
+        const [label, cls] = CONTRACT_STATES[c.state];
+        const soon = ['active', 'upcoming', 'awaiting'].includes(c.state) && c.daysLeft !== null && c.daysLeft <= 7;
+        return `<button type="button" class="ct-row" data-ct-open="${escapeHtml(c.id)}">
+          <span class="ct-row-main"><b>${escapeHtml(c.title)}</b><small>${escapeHtml(c.number)} · ${escapeHtml(c.partyName)}</small></span>
+          <span class="ct-row-date">${escapeHtml(ctDay(c.validFrom))} – ${c.validTo ? escapeHtml(ctDay(c.validTo)) : 'neurčito'}${soon ? `<em>končí ${c.daysLeft <= 0 ? 'dnes' : `za ${c.daysLeft} d`}</em>` : ''}</span>
+          <span class="promo-status ${cls}">${escapeHtml(label)}</span>
+        </button>`;
+      }).join('')}</div>` : `<div class="empty-card">${contracts.length ? 'V tomhle filtru nic není.' : 'Zatím žádná smlouva. Vystav první v záložce „Nová smlouva“.'}</div>`}`;
+    $$('[data-ct-filter]', list).forEach((button) => button.onclick = () => { contractFilter = button.dataset.ctFilter; drawContractList(list); });
+    $$('[data-ct-open]', list).forEach((button) => button.onclick = () => { contractOpenId = button.dataset.ctOpen; drawContractDetail(list, contractOpenId); });
+  }
+
+  async function drawContractDetail(list, id) {
+    list.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
+    let data;
+    try {
+      const response = await fetch(`/api/contracts/detail?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Smlouvu se nepodařilo načíst.');
+    } catch (error) {
+      contractOpenId = null;
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const c = data.contract;
+    const [label, cls] = CONTRACT_STATES[c.state];
+    list.innerHTML = `
+      <p><button type="button" class="back-link ct-back" data-ct-back>← Přehled smluv</button></p>
+      <div class="ct-detail-head">
+        <div><h2>${escapeHtml(c.title)}</h2><small>${escapeHtml(c.number)} · ${escapeHtml(c.partyName)} · vystavil/a ${escapeHtml(c.issuedByName)} ${escapeHtml(formatEditDate(c.createdAt))}</small></div>
+        <span class="promo-status ${cls}">${escapeHtml(label)}</span>
+      </div>
+      <div class="ct-link-box">
+        <div><b>Odkaz pro druhou stranu</b><small>Otevře se bez přihlášení, ve stejné podobě jako tady.${c.state === 'awaiting' ? ' Druhá strana na něm smlouvu podepíše.' : ''} Stáhnout ani vytisknout ji tam nejde.</small></div>
+        <input type="text" readonly value="${escapeHtml(data.publicUrl)}" aria-label="Odkaz na smlouvu">
+        <div class="ct-actions">
+          <button type="button" class="btn primary small" data-ct-copy>Kopírovat odkaz</button>
+          <a class="btn ghost small" href="${escapeHtml(data.publicUrl)}" target="_blank" rel="noopener">Otevřít jako druhá strana</a>
+        </div>
+      </div>
+      ${c.signedAt ? `<p class="ct-signed-note">✍️ Podepsala druhá strana (${escapeHtml(c.partyShort)}): <b>${escapeHtml(c.signedName)}</b>${c.signedRole ? `, ${escapeHtml(c.signedRole)}` : ''} · ${escapeHtml(formatEditDate(c.signedAt))}</p>` : ''}
+      ${c.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(c.cancelledAt))}${c.cancelledBy ? ` (${escapeHtml(c.cancelledBy)})` : ''}${c.cancelReason ? ` — ${escapeHtml(c.cancelReason)}` : ''}</p>` : ''}
+      <div class="ct-actions ct-detail-actions">
+        <button type="button" class="btn ghost small" data-ct-renew>${c.state === 'expired' || c.state === 'cancelled' ? 'Vystavit znovu' : 'Prodloužit (nová smlouva)'}</button>
+        <button type="button" class="btn ghost small" data-ct-print>Vytisknout (pro SAMS)</button>
+        ${c.cancelledAt ? '' : '<button type="button" class="btn ghost small" data-ct-cancel>Zrušit smlouvu</button>'}
+        ${!c.signedAt || state.isSuperAdmin ? '<button type="button" class="btn ghost small danger" data-ct-delete>Smazat</button>' : ''}
+      </div>
+      <div class="ct-sheet-wrap" id="ctSheet">${data.html}</div>`;
+    const sheet = $('#ctSheet');
+    fitContractPaper(sheet);
+    $('[data-ct-back]', list).onclick = () => { contractOpenId = null; drawContractList(list); };
+    $('[data-ct-copy]', list).onclick = async () => {
+      try { await navigator.clipboard.writeText(data.publicUrl); showToast('Odkaz zkopírován.'); } catch { prompt('Zkopíruj odkaz:', data.publicUrl); }
+    };
+    $('[data-ct-print]', list).onclick = () => {
+      const win = window.open('', '_blank');
+      if (!win) return;
+      win.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>${escapeHtml(c.number)}</title><link rel="stylesheet" href="${location.origin}/contract.css"><style>body{margin:0;background:#fff}.ct-paper{box-shadow:none;margin:0}@page{size:A4;margin:0}</style></head><body class="ct-final">${data.html}<script>setTimeout(function(){print()},400)<\/script></body></html>`);
+      win.document.close();
+    };
+    $('[data-ct-renew]', list).onclick = () => {
+      const from = c.validTo && c.state !== 'expired' && c.state !== 'cancelled' ? shiftYmd(c.validTo, 1) : todayYmd();
+      const months = c.validTo ? Math.max(1, Math.round((new Date(`${c.validTo}T12:00:00Z`) - new Date(`${c.validFrom}T12:00:00Z`)) / 86400e3 / 30.44)) : 0;
+      contractDraft = { templateId: c.templateId, partyKind: c.partyKind, partyName: c.partyName, partyAddress: c.partyAddress, partyRep: c.partyRep, partyRepRole: c.partyRepRole, values: { ...c.values }, validFrom: from, validTo: months ? addMonthsYmd(from, months) : '', indefinite: !months };
+      location.hash = 'admin/contracts/new';
+    };
+    $('[data-ct-cancel]', list)?.addEventListener('click', async () => {
+      const reason = prompt('Důvod zrušení (uvidí ho i druhá strana):', '');
+      if (reason === null) return;
+      try {
+        await postJson('/api/contracts/cancel', { id: c.id, reason });
+        showToast('Smlouva zrušena.');
+        drawContractDetail(list, c.id);
+      } catch (error) { alert(error.message); }
+    });
+    $('[data-ct-delete]', list)?.addEventListener('click', async () => {
+      if (!confirm(`Smazat smlouvu ${c.number}? Odkaz pro druhou stranu přestane fungovat. Nejde to vzít zpátky.`)) return;
+      try {
+        await postJson('/api/contracts', { id: c.id }, 'DELETE');
+        showToast('Smlouva smazána.');
+        contractOpenId = null;
+        renderContractsAdmin(ADMIN_SECTIONS.find((item) => item.key === 'contracts'));
+      } catch (error) { alert(error.message); }
+    });
+  }
+
+  function contractFieldInput(field, value) {
+    const id = `ctf-${field.key}`;
+    const val = value ?? field.default ?? '';
+    let input;
+    if (field.type === 'textarea' || field.type === 'list') input = `<textarea id="${id}" data-ct-field="${escapeHtml(field.key)}" rows="${field.type === 'list' ? 4 : 3}">${escapeHtml(val)}</textarea>`;
+    else if (field.type === 'select') input = `<select id="${id}" data-ct-field="${escapeHtml(field.key)}">${(field.options || []).map((option) => `<option${option === val ? ' selected' : ''}>${escapeHtml(option)}</option>`).join('')}</select>`;
+    else input = `<input id="${id}" data-ct-field="${escapeHtml(field.key)}" type="${field.type === 'date' ? 'date' : field.type === 'number' || field.type === 'money' ? 'number' : 'text'}" value="${escapeHtml(val)}"${field.type === 'money' ? ' min="0" step="1"' : ''}>`;
+    return `<label for="${id}">${escapeHtml(field.label)}${field.type === 'money' ? ' ($)' : ''}${field.type === 'list' ? ' <span class="optional">(každá položka na nový řádek)</span>' : ''}${input}</label>`;
+  }
+
+  function drawContractForm(list) {
+    const { templates, me } = contractsCache;
+    if (!contractDraft?.templateId || !templates.some((t) => t.id === contractDraft.templateId)) {
+      list.innerHTML = `<p class="exp-muted">Vyber předlohu. Texty předloh upravíš v záložce Předlohy.</p>
+        <div class="ct-template-grid">${templates.map((t) => `<button type="button" class="ct-template-card" data-ct-pick="${escapeHtml(t.id)}"><b>${escapeHtml(t.title)}</b><small>${escapeHtml(t.description || t.subtitle || '')}</small></button>`).join('') || '<div class="empty-card">Žádná aktivní předloha.</div>'}</div>`;
+      $$('[data-ct-pick]', list).forEach((button) => button.onclick = () => {
+        const tpl = templates.find((t) => t.id === button.dataset.ctPick);
+        const from = todayYmd();
+        contractDraft = { templateId: tpl.id, partyKind: 'org', values: {}, validFrom: from, validTo: tpl.defaultMonths ? addMonthsYmd(from, tpl.defaultMonths) : '', indefinite: !tpl.defaultMonths };
+        drawContractForm(list);
+      });
+      return;
+    }
+    const tpl = templates.find((t) => t.id === contractDraft.templateId);
+    const d = contractDraft;
+    list.innerHTML = `
+      <div class="ct-layout">
+        <form class="ct-form" id="ctForm" onsubmit="return false">
+          <div class="ct-form-head"><b>${escapeHtml(tpl.title)}</b><button type="button" class="btn ghost small" data-ct-change>Jiná předloha</button></div>
+          <div class="ct-auto"><span>Za SAMS jedná: <b>${escapeHtml(me.name)}</b> <small>(doplněno podle přihlášeného)</small></span><label>Funkce<input id="ctSamsRole" value="${escapeHtml(d.samsRole ?? me.role ?? '')}" placeholder="např. ředitel SAMS"></label></div>
+          <fieldset><legend>${escapeHtml(tpl.partyLabel)}</legend>
+            <label>Typ<select id="ctPartyKind"><option value="org"${d.partyKind !== 'person' ? ' selected' : ''}>Organizace / složka</option><option value="person"${d.partyKind === 'person' ? ' selected' : ''}>Fyzická osoba</option></select></label>
+            <label>Název / jméno<input id="ctPartyName" value="${escapeHtml(d.partyName || '')}" placeholder="např. San Andreas State Police"></label>
+            <div class="ct-two ct-org-only"><label>Zastoupen(a)<input id="ctPartyRep" value="${escapeHtml(d.partyRep || '')}"></label><label>Funkce<input id="ctPartyRepRole" value="${escapeHtml(d.partyRepRole || '')}"></label></div>
+            <label>Sídlo / adresa<input id="ctPartyAddress" value="${escapeHtml(d.partyAddress || '')}" placeholder="např. Mission Row, Los Santos"></label>
+          </fieldset>
+          ${tpl.fields.length ? `<fieldset><legend>Údaje smlouvy</legend>${tpl.fields.map((field) => contractFieldInput(field, d.values?.[field.key])).join('')}</fieldset>` : ''}
+          <fieldset><legend>Platnost</legend>
+            <div class="ct-two"><label>Od<input type="date" id="ctFrom" value="${escapeHtml(d.validFrom || todayYmd())}"></label><label>Do<input type="date" id="ctTo" value="${escapeHtml(d.validTo || '')}"${d.indefinite ? ' disabled' : ''}></label></div>
+            <div class="ct-quick">${[1, 3, 6, 12].map((months) => `<button type="button" class="btn ghost small" data-ct-months="${months}">${months} ${months === 1 ? 'měsíc' : months < 5 ? 'měsíce' : 'měsíců'}</button>`).join('')}</div>
+            <label class="ct-checkline"><input type="checkbox" id="ctIndefinite"${d.indefinite ? ' checked' : ''}> Na dobu neurčitou</label>
+          </fieldset>
+          <p class="content-editor-error" id="ctError" role="alert" hidden></p>
+          <div class="ct-actions"><button type="button" class="btn primary" id="ctIssue">Vystavit smlouvu</button><button type="button" class="btn ghost small" data-ct-reset>Zrušit</button></div>
+        </form>
+        <div class="ct-sheet-wrap ct-preview" id="ctPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
+      </div>`;
+    const form = $('#ctForm');
+    const read = () => {
+      contractDraft = {
+        templateId: tpl.id, samsRole: $('#ctSamsRole').value, partyKind: $('#ctPartyKind').value, partyName: $('#ctPartyName').value, partyAddress: $('#ctPartyAddress').value,
+        partyRep: $('#ctPartyRep').value, partyRepRole: $('#ctPartyRepRole').value, validFrom: $('#ctFrom').value, validTo: $('#ctTo').value, indefinite: $('#ctIndefinite').checked,
+        values: Object.fromEntries($$('[data-ct-field]', form).map((input) => [input.dataset.ctField, input.value])),
+      };
+      $$('.ct-org-only', form).forEach((row) => { row.hidden = contractDraft.partyKind === 'person'; });
+      return contractDraft;
+    };
+    let timer = null;
+    const preview = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const result = await postJson('/api/contracts/preview', read());
+          const box = $('#ctPreview');
+          if (!box) return;
+          box.innerHTML = result.html;
+          fitContractPaper(box);
+        } catch { /* keep the last preview */ }
+      }, 300);
+    };
+    form.addEventListener('input', preview);
+    form.addEventListener('change', preview);
+    $('#ctIndefinite').onchange = () => { $('#ctTo').disabled = $('#ctIndefinite').checked; preview(); };
+    $$('[data-ct-months]', form).forEach((button) => button.onclick = () => {
+      $('#ctIndefinite').checked = false;
+      $('#ctTo').disabled = false;
+      $('#ctTo').value = addMonthsYmd($('#ctFrom').value || todayYmd(), Number(button.dataset.ctMonths));
+      preview();
+    });
+    $('[data-ct-change]', form).onclick = () => { contractDraft = null; drawContractForm(list); };
+    $('[data-ct-reset]', form).onclick = () => { contractDraft = null; location.hash = 'admin/contracts'; };
+    $('#ctIssue').onclick = async (event) => {
+      const errorBox = $('#ctError');
+      errorBox.hidden = true;
+      if (!confirm('Vystavit smlouvu? Dostane číslo a odkaz pro druhou stranu. Text už pak nepůjde upravit (jen zrušit a vystavit novou).')) return;
+      event.currentTarget.disabled = true;
+      try {
+        const result = await postJson('/api/contracts', read());
+        contractDraft = null;
+        contractOpenId = result.id;
+        showToast(`Smlouva ${result.number} vystavena.`);
+        location.hash = 'admin/contracts';
+      } catch (error) {
+        errorBox.textContent = error.message;
+        errorBox.hidden = false;
+        event.currentTarget.disabled = false;
+      }
+    };
+    read();
+    preview();
+  }
+
+  async function drawContractTemplates(list) {
+    let templates;
+    try {
+      const response = await fetch('/api/contract-templates', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Předlohy se nepodařilo načíst.');
+      templates = result.templates;
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    if (contractTemplateEditing) return drawContractTemplateEditor(list, contractTemplateEditing === 'new' ? null : templates.find((t) => t.id === contractTemplateEditing));
+    list.innerHTML = `
+      <div class="ct-toolbar"><p class="exp-muted">Úprava předlohy změní jen smlouvy vystavené potom. Už vystavené smlouvy si drží znění, se kterým vznikly.</p><button type="button" class="btn primary small" data-tpl-new>+ Nová předloha</button></div>
+      <div class="ct-list">${templates.map((t) => `<div class="ct-row static${t.active ? '' : ' archived'}">
+        <span class="ct-row-main"><b>${escapeHtml(t.title)}</b><small>${escapeHtml(t.description || t.subtitle || '')}${t.updatedBy ? ` · upravil/a ${escapeHtml(t.updatedBy)}` : ''}</small></span>
+        <span class="ct-actions"><button type="button" class="btn ghost small" data-tpl-edit="${escapeHtml(t.id)}">${t.active ? 'Upravit' : 'Obnovit a upravit'}</button>${t.active ? `<button type="button" class="btn ghost small danger" data-tpl-archive="${escapeHtml(t.id)}">Vyřadit</button>` : ''}</span>
+      </div>`).join('')}</div>`;
+    $('[data-tpl-new]', list).onclick = () => { contractTemplateEditing = 'new'; drawContractTemplates(list); };
+    $$('[data-tpl-edit]', list).forEach((button) => button.onclick = () => { contractTemplateEditing = button.dataset.tplEdit; drawContractTemplates(list); });
+    $$('[data-tpl-archive]', list).forEach((button) => button.onclick = async () => {
+      if (!confirm('Vyřadit předlohu? Přestane se nabízet u nových smluv, vystavené smlouvy zůstanou.')) return;
+      try { await postJson('/api/contract-templates', { id: button.dataset.tplArchive }, 'DELETE'); drawContractTemplates(list); } catch (error) { alert(error.message); }
+    });
+  }
+
+  function drawContractTemplateEditor(list, tpl) {
+    const t = tpl || { title: '', subtitle: '', description: '', samsLabel: 'SAMS', partyLabel: 'Druhá strana', partyShort: 'druhá strana', defaultMonths: 1, fields: [], body: 'Smluvní strany uzavírají níže uvedeného dne, měsíce a roku tuto smlouvu:\n\n## Článek I | Předmět smlouvy\n1. …\n\n## Článek II | Závěrečná ustanovení\n1. Smlouva nabývá platnosti dnem podpisu oběma stranami, nejdříve však dnem {{od}}.' };
+    let fields = t.fields.map((field) => ({ ...field }));
+    const TYPES = [['text', 'Text'], ['textarea', 'Delší text'], ['number', 'Číslo'], ['money', 'Částka ($)'], ['date', 'Datum'], ['select', 'Výběr z možností'], ['list', 'Seznam (bod pod bodem)']];
+    const BUILTINS = [['cislo', 'číslo smlouvy'], ['sams_zastupce', 'kdo za SAMS'], ['sams_funkce', 'jeho funkce'], ['strana', 'druhá strana'], ['strana_zastupce', 'její zástupce'], ['od', 'platnost od'], ['do', 'platnost do'], ['doba', '„na dobu (ne)určitou…“'], ['mesice', 'počet měsíců'], ['dnes', 'dnešní datum']];
+    list.innerHTML = `
+      <p><button type="button" class="back-link ct-back" data-tpl-back>← Předlohy</button></p>
+      <div class="ct-layout">
+        <form class="ct-form" id="tplForm" onsubmit="return false">
+          <div class="ct-form-head"><b>${tpl ? 'Upravit předlohu' : 'Nová předloha'}</b></div>
+          <label>Název smlouvy<input id="tplTitle" value="${escapeHtml(t.title)}"></label>
+          <label>Podtitul <span class="optional">(např. „uzavřená podle §11…“)</span><input id="tplSubtitle" value="${escapeHtml(t.subtitle)}"></label>
+          <label>Popis pro výběr předlohy<input id="tplDescription" value="${escapeHtml(t.description)}"></label>
+          <div class="ct-two"><label>Označení SAMS<input id="tplSamsLabel" value="${escapeHtml(t.samsLabel)}" placeholder="Pojistitel"></label><label>Označení druhé strany<input id="tplPartyLabel" value="${escapeHtml(t.partyLabel)}" placeholder="Pojistník"></label></div>
+          <div class="ct-two"><label>„dále jen …“<input id="tplPartyShort" value="${escapeHtml(t.partyShort)}" placeholder="pojistník"></label><label>Výchozí doba<select id="tplMonths">${[[0, 'na dobu neurčitou'], [1, '1 měsíc'], [3, '3 měsíce'], [6, '6 měsíců'], [12, '12 měsíců']].map(([value, label]) => `<option value="${value}"${Number(t.defaultMonths) === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label></div>
+          <fieldset><legend>Pole formuláře</legend><div id="tplFields"></div><button type="button" class="btn ghost small" data-tpl-addfield>+ Přidat pole</button></fieldset>
+          <fieldset><legend>Text smlouvy</legend>
+            <div class="ct-help">
+              <b>Jak psát:</b> <code>## Článek I | Nadpis</code> nový článek · <code>1.</code> číslovaný bod · <code>&nbsp;&nbsp;&nbsp;- </code> podbod a), b)… · <code>**tučně**</code><br>
+              <b>Doplňování:</b> klikni na pole a vloží se do textu. <code>{{pole|seznam}}</code> na samostatném řádku udělá z pole „Seznam“ podbody. Výpočet: <code>{{= pocet * cena * mesice | $}}</code>.
+              <div class="ct-chips" id="tplChips"></div>
+            </div>
+            <textarea id="tplBody" class="ct-body-editor" spellcheck="true" lang="cs">${escapeHtml(t.body)}</textarea>
+          </fieldset>
+          <p class="content-editor-error" id="tplError" role="alert" hidden></p>
+          <div class="ct-actions"><button type="button" class="btn primary" id="tplSave">Uložit předlohu</button><button type="button" class="btn ghost small" data-tpl-back>Zrušit</button></div>
+        </form>
+        <div class="ct-sheet-wrap ct-preview" id="tplPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
+      </div>`;
+    const drawFields = () => {
+      $('#tplFields').innerHTML = fields.map((field, index) => `<div class="ct-field-row" data-index="${index}">
+        <input data-f="label" value="${escapeHtml(field.label)}" placeholder="Popisek, např. Počet osob" aria-label="Popisek">
+        <input data-f="key" value="${escapeHtml(field.key)}" placeholder="klic" aria-label="Klíč do textu" class="ct-key">
+        <select data-f="type" aria-label="Typ">${TYPES.map(([value, label]) => `<option value="${value}"${field.type === value ? ' selected' : ''}>${label}</option>`).join('')}</select>
+        <button type="button" class="btn ghost small danger" data-f-remove aria-label="Odebrat pole">✕</button>
+        <textarea data-f="default" rows="${field.type === 'list' || field.type === 'textarea' ? 3 : 1}" placeholder="${field.type === 'list' ? 'Výchozí položky, každá na řádek' : 'Výchozí hodnota (nepovinné)'}" aria-label="Výchozí hodnota">${escapeHtml(field.default || '')}</textarea>
+        ${field.type === 'select' ? `<textarea data-f="options" rows="2" placeholder="Možnosti, každá na řádek" aria-label="Možnosti">${escapeHtml((field.options || []).join('\n'))}</textarea>` : ''}
+      </div>`).join('') || '<p class="exp-muted">Žádná vlastní pole. Strany a platnost má každá smlouva automaticky.</p>';
+      $('#tplChips').innerHTML = [...BUILTINS.map(([key, label]) => `<button type="button" class="ct-chip" data-insert="{{${key}}}" title="${escapeHtml(label)}">${escapeHtml(label)}</button>`),
+        ...fields.filter((field) => field.key).map((field) => `<button type="button" class="ct-chip own" data-insert="${field.type === 'list' ? `\n   {{${field.key}|seznam}}\n` : `{{${field.key}}}`}">${escapeHtml(field.label || field.key)}</button>`)].join('');
+      $$('#tplChips [data-insert]').forEach((chip) => chip.onclick = () => {
+        const area = $('#tplBody');
+        const start = area.selectionStart ?? area.value.length;
+        area.value = area.value.slice(0, start) + chip.dataset.insert + area.value.slice(area.selectionEnd ?? start);
+        area.focus();
+        area.selectionStart = area.selectionEnd = start + chip.dataset.insert.length;
+        preview();
+      });
+      $$('.ct-field-row').forEach((row) => {
+        const field = fields[Number(row.dataset.index)];
+        $$('[data-f]', row).forEach((input) => input.oninput = () => {
+          const key = input.dataset.f;
+          if (key === 'options') field.options = input.value.split('\n');
+          else field[key] = key === 'key' ? input.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') : input.value;
+          if (key === 'type') drawFields();
+          if (key === 'label' && !field.keyTouched && !tpl) { field.key = input.value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30); $('.ct-key', row).value = field.key; }
+          if (key === 'key') field.keyTouched = true;
+          preview();
+        });
+        $('[data-f="type"]', row).onchange = () => { field.type = $('[data-f="type"]', row).value; drawFields(); preview(); };
+        $('[data-f-remove]', row).onclick = () => { fields.splice(Number(row.dataset.index), 1); drawFields(); preview(); };
+      });
+    };
+    const collect = () => ({
+      id: tpl?.id, title: $('#tplTitle').value, subtitle: $('#tplSubtitle').value, description: $('#tplDescription').value,
+      samsLabel: $('#tplSamsLabel').value, partyLabel: $('#tplPartyLabel').value, partyShort: $('#tplPartyShort').value, defaultMonths: Number($('#tplMonths').value),
+      fields: fields.map(({ keyTouched, ...field }) => ({ ...field, options: field.type === 'select' ? (field.options || []).map((option) => option.trim()).filter(Boolean) : undefined })),
+      body: $('#tplBody').value,
+    });
+    let timer = null;
+    const preview = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const data = collect();
+        try {
+          const from = todayYmd();
+          const result = await postJson('/api/contracts/preview', {
+            template: data, values: Object.fromEntries(data.fields.map((field) => [field.key, field.default || ''])),
+            partyName: 'Ukázková strana', partyAddress: 'Los Santos', partyRep: 'Jan Ukázka', partyRepRole: 'zástupce',
+            validFrom: from, validTo: data.defaultMonths ? addMonthsYmd(from, data.defaultMonths) : '', indefinite: !data.defaultMonths,
+          });
+          const box = $('#tplPreview');
+          if (!box) return;
+          box.innerHTML = result.html;
+          fitContractPaper(box);
+        } catch { /* keep the last preview */ }
+      }, 350);
+    };
+    drawFields();
+    $('#tplForm').addEventListener('input', (event) => { if (!event.target.closest('.ct-field-row')) preview(); });
+    $('[data-tpl-addfield]').onclick = () => { fields.push({ key: '', label: '', type: 'text', default: '' }); drawFields(); $('.ct-field-row:last-child [data-f="label"]')?.focus(); };
+    $$('[data-tpl-back]').forEach((button) => button.onclick = () => { contractTemplateEditing = null; drawContractTemplates(list); });
+    $('#tplSave').onclick = async (event) => {
+      const errorBox = $('#tplError');
+      errorBox.hidden = true;
+      event.currentTarget.disabled = true;
+      try {
+        await postJson('/api/contract-templates', collect());
+        showToast('Předloha uložena.');
+        contractTemplateEditing = null;
+        drawContractTemplates(list);
+      } catch (error) {
+        errorBox.textContent = error.message;
+        errorBox.hidden = false;
+        event.currentTarget.disabled = false;
+      }
+    };
+    preview();
+  }
+
   // ---------- Administrace → Stav kasy ----------
   // Every Sunday an admin writes down the EMS cash balance. The report below
   // compares Sundays: change in the box, expenses recorded in between and
@@ -7806,6 +8193,7 @@
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
     { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
+    { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
@@ -7857,7 +8245,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['users', 'leaves', 'activitycheck']],
-    ['Služba', ['msu', 'pricing', 'bonuses', 'finance']],
+    ['Služba', ['msu', 'pricing', 'bonuses', 'finance', 'contracts']],
     ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
     ['Systém', ['notifications', 'backups', 'sessions', 'activity', 'guide']],
   ];
@@ -7928,6 +8316,7 @@
     else if (state.adminTab === 'sessions') renderSessionsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
     else if (state.adminTab === 'activitycheck') await renderActivityCheckAdmin();
+    else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
     else if (state.adminTab === 'bonuses') await renderBonusesAdmin();
