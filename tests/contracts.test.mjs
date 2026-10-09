@@ -44,7 +44,10 @@ test('vedení vystaví smlouvu z předlohy; číslo, výpočty a vystavitel se d
   const plainAdmin = await login(ctx, '100', ADMIN);
   const admin = await login(ctx, '101', SUPER);
   assert.equal((await call(ctx, reader, 'GET', '/api/contracts')).status, 403);
-  assert.equal((await call(ctx, plainAdmin, 'GET', '/api/contracts')).status, 403, 'před vydáním jen super admin');
+  const adminList = (await call(ctx, plainAdmin, 'GET', '/api/contracts')).body;
+  assert.deepEqual(adminList.templates.map((t) => t.id), ['tpl-pracovni'], 'adminům zatím jen pracovní smlouva');
+  assert.equal(adminList.canManageTemplates, false);
+  assert.equal((await issue(ctx, plainAdmin)).status, 404, 'jiné předlohy admin vystavit nemůže');
   assert.equal((await call(ctx, plainAdmin, 'GET', '/api/contract-templates')).status, 403);
   const list = (await call(ctx, admin, 'GET', '/api/contracts')).body;
   assert.equal(list.templates.length, 7, 'sedm výchozích předloh');
@@ -249,4 +252,24 @@ test('ukončení pracovního poměru: způsob, poslední den, razítko po konci,
   const other = (await issue(ctx, admin)).body;
   ctx.db.prepare("UPDATE contracts SET signed_at = ? WHERE id = ?").run(new Date().toISOString(), other.id);
   assert.equal((await call(ctx, admin, 'POST', '/api/contracts/end', { id: other.id, kind: 'dohoda', date: today })).status, 400, 'jen u pracovní smlouvy');
+});
+
+test('admin vidí a spravuje jen pracovní smlouvy; ostatní smlouvy a předlohy zůstávají super adminovi', async () => {
+  const ctx = makeEnv();
+  const plain = await login(ctx, '100', ADMIN);
+  const sup = await login(ctx, '101', SUPER);
+  const other = (await issue(ctx, sup)).body;
+  const job = (await call(ctx, plain, 'POST', '/api/contracts', {
+    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Ann Lee', partyAddress: 'Vinewood 1', validFrom: pragueToday(), validTo: '', indefinite: true,
+    values: { funkce: 'EMT', oddeleni: 'bez zařazení do oddělení', zkusebni: '30 dní', plat: 'podle řádu', vyplata: 'jednou týdně', sluzba: 'pravidelně', vypoved: '7 dní' },
+  }));
+  assert.equal(job.status, 200, JSON.stringify(job.body));
+  const mine = (await call(ctx, plain, 'GET', '/api/contracts')).body.contracts.map((c) => c.id);
+  assert.deepEqual(mine, [job.body.id]);
+  assert.equal((await call(ctx, plain, 'GET', `/api/contracts/detail?id=${other.id}`)).status, 404);
+  assert.equal((await call(ctx, plain, 'POST', '/api/contracts/cancel', { id: other.id })).status, 404);
+  assert.equal((await call(ctx, plain, 'GET', `/api/contracts/detail?id=${job.body.id}`)).status, 200);
+  assert.equal((await call(ctx, plain, 'POST', '/api/contracts/preview', { template: { title: 'X', body: 'Y', fields: [] } })).status, 403);
+  assert.equal((await call(ctx, plain, 'POST', '/api/contract-templates', { title: 'X', body: 'Y' })).status, 403);
+  assert.equal((await call(ctx, sup, 'GET', '/api/contracts')).body.contracts.length, 2, 'super admin vidí vše');
 });

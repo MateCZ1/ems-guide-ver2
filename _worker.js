@@ -8755,8 +8755,12 @@ function secure(response, protectedContent, cache = null) {
 // signed there, and shows "pozbyla platnosti" by itself once it ends.
 // Until contracts are officially released only super admins see them; flip
 // this to true (and `contractsReleased` in app.js) to open them to all admins.
-const CONTRACTS_RELEASED = false;
-const canUseContracts = (session) => (CONTRACTS_RELEASED ? isAdmin(session) : isSuperAdmin(session));
+// Released to every admin so far: only the employment contract. Other
+// templates and editing templates stay super-admin until they are released.
+const CONTRACT_TEMPLATES_RELEASED = new Set(['tpl-pracovni']);
+const canUseContracts = (session) => isAdmin(session);
+const canUseAllContracts = (session) => isSuperAdmin(session);
+const contractTemplateAllowed = (session, templateId) => canUseAllContracts(session) || CONTRACT_TEMPLATES_RELEASED.has(templateId);
 
 const CONTRACT_FIELD_TYPES = new Set(['text', 'textarea', 'number', 'money', 'date', 'select', 'list']);
 const CONTRACT_KEY_RE = /^[a-z][a-z0-9_]{0,29}$/;
@@ -9090,16 +9094,18 @@ async function contractDraft(env, session, body) {
 async function previewContract(request, env, session) {
   if (!canUseContracts(session)) return json({ ok: false, error: 'Smlouvy vystavuje vedení (správci).' }, 403);
   const body = await readBody(request);
+  if (body?.template && !canUseAllContracts(session)) return json({ ok: false, error: 'Předlohy zatím upravuje jen super admin.' }, 403);
   const draft = await contractDraft(env, session, body);
-  if (!draft) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
+  if (!draft || (!body?.template && !contractTemplateAllowed(session, draft.templateId))) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
   return json({ ok: true, html: renderContractSheet(draft), issuedByName: draft.issuedByName, issuedByRole: draft.issuedByRole });
 }
 
 async function issueContract(request, env, session) {
   if (!canUseContracts(session)) return json({ ok: false, error: 'Smlouvy vystavuje vedení (správci).' }, 403);
   const body = await readBody(request);
+  if (body?.template) return json({ ok: false, error: 'Smlouva se vystavuje z uložené předlohy.' }, 400);
   const draft = await contractDraft(env, session, body);
-  if (!draft) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
+  if (!draft || !contractTemplateAllowed(session, draft.templateId)) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
   if (!draft.partyName) return json({ ok: false, error: 'Vyplň druhou smluvní stranu.' }, 400);
   if (!draft.partyAddress) return json({ ok: false, error: 'Vyplň sídlo / adresu druhé strany.' }, 400);
   if (!body?.indefinite && !draft.validTo) return json({ ok: false, error: 'Vyplň, do kdy smlouva platí (nebo zaškrtni „na dobu neurčitou“).' }, 400);
@@ -9132,13 +9138,14 @@ async function listContracts(request, env, session) {
   const today = pragueDate();
   return json({
     ok: true,
-    contracts: (results || []).map((row) => ({
+    canManageTemplates: canUseAllContracts(session),
+    contracts: (results || []).filter((row) => contractTemplateAllowed(session, row.template_id)).map((row) => ({
       id: row.id, number: row.number, title: row.title, partyName: row.party_name, validFrom: row.valid_from, validTo: row.valid_to || null,
       state: contractState(row, today), ended: Boolean(row.end_kind), signedName: row.signed_name || '', signedAt: row.signed_at || null, issuedBy: row.issued_by_name, createdAt: row.created_at,
       daysLeft: row.valid_to ? Math.round((new Date(`${row.valid_to}T12:00:00Z`) - new Date(`${today}T12:00:00Z`)) / 86400e3) : null,
       publicUrl: contractPublicUrl(env, row.public_token, request),
     })),
-    templates: (templates || []).map(templateView),
+    templates: (templates || []).filter((row) => contractTemplateAllowed(session, row.id)).map(templateView),
     me: { name: await issuerName(env, session), role: await issuerRole(env, session) },
   });
 }
@@ -9146,7 +9153,7 @@ async function listContracts(request, env, session) {
 async function getContractDetail(url, env, session, request) {
   if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(url.searchParams.get('id') || '')).first();
-  if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  if (!row || !contractTemplateAllowed(session, row.template_id)) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
   const contract = await attachContractCurrentPosition(env, contractFromRow(row));
   const { body, publicToken, currentPosition, ...rest } = contract;
   return json({ ok: true, contract: { ...rest, state: contractState(row) }, html: renderContractSheet(contract), publicUrl: contractPublicUrl(env, row.public_token, request) });
@@ -9156,7 +9163,7 @@ async function cancelContract(request, env, session) {
   if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const body = await readBody(request);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
-  if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  if (!row || !contractTemplateAllowed(session, row.template_id)) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
   if (row.cancelled_at) return json({ ok: false, error: 'Smlouva už je zrušená.' }, 400);
   await env.DB.prepare('UPDATE contracts SET cancelled_at = ?2, cancelled_by_name = ?3, cancel_reason = ?4 WHERE id = ?1')
     .bind(row.id, new Date().toISOString(), session.displayName || null, String(body?.reason || '').slice(0, 300).trim() || null).run();
@@ -9181,7 +9188,7 @@ async function endEmployment(request, env, session) {
   if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const body = await readBody(request);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
-  if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  if (!row || !contractTemplateAllowed(session, row.template_id)) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
   let fields = [];
   try { fields = JSON.parse(row.fields_json || '[]'); } catch { fields = []; }
   if (!isEmploymentContract(row.party_kind, fields)) return json({ ok: false, error: 'Ukončit pracovní poměr jde jen u pracovní smlouvy.' }, 400);
@@ -9208,7 +9215,7 @@ async function undoEmploymentEnd(request, env, session) {
   if (!canUseContracts(session) || !isSuperAdmin(session)) return json({ ok: false, error: 'Zapsané ukončení může vzít zpět jen super admin.' }, 403);
   const body = await readBody(request);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
-  if (!row?.end_kind) return json({ ok: false, error: 'U smlouvy není zapsané ukončení.' }, 404);
+  if (!row?.end_kind || !contractTemplateAllowed(session, row.template_id)) return json({ ok: false, error: 'U smlouvy není zapsané ukončení.' }, 404);
   await env.DB.prepare('UPDATE contracts SET valid_to = end_prev_valid_to, end_kind = NULL, end_reason = NULL, ended_by_name = NULL, end_recorded_at = NULL, end_prev_valid_to = NULL, reminded_at = NULL WHERE id = ?1')
     .bind(row.id).run();
   await logActivity(env, session, 'contract.employment_end_undo', `${row.number} — ${row.party_name}`, { id: row.id });
@@ -9219,7 +9226,7 @@ async function deleteContract(request, env, session) {
   if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const body = await readBody(request);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
-  if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  if (!row || !contractTemplateAllowed(session, row.template_id)) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
   // a signed contract is a record — it can be cancelled, deleted only by a super admin
   if (row.signed_at && !isSuperAdmin(session)) return json({ ok: false, error: 'Podepsanou smlouvu může smazat jen super admin. Můžeš ji zrušit.' }, 403);
   await env.DB.prepare('DELETE FROM contracts WHERE id = ?1').bind(row.id).run();
@@ -9228,13 +9235,13 @@ async function deleteContract(request, env, session) {
 }
 
 async function listContractTemplates(env, session) {
-  if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  if (!canUseAllContracts(session)) return json({ ok: false, error: 'Předlohy zatím upravuje jen super admin.' }, 403);
   const { results } = await env.DB.prepare('SELECT * FROM contract_templates ORDER BY active DESC, sort_order ASC, title ASC').all();
   return json({ ok: true, templates: (results || []).map(templateView) });
 }
 
 async function saveContractTemplate(request, env, session) {
-  if (!canUseContracts(session)) return json({ ok: false, error: 'Předlohy upravuje vedení (správci).' }, 403);
+  if (!canUseAllContracts(session)) return json({ ok: false, error: 'Předlohy zatím upravuje jen super admin.' }, 403);
   const body = await readBody(request);
   const title = String(body?.title || '').slice(0, 160).trim();
   const text = String(body?.body || '').slice(0, 30000);
@@ -9265,7 +9272,7 @@ async function saveContractTemplate(request, env, session) {
 }
 
 async function archiveContractTemplate(request, env, session) {
-  if (!canUseContracts(session)) return json({ ok: false, error: 'Předlohy upravuje vedení (správci).' }, 403);
+  if (!canUseAllContracts(session)) return json({ ok: false, error: 'Předlohy zatím upravuje jen super admin.' }, 403);
   const body = await readBody(request);
   const row = await env.DB.prepare('SELECT id, title FROM contract_templates WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);

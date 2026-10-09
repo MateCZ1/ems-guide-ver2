@@ -6030,7 +6030,7 @@
   function drawContractForm(list) {
     const { templates, me } = contractsCache;
     if (!contractDraft?.templateId || !templates.some((t) => t.id === contractDraft.templateId)) {
-      list.innerHTML = `<p class="exp-muted">Vyber předlohu. Texty předloh upravíš v záložce Předlohy.</p>
+      list.innerHTML = `<p class="exp-muted">Vyber předlohu.${state.isSuperAdmin ? ' Texty předloh upravíš v záložce Předlohy.' : ''}</p>
         <div class="ct-template-grid">${templates.map((t) => `<button type="button" class="ct-template-card" data-ct-pick="${escapeHtml(t.id)}"><b>${escapeHtml(t.title)}</b><small>${escapeHtml(t.description || t.subtitle || '')}</small></button>`).join('') || '<div class="empty-card">Žádná aktivní předloha.</div>'}</div>`;
       $$('[data-ct-pick]', list).forEach((button) => button.onclick = () => {
         const tpl = templates.find((t) => t.id === button.dataset.ctPick);
@@ -8317,7 +8317,7 @@
 
   // Contracts stay hidden from plain admins until officially released
   // (keep in step with CONTRACTS_RELEASED in _worker.js).
-  const contractsReleased = false;
+  // Smlouvy: admins get the released templates (so far the employment contract); the Předlohy tab is super-admin only.
   // area 'settings' = shown under Nastavení instead of Administrace.
   const ADMIN_SECTIONS = [
     { key: 'overview', label: 'Co čeká na vyřízení', desc: 'Co právě čeká na vyřízení.' },
@@ -8326,7 +8326,7 @@
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
-    { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy']], superOnly: !contractsReleased },
+    { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
     { key: 'tests', label: 'Testy', desc: 'Zadání testu, opravování a přehled výsledků.' },
     { key: 'questions', label: 'Otázky do testů', desc: 'Otázky ke kapitolám, ze kterých se skládají testy a procvičování.' },
     { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
@@ -8340,6 +8340,8 @@
     { key: 'backups', area: 'settings', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
     { key: 'guide', area: 'settings', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
   ];
+  // a tab marked 'super' shows only to super admins
+  const sectionTabs = (section) => (section.tabs || []).filter((tab) => tab[2] !== 'super' || state.isSuperAdmin);
   const adminSectionHref = (section, sub = '') => `#${section.area === 'settings' ? 'settings' : 'admin'}/${section.key}${sub ? `/${sub}` : ''}`;
 
   // Small counters next to menu items where something waits for you.
@@ -8448,7 +8450,7 @@
     $$('[data-special="admin"], [data-special="settings"]').forEach((link) => link.classList.toggle('active', link.dataset.special === (section.area === 'settings' ? 'settings' : 'admin')));
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>${section.area === 'settings' ? 'NASTAVENÍ' : 'ADMINISTRACE'}</div><h1>${escapeHtml(section.label)}</h1><p>${escapeHtml(section.desc)}</p></header>
-      ${section.tabs ? `<div class="admin-subtabs" role="tablist">${section.tabs.map(([key, label]) => `<a role="tab" class="admin-subtab${adminSubTab(section) === key ? ' active' : ''}" aria-selected="${adminSubTab(section) === key}" href="${adminSectionHref(section, key)}">${escapeHtml(label)}</a>`).join('')}</div>` : ''}
+      ${section.tabs ? `<div class="admin-subtabs" role="tablist">${sectionTabs(section).map(([key, label]) => `<a role="tab" class="admin-subtab${adminSubTab(section) === key ? ' active' : ''}" aria-selected="${adminSubTab(section) === key}" href="${adminSectionHref(section, key)}">${escapeHtml(label)}</a>`).join('')}</div>` : ''}
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     if (state.adminTab === 'guide') { renderAdminGuide(); return; }
     if (state.adminTab === 'reports') await loadAdminReports();
@@ -8482,7 +8484,8 @@
   }
 
   function adminSubTab(section) {
-    return section.tabs?.some(([key]) => key === state.adminSub) ? state.adminSub : section.tabs?.[0][0];
+    const tabs = sectionTabs(section);
+    return tabs.some(([key]) => key === state.adminSub) ? state.adminSub : tabs[0]?.[0];
   }
 
   async function renderBotTest(list = $('#adminList')) {
