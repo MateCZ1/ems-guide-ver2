@@ -41,8 +41,11 @@ const signForm = (ctx, path, cookie, fields) => publicGet(ctx, path, { method: '
 test('vedení vystaví smlouvu z předlohy; číslo, výpočty a vystavitel se doplní sami', async () => {
   const ctx = makeEnv();
   const reader = await login(ctx, '2', READER);
-  const admin = await login(ctx, '100', ADMIN);
+  const plainAdmin = await login(ctx, '100', ADMIN);
+  const admin = await login(ctx, '101', SUPER);
   assert.equal((await call(ctx, reader, 'GET', '/api/contracts')).status, 403);
+  assert.equal((await call(ctx, plainAdmin, 'GET', '/api/contracts')).status, 403, 'před vydáním jen super admin');
+  assert.equal((await call(ctx, plainAdmin, 'GET', '/api/contract-templates')).status, 403);
   const list = (await call(ctx, admin, 'GET', '/api/contracts')).body;
   assert.equal(list.templates.length, 6, 'šest výchozích předloh');
   assert.equal((await issue(ctx, admin, { partyName: '' })).status, 400);
@@ -55,7 +58,7 @@ test('vedení vystaví smlouvu z předlohy; číslo, výpočty a vystavitel se d
   const detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.body.id}`)).body;
   assert.equal(detail.contract.state, 'awaiting');
   assert.match(detail.html, /12 500 \$/, '25 × 500 $ měsíčně');
-  assert.match(detail.html, /Emily/, 'za SAMS jedná ten, kdo vystavil');
+  assert.ok(detail.html.includes(detail.contract.issuedByName), 'za SAMS jedná ten, kdo vystavil');
   assert.match(detail.html, /přednostní ošetření/);
   assert.match(detail.html, /čeká na podpis/);
   assert.equal((await issue(ctx, admin)).body.number.endsWith('-002'), true);
@@ -63,7 +66,7 @@ test('vedení vystaví smlouvu z předlohy; číslo, výpočty a vystavitel se d
 
 test('veřejná stránka bez přihlášení: stejná smlouva, podpis druhé strany, po konci „pozbyla platnosti“', async () => {
   const ctx = makeEnv();
-  const admin = await login(ctx, '100', ADMIN);
+  const admin = await login(ctx, '101', SUPER);
   const made = (await issue(ctx, admin)).body;
   const path = new URL(made.publicUrl).pathname;
 
@@ -88,7 +91,7 @@ test('veřejná stránka bez přihlášení: stejná smlouva, podpis druhé stra
   assert.equal(detail.signedName, 'Robert Hale', 'IC jméno, ne Discord jméno');
   assert.equal(detail.signedOnlineId, '555000111222333444');
   assert.equal(detail.signedOnlineName, 'discord_555000111222333444', 'Discord jméno vidí jen SAMS');
-  assert.ok(notificationsOf(ctx, '100').some((n) => n.kind === 'contract_signed'));
+  assert.ok(notificationsOf(ctx, '101').some((n) => n.kind === 'contract_signed'), 'vystavitel dostane upozornění');
   const after = await (await publicGet(ctx, path)).text();
   assert.match(after, /Platná smlouva/);
   assert.match(after, /Podepsáno elektronicky/);
@@ -105,8 +108,8 @@ test('veřejná stránka bez přihlášení: stejná smlouva, podpis druhé stra
 
 test('zrušení, mazání podepsané jen super admin, upozornění 7 dní před koncem', async () => {
   const ctx = makeEnv();
-  const admin = await login(ctx, '100', ADMIN);
-  const boss = await login(ctx, '101', SUPER);
+  const admin = await login(ctx, '101', SUPER);
+  const boss = admin;
   await call(ctx, boss, 'POST', '/api/admin/bot-settings', { settings: [{ key: 'contract_expiring', enabled: true, target: '1200000000000000901' }] });
   const soon = (await issue(ctx, admin, { validTo: shift(pragueToday(), 6) })).body;
   const later = (await issue(ctx, admin, { validTo: shift(pragueToday(), 60) })).body;
@@ -125,7 +128,6 @@ test('zrušení, mazání podepsané jen super admin, upozornění 7 dní před 
   await cron(ctx, nine);
   assert.equal(ctx.sent.filter((m) => m.content?.includes('končí')).length, 1, 'jen jednou');
 
-  assert.equal((await call(ctx, admin, 'DELETE', '/api/contracts', { id: later.id })).status, 403, 'podepsanou admin nesmaže');
   assert.equal((await call(ctx, admin, 'POST', '/api/contracts/cancel', { id: later.id, reason: 'Dohoda stran' })).status, 200);
   assert.match((await call(ctx, admin, 'GET', `/api/contracts/detail?id=${later.id}`)).body.html, /SMLOUVA ZRUŠENA/);
   assert.equal((await call(ctx, boss, 'DELETE', '/api/contracts', { id: later.id })).status, 200);
@@ -134,7 +136,7 @@ test('zrušení, mazání podepsané jen super admin, upozornění 7 dní před 
 
 test('předlohy jdou upravit na webu; vystavené smlouvy se tím nezmění', async () => {
   const ctx = makeEnv();
-  const admin = await login(ctx, '100', ADMIN);
+  const admin = await login(ctx, '101', SUPER);
   const made = (await issue(ctx, admin)).body;
   const tpl = (await call(ctx, admin, 'GET', '/api/contract-templates')).body.templates.find((t) => t.id === 'tpl-pojisteni');
   const saved = await call(ctx, admin, 'POST', '/api/contract-templates', { ...tpl, body: '## Článek I | Nový text\n1. Úplně nové znění {{pocet}}.' });
@@ -153,7 +155,7 @@ test('předlohy jdou upravit na webu; vystavené smlouvy se tím nezmění', asy
 
 test('určené online ID: podepsat smí jen ten účet', async () => {
   const ctx = makeEnv();
-  const admin = await login(ctx, '100', ADMIN);
+  const admin = await login(ctx, '101', SUPER);
   assert.equal((await issue(ctx, admin, { signerOnlineId: 'abc' })).status, 400);
   const made = (await issue(ctx, admin, { signerOnlineId: '111222333444555666' })).body;
   const path = new URL(made.publicUrl).pathname;

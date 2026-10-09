@@ -345,6 +345,8 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/bonuses' && request.method === 'GET') return listBonuses(url, env, session);
   if (url.pathname === '/api/admin/cash' && request.method === 'GET') return getCashReport(env, session);
   if (url.pathname === '/api/admin/cash/status' && request.method === 'GET') return getCashStatus(env, session);
+  if (url.pathname === '/api/admin/cash/settings' && request.method === 'GET') return getCashSettings(env, session);
+  if (url.pathname === '/api/admin/cash/settings' && request.method === 'POST') return saveCashSettings(request, env, session);
   if (url.pathname === '/api/admin/cash' && request.method === 'POST') return saveCashBalance(request, env, session);
   if (url.pathname === '/api/admin/cash' && request.method === 'DELETE') return deleteCashBalance(request, env, session);
   if (url.pathname === '/api/bonuses/mine' && request.method === 'GET') return listMyBonuses(env, session);
@@ -8749,6 +8751,11 @@ function secure(response, protectedContent, cache = null) {
 // Leadership issues contracts from templates edited on the web. A contract is
 // readable by the other party without logging in (unguessable link), can be
 // signed there, and shows "pozbyla platnosti" by itself once it ends.
+// Until contracts are officially released only super admins see them; flip
+// this to true (and `contractsReleased` in app.js) to open them to all admins.
+const CONTRACTS_RELEASED = false;
+const canUseContracts = (session) => (CONTRACTS_RELEASED ? isAdmin(session) : isSuperAdmin(session));
+
 const CONTRACT_FIELD_TYPES = new Set(['text', 'textarea', 'number', 'money', 'date', 'select', 'list']);
 const CONTRACT_KEY_RE = /^[a-z][a-z0-9_]{0,29}$/;
 const CONTRACT_BUILTIN_KEYS = new Set(['cislo', 'sams_zastupce', 'sams_funkce', 'strana', 'strana_adresa', 'strana_zastupce', 'strana_funkce', 'od', 'do', 'doba', 'mesice', 'dnes']);
@@ -9031,7 +9038,7 @@ async function contractDraft(env, session, body) {
 }
 
 async function previewContract(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Smlouvy vystavuje vedení (správci).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Smlouvy vystavuje vedení (správci).' }, 403);
   const body = await readBody(request);
   const draft = await contractDraft(env, session, body);
   if (!draft) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
@@ -9039,7 +9046,7 @@ async function previewContract(request, env, session) {
 }
 
 async function issueContract(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Smlouvy vystavuje vedení (správci).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Smlouvy vystavuje vedení (správci).' }, 403);
   const body = await readBody(request);
   const draft = await contractDraft(env, session, body);
   if (!draft) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
@@ -9067,7 +9074,7 @@ async function issueContract(request, env, session) {
 }
 
 async function listContracts(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const [{ results }, { results: templates }] = await Promise.all([
     env.DB.prepare('SELECT * FROM contracts ORDER BY created_at DESC LIMIT 300').all(),
     env.DB.prepare('SELECT * FROM contract_templates WHERE active = 1 ORDER BY sort_order ASC, title ASC').all(),
@@ -9087,7 +9094,7 @@ async function listContracts(request, env, session) {
 }
 
 async function getContractDetail(url, env, session, request) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(url.searchParams.get('id') || '')).first();
   if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
   const contract = contractFromRow(row);
@@ -9096,7 +9103,7 @@ async function getContractDetail(url, env, session, request) {
 }
 
 async function cancelContract(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const body = await readBody(request);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
@@ -9108,7 +9115,7 @@ async function cancelContract(request, env, session) {
 }
 
 async function deleteContract(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const body = await readBody(request);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
@@ -9120,13 +9127,13 @@ async function deleteContract(request, env, session) {
 }
 
 async function listContractTemplates(env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const { results } = await env.DB.prepare('SELECT * FROM contract_templates ORDER BY active DESC, sort_order ASC, title ASC').all();
   return json({ ok: true, templates: (results || []).map(templateView) });
 }
 
 async function saveContractTemplate(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Předlohy upravuje vedení (správci).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Předlohy upravuje vedení (správci).' }, 403);
   const body = await readBody(request);
   const title = String(body?.title || '').slice(0, 160).trim();
   const text = String(body?.body || '').slice(0, 30000);
@@ -9157,7 +9164,7 @@ async function saveContractTemplate(request, env, session) {
 }
 
 async function archiveContractTemplate(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Předlohy upravuje vedení (správci).' }, 403);
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Předlohy upravuje vedení (správci).' }, 403);
   const body = await readBody(request);
   const row = await env.DB.prepare('SELECT id, title FROM contract_templates WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
@@ -10129,6 +10136,25 @@ async function cashDue(env, today = pragueDate()) {
   ]);
   const requiredFrom = isYmd(String(from?.value || '')) ? from.value : null;
   return { due: !row && !(requiredFrom && sunday < requiredFrom), sunday };
+}
+
+async function getCashSettings(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const row = await env.DB.prepare("SELECT value, updated_at, updated_by_name FROM bot_config WHERE key = 'cash_required_from'").first();
+  return json({ ok: true, requiredFrom: isYmd(String(row?.value || '')) ? row.value : null, updatedBy: row?.updated_by_name || '' });
+}
+
+async function saveCashSettings(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const body = await readBody(request);
+  const from = String(body?.requiredFrom || '').trim();
+  if (from && !isYmd(from)) return json({ ok: false, error: 'Neplatné datum.' }, 400);
+  await env.DB.prepare(
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('cash_required_from', ?1, ?2, ?3)
+     ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`
+  ).bind(from, new Date().toISOString(), session.displayName || null).run();
+  await logActivity(env, session, 'cash.settings', from ? `Stav kasy povinný od ${czDay(from)}` : 'Stav kasy povinný vždy', null);
+  return json({ ok: true });
 }
 
 async function getCashStatus(env, session) {

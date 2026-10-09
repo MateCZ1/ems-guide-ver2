@@ -3370,3 +3370,11 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .ct-hint { color: var(--subtle); font-size: 11.5px; line-height: 1.45; }
 .ct-signed-note small { display: block; color: var(--muted); font-size: 12px; }
 .ct-signed-note.wait { color: var(--muted); }
+
+/* ---------- Nastavení ---------- */
+.settings-card { display: grid; gap: 10px; margin-bottom: 14px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.settings-card h2 { margin: 0; font-size: 16px; }
+.settings-card .exp-muted { margin: 0; }
+.settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 0; border-top: 1px solid var(--line); }
+.settings-row .bonus-week-setting, .settings-row .bonus-week-rule { margin-left: 0; }
+.bonus-week-rule a, .msu-settings-link a { color: var(--accent); }

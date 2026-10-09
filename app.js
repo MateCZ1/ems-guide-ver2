@@ -215,6 +215,7 @@
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
   ICON_PATHS.dollar = '<path d="M12 3.5v17"/><path d="M16.5 7.5c-.8-1.4-2.5-2.2-4.5-2.2-2.6 0-4.3 1.3-4.3 3.2 0 4.5 9 2.6 9 7 0 2-1.9 3.4-4.7 3.4-2.1 0-3.9-.9-4.7-2.4"/>';
   ICON_PATHS.scale = '<path d="M12 4v16M8 20h8M5 7h14"/><path d="m5 7-3 6a3 3 0 0 0 6 0z"/><path d="m19 7-3 6a3 3 0 0 0 6 0z"/>';
+  ICON_PATHS.gear = '<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"/><circle cx="12" cy="12" r="6.5"/>';
   ICON_PATHS.gauge = '<path d="M4.5 16.5a7.5 7.5 0 1 1 15 0"/><path d="m12 16.5 3.5-4.5"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/>';
   ICON_PATHS.chevron = '<path d="m9 6 6 6-6 6"/>';
   ICON_PATHS.user = '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 19.5c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/>';
@@ -710,12 +711,14 @@
       ${state.isAdmin ? adminNavHtml() : ''}
     `;
     loadNavBadges();
-    $('#adminNavToggle')?.addEventListener('click', () => {
-      const group = $('#adminNavGroup');
-      const open = !group.classList.contains('open');
-      group.classList.toggle('open', open);
-      $('#adminNavToggle').setAttribute('aria-expanded', String(open));
-      state.adminNavOpen = open;
+    [['admin', 'adminNavOpen'], ['settings', 'settingsNavOpen']].forEach(([id, stateKey]) => {
+      $(`#${id}NavToggle`)?.addEventListener('click', () => {
+        const group = $(`#${id}NavGroup`);
+        const open = !group.classList.contains('open');
+        group.classList.toggle('open', open);
+        $(`#${id}NavToggle`).setAttribute('aria-expanded', String(open));
+        state[stateKey] = open;
+      });
     });
     const bindNavGroupToggle = (idPrefix, stateKey) => {
       const toggleFn = (event) => {
@@ -5721,15 +5724,7 @@
           <span class="msu-chip ${run.passed ? 'ok' : 'bad'}">${run.passed ? 'uspěl' : 'neuspěl'}</span>
         </div>`).join('')}</div>` : '<div class="empty-card">Zatím žádná jízda.</div>'}
       </section>
-      <details class="exp-payees"${data.roleId ? '' : ' open'}>
-        <summary>Nastavení zkoušky</summary>
-        <form class="exp-form-grid msu-settings" id="msuSettings">
-          <label>Časový limit<input type="text" id="msuLimit" value="${escapeHtml(raceTime(data.limitMs).replace(/,000$/, ''))}" placeholder="1:45" required></label>
-          <label class="wide">Role MSU na Discordu<select id="msuRole"><option value="">— bez role —</option>${data.roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === data.roleId ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}</select></label>
-          <div class="exp-form-actions"><button type="submit" class="btn ghost small">Uložit nastavení</button></div>
-        </form>
-        <p class="exp-muted">Role se přidělí při splnění zkoušky a odebere při odebrání certifikace. Bot musí mít právo „Spravovat role“ a jeho role musí být v seznamu rolí nad rolí MSU.</p>
-      </details>`;
+      <p class="exp-muted msu-settings-link">Časový limit a roli MSU na Discordu nastavíš v <a href="#settings/provoz">Nastavení → Provoz</a>.${data.roleId ? '' : ' <b>Role zatím není vybraná.</b>'}</p>`;
 
     // time is only needed for a pass; warn (not block) when it's over the limit
     const result = () => $('input[name="msuResult"]:checked')?.value || '';
@@ -5783,16 +5778,7 @@
         }
       };
     });
-    $('#msuSettings').onsubmit = async (event) => {
-      event.preventDefault();
-      try {
-        await postJson('/api/admin/msu/settings', { limit: $('#msuLimit').value, roleId: $('#msuRole').value });
-        showToast('Nastavení uloženo.');
-        renderMsuAdmin();
-      } catch (error) {
-        alert(error.message);
-      }
-    };
+
   }
 
   // ---------- Administrace → Smlouvy ----------
@@ -6411,8 +6397,8 @@
   const WEEKDAY_TO = ['neděle', 'pondělí', 'úterý', 'středu', 'čtvrtek', 'pátek', 'sobotu'];
   const WEEKDAY_ON = ['v neděli', 'v pondělí', 'v úterý', 've středu', 've čtvrtek', 'v pátek', 'v sobotu'];
   const weekRuleText = (startDay) => `Týden od ${WEEKDAY_FROM[startDay]} do ${WEEKDAY_TO[(startDay + 6) % 7]}`;
-  function weekStartControlHtml(id, label, startDay, canConfigure) {
-    if (!canConfigure) return `<span class="bonus-week-rule">${escapeHtml(weekRuleText(startDay))}</span>`;
+  function weekStartControlHtml(id, label, startDay, canConfigure, onSettingsPage = false) {
+    if (!canConfigure || !onSettingsPage) return `<span class="bonus-week-rule">${escapeHtml(weekRuleText(startDay))}${canConfigure ? ' · <a href="#settings/provoz">změnit v Nastavení</a>' : ''}</span>`;
     return `<label class="bonus-week-setting">${escapeHtml(label)}
       <select id="${id}">${[1, 2, 3, 4, 5, 6, 0].map((day) => `<option value="${day}"${day === startDay ? ' selected' : ''}>${WEEKDAY_NAMES[day]}</option>`).join('')}</select>
       <small>končí ${WEEKDAY_ON[(startDay + 6) % 7]}</small>
@@ -6432,6 +6418,61 @@
         alert(error.message);
         select.value = String(startDay);
       }
+    };
+  }
+
+  // ---------- Nastavení → Provoz ----------
+  // Settings that used to hide inside their pages: week start for bonuses and
+  // finance, the MSU exam, and from when the Sunday cash count is required.
+  async function renderOperationsSettings() {
+    const list = $('#adminList');
+    const get = (path) => fetch(path, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
+    const [bonuses, finance, msu, cash] = await Promise.all([get('/api/admin/bonuses'), get('/api/admin/expenses'), get('/api/msu'), get('/api/admin/cash/settings')]);
+    const bonusDay = bonuses.weekStartDay ?? 1;
+    const financeDay = finance.weekStartDay ?? 1;
+    list.innerHTML = `
+      <section class="settings-card">
+        <h2>Týdny</h2>
+        <p class="exp-muted">Podle čeho se dělí prémie a pohyby ve Financích do týdnů. Změna nic nesmaže, položky se jen jinak seskupí.${state.isSuperAdmin ? '' : ' Měnit je může super admin.'}</p>
+        <div class="settings-row"><b>Prémie</b>${weekStartControlHtml('setBonusWeek', 'Týden začíná', bonusDay, state.isSuperAdmin, true)}</div>
+        <div class="settings-row"><b>Finance nemocnice</b>${weekStartControlHtml('setFinanceWeek', 'Týden začíná', financeDay, state.isSuperAdmin, true)}</div>
+      </section>
+      <section class="settings-card">
+        <h2>Zkouška MSU</h2>
+        ${msu.ok && msu.roles ? `<form class="exp-form-grid msu-settings" id="msuSettings">
+          <label>Časový limit<input type="text" id="msuLimit" value="${escapeHtml(raceTime(msu.limitMs).replace(/,000$/, ''))}" placeholder="4:05" required></label>
+          <label class="wide">Role MSU na Discordu<select id="msuRole"><option value="">— bez role —</option>${msu.roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === msu.roleId ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}</select></label>
+          <div class="exp-form-actions"><button type="submit" class="btn primary small">Uložit</button></div>
+        </form>
+        <p class="exp-muted">Role se přidělí při splnění zkoušky a odebere při odebrání certifikace. Bot musí mít právo „Spravovat role“ a jeho role musí být v seznamu rolí nad rolí MSU.</p>` : '<p class="exp-muted">Nastavení MSU se nepodařilo načíst.</p>'}
+      </section>
+      <section class="settings-card">
+        <h2>Nedělní stav kasy</h2>
+        <form class="exp-form-grid" id="cashSettings">
+          <label>Povinné zapisovat od neděle<input type="date" id="cashRequiredFrom" value="${escapeHtml(cash.requiredFrom || '')}"></label>
+          <div class="exp-form-actions"><button type="submit" class="btn primary small">Uložit</button></div>
+        </form>
+        <p class="exp-muted">Starší neděle se jako chybějící nehlásí (žádný úkol, tečka ani připomínka na Discordu). Prázdné = vyžaduje se vždy.${cash.updatedBy ? ` Naposledy změnil/a ${escapeHtml(cash.updatedBy)}.` : ''}</p>
+      </section>`;
+    bindWeekStartControl('setBonusWeek', bonusDay, '/api/admin/bonuses/settings', 'prémií', renderOperationsSettings);
+    bindWeekStartControl('setFinanceWeek', financeDay, '/api/admin/expenses/settings', 'financí', renderOperationsSettings);
+    $('#msuSettings')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try {
+        await postJson('/api/admin/msu/settings', { limit: $('#msuLimit').value, roleId: $('#msuRole').value });
+        showToast('Nastavení MSU uloženo.');
+        renderOperationsSettings();
+      } catch (error) { alert(error.message); }
+    });
+    $('#cashSettings').onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        await postJson('/api/admin/cash/settings', { requiredFrom: $('#cashRequiredFrom').value });
+        showToast('Uloženo.');
+        navBadgesCache = null;
+        loadNavBadges();
+        renderOperationsSettings();
+      } catch (error) { alert(error.message); }
     };
   }
 
@@ -8184,27 +8225,32 @@
     });
   }
 
+  // Contracts stay hidden from plain admins until officially released
+  // (keep in step with CONTRACTS_RELEASED in _worker.js).
+  const contractsReleased = false;
+  // area 'settings' = shown under Nastavení instead of Administrace.
   const ADMIN_SECTIONS = [
     { key: 'overview', label: 'Co čeká na vyřízení', desc: 'Co právě čeká na vyřízení.' },
-    { key: 'users', label: 'Čtenáři', desc: 'Kdo co na webu přečetl a uložil — a kdo se dlouho neukázal.', tabs: [['all', 'Všichni'], ['inactive', 'Neaktivní']] },
-    { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
+    { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
+    { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
+    { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
+    { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
+    { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
+    { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy']], superOnly: !contractsReleased },
     { key: 'tests', label: 'Testy', desc: 'Zadání testu, opravování a přehled výsledků.' },
     { key: 'questions', label: 'Otázky do testů', desc: 'Otázky ke kapitolám, ze kterých se skládají testy a procvičování.' },
     { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
-    { key: 'stats', label: 'Statistiky materiálů', desc: 'Kolik lidí co přečetlo a ve kterých tématech v testech nejvíc chybují.', tabs: [['progress', 'Přečtenost'], ['accuracy', 'Přesnost v testech']] },
-    { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní. Každý ji potvrdí kliknutím na webu, kdo ne, ukáže se tu k vyřešení.' },
-    { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
-    { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
-    { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
-    { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy']] },
-    { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
-    { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
-    { key: 'notifications', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
-    { key: 'activity', label: 'Log aktivity', desc: 'Kdo z adminů co na webu udělal.', superOnly: true },
-    { key: 'backups', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
-    { key: 'sessions', label: 'Přihlášení', desc: 'Jak dlouho přihlášení vydrží a nouzové odhlášení všech.', superOnly: true },
-    { key: 'guide', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
+    { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
+    { key: 'stats', label: 'Statistiky výuky', desc: 'Kdo co v materiálech přečetl a uložil, přečtenost témat a ve kterých tématech v testech nejvíc chybují.', tabs: [['readers', 'Čtenáři'], ['progress', 'Přečtenost'], ['accuracy', 'Přesnost v testech']] },
+    // --- Nastavení ---
+    { key: 'provoz', area: 'settings', label: 'Provoz', desc: 'Začátek týdne pro prémie a finance, nastavení zkoušky MSU a od kdy se vyžaduje nedělní stav kasy.' },
+    { key: 'pricing', area: 'settings', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
+    { key: 'notifications', area: 'settings', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
+    { key: 'security', area: 'settings', label: 'Přihlášení a bezpečnost', desc: 'Jak dlouho přihlášení vydrží, nouzové odhlášení všech a záznam toho, kdo z adminů co na webu udělal.', tabs: [['sessions', 'Přihlášení'], ['log', 'Log aktivity']], superOnly: true },
+    { key: 'backups', area: 'settings', label: 'Zálohy', desc: 'Noční zálohy databáze a jejich stažení.', superOnly: true },
+    { key: 'guide', area: 'settings', label: 'Příručka a oprávnění', desc: 'Co může uživatel, admin a super admin a jak se s administrací pracuje.' },
   ];
+  const adminSectionHref = (section, sub = '') => `#${section.area === 'settings' ? 'settings' : 'admin'}/${section.key}${sub ? `/${sub}` : ''}`;
 
   // Small counters next to menu items where something waits for you.
   let navBadgesLoadedAt = 0;
@@ -8247,23 +8293,29 @@
   // Admin menu split into three blocks instead of 15 items in a row.
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
-    ['Lidé', ['users', 'leaves', 'activitycheck']],
-    ['Služba', ['msu', 'pricing', 'bonuses', 'finance', 'contracts']],
-    ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
-    ['Systém', ['notifications', 'backups', 'sessions', 'activity', 'guide']],
+    ['Lidé', ['leaves', 'activitycheck']],
+    ['Služba', ['msu', 'bonuses', 'finance', 'contracts']],
+    ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
+  ];
+  const SETTINGS_NAV_BLOCKS = [
+    ['', ['provoz', 'pricing']],
+    ['Systém', ['notifications', 'security', 'backups']],
+    ['', ['guide']],
   ];
 
   function adminNavHtml() {
     const onAdmin = /^#\/?admin(\/|$)/.test(location.hash);
-    const open = onAdmin || Boolean(state.adminNavOpen);
+    const onSettings = /^#\/?settings(\/|$)/.test(location.hash);
     const items = ADMIN_SECTIONS.filter((section) => !section.superOnly || state.isSuperAdmin);
-    return `<div class="nav-group${open ? ' open' : ''}" id="adminNavGroup">
+    const group = (id, label, iconName, href, blocks, open, active, badge) => `<div class="nav-group${open ? ' open' : ''}" id="${id}NavGroup">
       <div class="nav-group-head">
-        <a class="nav-link" href="#admin" data-special="admin"><span>${icon('sliders')}</span>Administrace<em class="nav-badge" data-nav-badge="admin" hidden></em></a>
-        <button class="nav-chevron" type="button" id="adminNavToggle" aria-label="Rozbalit nebo sbalit administraci" aria-expanded="${open}">${icon('chevron')}</button>
+        <a class="nav-link" href="${href}" data-special="${id}"><span>${icon(iconName)}</span>${label}${badge}</a>
+        <button class="nav-chevron" type="button" id="${id}NavToggle" aria-label="Rozbalit nebo sbalit: ${label}" aria-expanded="${open}">${icon('chevron')}</button>
       </div>
-      <div class="nav-sub">${ADMIN_NAV_BLOCKS.map(([title, keys]) => { const inBlock = items.filter((section) => keys.includes(section.key)); return inBlock.length ? `${title ? `<small class="nav-sub-heading">${title}</small>` : ''}${inBlock.map((section) => `<a class="nav-sublink${onAdmin && state.adminTab === section.key ? ' active' : ''}" href="#admin/${section.key}" data-admin-link="${section.key}">${escapeHtml(section.label)}${section.key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : ''}</a>`).join('')}` : ''; }).join('')}</div>
+      <div class="nav-sub">${blocks.map(([title, keys]) => { const inBlock = items.filter((section) => keys.includes(section.key)); return inBlock.length ? `${title ? `<small class="nav-sub-heading">${title}</small>` : ''}${inBlock.map((section) => `<a class="nav-sublink${active && state.adminTab === section.key ? ' active' : ''}" href="${adminSectionHref(section)}" data-admin-link="${section.key}">${escapeHtml(section.label)}${section.key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : ''}</a>`).join('')}` : ''; }).join('')}</div>
     </div>`;
+    return group('admin', 'Administrace', 'sliders', '#admin', ADMIN_NAV_BLOCKS, onAdmin || Boolean(state.adminNavOpen), onAdmin, '<em class="nav-badge" data-nav-badge="admin" hidden></em>')
+      + group('settings', 'Nastavení', 'gear', '#settings/provoz', SETTINGS_NAV_BLOCKS, onSettings || Boolean(state.settingsNavOpen), onSettings, '');
   }
 
   function departmentsNavHtml() {
@@ -8302,23 +8354,26 @@
 
   async function renderAdmin() {
     const section = ADMIN_SECTIONS.find((item) => item.key === state.adminTab) || ADMIN_SECTIONS[0];
-    document.title = `${section.label} · Administrace · EMS Internal System`;
+    document.title = `${section.label} · ${section.area === 'settings' ? 'Nastavení' : 'Administrace'} · EMS Internal System`;
+    $$('[data-special="admin"], [data-special="settings"]').forEach((link) => link.classList.toggle('active', link.dataset.special === (section.area === 'settings' ? 'settings' : 'admin')));
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>ADMINISTRACE</div><h1>${escapeHtml(section.label)}</h1><p>${escapeHtml(section.desc)}</p></header>
-      ${section.tabs ? `<div class="admin-subtabs" role="tablist">${section.tabs.map(([key, label]) => `<a role="tab" class="admin-subtab${adminSubTab(section) === key ? ' active' : ''}" aria-selected="${adminSubTab(section) === key}" href="#admin/${section.key}/${key}">${escapeHtml(label)}</a>`).join('')}</div>` : ''}
+      <header class="special-head"><div class="eyebrow"><span></span>${section.area === 'settings' ? 'NASTAVENÍ' : 'ADMINISTRACE'}</div><h1>${escapeHtml(section.label)}</h1><p>${escapeHtml(section.desc)}</p></header>
+      ${section.tabs ? `<div class="admin-subtabs" role="tablist">${section.tabs.map(([key, label]) => `<a role="tab" class="admin-subtab${adminSubTab(section) === key ? ' active' : ''}" aria-selected="${adminSubTab(section) === key}" href="${adminSectionHref(section, key)}">${escapeHtml(label)}</a>`).join('')}</div>` : ''}
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     if (state.adminTab === 'guide') { renderAdminGuide(); return; }
     if (state.adminTab === 'reports') await loadAdminReports();
     else if (state.adminTab === 'questions') await loadAdminQuestions();
     else if (state.adminTab === 'tests') await loadAdminTests();
     else if (state.adminTab === 'scenarios') await loadAdminScenarios();
-    else if (state.adminTab === 'stats') await (adminSubTab(section) === 'accuracy' ? loadTopicAccuracy() : loadAdminProgress());
-    else if (state.adminTab === 'users') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : loadAdminUsers());
-    else if (state.adminTab === 'activity') await loadActivityLog();
+    else if (state.adminTab === 'stats') {
+      const tab = adminSubTab(section);
+      await (tab === 'accuracy' ? loadTopicAccuracy() : tab === 'progress' ? loadAdminProgress() : loadAdminUsers());
+    }
+    else if (state.adminTab === 'security') { if (adminSubTab(section) === 'log') await loadActivityLog(); else renderSessionsAdmin(); }
     else if (state.adminTab === 'backups') await renderBackupsAdmin();
-    else if (state.adminTab === 'sessions') renderSessionsAdmin();
+    else if (state.adminTab === 'provoz') await renderOperationsSettings();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
-    else if (state.adminTab === 'activitycheck') await renderActivityCheckAdmin();
+    else if (state.adminTab === 'activitycheck') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : renderActivityCheckAdmin());
     else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
@@ -8437,18 +8492,18 @@
 
   const ADMIN_HOWTO = [
     ['overview', 'Karty ukazují nevyřešená hlášení, běžící testy, testy k obodování a počty uživatelů a situací.', 'Začni den tady. Kliknutím na kartu skočíš rovnou do příslušné sekce.'],
-    ['users', 'Kdo co na webu přečetl a uložil; záložka Neaktivní ukáže, kdo se nejdéle neukázal.', '„Zobrazit přečtené“ ukáže, co má kdo přečteno. Smazání dat a (u super admina) nastavení šampiona najdeš v menu ⋯ u člověka. V Neaktivních je seřazeno od nejdéle neaktivních — hodí se, když chceš někoho připomenout.'],
+    ['activitycheck', 'Vyhlášení kontroly aktivity a seznam, kdo se nejdéle neukázal (záložka Neaktivní).', 'Kontrolu vyhlásíš s termínem; po jeho konci vyřešíš ty, kdo nepotvrdili. V Neaktivních je seřazeno od nejdéle neaktivních.'],
     ['reports', 'Hlášení, která čtenáři posílají tlačítkem „Nahlásit“.', 'Stavy jsou Nové, Probíhá a Zpracováno. Přiřaď hlášení sobě, dopiš poznámku a po vyřízení ho označ jako Zpracováno (jde i u více hlášení najednou). Text materiálu opraví super admin, proto do poznámky napiš, co přesně a kde změnit.'],
     ['questions', 'Otázky ke kapitolám, ze kterých se skládají testy a procvičování.', 'Najdi téma, uprav nebo přidej otázky s odpověďmi a ulož. Změna se použije při dalším zadání testu.'],
     ['tests', 'Zadání testu a přehled všech testů: čeká na vyplnění, čeká na opravu, hotové.', '„+ Zadat test“: vyber lidi (filtr podle oddělení a hodnosti, i celé oddělení najednou) a pak témata. Kdo test dostane, přepne se do testovacího režimu, dokud ho neodešle. U odevzdaného testu projdi odpovědi, označ správné a uděl známku. Rozpracovaný test můžeš zrušit, mazat může jen super admin.'],
     ['scenarios', 'Modelové situace, které si čtenáři procházejí krok za krokem.', 'Vytvoř novou nebo uprav existující situaci pro danou oblast a ulož. Smazání je nevratné.'],
-    ['stats', 'Přečtenost témat a přesnost v testech, každé na své záložce.', 'Přečtenost: rozbal oblast a kapitolu — najdeš témata, která nikdo nečte. Přesnost: seřazeno od nejnižší úspěšnosti; slabé téma je kandidát na srozumitelnější text.'],
+    ['stats', 'Kdo co přečetl a uložil (Čtenáři), přečtenost témat a přesnost v testech, každé na své záložce.', 'Přečtenost: rozbal oblast a kapitolu — najdeš témata, která nikdo nečte. Přesnost: seřazeno od nejnižší úspěšnosti; slabé téma je kandidát na srozumitelnější text.'],
     ['pricing', 'Ceník ošetření a úkonů, ze kterého počítá kalkulačka faktury (menu Ceník a faktura).', 'Přidej sekci (např. Zlomeniny, Střelné rány) a do ní úkony s cenou v celých dolarech a případnou poznámkou. Každé pole se uloží samo, jakmile ho opustíš; šipkami měníš pořadí. Smazání sekce smaže i její úkony.'],
     ['leaves', 'Aktuální a nadcházející omluvenky a ty, které skončily za posledních 14 dní.', 'Omluvenka platí hned; tlačítkem „Přijímám“ jen potvrdíš, že o ní vedení ví — dotyčnému přijde upozornění.'],
     ['notifications', 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', 'U každé události zapni/vypni, vyber DM nebo kanál a případně roli k pingu. Nahoře nastavíš oznamovací server, dole povolené role a role oddělení, Chiefů a hodností — podle nich se řídí i to, kdo oznámení uvidí ve zvonečku. „Synchronizace rolí a přezdívek“ dole nechá bota tyhle role lidem na serveru přidávat a odebírat podle webu a nastavovat přezdívku s volačkou (hned při změně i každou noc v 6:00); „Zkontrolovat role“ ukáže rozdíly a srovná je. Úplně dole je test bota: vyber člověka a ověř, že bot vidí členy serveru a umí měnit přezdívky.'],
-    ['sessions', 'Přihlášení drží 7 dní od poslední návštěvy, role z Discordu se ověřují každé 2 hodiny.', '„Odhlásit všechny“ je nouzová brzda, třeba při podezření na zneužitý účet. Všichni kromě tebe se musí znovu přihlásit, data zůstanou.'],
+    ['provoz', 'Začátek týdne pro prémie a finance, nastavení zkoušky MSU a od kdy se vyžaduje stav kasy.', 'Týdny mění super admin, ostatní admin. Změna týdnů nic nesmaže, jen jinak seskupí položky.'],
+    ['security', 'Přihlášení drží 7 dní od poslední návštěvy, role z Discordu se ověřují každé 2 hodiny.', '„Odhlásit všechny“ je nouzová brzda, třeba při podezření na zneužitý účet. Všichni kromě tebe se musí znovu přihlásit, data zůstanou.'],
     ['backups', 'Noční zálohy databáze za posledních 14 dní.', 'Zkontroluj, že poslední záloha je „Kompletní“. Stažený soubor slouží k obnově — tu udělá správce webu.'],
-    ['activity', 'Záznam změn, které admini na webu udělali.', 'Slouží ke kontrole a dohledání, kdo co změnil, včetně úprav textu materiálů. Vidí ho jen super admin.'],
   ];
 
   function renderAdminGuide() {
@@ -8464,8 +8519,8 @@
         </tr>`).join('')}`).join('');
     const howtoRows = ADMIN_HOWTO.map(([key, what, how]) => {
       const section = ADMIN_SECTIONS.find((item) => item.key === key);
-      if (section.superOnly && !state.isSuperAdmin) return '';
-      return `<tr><th scope="row"><a href="#admin/${key}">${escapeHtml(section.label)}</a>${section.superOnly ? '<small>jen super admin</small>' : ''}</th><td>${escapeHtml(what)}</td><td>${escapeHtml(how)}</td></tr>`;
+      if (!section || (section.superOnly && !state.isSuperAdmin)) return '';
+      return `<tr><th scope="row"><a href="${adminSectionHref(section)}">${escapeHtml(section.label)}</a>${section.superOnly ? '<small>jen super admin</small>' : ''}</th><td>${escapeHtml(what)}</td><td>${escapeHtml(how)}</td></tr>`;
     }).join('');
 
     $('#adminList').innerHTML = `
@@ -12430,16 +12485,20 @@
       if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'inbox' || hash.startsWith('inbox/')) return renderSpecial('inbox', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
-      if (hash === 'admin' || hash.startsWith('admin/')) {
-        // Pages that were merged keep their old links working.
-        const moved = { inactive: ['users', 'inactive'], progress: ['stats', 'progress'], accuracy: ['stats', 'accuracy'], bot: ['notifications', null], expenses: ['finance', 'moves'], cash: ['finance', 'cash'] };
-        let [, key = 'overview', sub = null] = hash.split('/');
+      if (hash === 'admin' || hash.startsWith('admin/') || hash === 'settings' || hash.startsWith('settings/')) {
+        // Pages that were merged or moved keep their old links working.
+        const moved = {
+          inactive: ['activitycheck', 'inactive'], progress: ['stats', 'progress'], accuracy: ['stats', 'accuracy'], bot: ['notifications', null],
+          expenses: ['finance', 'moves'], cash: ['finance', 'cash'], sessions: ['security', 'sessions'], activity: ['security', 'log'],
+        };
+        let [area, key = area === 'settings' ? 'provoz' : 'overview', sub = null] = hash.split('/');
+        if (key === 'users') [key, sub] = sub === 'inactive' ? ['activitycheck', 'inactive'] : ['stats', 'readers'];
         if (moved[key]) [key, sub] = moved[key];
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         state.adminSub = sub;
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 
