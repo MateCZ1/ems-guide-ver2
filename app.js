@@ -4935,9 +4935,20 @@
   function drawRules() {
     const body = $('#rulesBody');
     if (!body || !rulesCache) return;
-    const { sections, canEdit } = rulesCache;
+    const { sections, canEdit, latest: revision, unpublishedChanges, myAck, acks } = rulesCache;
     const last = sections.reduce((latest, section) => (!latest || section.updatedAt > latest.updatedAt ? section : latest), null);
-    body.innerHTML = `
+    const versionHtml = `
+      ${revision ? `<div class="rules-version">
+        <div><b>Platná verze z ${escapeHtml(formatEditDate(revision.publishedAt))}</b>${revision.publishedBy ? ` <small>· zveřejnil/a ${escapeHtml(revision.publishedBy)}</small>` : ''}<p>${escapeHtml(revision.summary)}</p></div>
+        ${myAck ? `<span class="rules-acked">✓ Potvrzeno ${escapeHtml(formatEditDate(myAck))}</span>` : ''}
+      </div>` : ''}
+      ${canEdit && acks ? `<details class="rules-acks"><summary>Potvrdilo <b>${acks.confirmed} z ${acks.total}</b> aktivních členů${acks.pending.length ? ` · čeká ${acks.pending.length}` : ' · všichni ✓'}</summary>${acks.pending.length ? `<ul>${acks.pending.map((name) => `<li>${escapeHtml(name)}</li>`).join('')}</ul>` : ''}</details>` : ''}
+      ${canEdit && sections.length && (unpublishedChanges || !revision) ? `<div class="rules-publish">
+        <div><b>${revision ? 'V předpisech jsou změny, které ještě nejsou zveřejněné.' : 'Předpisy zatím nejsou zveřejněné.'}</b><span>Úpravy vidí všichni hned, ale potvrdit je musí až po zveřejnění nové verze. Zveřejnění web všem zamkne, dokud si předpisy nepřečtou a nepotvrdí. Drobné opravy (překlepy) zveřejňovat nemusíš.</span></div>
+        <button type="button" class="btn primary small" data-rules-publish>Zveřejnit novou verzi</button>
+      </div>` : ''}
+      <div id="rulesPublishPanel"></div>`;
+    body.innerHTML = `${versionHtml}
       ${canEdit ? `<div class="rules-toolbar">${rulesEditing === 'new' ? '' : '<button type="button" class="btn ghost" data-rules-new>+ Nová kapitola</button>'}<small>Předpisy upravují správci. Každá změna se zapíše do logu aktivity.</small></div>` : ''}
       ${rulesEditing === 'new' ? rulesEditorHtml(null) : ''}
       ${sections.length ? `
@@ -4982,6 +4993,38 @@
       };
     }
     $('[data-rules-new]', body)?.addEventListener('click', () => { rulesEditing = 'new'; drawRules(); });
+    $('[data-rules-publish]', body)?.addEventListener('click', () => {
+      const panel = $('#rulesPublishPanel');
+      if (panel.innerHTML) return;
+      panel.innerHTML = `<div class="content-editor rules-publish-form">
+        <div class="content-editor-head"><b>Zveřejnit novou verzi předpisů</b></div>
+        <label class="rules-publish-label" for="rulesSummary">Co se změnilo (uvidí to každý na zamykací obrazovce)</label>
+        <textarea id="rulesSummary" rows="3" maxlength="1000" placeholder="např. Doplněna povinnost vypínat GPS při přestávce; upraven dress code na sále."></textarea>
+        <p class="content-editor-error" role="alert" hidden></p>
+        <div class="content-editor-actions">
+          <button type="button" class="btn primary small" data-publish-confirm>Zveřejnit a vyžádat potvrzení</button>
+          <button type="button" class="btn ghost small" data-publish-cancel>Zrušit</button>
+        </div>
+      </div>`;
+      bindDraft($('#rulesSummary'), 'rules:publish-summary');
+      $('#rulesSummary').focus();
+      $('[data-publish-cancel]', panel).onclick = () => { panel.innerHTML = ''; };
+      $('[data-publish-confirm]', panel).onclick = async (event) => {
+        const button = event.currentTarget;
+        const errorBox = $('.content-editor-error', panel);
+        if (!confirm('Zveřejnit novou verzi? Všem členům se web zamkne, dokud předpisy nepotvrdí.')) return;
+        button.disabled = true;
+        try {
+          await postJson('/api/rules/publish', { summary: $('#rulesSummary').value });
+          showToast('Nová verze zveřejněna. Členové ji musí potvrdit.');
+          renderRules();
+        } catch (error) {
+          errorBox.textContent = error.message;
+          errorBox.hidden = false;
+          button.disabled = false;
+        }
+      };
+    });
     $$('[data-rules-edit]', body).forEach((button) => button.onclick = () => {
       rulesEditing = button.dataset.rulesEdit;
       drawRules();
@@ -12007,6 +12050,7 @@
       if (state.isAdmin) navBadgesCache = null;
       if (state.isAdmin || state.myDepartments.length) renderSidebarNavigation();
       checkWelcomeSplash(name, session.user.avatarUrl);
+      if (session.rulesPending) renderRulesGate(session.rulesPending);
       if (session.activeTest) {
         state.testLocked = true;
         await loadActiveTest();
@@ -12021,6 +12065,67 @@
 
   // First-login gate: without a recognised "[volačka] Jméno" nickname the site
   // stays locked behind this form; the server sets the Discord nickname.
+  // A newly published version of the internal rules locks the site until the
+  // member confirms they've read it (same overlay as the profile gate).
+  async function renderRulesGate(pending) {
+    if ($('#rulesGate')) return;
+    document.body.classList.add('profile-gate-open');
+    const gate = document.createElement('div');
+    gate.id = 'rulesGate';
+    gate.className = 'profile-gate';
+    gate.setAttribute('role', 'dialog');
+    gate.setAttribute('aria-modal', 'true');
+    gate.setAttribute('aria-labelledby', 'rulesGateTitle');
+    gate.innerHTML = `<div class="profile-gate-card rules-gate-card">${skeletonHtml(3)}</div>`;
+    document.body.appendChild(gate);
+    const card = $('.rules-gate-card', gate);
+    let sections = [];
+    try {
+      const response = await fetch('/api/rules', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Předpisy se nepodařilo načíst.');
+      sections = result.sections;
+    } catch (error) {
+      card.innerHTML = `<p class="content-editor-error">${escapeHtml(error.message)} Zkus stránku obnovit.</p>`;
+      return;
+    }
+    card.innerHTML = `
+      <div class="eyebrow"><span></span>INTERNÍ PŘEDPISY</div>
+      <h2 id="rulesGateTitle">Nové znění interních předpisů</h2>
+      <p>Vedení zveřejnilo ${escapeHtml(formatEditDate(pending.publishedAt))}${pending.publishedBy ? ` (${escapeHtml(pending.publishedBy)})` : ''} novou verzi předpisů. Než budeš web dál používat, přečti si je a potvrď.</p>
+      <div class="rules-gate-summary"><b>Co se změnilo</b><p>${escapeHtml(pending.summary).replace(/\n/g, '<br>')}</p></div>
+      <div class="rules-gate-text" tabindex="0" aria-label="Celé znění předpisů">
+        ${sections.map((section, index) => `<section><h3>${index + 1}. ${escapeHtml(section.title)}</h3>${section.content ? markdownToHtml(section.content, `gate-${section.id}`) : ''}</section>`).join('')}
+      </div>
+      <label class="rules-gate-check"><input type="checkbox" id="rulesGateCheck"> <span>Přečetl/a jsem interní předpisy a budu se jimi řídit.</span></label>
+      <p class="content-editor-error" id="rulesGateError" role="alert" hidden></p>
+      <div class="profile-gate-actions">
+        <button type="button" class="btn primary" id="rulesGateSubmit" disabled>Potvrdit a pokračovat</button>
+        <button type="button" class="btn ghost small" id="rulesGateLogout">Odhlásit se</button>
+      </div>`;
+    const submit = $('#rulesGateSubmit', card);
+    $('#rulesGateCheck', card).onchange = (event) => { submit.disabled = !event.target.checked; };
+    $('#rulesGateLogout', card).onclick = async () => {
+      try { await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }); } finally { location.assign('/'); }
+    };
+    submit.onclick = async () => {
+      submit.disabled = true;
+      try {
+        await postJson('/api/rules/ack', { revisionId: pending.id });
+        gate.remove();
+        document.body.classList.remove('profile-gate-open');
+        showToast('Děkujeme, předpisy jsou potvrzené.');
+        if (/^#\/?rules/.test(location.hash)) renderRules();
+      } catch (error) {
+        const box = $('#rulesGateError', card);
+        box.textContent = error.message;
+        box.hidden = false;
+        if (/změnily/.test(error.message)) setTimeout(() => location.reload(), 2500);
+        else submit.disabled = false;
+      }
+    };
+  }
+
   async function renderProfileGate() {
     if ($('#profileGate')) return;
     document.body.classList.add('profile-gate-open');

@@ -29,3 +29,40 @@ test('předpisy čte každý, píše, řadí a maže správce (admin i super adm
   assert.equal((await call(ctx, admin, 'DELETE', '/api/rules', { id: first })).status, 200);
   assert.equal((await call(ctx, reader, 'GET', '/api/rules')).body.sections.length, 1);
 });
+
+test('zveřejněnou verzi musí každý potvrdit; úpravy bez zveřejnění nic nezamknou', async () => {
+  const ctx = makeEnv();
+  const diego = await login(ctx, '2', READER);
+  const admin = await login(ctx, '100', ADMIN);
+  const session = async (cookie) => (await call(ctx, cookie, 'GET', '/api/session')).body.rulesPending;
+  assert.equal(await session(diego), null, 'bez zveřejněné verze nic');
+  assert.equal((await call(ctx, admin, 'POST', '/api/rules/publish', { summary: 'První verze' })).status, 400, 'prázdné předpisy nejdou zveřejnit');
+
+  await call(ctx, admin, 'POST', '/api/rules', { title: 'Povinnosti', content: '1. Něco.' });
+  assert.equal(await session(diego), null, 'jen úprava nic nezamyká');
+  let page = (await call(ctx, admin, 'GET', '/api/rules')).body;
+  assert.equal(page.unpublishedChanges, true);
+  assert.equal((await call(ctx, diego, 'POST', '/api/rules/publish', { summary: 'x' })).status, 403);
+  assert.equal((await call(ctx, admin, 'POST', '/api/rules/publish', { summary: '' })).status, 400);
+  const revision = (await call(ctx, admin, 'POST', '/api/rules/publish', { summary: 'První verze předpisů.' })).body.id;
+
+  const pending = await session(diego);
+  assert.equal(pending.id, revision);
+  assert.equal(pending.summary, 'První verze předpisů.');
+  assert.equal(await session(admin), null, 'kdo zveřejnil, má potvrzeno');
+  page = (await call(ctx, admin, 'GET', '/api/rules')).body;
+  assert.equal(page.unpublishedChanges, false);
+  assert.ok(page.acks.pending.includes('EMT-1 Diego Ramirez'));
+  assert.equal(page.acks.confirmed, 1);
+
+  assert.equal((await call(ctx, diego, 'POST', '/api/rules/ack', { revisionId: 'stará' })).status, 409);
+  assert.equal((await call(ctx, diego, 'POST', '/api/rules/ack', { revisionId: revision })).status, 200);
+  assert.equal(await session(diego), null);
+  assert.ok((await call(ctx, diego, 'GET', '/api/rules')).body.myAck);
+  assert.ok(!(await call(ctx, admin, 'GET', '/api/rules')).body.acks.pending.includes('EMT-1 Diego Ramirez'));
+
+  // a new version locks again
+  await call(ctx, admin, 'POST', '/api/rules', { title: 'Práva', content: '' });
+  await call(ctx, admin, 'POST', '/api/rules/publish', { summary: 'Přidána práva.' });
+  assert.equal((await session(diego)).summary, 'Přidána práva.');
+});

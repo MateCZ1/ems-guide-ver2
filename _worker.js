@@ -158,6 +158,7 @@ async function route(request, env) {
       expiresAt: new Date(session.exp * 1000).toISOString(),
       myDepartments: await getMyDepartments(env, session),
       needsProfile: Boolean(session.needsProfile),
+      rulesPending: await pendingRulesRevision(env, session),
     });
   }
   if (url.pathname === '/api/session/refresh' && request.method === 'POST') return refreshSession(request, env, session);
@@ -290,6 +291,8 @@ async function route(request, env) {
   if (url.pathname === '/api/rules' && request.method === 'POST') return saveInternalRule(request, env, session);
   if (url.pathname === '/api/rules' && request.method === 'DELETE') return deleteInternalRule(request, env, session);
   if (url.pathname === '/api/rules/move' && request.method === 'POST') return moveInternalRule(request, env, session);
+  if (url.pathname === '/api/rules/publish' && request.method === 'POST') return publishRulesRevision(request, env, session);
+  if (url.pathname === '/api/rules/ack' && request.method === 'POST') return acknowledgeRules(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'GET') return getChangelog(env, session);
   if (url.pathname === '/api/changelog' && request.method === 'POST') return createChangelogEntry(request, env, session);
   if (url.pathname === '/api/changelog' && request.method === 'DELETE') return deleteChangelogEntry(request, env, session);
@@ -4327,6 +4330,7 @@ const BOT_EVENTS = [
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
   { key: 'msu_request', audience: 'channel', label: 'Žádost o zkoušku MSU', who: 'Když si někdo zažádá o zkoušku MSU.' },
   { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
+  { key: 'rules_published', audience: 'channel', label: 'Nové znění interních předpisů', who: 'Když admin zveřejní novou verzi předpisů, kterou musí všichni potvrdit.' },
   { key: 'cash_reminder', audience: 'channel', label: 'Chybí stav kasy', who: 'V neděli v 18:00 a v pondělí ve 12:00, jen když ještě nikdo nezapsal stav kasy k té neděli. Vyber kanál a roli adminů.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
@@ -6225,7 +6229,108 @@ async function getInternalRules(env, session) {
     ok: true,
     sections: (results || []).map((row) => ({ id: row.id, title: row.title, content: row.content, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '' })),
     canEdit: isAdmin(session),
+    ...(await rulesRevisionStatus(env, session)),
   });
+}
+
+// Publishing a version of the rules makes everyone confirm it before they can
+// use the site again (the page shows a lock screen until they do). Plain edits
+// don't — admins fix typos freely and publish when the change matters.
+async function latestRulesRevision(env) {
+  return env.DB.prepare('SELECT * FROM rules_revisions ORDER BY published_at DESC LIMIT 1').first();
+}
+
+async function markRulesChanged(env) {
+  await env.DB.prepare(
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('rules_changed_at', ?1, ?1, NULL)
+     ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?1`
+  ).bind(new Date().toISOString()).run();
+}
+
+// For /api/session: the version this person still has to confirm, if any.
+async function pendingRulesRevision(env, session) {
+  if (!env.DB || session.needsProfile) return null;
+  const latest = await latestRulesRevision(env);
+  if (!latest) return null;
+  const acked = await env.DB.prepare('SELECT 1 AS x FROM rules_acks WHERE revision_id = ?1 AND discord_id = ?2').bind(latest.id, session.sub).first();
+  return acked ? null : { id: latest.id, summary: latest.summary, publishedAt: latest.published_at, publishedBy: latest.published_by_name || '' };
+}
+
+async function publishRulesRevision(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Novou verzi předpisů zveřejňují jen správci.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const summary = String(body?.summary || '').slice(0, 1000).trim();
+  if (summary.length < 3) return json({ ok: false, error: 'Napiš krátce, co se v předpisech změnilo.' }, 400);
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM internal_rules').first();
+  if (!count?.n) return json({ ok: false, error: 'Předpisy jsou prázdné — nejdřív přidej aspoň jednu kapitolu.' }, 400);
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  const name = member?.full_name || session.displayName || null;
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO rules_revisions (id, summary, published_at, published_by_id, published_by_name) VALUES (?1, ?2, ?3, ?4, ?5)').bind(id, summary, nowIso, session.sub, name),
+    // whoever publishes it has obviously read it
+    env.DB.prepare('INSERT INTO rules_acks (revision_id, discord_id, member_name, acked_at) VALUES (?1, ?2, ?3, ?4)').bind(id, session.sub, name, nowIso),
+  ]);
+  await logActivity(env, session, 'rules.publish', summary.slice(0, 120), { id });
+  await botNotify(env, 'rules_published', [], `📜 **Nové znění interních předpisů**\n${summary}\nPřed dalším použitím webu je každý musí přečíst a potvrdit: ${siteLink(env, 'rules')}`);
+  return json({ ok: true, id });
+}
+
+async function acknowledgeRules(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const latest = await latestRulesRevision(env);
+  if (!latest) return json({ ok: true });
+  // confirming an older version than the current one doesn't count
+  if (String(body?.revisionId || '') !== latest.id) return json({ ok: false, error: 'Předpisy se mezitím změnily — obnov stránku a přečti si nové znění.' }, 409);
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  await env.DB.prepare('INSERT INTO rules_acks (revision_id, discord_id, member_name, acked_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(revision_id, discord_id) DO NOTHING')
+    .bind(latest.id, session.sub, member?.full_name || session.displayName || null, new Date().toISOString()).run();
+  return json({ ok: true });
+}
+
+// Rules page extras: current version, unpublished edits and (for admins) who
+// hasn't confirmed yet among active members.
+async function rulesRevisionStatus(env, session) {
+  const [latest, changed] = await Promise.all([
+    latestRulesRevision(env),
+    env.DB.prepare("SELECT value FROM bot_config WHERE key = 'rules_changed_at'").first(),
+  ]);
+  const status = {
+    latest: latest ? { id: latest.id, summary: latest.summary, publishedAt: latest.published_at, publishedBy: latest.published_by_name || '' } : null,
+    unpublishedChanges: Boolean(changed?.value) && (!latest || changed.value > latest.published_at),
+    myAck: null,
+    acks: null,
+  };
+  if (!latest) return status;
+  const mine = await env.DB.prepare('SELECT acked_at FROM rules_acks WHERE revision_id = ?1 AND discord_id = ?2').bind(latest.id, session.sub).first();
+  status.myAck = mine?.acked_at || null;
+  if (isAdmin(session)) {
+    const [{ results: members }, { results: acks }] = await Promise.all([
+      env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY full_name COLLATE NOCASE').all(),
+      env.DB.prepare('SELECT discord_id FROM rules_acks WHERE revision_id = ?1').bind(latest.id).all(),
+    ]);
+    const done = new Set((acks || []).map((row) => row.discord_id));
+    const roster = members || [];
+    status.acks = {
+      confirmed: roster.filter((row) => done.has(row.discord_id)).length,
+      total: roster.length,
+      pending: roster.filter((row) => !done.has(row.discord_id)).map((row) => `${row.tag}-${row.number} ${row.full_name}`),
+    };
+  }
+  return status;
 }
 
 async function saveInternalRule(request, env, session) {
@@ -6248,6 +6353,7 @@ async function saveInternalRule(request, env, session) {
     await env.DB.prepare('UPDATE internal_rules SET title = ?2, content = ?3, updated_at = ?4, updated_by_name = ?5 WHERE id = ?1')
       .bind(id, title, content, nowIso, session.displayName || null).run();
     await logActivity(env, session, 'rules.update', title, { id });
+    await markRulesChanged(env);
     return json({ ok: true, id });
   }
   const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM internal_rules').first();
@@ -6255,6 +6361,7 @@ async function saveInternalRule(request, env, session) {
   await env.DB.prepare('INSERT INTO internal_rules (id, title, content, sort_order, created_at, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)')
     .bind(newId, title, content, (last?.n || 0) + 10, nowIso, session.displayName || null).run();
   await logActivity(env, session, 'rules.create', title, { id: newId });
+  await markRulesChanged(env);
   return json({ ok: true, id: newId });
 }
 
@@ -6275,6 +6382,7 @@ async function moveInternalRule(request, env, session) {
   if (target < 0 || target >= rows.length) return json({ ok: true });
   [rows[index], rows[target]] = [rows[target], rows[index]];
   await env.DB.batch(rows.map((row, position) => env.DB.prepare('UPDATE internal_rules SET sort_order = ?2 WHERE id = ?1').bind(row.id, (position + 1) * 10)));
+  await markRulesChanged(env);
   return json({ ok: true });
 }
 
@@ -6291,6 +6399,7 @@ async function deleteInternalRule(request, env, session) {
   if (!row) return json({ ok: false, error: 'Kapitola nenalezena.' }, 404);
   await env.DB.prepare('DELETE FROM internal_rules WHERE id = ?1').bind(row.id).run();
   await logActivity(env, session, 'rules.delete', row.title, { id: row.id });
+  await markRulesChanged(env);
   return json({ ok: true });
 }
 
