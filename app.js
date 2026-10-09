@@ -5956,7 +5956,7 @@
         (data.positions || []).forEach((position) => { if (!rankName.has(position.tag)) rankName.set(position.tag, position.name); });
         contractRoster = (data.members || []).map((member) => ({
           id: member.discordId, name: member.fullName || member.discordUsername || member.callsign, callsign: member.callsign,
-          rank: rankName.get(member.tag) || member.tag || '', department: member.departments?.[0]?.name || '',
+          rank: rankName.get(member.tag) || member.tag || '', department: (member.departments || []).map((department) => department.name).join(', '),
         })).sort((a, b) => a.name.localeCompare(b.name, 'cs'));
       }
     } catch { return; }
@@ -5972,7 +5972,7 @@
       const funkce = form.querySelector('[data-ct-field="funkce"]');
       if (funkce && member.rank) funkce.value = member.rank;
       const oddeleni = form.querySelector('[data-ct-field="oddeleni"]');
-      if (oddeleni && member.department) oddeleni.value = member.department;
+      if (oddeleni) oddeleni.value = member.department || 'bez zařazení do oddělení';
       form.dispatchEvent(new Event('input'));
     };
   }
