@@ -11383,7 +11383,7 @@
           <b>${escapeHtml(topic.title)}${topic.custom ? ' <span class="qa-chip">vlastní sekce</span>' : ''}</b>
           <small>${escapeHtml(questionCountLabel(count))}${short ? ` · do testu potřeba aspoň ${QUESTION_MIN}` : ''}</small>
         </button>
-        <span class="qa-count${short ? ' warn' : ''}" aria-hidden="true">${count}/${QUESTION_MAX}</span>
+        <span class="qa-count${short ? ' warn' : ''}" aria-hidden="true">${topic.custom ? count : `${count}/${QUESTION_MAX}`}</span>
         <span class="qa-go" aria-hidden="true">Upravit ›</span>
         ${topic.custom ? `<details class="row-menu qa-menu"><summary class="btn ghost small" aria-label="Možnosti sekce">⋯</summary><div class="row-menu-list">
           <button type="button" data-qa-section-edit="${escapeHtml(topic.id)}">Přejmenovat / přesunout</button>
@@ -11573,6 +11573,8 @@
   function drawQuestionEditor(container) {
     const { topicId, fresh } = questionEditorState;
     const info = questionTopicInfo(topicId);
+    // own question sections have no upper limit
+    const max = info.custom ? Infinity : QUESTION_MAX;
     const saved = questionAdmin.banks[topicId] || [];
     const start = saved.length ? saved : Array.from({ length: QUESTION_MIN }, () => ({ text: '', answer: '' }));
     const realm = info.category ? data.realms.find((item) => item.key === info.category.realm) : null;
@@ -11582,7 +11584,7 @@
         <header class="qa-editor-head">
           <small>${realm ? `${realm.icon} ${escapeHtml(realm.title)} · ` : ''}${escapeHtml(info.category?.title || '')}</small>
           <h2>${escapeHtml(info.title)}${info.custom ? ' <span class="qa-chip">vlastní sekce</span>' : ''}</h2>
-          <p>Do testu se z vybraných témat losuje 10 otázek. Téma potřebuje aspoň ${QUESTION_MIN} otázky, nejvíc jich může mít ${QUESTION_MAX}. Prázdné karty se neuloží.${fresh ? ' <b>Nová sekce je vytvořená — přidej do ní otázky a ulož.</b>' : ''}</p>
+          <p>Do testu se z vybraných témat losuje 10 otázek. Téma potřebuje aspoň ${QUESTION_MIN} otázky${info.custom ? ', počet není omezený' : `, nejvíc jich může mít ${QUESTION_MAX}`}. Prázdné karty se neuloží.${fresh ? ' <b>Nová sekce je vytvořená — přidej do ní otázky a ulož.</b>' : ''}</p>
         </header>
         <ol class="qa-cards" id="qaCards">${start.map(questionCardHtml).join('')}</ol>
         <button type="button" class="qa-add" id="qaAdd">+ Přidat otázku</button>
@@ -11605,8 +11607,8 @@
         $('[data-qa-remove]', card).disabled = all.length <= 1;
       });
       const count = filled().length;
-      $('#qaAdd').disabled = all.length >= QUESTION_MAX;
-      $('#qaAdd').textContent = all.length >= QUESTION_MAX ? `Maximum je ${QUESTION_MAX} otázek` : `+ Přidat otázku (${all.length}/${QUESTION_MAX})`;
+      $('#qaAdd').disabled = all.length >= max;
+      $('#qaAdd').textContent = all.length >= max ? `Maximum je ${QUESTION_MAX} otázek` : `+ Přidat otázku (${max === Infinity ? all.length : `${all.length}/${max}`})`;
       const dirty = form.dataset.dirty === '1';
       const status = $('#qaStatus');
       status.className = `qa-status${count < QUESTION_MIN ? ' warn' : dirty ? ' dirty' : ''}`;

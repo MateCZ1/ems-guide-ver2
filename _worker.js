@@ -2703,6 +2703,8 @@ async function listQuestionBanks(env, session) {
   return json({ ok: true, banks, sections: await loadQuestionSections(env) });
 }
 
+const OWN_SECTION_QUESTION_CAP = 500;
+
 async function loadQuestionSections(env) {
   try {
     const { results } = await env.DB.prepare('SELECT * FROM question_sections ORDER BY category_key ASC, title ASC').all();
@@ -2777,6 +2779,9 @@ async function saveQuestionBank(request, env, session) {
   }
   const topicId = String(body?.topicId || '').trim();
   if (!topicId) return json({ ok: false, error: 'Chybí téma.' }, 400);
+  // material topics keep 2–10 questions; own question sections have no upper
+  // limit (OWN_SECTION_QUESTION_CAP only guards the request size)
+  const ownSection = await env.DB.prepare('SELECT id FROM question_sections WHERE id = ?1').bind(topicId).first();
 
   const questionsInput = Array.isArray(body?.questions) ? body.questions : [];
   const questions = questionsInput
@@ -2785,16 +2790,23 @@ async function saveQuestionBank(request, env, session) {
       answer: String(item?.answer || '').slice(0, 1000).trim(),
     }))
     .filter((item) => item.text)
-    .slice(0, 10)
+    .slice(0, ownSection ? OWN_SECTION_QUESTION_CAP : 10)
     .map((item) => ({ id: crypto.randomUUID(), text: item.text, answer: item.answer }));
 
   if (questions.length < 2) return json({ ok: false, error: 'Potřeba jsou minimálně 2 otázky.' }, 400);
 
+  // 20 rows per INSERT (5 bound values each, D1 allows 100 per query) so a
+  // big own section stays well under the per-request query limit
+  const inserts = [];
+  for (let start = 0; start < questions.length; start += 20) {
+    const chunk = questions.slice(start, start + 20);
+    inserts.push(env.DB.prepare(
+      `INSERT INTO question_bank_items (id, topic_id, position, text, answer) VALUES ${chunk.map((_, i) => `(?${i * 5 + 1}, ?${i * 5 + 2}, ?${i * 5 + 3}, ?${i * 5 + 4}, ?${i * 5 + 5})`).join(', ')}`
+    ).bind(...chunk.flatMap((q, i) => [q.id, topicId, start + i, q.text, q.answer])));
+  }
   await env.DB.batch([
     env.DB.prepare('DELETE FROM question_bank_items WHERE topic_id = ?1').bind(topicId),
-    ...questions.map((q, idx) => env.DB.prepare(
-      'INSERT INTO question_bank_items (id, topic_id, position, text, answer) VALUES (?1, ?2, ?3, ?4, ?5)'
-    ).bind(q.id, topicId, idx, q.text, q.answer)),
+    ...inserts,
   ]);
   await logActivity(env, session, 'questions.save', topicId, { count: questions.length });
   return json({ ok: true, questions });

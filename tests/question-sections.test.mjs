@@ -46,3 +46,14 @@ test('vlastní sekce otázek: vytvoření, otázky, přesun mezi kapitolami, sma
   assert.equal(list.banks[moved.id], undefined, 'otázky sekce se smažou');
   assert.equal(ctx.db.prepare("SELECT text FROM test_questions WHERE id = 'tq1'").get().text, 'Kanál 1?', 'napsané testy zůstanou');
 });
+
+test('vlastní sekce nemá horní limit otázek, témata materiálů dál nejvýš 10', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const section = (await call(ctx, admin, 'POST', '/api/admin/question-sections', { title: 'Velká sekce', categoryKey: 'basics' })).body.section;
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/questions', { topicId: section.id, questions: fill(25, 'Q') })).body.questions.length, 25);
+  const list = (await call(ctx, admin, 'GET', '/api/admin/questions')).body.banks[section.id];
+  assert.deepEqual(list.map((q) => q.text).slice(19, 22), ['Q 20?', 'Q 21?', 'Q 22?'], 'pořadí drží i přes hranici dávky');
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/questions', { topicId: section.id, questions: fill(1, 'Q') })).status, 400, 'minimum 2 platí dál');
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/questions', { topicId: 'basics/what-is-ems', questions: fill(25, 'Q') })).body.questions.length, 10);
+});
