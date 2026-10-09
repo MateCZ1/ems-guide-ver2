@@ -3232,3 +3232,78 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .rules-gate-check { display: flex; align-items: flex-start; gap: 10px; margin-top: 4px; font-size: 14px; font-weight: 700; cursor: pointer; }
 .rules-gate-check input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--accent); }
 .rules-gate-card .btn:disabled { opacity: .4; box-shadow: none; cursor: not-allowed; }
+
+/* ---------- Pruh: čeká na potvrzení ---------- */
+.ack-bar { display: grid; gap: 8px; margin: 0 0 18px; }
+.ack-item { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--line)); border-radius: 14px; background: var(--amber-soft); }
+.ack-item.activity { border-color: color-mix(in srgb, #3ecf8e 50%, var(--line)); background: color-mix(in srgb, #3ecf8e 9%, var(--panel)); }
+.ack-icon { font-size: 20px; }
+.ack-text { display: grid; flex: 1 1 260px; gap: 2px; min-width: 0; }
+.ack-text b { font-size: 13.5px; }
+.ack-text span { color: var(--text); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.announce-ack-toggle { display: flex !important; align-items: flex-start; gap: 10px; margin: 10px 0 4px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; cursor: pointer; text-transform: none !important; letter-spacing: 0 !important; }
+.announce-ack-toggle input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--accent); }
+.announce-ack-toggle span { display: grid; gap: 3px; }
+.announce-ack-toggle b { color: var(--text); font-size: 13.5px; }
+.announce-ack-toggle small { color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.45; }
+.announcement-current-card.mandatory { border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); }
+.announce-ack-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 11px; font-weight: 800; }
+.announce-acks { margin-top: 6px; font-size: 12.5px; }
+.announce-acks summary { cursor: pointer; color: var(--muted); }
+.announce-acks ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); columns: 2 180px; }
+.announce-ack-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+
+/* ---------- Docházka, absence, kontrola aktivity ---------- */
+.cal-scope.mandatory { background: color-mix(in srgb, #ff5c67 14%, transparent); color: #ff7a82; }
+.cal-mandatory { display: flex; align-items: flex-start; gap: 10px; margin: 2px 0 12px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; cursor: pointer; }
+.cal-mandatory input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--accent); }
+.cal-mandatory span { display: grid; gap: 3px; }
+.cal-mandatory small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.cal-excused { color: var(--amber); font-size: 12.5px; }
+.cal-excused em { color: var(--muted); font-style: normal; }
+.cal-inline:empty { display: none; }
+.cal-inline { margin-top: 10px; }
+.cal-excuse-form, .cal-attendance { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-soft); }
+.cal-excuse-form label { color: var(--muted); font-size: 12px; font-weight: 700; }
+.cal-excuse-form textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13.5px; resize: vertical; }
+.cal-inline-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cal-attendance-head { display: grid; gap: 2px; }
+.cal-attendance-head small { color: var(--muted); font-size: 12px; }
+.cal-attendance-list { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.cal-att-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.cal-att-row:first-child { border-top: 0; }
+.cal-att-name { display: grid; gap: 1px; min-width: 0; font-size: 13.5px; }
+.cal-att-name small { color: var(--muted); font-size: 12px; }
+.cal-att-name em { color: var(--amber); font-style: normal; }
+.cal-att-choice { display: inline-flex; gap: 4px; }
+.cal-att-choice label { position: relative; cursor: pointer; }
+.cal-att-choice input { position: absolute; opacity: 0; pointer-events: none; }
+.cal-att-choice span { display: block; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.cal-att-choice input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cal-att-choice .present input:checked + span { border-color: #3ecf8e; background: color-mix(in srgb, #3ecf8e 14%, transparent); color: #3ecf8e; }
+.cal-att-choice .excused input:checked + span { border-color: var(--amber); background: var(--amber-soft); color: var(--amber); }
+.cal-att-choice .absent input:checked + span { border-color: #ff5c67; background: color-mix(in srgb, #ff5c67 14%, transparent); color: #ff7a82; }
+.absence-list, .activity-missing { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+.absence-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.absence-row:first-child { border-top: 0; }
+.absence-row > span:first-child { display: grid; gap: 2px; min-width: 0; font-size: 13.5px; }
+.absence-row small { color: var(--muted); font-size: 12px; }
+.activity-check { margin-bottom: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.activity-check.open { border-color: color-mix(in srgb, #3ecf8e 45%, var(--line)); }
+.activity-check-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 14px; margin-bottom: 10px; }
+.activity-check-head > div { display: grid; gap: 2px; }
+.activity-check-head small { color: var(--muted); font-size: 12px; }
+.activity-check-count { color: var(--muted); font-size: 13px; }
+.activity-check-count b { color: var(--text); }
+.activity-missing-title { padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.activity-missing-title + .absence-row { border-top: 0; }
+.activity-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.me-attendance { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; }
+.me-attendance .bad { color: #ff7a82; font-weight: 700; }
+.discipline-dialog { width: min(92vw, 460px); padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--panel-solid, var(--panel)); color: var(--text); }
+.discipline-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.discipline-dialog-body { display: grid; gap: 10px; padding: 20px; }
+.discipline-dialog-body h3 { margin: 0; }
+.discipline-dialog-body p { margin: 0; }
+.discipline-dialog-body label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; font-weight: 700; }
+.discipline-dialog-body select, .discipline-dialog-body textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13.5px; }

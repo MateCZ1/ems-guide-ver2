@@ -3488,6 +3488,162 @@
     }
   }
 
+  // Quick "Zapsat disciplinární záznam" from absences / activity checks —
+  // prefilled reason, the admin picks the type and can edit the text.
+  function openDisciplineDialog({ discordId, label, reason }) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'discipline-dialog';
+      dialog.innerHTML = `<form method="dialog" class="discipline-dialog-body">
+        <h3>Disciplinární záznam</h3>
+        <p class="exp-muted">${escapeHtml(label)}</p>
+        <label>Typ<select data-dd-kind>${Object.entries(DISCIPLINE_LABELS).map(([key, text]) => `<option value="${key}"${key === 'reprimand' ? ' selected' : ''}>${text}</option>`).join('')}</select></label>
+        <label>Důvod<textarea data-dd-reason rows="4" maxlength="1500">${escapeHtml(reason)}</textarea></label>
+        <p class="content-editor-error" role="alert" hidden></p>
+        <div class="cal-inline-actions"><button type="button" class="btn primary small" data-dd-save>Zapsat záznam</button><button type="button" class="btn ghost small" data-dd-cancel>Zrušit</button></div>
+      </form>`;
+      document.body.appendChild(dialog);
+      const finish = (saved) => { dialog.close(); dialog.remove(); resolve(saved); };
+      $('[data-dd-cancel]', dialog).onclick = () => finish(false);
+      dialog.addEventListener('cancel', () => finish(false));
+      $('[data-dd-save]', dialog).onclick = async (event) => {
+        event.currentTarget.disabled = true;
+        try {
+          await postJson('/api/admin/discipline', { discordId, kind: $('[data-dd-kind]', dialog).value, reason: $('[data-dd-reason]', dialog).value });
+          showToast('Disciplinární záznam zapsán.');
+          finish(true);
+        } catch (error) {
+          const box = $('.content-editor-error', dialog);
+          box.textContent = error.message;
+          box.hidden = false;
+          event.currentTarget.disabled = false;
+        }
+      };
+      dialog.showModal();
+      $('[data-dd-reason]', dialog).focus();
+    });
+  }
+
+  // Omluvenky (admin) → unexcused absences from mandatory events, 60 days.
+  async function loadUnexcusedAbsences(list) {
+    const box = document.createElement('div');
+    box.className = 'promo-votes leave-admin';
+    box.innerHTML = `<div class="promo-votes-head"><b>Neomluvené absence na povinných akcích (60 dní)</b></div><div class="empty-card">${skeletonHtml(1)}</div>`;
+    list.appendChild(box);
+    try {
+      const response = await fetch('/api/admin/absences', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Absence se nepodařilo načíst.');
+      const when = (iso) => new Date(iso).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+      box.innerHTML = `<div class="promo-votes-head"><b>Neomluvené absence na povinných akcích (60 dní)</b></div>
+        <p class="edit-note">Zapisuje je organizátor akce v kalendáři. Disciplinární záznam vzniká jen ručně.</p>
+        ${result.absences.length ? `<div class="absence-list">${result.absences.map((item) => `
+          <div class="absence-row">
+            <span><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.eventTitle)} · ${escapeHtml(when(item.startsAt))}${item.recordedBy ? ` · zapsal/a ${escapeHtml(item.recordedBy)}` : ''}</small></span>
+            <button type="button" class="btn ghost small" data-absence-discipline="${escapeHtml(item.discordId)}" data-name="${escapeHtml(item.name)}" data-reason="${escapeHtml(`Neomluvená absence na povinné akci „${item.eventTitle}“ (${when(item.startsAt)}).`)}">Disciplinární záznam</button>
+          </div>`).join('')}</div>` : '<div class="empty-card">Žádné neomluvené absence. 👌</div>'}`;
+      $$('[data-absence-discipline]', box).forEach((button) => button.onclick = () => openDisciplineDialog({ discordId: button.dataset.absenceDiscipline, label: button.dataset.name, reason: button.dataset.reason }));
+    } catch (error) {
+      box.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  // ---------- Administrace → Kontrola aktivity ----------
+  async function renderActivityCheckAdmin() {
+    const list = $('#adminList');
+    let data;
+    try {
+      const response = await fetch('/api/admin/activity-checks', { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Kontroly se nepodařilo načíst.');
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const day = (iso) => new Date(iso).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'Europe/Prague' });
+    const running = data.checks.find((check) => check.open);
+    const RESOLUTION = { resolved: '✓ Vyřešeno', discipline: '⚖ Disciplinární záznam', offboarded: '🚪 Ukončen/a' };
+    const checkHtml = (check) => `
+      <section class="activity-check${check.open ? ' open' : ''}">
+        <div class="activity-check-head">
+          <div><b>${check.open ? '🟢 Probíhá' : '⚪ Skončila'} · do ${escapeHtml(day(check.deadline))}</b><small>vyhlásil/a ${escapeHtml(check.createdBy || '?')} ${escapeHtml(day(check.createdAt))}${check.message ? ` · ${escapeHtml(check.message)}` : ''}</small></div>
+          <span class="activity-check-count">Potvrdilo <b>${check.confirmed} z ${check.total}</b>${check.onLeave ? ` · ${check.onLeave} na omluvence` : ''}</span>
+        </div>
+        ${check.missing.length ? `<div class="activity-missing">
+          <div class="activity-missing-title">${check.open ? 'Zatím nepotvrdili' : 'Nepotvrdili — k řešení'} (${check.missing.length})</div>
+          ${check.missing.map((person) => `<div class="absence-row">
+            <span><b>${escapeHtml(person.label)}</b>${person.resolution ? `<small>${RESOLUTION[person.resolution]}${person.resolvedBy ? ` · ${escapeHtml(person.resolvedBy)}` : ''}</small>` : ''}</span>
+            ${check.open || person.resolution ? '' : `<span class="activity-actions">
+              <button type="button" class="btn ghost small" data-ac-resolve="${escapeHtml(person.id)}" data-check="${escapeHtml(check.id)}">Vyřešeno</button>
+              <button type="button" class="btn ghost small" data-ac-discipline="${escapeHtml(person.id)}" data-check="${escapeHtml(check.id)}" data-name="${escapeHtml(person.label)}" data-deadline="${escapeHtml(day(check.deadline))}">Disciplinární záznam</button>
+              <button type="button" class="btn ghost small danger" data-ac-offboard="${escapeHtml(person.id)}" data-check="${escapeHtml(check.id)}" data-name="${escapeHtml(person.label)}">Ukončit v EMS</button>
+            </span>`}
+          </div>`).join('')}
+        </div>` : '<p class="exp-muted">Všichni potvrdili. 👌</p>'}
+      </section>`;
+    list.innerHTML = `
+      ${running ? '' : `<form class="exp-form" id="activityCheckForm">
+        <h3>Vyhlásit kontrolu aktivity</h3>
+        <p class="exp-muted">Každému aktivnímu členovi bude nahoře na webu svítit pruh s tlačítkem „Jsem aktivní“. Přijde mu upozornění do zvonečku a bot to oznámí na Discordu. Kdo má během kontroly omluvenku, nepotvrzuje. Samotné otevření webu nestačí, musí kliknout.</p>
+        <div class="exp-form-grid">
+          <label>Termín<select id="activityDays">${[3, 5, 7, 10, 14].map((days) => `<option value="${days}"${days === 7 ? ' selected' : ''}>${days} dní</option>`).join('')}</select></label>
+          <label class="wider"><span>Zpráva <span class="optional">(nepovinné)</span></span><input type="text" id="activityMessage" maxlength="500" placeholder="např. Měsíční kontrola — kdo nepotvrdí, ozveme se mu."></label>
+        </div>
+        <div class="exp-form-actions"><button type="submit" class="btn primary small">Vyhlásit kontrolu</button></div>
+      </form>`}
+      ${data.checks.length ? data.checks.map(checkHtml).join('') : '<div class="empty-card">Zatím neproběhla žádná kontrola aktivity.</div>'}`;
+
+    const form = $('#activityCheckForm');
+    if (form) form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (!confirm('Vyhlásit kontrolu aktivity pro všechny aktivní členy?')) return;
+      const submit = $('[type="submit"]', form);
+      submit.disabled = true;
+      try {
+        await postJson('/api/admin/activity-checks', { days: Number($('#activityDays').value), message: $('#activityMessage').value });
+        showToast('Kontrola aktivity vyhlášena.');
+        renderActivityCheckAdmin();
+        loadPendingAcks();
+      } catch (error) {
+        alert(error.message);
+        submit.disabled = false;
+      }
+    };
+    const resolve = (checkId, discordId, resolution) => postJson('/api/admin/activity-checks/resolve', { checkId, discordId, resolution });
+    $$('[data-ac-resolve]', list).forEach((button) => button.onclick = async () => {
+      try {
+        await resolve(button.dataset.check, button.dataset.acResolve, 'resolved');
+        renderActivityCheckAdmin();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+    $$('[data-ac-discipline]', list).forEach((button) => button.onclick = async () => {
+      const saved = await openDisciplineDialog({ discordId: button.dataset.acDiscipline, label: button.dataset.name, reason: `Nepotvrdil/a kontrolu aktivity (termín ${button.dataset.deadline}).` });
+      if (!saved) return;
+      try {
+        await resolve(button.dataset.check, button.dataset.acDiscipline, 'discipline');
+        renderActivityCheckAdmin();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+    $$('[data-ac-offboard]', list).forEach((button) => button.onclick = async () => {
+      if (!confirm(`Opravdu ukončit ${button.dataset.name} u EMS? Přijde o přístup na web i o role na Discordu.`)) return;
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/admin/roster/offboard', { discordId: button.dataset.acOffboard, reason: 'Nepotvrdil/a kontrolu aktivity.' });
+        await resolve(button.dataset.check, button.dataset.acOffboard, 'offboarded');
+        const problems = [result.discord?.access && !result.discord.access.ok ? 'Roli pro přístup na Discordu se nepodařilo odebrat — odeber ji ručně.' : ''].filter(Boolean);
+        showToast(problems.length ? problems[0] : 'Člověk ukončen.');
+        renderActivityCheckAdmin();
+      } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+      }
+    });
+  }
+
   async function renderLeavesAdmin() {
     const list = $('#adminList');
     try {
@@ -3517,6 +3673,7 @@
         button.disabled = false;
       }
     });
+    loadUnexcusedAbsences(list);
   }
 
   // ---------- přehled: omluvenka + nejbližší akce ----------
@@ -3623,6 +3780,7 @@
           <h3>${escapeHtml(event.title)}</h3>
           <span class="cal-scope${event.departmentId ? '' : ' hospital'}">${escapeHtml(event.departmentName || 'Celá nemocnice')}</span>
           ${event.audienceLabel ? `<span class="cal-scope limited" title="Akci vidí a přihlásit se můžou jen označení">🔒 Jen pro ${escapeHtml(event.audienceLabel)}</span>` : ''}
+          ${event.mandatory ? '<span class="cal-scope mandatory" title="Pozvaní se musí zúčastnit nebo se omluvit nejpozději den předem">❗ Povinná účast</span>' : ''}
         </div>
         <p class="cal-event-meta">${icon('clock')}<span>${escapeHtml(eventWhen(event.startsAt))}${event.endsAt ? ` – ${escapeHtml(new Date(event.endsAt).toDateString() === start.toDateString() ? eventClock(event.endsAt) : eventWhen(event.endsAt))}` : ''}</span>${event.location ? `<span class="cal-dot">·</span><span>${escapeHtml(event.location)}</span>` : ''}</p>
         ${event.description ? `<p class="cal-event-desc">${escapeHtml(event.description).replace(/\n/g, '<br>')}</p>` : ''}
@@ -3634,8 +3792,13 @@
           ${event.signedUp && !event.past ? `<button type="button" class="btn ghost small" data-cal-signup="${escapeHtml(event.id)}" data-join="0">Odhlásit se</button>` : ''}
           ${!event.signedUp && event.canSignUp ? `<button type="button" class="btn primary small" data-cal-signup="${escapeHtml(event.id)}" data-join="1">Přihlásit se</button>` : ''}
           ${!event.signedUp && !event.canSignUp && !event.past ? `<small class="cal-closed">${event.invited === false ? 'Nejsi mezi označenými — přihlásit se nemůžeš.' : event.capacity && event.signups.length >= event.capacity ? 'Akce je plná.' : 'Jen pro členy oddělení.'}</small>` : ''}
+          ${event.mustAttend && !event.past ? (event.myExcuse
+            ? `<small class="cal-excused">🟡 Omluven/a: ${escapeHtml(event.myExcuse.reason)}${event.myExcuse.late ? ' <em>(pozdě — omluva má být nejpozději den předem)</em>' : ''}</small><button type="button" class="btn ghost small" data-cal-unexcuse="${escapeHtml(event.id)}">Zrušit omluvu</button>`
+            : `<button type="button" class="btn ghost small" data-cal-excuse="${escapeHtml(event.id)}">Omluvit se</button>`) : ''}
+          ${event.canTakeAttendance ? `<button type="button" class="btn ghost small" data-cal-attendance="${escapeHtml(event.id)}">${event.attendanceTaken ? '✓ Upravit docházku' : 'Zapsat docházku'}</button>` : ''}
           ${event.canEdit ? `<button type="button" class="btn ghost small" data-cal-edit="${escapeHtml(event.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-cal-delete="${escapeHtml(event.id)}">Smazat</button>` : ''}
         </div>
+        <div class="cal-inline" data-cal-inline="${escapeHtml(event.id)}"></div>
       </div>
     </article>`;
   }
@@ -3706,7 +3869,84 @@
     $$('[data-cal-signup]', body).forEach((button) => button.onclick = () => calendarSignup(button));
     $$('[data-cal-edit]', body).forEach((button) => button.onclick = () => openCalendarEditor(calendarCache.events.find((event) => event.id === button.dataset.calEdit)));
     $$('[data-cal-delete]', body).forEach((button) => button.onclick = () => deleteCalendarEvent(button));
+    $$('[data-cal-excuse]', body).forEach((button) => button.onclick = () => openCalendarExcuse(button.dataset.calExcuse));
+    $$('[data-cal-unexcuse]', body).forEach((button) => button.onclick = async () => {
+      if (!confirm('Zrušit omluvu? Budeš se pak počítat jako účastník.')) return;
+      try {
+        await postJson('/api/calendar/excuse', { id: button.dataset.calUnexcuse, withdraw: true });
+        loadCalendar();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+    $$('[data-cal-attendance]', body).forEach((button) => button.onclick = () => openCalendarAttendance(button.dataset.calAttendance));
     if (calendarFocusId) focusCalendarEvent(calendarFocusId);
+  }
+
+  // Mandatory event: excuse yourself (by the day before, otherwise "late").
+  function openCalendarExcuse(eventId) {
+    const host = $(`[data-cal-inline="${CSS.escape(eventId)}"]`);
+    if (!host || host.innerHTML) return;
+    host.innerHTML = `<div class="cal-excuse-form">
+      <label for="calExcuse-${escapeHtml(eventId)}">Důvod omluvy</label>
+      <textarea id="calExcuse-${escapeHtml(eventId)}" rows="2" maxlength="500" placeholder="např. jsem v práci, nemoc…"></textarea>
+      <div class="cal-inline-actions"><button type="button" class="btn primary small" data-excuse-send>Omluvit se</button><button type="button" class="btn ghost small" data-excuse-cancel>Zrušit</button></div>
+    </div>`;
+    const textarea = $('textarea', host);
+    textarea.focus();
+    $('[data-excuse-cancel]', host).onclick = () => { host.innerHTML = ''; };
+    $('[data-excuse-send]', host).onclick = async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        const result = await postJson('/api/calendar/excuse', { id: eventId, reason: textarea.value });
+        showToast(result.late ? 'Omluva uložena — ale pozdě (má být nejpozději den předem).' : 'Omluva uložena.');
+        loadCalendar();
+      } catch (error) {
+        alert(error.message);
+        event.currentTarget.disabled = false;
+      }
+    };
+  }
+
+  // The organiser marks who came: present / excused / absent (prefilled).
+  async function openCalendarAttendance(eventId) {
+    const host = $(`[data-cal-inline="${CSS.escape(eventId)}"]`);
+    if (!host) return;
+    if (host.innerHTML) { host.innerHTML = ''; return; }
+    host.innerHTML = `<div class="empty-card">${skeletonHtml(2)}</div>`;
+    let data;
+    try {
+      const response = await fetch(`/api/calendar/attendance?id=${encodeURIComponent(eventId)}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Docházku se nepodařilo načíst.');
+    } catch (error) {
+      host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const STATUSES = [['present', '✅ Přítomen'], ['excused', '🟡 Omluven'], ['absent', '❌ Neomluven']];
+    host.innerHTML = `<div class="cal-attendance">
+      <div class="cal-attendance-head"><b>Docházka · ${escapeHtml(czechCount(data.people.length, 'pozvaný', 'pozvaní', 'pozvaných'))}</b><small>Předvyplněno: omluvení podle omluv a omluvenek, ostatní jako přítomní. Oprav, kdo nepřišel.</small></div>
+      <div class="cal-attendance-list">${data.people.map((person) => `
+        <div class="cal-att-row" data-att-person="${escapeHtml(person.id)}">
+          <span class="cal-att-name"><b>${escapeHtml(person.label)}</b>${person.excuse ? `<small>Omluva: ${escapeHtml(person.excuse.reason)}${person.excuse.late ? ' <em>(pozdě)</em>' : ''}</small>` : person.signedUp ? '<small>přihlášen/a</small>' : ''}</span>
+          <span class="cal-att-choice" role="radiogroup" aria-label="Docházka ${escapeHtml(person.label)}">${STATUSES.map(([value, label]) => `<label class="${value}"><input type="radio" name="att-${escapeHtml(person.id)}" value="${value}"${person.status === value ? ' checked' : ''}><span>${label}</span></label>`).join('')}</span>
+        </div>`).join('') || '<div class="empty-card">Akce nemá žádné pozvané.</div>'}</div>
+      ${data.started ? '<div class="cal-inline-actions"><button type="button" class="btn primary small" data-att-save>Uložit docházku</button><button type="button" class="btn ghost small" data-att-cancel>Zavřít</button></div>' : '<p class="exp-muted">Docházku uložíš po začátku akce.</p>'}
+    </div>`;
+    $('[data-att-cancel]', host)?.addEventListener('click', () => { host.innerHTML = ''; });
+    $('[data-att-save]', host)?.addEventListener('click', async (event) => {
+      const entries = $$('[data-att-person]', host).map((row) => ({ discordId: row.dataset.attPerson, status: $('input:checked', row)?.value || 'present' }));
+      event.currentTarget.disabled = true;
+      try {
+        await postJson('/api/calendar/attendance', { id: eventId, entries });
+        const absent = entries.filter((entry) => entry.status === 'absent').length;
+        showToast(absent ? `Docházka uložena — ${czechCount(absent, 'neomluvená absence', 'neomluvené absence', 'neomluvených absencí')}.` : 'Docházka uložena.');
+        loadCalendar();
+      } catch (error) {
+        alert(error.message);
+        event.currentTarget.disabled = false;
+      }
+    });
   }
 
   function focusCalendarEvent(id) {
@@ -3756,6 +3996,7 @@
           <div class="promo-field"><label for="calLocationInput">Místo</label><input type="text" id="calLocationInput" maxlength="120" value="${escapeHtml(event?.location || '')}" placeholder="Např. Pillbox, 2. patro"></div>
           <div class="promo-field"><label for="calCapacityInput">Kapacita <span class="optional">(nepovinné)</span></label><input type="number" id="calCapacityInput" min="1" max="500" value="${event?.capacity || ''}" placeholder="bez omezení"></div>
         </div>
+        <label class="cal-mandatory"><input type="checkbox" id="calMandatoryInput"${event?.mandatory ? ' checked' : ''}> <span><b>Povinná účast</b><small>Porada nebo školení. Pozvaní (podle oddělení / vybraných rolí níž) se musí omluvit nejpozději den předem a po začátku akce zapíšeš docházku.</small></span></label>
         <div class="promo-field"><label for="calDeptInput">Čí je akce <span class="optional">(kdo se může přihlásit)</span></label><select id="calDeptInput">${deptOptions.map((dept) => `<option value="${escapeHtml(dept.id)}"${(event?.departmentId || '') === dept.id ? ' selected' : ''}>${escapeHtml(dept.name)}</option>`).join('')}</select></div>
         <div class="promo-field"><label for="calDescInput">Popis</label><textarea id="calDescInput" maxlength="3000" placeholder="Co si vzít, co se bude probírat…">${escapeHtml(event?.description || '')}</textarea></div>
         <div data-ping-host></div>
@@ -3797,6 +4038,7 @@
         endsAt: endValue ? new Date(endValue).toISOString() : null,
         location: $('#calLocationInput').value.trim(),
         capacity: $('#calCapacityInput').value ? Number($('#calCapacityInput').value) : null,
+        mandatory: $('#calMandatoryInput').checked,
         departmentId: $('#calDeptInput').value,
         description: $('#calDescInput').value.trim(),
         discordPing: discordPing.value(),
@@ -4817,6 +5059,7 @@
             ${me.leave.active ? `<span class="absent-pill">Omluvenka do ${escapeHtml(czDay(me.leave.active.endsOn))}</span>` : '<span class="me-available">K dispozici</span>'}
           </div>
           <p class="me-meta">${[profile?.positionName, tenure ? `u EMS ${tenure}` : '', profile?.phone ? `tel. ${profile.phone}` : ''].filter(Boolean).map(escapeHtml).join(' · ')}</p>
+          ${me.attendance && (me.attendance.present + me.attendance.excused + me.attendance.absent) ? `<p class="me-attendance">Povinné akce (90 dní): <b>${me.attendance.present}× přítomen/a</b>${me.attendance.excused ? ` · ${me.attendance.excused}× omluven/a` : ''}${me.attendance.absent ? ` · <span class="bad">${me.attendance.absent}× neomluveně</span>` : ''}</p>` : ''}
           ${me.departments.length ? `<div class="dept-tags">${me.departments.map((department) => `<a class="dept-tag${department.isChief ? ' is-chief' : ''}" href="#department/${escapeHtml(department.id)}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</a>`).join('')}</div>` : ''}
         </div>
       </section>
@@ -7559,7 +7802,8 @@
     { key: 'questions', label: 'Otázky do testů', desc: 'Otázky ke kapitolám, ze kterých se skládají testy a procvičování.' },
     { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
     { key: 'stats', label: 'Statistiky materiálů', desc: 'Kolik lidí co přečetlo a ve kterých tématech v testech nejvíc chybují.', tabs: [['progress', 'Přečtenost'], ['accuracy', 'Přesnost v testech']] },
-    { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný a omluvenky, které ještě nikdo nepřijal.' },
+    { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní. Každý ji potvrdí kliknutím na webu, kdo ne, ukáže se tu k vyřešení.' },
+    { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
     { key: 'pricing', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
@@ -7612,7 +7856,7 @@
   // Admin menu split into three blocks instead of 15 items in a row.
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
-    ['Lidé', ['users', 'leaves']],
+    ['Lidé', ['users', 'leaves', 'activitycheck']],
     ['Služba', ['msu', 'pricing', 'bonuses', 'finance']],
     ['Obsah a výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
     ['Systém', ['notifications', 'backups', 'sessions', 'activity', 'guide']],
@@ -7683,6 +7927,7 @@
     else if (state.adminTab === 'backups') await renderBackupsAdmin();
     else if (state.adminTab === 'sessions') renderSessionsAdmin();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
+    else if (state.adminTab === 'activitycheck') await renderActivityCheckAdmin();
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
     else if (state.adminTab === 'bonuses') await renderBonusesAdmin();
@@ -9539,6 +9784,8 @@
         <label for="announcementMessageInput">Text (přijde všem do zvonečku)</label>
         <textarea id="announcementMessageInput" rows="3" maxlength="300" placeholder="Např. V sobotu 20:00 proběhne údržba serveru, appka nebude pár minut dostupná…"></textarea>
         <small class="announcement-char-count" id="announcementCharCount">0/300</small>
+        <label class="announce-ack-toggle"><input type="checkbox" id="announcementRequireAck"> <span><b>Vyžadovat potvrzení</b><small>Komu je oznámení určené, tomu bude nahoře na webu svítit pruh s tlačítkem „Beru na vědomí“, dokud ho nepotvrdí. Platí, dokud ho neuzavřeš. Uvidíš, kdo ho ještě nepotvrdil.</small></span></label>
+        <div id="announcementExpiryBlock">
         <label>Ve zvonečku do</label>
         <div class="announcement-expiry-chips">
           <button type="button" class="btn ghost small" data-hours="6">6 hodin</button>
@@ -9547,6 +9794,7 @@
           <button type="button" class="btn ghost small" data-hours="168">1 týden</button>
         </div>
         <input type="datetime-local" id="announcementExpiryInput">
+        </div>
         <div class="announcement-preview-label">Náhled ve zvonečku</div>
         <div class="notification-item announcement unread announcement-preview" id="announcementPreview">
           <span class="notification-tag">📣 Oznámení</span>
@@ -9579,6 +9827,7 @@
       $('#announcementPreviewExpiry').textContent = [state.displayName, expiryVal ? `ve zvonečku do ${new Date(expiryVal).toLocaleString('cs')}` : ''].filter(Boolean).join(' · ');
     };
     $('#announcementMessageInput').oninput = () => { updatePreview(); discordPing.refresh(); };
+    $('#announcementRequireAck').onchange = (event) => { $('#announcementExpiryBlock').hidden = event.target.checked; };
     $('#announcementExpiryInput').oninput = () => {
       $$('.announcement-expiry-chips button', container).forEach((b) => b.classList.remove('active'));
       updatePreview();
@@ -9596,10 +9845,11 @@
     $('#announcementPublishBtn').onclick = async () => {
       const message = $('#announcementMessageInput').value.trim();
       if (!message) return;
+      const requireAck = $('#announcementRequireAck').checked;
       const expiryVal = $('#announcementExpiryInput').value;
-      if (!expiryVal) return;
-      const expiresAt = new Date(expiryVal);
-      if (!confirm(`Poslat tohle oznámení všem do zvonečku (do ${expiresAt.toLocaleString('cs')})?`)) return;
+      if (!expiryVal && !requireAck) return;
+      const expiresAt = new Date(expiryVal || Date.now() + 86400e3);
+      if (!confirm(requireAck ? 'Zveřejnit povinné oznámení? Každému, pro koho je, bude svítit pruh, dokud ho nepotvrdí.' : `Poslat tohle oznámení všem do zvonečku (do ${expiresAt.toLocaleString('cs')})?`)) return;
       const btn = $('#announcementPublishBtn');
       btn.disabled = true;
       btn.textContent = 'Zveřejňuji…';
@@ -9609,12 +9859,14 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ message, expiresAt: expiresAt.toISOString(), discordPing: discordPing.value() }),
+          body: JSON.stringify({ message, expiresAt: expiresAt.toISOString(), requireAck, discordPing: discordPing.value() }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění selhalo.');
         $('#announcementMessageInput').value = '';
-        $('#announcementMsg').textContent = 'Zveřejněno — všem přišlo do zvonečku.';
+        $('#announcementMsg').textContent = requireAck ? 'Zveřejněno — čeká se na potvrzení.' : 'Zveřejněno — všem přišlo do zvonečku.';
+        $('#announcementRequireAck').checked = false;
+        $('#announcementExpiryBlock').hidden = false;
         updatePreview();
         loadAnnouncementsAdminData();
         loadNotifications();
@@ -9638,12 +9890,43 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst oznámení.');
       const active = result.announcements.filter((entry) => entry.active);
-      currentWrap.innerHTML = active.length ? active.map((entry) => `
+      currentWrap.innerHTML = active.length ? active.map((entry) => (entry.requiresAck ? `
+        <div class="empty-card announcement-current-card mandatory">
+          <div>
+            <b>📣 ${escapeHtml(entry.message)}</b> <span class="announce-ack-chip">Povinné</span><br>
+            <small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · zveřejněno ${new Date(entry.createdAt).toLocaleString('cs')}</small>
+            ${entry.acks ? `<details class="announce-acks"><summary>Potvrdilo <b>${entry.acks.confirmed} z ${entry.acks.total}</b>${entry.acks.pending.length ? ` · čeká ${entry.acks.pending.length}` : ' · všichni ✓'}</summary>${entry.acks.pending.length ? `<ul>${entry.acks.pending.map((person) => `<li>${escapeHtml(person.label)}</li>`).join('')}</ul>` : ''}</details>` : ''}
+          </div>
+          <div class="announce-ack-tools">
+            ${entry.acks?.pending.length ? `<button type="button" class="btn ghost small" data-announcement-remind="${escapeHtml(entry.id)}">Připomenout</button>` : ''}
+            <button type="button" class="btn ghost small" data-announcement-close="${escapeHtml(entry.id)}">Uzavřít</button>
+          </div>
+        </div>` : `
         <div class="empty-card announcement-current-card">
           <div><b>📣 ${escapeHtml(entry.message)}</b><br><small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small></div>
           <button type="button" class="btn ghost admin-delete" data-announcement-end="${escapeHtml(entry.id)}">Ukončit teď</button>
-        </div>`).join('') : '<p class="announce-none">Teď žádné oznámení neplatí.</p>';
+        </div>`)).join('') : '<p class="announce-none">Teď žádné oznámení neplatí.</p>';
       $$('[data-announcement-end]', currentWrap).forEach((button) => button.onclick = () => endAnnouncementNow(button.dataset.announcementEnd));
+      $$('[data-announcement-remind]', currentWrap).forEach((button) => button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const done = await postJson('/api/admin/announcements/remind', { id: button.dataset.announcementRemind });
+          showToast(`Připomenuto ${czechCount(done.reminded, 'člověku', 'lidem', 'lidem')}.`);
+        } catch (error) {
+          alert(error.message);
+          button.disabled = false;
+        }
+      });
+      $$('[data-announcement-close]', currentWrap).forEach((button) => button.onclick = async () => {
+        if (!confirm('Uzavřít povinné oznámení? Kdo ho ještě nepotvrdil, tomu pruh zmizí.')) return;
+        try {
+          await postJson('/api/admin/announcements/close', { id: button.dataset.announcementClose });
+          showToast('Oznámení uzavřeno.');
+          loadAnnouncementsAdminData();
+        } catch (error) {
+          alert(error.message);
+        }
+      });
 
       if (!result.announcements.length) {
         history.innerHTML = '<p class="announce-none">Zatím žádná.</p>';
@@ -12051,6 +12334,7 @@
       if (state.isAdmin || state.myDepartments.length) renderSidebarNavigation();
       checkWelcomeSplash(name, session.user.avatarUrl);
       if (session.rulesPending) renderRulesGate(session.rulesPending);
+      loadPendingAcks();
       if (session.activeTest) {
         state.testLocked = true;
         await loadActiveTest();
@@ -12065,6 +12349,60 @@
 
   // First-login gate: without a recognised "[volačka] Jméno" nickname the site
   // stays locked behind this form; the server sets the Discord nickname.
+  // ---------- Pruh „čeká na tvoje potvrzení“ ----------
+  // Mandatory announcements and a running activity check sit in a bar on top
+  // of every page until the member clicks through them. Nothing is locked.
+  let pendingAcksTimer = null;
+  async function loadPendingAcks() {
+    const bar = $('#ackBar');
+    if (!bar || !state.userId) return;
+    let data;
+    try {
+      const response = await fetch('/api/pending', { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) return;
+    } catch {
+      return;
+    }
+    const items = [
+      ...(data.activityCheck ? [`<div class="ack-item activity">
+        <span class="ack-icon" aria-hidden="true">🟢</span>
+        <div class="ack-text"><b>Kontrola aktivity</b><span>Potvrď do ${escapeHtml(new Date(data.activityCheck.deadline).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }))}, že jsi v EMS aktivní.${data.activityCheck.message ? ` ${escapeHtml(data.activityCheck.message)}` : ''}</span></div>
+        <button type="button" class="btn primary small" data-ack-activity>Jsem aktivní</button>
+      </div>`] : []),
+      ...data.announcements.map((entry) => `<div class="ack-item">
+        <span class="ack-icon" aria-hidden="true">📣</span>
+        <div class="ack-text"><b>Povinné oznámení${entry.author ? ` · ${escapeHtml(entry.author)}` : ''}</b><span>${escapeHtml(entry.message)}</span></div>
+        <button type="button" class="btn primary small" data-ack-announcement="${escapeHtml(entry.id)}">Beru na vědomí</button>
+      </div>`),
+    ];
+    bar.hidden = !items.length;
+    bar.innerHTML = items.join('');
+    $$('[data-ack-announcement]', bar).forEach((button) => button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await postJson('/api/announcements/ack', { id: button.dataset.ackAnnouncement });
+        showToast('Potvrzeno.');
+        loadPendingAcks();
+      } catch (error) {
+        alert(error.message);
+        button.disabled = false;
+      }
+    });
+    $('[data-ack-activity]', bar)?.addEventListener('click', async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        await postJson('/api/activity-check/ack', {});
+        showToast('Díky, aktivita potvrzena.');
+        loadPendingAcks();
+      } catch (error) {
+        alert(error.message);
+      }
+    });
+    clearTimeout(pendingAcksTimer);
+    pendingAcksTimer = setTimeout(loadPendingAcks, 5 * 60e3);
+  }
+
   // A newly published version of the internal rules locks the site until the
   // member confirms they've read it (same overlay as the profile gate).
   async function renderRulesGate(pending) {

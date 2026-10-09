@@ -204,6 +204,15 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/announcements' && request.method === 'GET') return listAnnouncements(env, session);
   if (url.pathname === '/api/admin/announcements' && request.method === 'POST') return createAnnouncement(request, env, session);
   if (url.pathname === '/api/admin/announcements' && request.method === 'DELETE') return deleteAnnouncement(request, env, session);
+  if (url.pathname === '/api/admin/announcements/close' && request.method === 'POST') return closeMandatoryAnnouncement(request, env, session);
+  if (url.pathname === '/api/admin/announcements/remind' && request.method === 'POST') return remindMandatoryAnnouncement(request, env, session);
+  if (url.pathname === '/api/announcements/ack' && request.method === 'POST') return ackAnnouncement(request, env, session);
+  if (url.pathname === '/api/pending' && request.method === 'GET') return getPendingAcks(env, session);
+  if (url.pathname === '/api/activity-check/ack' && request.method === 'POST') return ackActivityCheck(request, env, session);
+  if (url.pathname === '/api/admin/activity-checks' && request.method === 'GET') return listActivityChecks(env, session);
+  if (url.pathname === '/api/admin/activity-checks' && request.method === 'POST') return startActivityCheck(request, env, session);
+  if (url.pathname === '/api/admin/activity-checks/resolve' && request.method === 'POST') return resolveActivityCheck(request, env, session);
+  if (url.pathname === '/api/admin/absences' && request.method === 'GET') return listUnexcusedAbsences(env, session);
   if (url.pathname === '/api/admin/test/cancel' && request.method === 'POST') return cancelTest(request, env, session);
   if (url.pathname === '/api/admin/tests' && request.method === 'GET') {
     const discordId = url.searchParams.get('discordId');
@@ -349,6 +358,9 @@ async function route(request, env) {
   if (url.pathname === '/api/calendar' && request.method === 'POST') return saveCalendarEvent(request, env, session);
   if (url.pathname === '/api/calendar' && request.method === 'DELETE') return deleteCalendarEvent(request, env, session);
   if (url.pathname === '/api/calendar/signup' && request.method === 'POST') return signUpCalendarEvent(request, env, session);
+  if (url.pathname === '/api/calendar/excuse' && request.method === 'POST') return excuseCalendarEvent(request, env, session);
+  if (url.pathname === '/api/calendar/attendance' && request.method === 'GET') return getEventAttendance(url, env, session);
+  if (url.pathname === '/api/calendar/attendance' && request.method === 'POST') return saveEventAttendance(request, env, session);
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'GET') return getBotSettings(env, session);
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'POST') return saveBotSettings(request, env, session);
   if (url.pathname === '/api/admin/bot-settings/test' && request.method === 'POST') return testBotSetting(request, env, session);
@@ -672,6 +684,336 @@ async function notify(env, discordId, kind, message, link) {
 // everyone's bell while they're valid; reads are tracked per person.
 const ANNOUNCEMENT_ID_PREFIX = 'announcement:';
 
+// ---------- potvrzování: povinná oznámení, docházka, kontrola aktivity ----------
+// All active members as "viewers" (rank tag + departments) in two queries, so
+// audiences can be resolved for everyone at once without a lookup per person.
+async function activeMemberViewers(env) {
+  const [{ results: members }, { results: memberships }] = await Promise.all([
+    env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY full_name COLLATE NOCASE').all(),
+    env.DB.prepare('SELECT discord_id, department_id, is_chief FROM roster_member_departments').all(),
+  ]);
+  const viewers = new Map((members || []).map((row) => [row.discord_id, {
+    id: row.discord_id, tag: row.tag, name: row.full_name, label: `${row.tag}-${row.number} ${row.full_name}`, departments: new Set(), chiefOf: new Set(),
+  }]));
+  for (const row of (memberships || [])) {
+    const viewer = viewers.get(row.discord_id);
+    if (!viewer) continue;
+    viewer.departments.add(row.department_id);
+    if (row.is_chief) viewer.chiefOf.add(row.department_id);
+  }
+  return viewers;
+}
+
+// who is on leave on any day of [fromYmd, toYmd]
+async function membersOnLeave(env, fromYmd, toYmd) {
+  const { results } = await env.DB.prepare('SELECT DISTINCT discord_id FROM leave_notices WHERE cancelled_at IS NULL AND starts_on <= ?2 AND ends_on >= ?1').bind(fromYmd, toYmd).all();
+  return new Set((results || []).map((row) => row.discord_id));
+}
+
+const readBody = async (request) => {
+  try { return await request.json(); } catch { return null; }
+};
+
+// --- 1) povinná oznámení ---
+async function pendingMandatoryAnnouncements(env, session) {
+  const nowIso = new Date().toISOString();
+  const [{ results }, viewer] = await Promise.all([
+    env.DB.prepare(
+      `SELECT a.* FROM announcements a WHERE a.requires_ack = 1 AND a.closed_at IS NULL AND a.expires_at > ?2
+         AND NOT EXISTS (SELECT 1 FROM announcement_acks k WHERE k.announcement_id = a.id AND k.discord_id = ?1)
+       ORDER BY a.created_at ASC`
+    ).bind(session.sub, nowIso).all(),
+    announcementViewer(env, session),
+  ]);
+  return (results || [])
+    .filter((row) => row.created_by_id !== session.sub && announcementVisibleTo(row, viewer))
+    .map((row) => ({ id: row.id, message: row.message, author: row.created_by_name || '', createdAt: row.created_at }));
+}
+
+async function ackAnnouncement(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT id, requires_ack FROM announcements WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row || !row.requires_ack) return json({ ok: false, error: 'Oznámení nenalezeno.' }, 404);
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  await env.DB.prepare('INSERT INTO announcement_acks (announcement_id, discord_id, member_name, acked_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(announcement_id, discord_id) DO NOTHING')
+    .bind(row.id, session.sub, member?.full_name || session.displayName || null, new Date().toISOString()).run();
+  return json({ ok: true });
+}
+
+// confirmed / still missing among the active members the announcement is for
+async function announcementAckStats(env, rows) {
+  const mandatory = rows.filter((row) => row.requires_ack);
+  if (!mandatory.length) return new Map();
+  const viewers = await activeMemberViewers(env);
+  const placeholders = mandatory.map((_, i) => `?${i + 1}`).join(',');
+  const { results } = await env.DB.prepare(`SELECT announcement_id, discord_id FROM announcement_acks WHERE announcement_id IN (${placeholders})`).bind(...mandatory.map((row) => row.id)).all();
+  const acked = new Map(mandatory.map((row) => [row.id, new Set()]));
+  for (const row of (results || [])) acked.get(row.announcement_id)?.add(row.discord_id);
+  const stats = new Map();
+  for (const row of mandatory) {
+    const audience = [...viewers.values()].filter((viewer) => viewer.id !== row.created_by_id && announcementVisibleTo({ audience: row.audience }, viewer));
+    const done = acked.get(row.id);
+    stats.set(row.id, { confirmed: audience.filter((viewer) => done.has(viewer.id)).length, total: audience.length, pending: audience.filter((viewer) => !done.has(viewer.id)).map((viewer) => ({ id: viewer.id, label: viewer.label })) });
+  }
+  return stats;
+}
+
+async function closeMandatoryAnnouncement(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT id, message FROM announcements WHERE id = ?1 AND requires_ack = 1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Oznámení nenalezeno.' }, 404);
+  const nowIso = new Date().toISOString();
+  // closing ends the announcement too (it was open-ended while it had to be confirmed)
+  await env.DB.prepare('UPDATE announcements SET closed_at = ?2, expires_at = ?2 WHERE id = ?1').bind(row.id, nowIso).run();
+  await logActivity(env, session, 'announcement.close', row.message.slice(0, 80), { id: row.id });
+  return json({ ok: true });
+}
+
+async function remindMandatoryAnnouncement(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM announcements WHERE id = ?1 AND requires_ack = 1 AND closed_at IS NULL').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Oznámení nenalezeno nebo už je uzavřené.' }, 404);
+  const pending = (await announcementAckStats(env, [row])).get(row.id)?.pending || [];
+  const text = `Ještě jsi nepotvrdil/a povinné oznámení od ${row.created_by_name || 'vedení'}. Potvrď ho na webu tlačítkem „Beru na vědomí“.`;
+  for (const person of pending) await notify(env, person.id, 'announcement_ack_reminder', text, 'home');
+  await botNotify(env, 'announcement_ack_reminder', pending.map((person) => person.id), `📣 ${text}\n${siteLink(env, 'home')}`);
+  await logActivity(env, session, 'announcement.remind', row.message.slice(0, 80), { id: row.id, count: pending.length });
+  return json({ ok: true, reminded: pending.length });
+}
+
+// --- 2) docházka na povinných akcích ---
+function eventInvitees(event, viewers) {
+  return [...viewers.values()].filter((viewer) => (event.audience
+    ? announcementVisibleTo({ audience: event.audience }, viewer)
+    : !event.department_id || viewer.departments.has(event.department_id)));
+}
+
+const eventDay = (event) => pragueDate(new Date(event.starts_at));
+
+async function excuseCalendarEvent(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readBody(request);
+  const event = await env.DB.prepare('SELECT * FROM calendar_events WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!event || !event.mandatory) return json({ ok: false, error: 'Akce nenalezena.' }, 404);
+  if (body?.withdraw === true) {
+    await env.DB.prepare('DELETE FROM calendar_excuses WHERE event_id = ?1 AND discord_id = ?2').bind(event.id, session.sub).run();
+    return json({ ok: true });
+  }
+  if ((event.ends_at || event.starts_at) < new Date().toISOString()) return json({ ok: false, error: 'Akce už proběhla.' }, 400);
+  const viewers = await activeMemberViewers(env);
+  if (!eventInvitees(event, viewers).some((viewer) => viewer.id === session.sub)) return json({ ok: false, error: 'Tahle akce pro tebe není povinná.' }, 403);
+  const reason = String(body?.reason || '').slice(0, 500).trim();
+  if (reason.length < 3) return json({ ok: false, error: 'Napiš důvod omluvy.' }, 400);
+  // the rules ask for an excuse by the day before the event
+  const late = pragueDate() >= eventDay(event) ? 1 : 0;
+  await env.DB.prepare(
+    `INSERT INTO calendar_excuses (event_id, discord_id, member_name, reason, late, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     ON CONFLICT(event_id, discord_id) DO UPDATE SET reason = ?4, late = ?5, created_at = ?6`
+  ).bind(event.id, session.sub, viewers.get(session.sub)?.name || session.displayName || null, reason, late, new Date().toISOString()).run();
+  if (event.created_by_id && event.created_by_id !== session.sub) {
+    await notify(env, event.created_by_id, 'calendar_excuse', `${viewers.get(session.sub)?.name || 'Někdo'} se omluvil/a z akce „${event.title}“${late ? ' (pozdě)' : ''}.`, `calendar/${event.id}`);
+  }
+  return json({ ok: true, late: Boolean(late) });
+}
+
+async function getEventAttendance(url, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const event = await env.DB.prepare('SELECT * FROM calendar_events WHERE id = ?1').bind(String(url.searchParams.get('id') || '')).first();
+  if (!event || !event.mandatory) return json({ ok: false, error: 'Akce nenalezena.' }, 404);
+  if (event.created_by_id !== session.sub) return json({ ok: false, error: 'Docházku zapisuje ten, kdo akci vyhlásil.' }, 403);
+  const day = eventDay(event);
+  const [viewers, { results: excuses }, { results: recorded }, onLeave, { results: signups }] = await Promise.all([
+    activeMemberViewers(env),
+    env.DB.prepare('SELECT discord_id, reason, late FROM calendar_excuses WHERE event_id = ?1').bind(event.id).all(),
+    env.DB.prepare('SELECT discord_id, status, note FROM calendar_attendance WHERE event_id = ?1').bind(event.id).all(),
+    membersOnLeave(env, day, day),
+    env.DB.prepare('SELECT discord_id FROM calendar_signups WHERE event_id = ?1').bind(event.id).all(),
+  ]);
+  const excuseBy = new Map((excuses || []).map((row) => [row.discord_id, row]));
+  const recordBy = new Map((recorded || []).map((row) => [row.discord_id, row]));
+  const signed = new Set((signups || []).map((row) => row.discord_id));
+  const people = eventInvitees(event, viewers).map((viewer) => {
+    const excuse = excuseBy.get(viewer.id);
+    const leave = onLeave.has(viewer.id);
+    const saved = recordBy.get(viewer.id);
+    return {
+      id: viewer.id, label: viewer.label,
+      excuse: excuse ? { reason: excuse.reason, late: Boolean(excuse.late) } : leave ? { reason: 'Omluvenka (nepřítomnost)', late: false } : null,
+      signedUp: signed.has(viewer.id),
+      status: saved?.status || (excuse || leave ? 'excused' : 'present'),
+      note: saved?.note || '',
+    };
+  });
+  return json({ ok: true, event: { id: event.id, title: event.title, startsAt: event.starts_at, attendanceTakenAt: event.attendance_taken_at || null }, started: event.starts_at <= new Date().toISOString(), people });
+}
+
+async function saveEventAttendance(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readBody(request);
+  const event = await env.DB.prepare('SELECT * FROM calendar_events WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!event || !event.mandatory) return json({ ok: false, error: 'Akce nenalezena.' }, 404);
+  if (event.created_by_id !== session.sub) return json({ ok: false, error: 'Docházku zapisuje ten, kdo akci vyhlásil.' }, 403);
+  if (event.starts_at > new Date().toISOString()) return json({ ok: false, error: 'Docházku jde zapsat až po začátku akce.' }, 400);
+  const viewers = await activeMemberViewers(env);
+  const invited = new Map(eventInvitees(event, viewers).map((viewer) => [viewer.id, viewer]));
+  const entries = (Array.isArray(body?.entries) ? body.entries : []).filter((entry) => invited.has(String(entry?.discordId)) && ['present', 'excused', 'absent'].includes(entry?.status));
+  if (!entries.length) return json({ ok: false, error: 'Není co uložit.' }, 400);
+  const nowIso = new Date().toISOString();
+  await env.DB.batch([
+    ...entries.map((entry) => env.DB.prepare(
+      `INSERT INTO calendar_attendance (event_id, discord_id, member_name, status, note, recorded_by_name, recorded_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+       ON CONFLICT(event_id, discord_id) DO UPDATE SET status = ?4, note = ?5, recorded_by_name = ?6, recorded_at = ?7`
+    ).bind(event.id, String(entry.discordId), invited.get(String(entry.discordId)).name, entry.status, String(entry.note || '').slice(0, 200) || null, session.displayName || null, nowIso)),
+    env.DB.prepare('UPDATE calendar_events SET attendance_taken_at = ?2 WHERE id = ?1').bind(event.id, nowIso),
+  ]);
+  const absent = entries.filter((entry) => entry.status === 'absent').length;
+  await logActivity(env, session, 'calendar.attendance', `${event.title}: ${entries.length - absent} přítomno/omluveno, ${absent} neomluveno`, { id: event.id });
+  return json({ ok: true });
+}
+
+// leadership overview: unexcused absences in the last 60 days
+async function listUnexcusedAbsences(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const since = new Date(Date.now() - 60 * 86400e3).toISOString();
+  const { results } = await env.DB.prepare(
+    `SELECT a.event_id, a.discord_id, a.member_name, a.note, a.recorded_by_name, e.title, e.starts_at
+     FROM calendar_attendance a JOIN calendar_events e ON e.id = a.event_id
+     WHERE a.status = 'absent' AND e.starts_at >= ?1 ORDER BY e.starts_at DESC LIMIT 200`
+  ).bind(since).all();
+  return json({ ok: true, absences: (results || []).map((row) => ({ eventId: row.event_id, eventTitle: row.title, startsAt: row.starts_at, discordId: row.discord_id, name: row.member_name || '', note: row.note || '', recordedBy: row.recorded_by_name || '' })) });
+}
+
+// --- 3) kontrola aktivity ---
+const ACTIVITY_CHECK_MAX_DAYS = 30;
+
+async function currentActivityCheck(env) {
+  return env.DB.prepare('SELECT * FROM activity_checks WHERE deadline > ?1 ORDER BY created_at DESC LIMIT 1').bind(new Date().toISOString()).first();
+}
+
+// members a check applies to: active then, not on leave during it
+async function activityCheckStatus(env, check, viewers) {
+  const [{ results: acks }, onLeave, { results: resolutions }] = await Promise.all([
+    env.DB.prepare('SELECT discord_id, acked_at FROM activity_check_acks WHERE check_id = ?1').bind(check.id).all(),
+    membersOnLeave(env, pragueDate(new Date(check.created_at)), pragueDate(new Date(check.deadline))),
+    env.DB.prepare('SELECT discord_id, resolution, resolved_by_name FROM activity_check_resolutions WHERE check_id = ?1').bind(check.id).all(),
+  ]);
+  const acked = new Set((acks || []).map((row) => row.discord_id));
+  const resolvedBy = new Map((resolutions || []).map((row) => [row.discord_id, row]));
+  const members = [...viewers.values()];
+  const missing = members.filter((viewer) => !acked.has(viewer.id) && !onLeave.has(viewer.id));
+  return {
+    id: check.id, message: check.message || '', createdAt: check.created_at, deadline: check.deadline, createdBy: check.created_by_name || '',
+    open: check.deadline > new Date().toISOString(),
+    confirmed: members.filter((viewer) => acked.has(viewer.id)).length,
+    onLeave: members.filter((viewer) => !acked.has(viewer.id) && onLeave.has(viewer.id)).length,
+    total: members.length,
+    missing: missing.map((viewer) => ({ id: viewer.id, label: viewer.label, resolution: resolvedBy.get(viewer.id)?.resolution || null, resolvedBy: resolvedBy.get(viewer.id)?.resolved_by_name || '' })),
+  };
+}
+
+async function startActivityCheck(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const body = await readBody(request);
+  const days = Number(body?.days ?? 7);
+  if (!Number.isInteger(days) || days < 1 || days > ACTIVITY_CHECK_MAX_DAYS) return json({ ok: false, error: `Termín musí být 1 až ${ACTIVITY_CHECK_MAX_DAYS} dní.` }, 400);
+  if (await currentActivityCheck(env)) return json({ ok: false, error: 'Jedna kontrola aktivity už běží. Počkej, až skončí.' }, 400);
+  const message = String(body?.message || '').slice(0, 500).trim();
+  const id = crypto.randomUUID();
+  const now = new Date();
+  // ends at the end of the chosen day (Prague)
+  const deadlineDay = addDaysYmd(pragueDate(now), days);
+  const deadline = new Date(`${deadlineDay}T21:59:59Z`).toISOString();
+  await env.DB.prepare('INSERT INTO activity_checks (id, message, created_by_id, created_by_name, created_at, deadline) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
+    .bind(id, message || null, session.sub, session.displayName || null, now.toISOString(), deadline).run();
+  const viewers = await activeMemberViewers(env);
+  const text = `Kontrola aktivity: potvrď do ${czDay(deadlineDay)} na webu tlačítkem „Jsem aktivní“.${message ? ` ${message}` : ''}`;
+  const ids = [...viewers.keys()];
+  for (let i = 0; i < ids.length; i += 50) {
+    await env.DB.batch(ids.slice(i, i + 50).map((discordId) => env.DB.prepare(
+      'INSERT INTO notifications (id, discord_id, kind, message, link, read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)'
+    ).bind(crypto.randomUUID(), discordId, 'activity_check', text, 'home', now.toISOString())));
+  }
+  const employeeRole = (await loadBotConfig(env)).employeeRole;
+  const ping = /^\d{5,25}$/.test(employeeRole || '') ? { send: true, roles: [employeeRole], users: [], everyone: null } : null;
+  await botNotify(env, 'activity_check', [], `🟢 **Kontrola aktivity** — každý potvrďte do ${czDay(deadlineDay)} na webu tlačítkem „Jsem aktivní“.${message ? `\n${message}` : ''}\n${siteLink(env, 'home')}`, null, ping);
+  await logActivity(env, session, 'activity_check.start', `do ${czDay(deadlineDay)}`, { id });
+  return json({ ok: true, id, deadline });
+}
+
+async function ackActivityCheck(request, env, session) {
+  const check = await currentActivityCheck(env);
+  if (!check) return json({ ok: false, error: 'Žádná kontrola aktivity teď neběží.' }, 404);
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  await env.DB.prepare('INSERT INTO activity_check_acks (check_id, discord_id, member_name, acked_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(check_id, discord_id) DO NOTHING')
+    .bind(check.id, session.sub, member?.full_name || session.displayName || null, new Date().toISOString()).run();
+  return json({ ok: true });
+}
+
+async function listActivityChecks(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const [{ results }, viewers] = await Promise.all([
+    env.DB.prepare('SELECT * FROM activity_checks ORDER BY created_at DESC LIMIT 6').all(),
+    activeMemberViewers(env),
+  ]);
+  const checks = [];
+  for (const check of (results || [])) checks.push(await activityCheckStatus(env, check, viewers));
+  return json({ ok: true, checks, maxDays: ACTIVITY_CHECK_MAX_DAYS });
+}
+
+async function resolveActivityCheck(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const body = await readBody(request);
+  const resolution = String(body?.resolution || '');
+  if (!['resolved', 'discipline', 'offboarded'].includes(resolution)) return json({ ok: false, error: 'Neznámé řešení.' }, 400);
+  const check = await env.DB.prepare('SELECT id FROM activity_checks WHERE id = ?1').bind(String(body?.checkId || '')).first();
+  if (!check) return json({ ok: false, error: 'Kontrola nenalezena.' }, 404);
+  const discordId = String(body?.discordId || '').trim();
+  if (!discordId) return json({ ok: false, error: 'Chybí člověk.' }, 400);
+  await env.DB.prepare(
+    `INSERT INTO activity_check_resolutions (check_id, discord_id, resolution, resolved_by_name, resolved_at) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(check_id, discord_id) DO UPDATE SET resolution = ?3, resolved_by_name = ?4, resolved_at = ?5`
+  ).bind(check.id, discordId, resolution, session.displayName || null, new Date().toISOString()).run();
+  return json({ ok: true });
+}
+
+// day before the deadline, 18:00 Prague: nudge whoever hasn't confirmed
+async function remindActivityCheck(env, now) {
+  if (pragueHour(now) !== 18) return;
+  const check = await env.DB.prepare('SELECT * FROM activity_checks WHERE deadline > ?1 AND reminded_at IS NULL ORDER BY created_at DESC LIMIT 1').bind(now.toISOString()).first();
+  if (!check || pragueDate(new Date(check.deadline)) !== addDaysYmd(pragueDate(now), 1)) return;
+  const claimed = await env.DB.prepare('UPDATE activity_checks SET reminded_at = ?2 WHERE id = ?1 AND reminded_at IS NULL').bind(check.id, now.toISOString()).run();
+  if (!claimed?.meta?.changes) return;
+  const status = await activityCheckStatus(env, check, await activeMemberViewers(env));
+  const ids = status.missing.map((person) => person.id);
+  if (!ids.length) return;
+  const text = 'Zítra končí kontrola aktivity a ty jsi ještě nepotvrdil/a. Klikni na webu na „Jsem aktivní“.';
+  for (let i = 0; i < ids.length; i += 50) {
+    await env.DB.batch(ids.slice(i, i + 50).map((discordId) => env.DB.prepare(
+      'INSERT INTO notifications (id, discord_id, kind, message, link, read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)'
+    ).bind(crypto.randomUUID(), discordId, 'activity_check', text, 'home', now.toISOString())));
+  }
+  await botNotify(env, 'activity_check_reminder', ids, `🟢 ${text}\n${siteLink(env, 'home')}`);
+}
+
+// everything a member still has to confirm, for the bar on top of the page
+async function getPendingAcks(env, session) {
+  if (!env.DB) return json({ ok: true, announcements: [], activityCheck: null });
+  const [announcements, check] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env)]);
+  let activityCheck = null;
+  if (check) {
+    const [acked, member, onLeave] = await Promise.all([
+      env.DB.prepare('SELECT 1 AS x FROM activity_check_acks WHERE check_id = ?1 AND discord_id = ?2').bind(check.id, session.sub).first(),
+      env.DB.prepare('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
+      membersOnLeave(env, pragueDate(new Date(check.created_at)), pragueDate(new Date(check.deadline))),
+    ]);
+    if (!acked && member && !onLeave.has(session.sub)) activityCheck = { id: check.id, deadline: check.deadline, message: check.message || '' };
+  }
+  return json({ ok: true, announcements, activityCheck });
+}
+
 async function listNotifications(env, session) {
   if (!env.DB) return json({ ok: true, unreadCount: 0, entries: [] });
   const [{ results }, unreadRow, { results: announcementRows }, viewer] = await Promise.all([
@@ -732,12 +1074,16 @@ async function listAnnouncements(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: true, announcements: [] });
   const { results } = await env.DB.prepare(
-    'SELECT id, message, created_by_name, created_at, expires_at, audience, audience_label FROM announcements ORDER BY created_at DESC LIMIT 30'
+    'SELECT id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack, closed_at FROM announcements ORDER BY created_at DESC LIMIT 30'
   ).all();
   const nowIso = new Date().toISOString();
+  const ackStats = await announcementAckStats(env, results.filter((row) => !row.closed_at));
   return json({
     ok: true,
     announcements: results.map((row) => ({
+      requiresAck: Boolean(row.requires_ack),
+      closed: Boolean(row.closed_at),
+      acks: ackStats.get(row.id) || null,
       id: row.id,
       message: row.message,
       createdByName: row.created_by_name,
@@ -762,10 +1108,12 @@ async function createAnnouncement(request, env, session) {
   const message = String(body?.message || '').slice(0, 300).trim();
   if (!message) return json({ ok: false, error: 'Napiš text oznámení.' }, 400);
 
-  const expiresAt = body?.expiresAt ? new Date(body.expiresAt) : null;
+  // a mandatory one stays until an admin closes it (capped at a year)
+  const requireAck = body?.requireAck === true;
+  const expiresAt = requireAck ? new Date(Date.now() + 365 * 86400000) : body?.expiresAt ? new Date(body.expiresAt) : null;
   if (!expiresAt || Number.isNaN(expiresAt.getTime())) return json({ ok: false, error: 'Neplatné datum konce platnosti.' }, 400);
   if (expiresAt.getTime() <= Date.now()) return json({ ok: false, error: 'Konec platnosti musí být v budoucnu.' }, 400);
-  if (expiresAt.getTime() > Date.now() + 90 * 86400000) return json({ ok: false, error: 'Nejdéle 90 dní dopředu.' }, 400);
+  if (!requireAck && expiresAt.getTime() > Date.now() + 90 * 86400000) return json({ ok: false, error: 'Nejdéle 90 dní dopředu.' }, 400);
   const ping = await resolveAuthorPing(env, session, body?.discordPing);
   if (ping?.error) return json({ ok: false, error: ping.error }, 403);
 
@@ -773,14 +1121,14 @@ async function createAnnouncement(request, env, session) {
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
-    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
-  ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString(), target ? JSON.stringify(target.audience) : null, target ? target.label : null).run();
+    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)'
+  ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString(), target ? JSON.stringify(target.audience) : null, target ? target.label : null, requireAck ? 1 : 0).run();
 
   await logActivity(env, session, 'announcement.create', message.slice(0, 80), { expiresAt: expiresAt.toISOString(), audience: target?.label || 'všichni' });
   // "Cenzura": the Discord post only says there's something new on the web.
   const discordText = ping?.hideText
     ? `📣 Na webu je nové oznámení${target ? ' pro vás' : ''} — přečti si ho ve zvonečku: ${siteLink(env, 'home')}`
-    : `📣 **Oznámení:** ${message}\n— ${session.displayName || 'vedení'}`;
+    : `📣 **${requireAck ? 'Povinné oznámení' : 'Oznámení'}:** ${message}\n— ${session.displayName || 'vedení'}${requireAck ? `\nPotvrď ho na webu tlačítkem „Beru na vědomí“: ${siteLink(env, 'home')}` : ''}`;
   await botNotify(env, 'announcement_created', [], discordText, null, ping);
   return json({
     ok: true,
@@ -4318,6 +4666,8 @@ const BOT_EVENTS = [
   { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Zhruba hodinu před začátkem: u akce pro celé EMS všem, u akce oddělení přihlášeným.' },
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
+  { key: 'announcement_ack_reminder', audience: 'person', label: 'Připomínka povinného oznámení', who: 'Kdo ještě nepotvrdil povinné oznámení, když admin klikne „Připomenout“.' },
+  { key: 'activity_check_reminder', audience: 'person', label: 'Připomínka kontroly aktivity', who: 'Den před koncem kontroly v 18:00 tomu, kdo ještě nepotvrdil.' },
   { key: 'msu_result', audience: 'person', label: 'Výsledek zkoušky MSU', who: 'Tomu, kdo jel zkoušku MSU (splněno / nesplněno).' },
   { key: 'leadership_reply', audience: 'person', label: 'Odpověď vedení na zprávu', who: 'Tomu, kdo vedení napsal, když mu někdo z vedení odpoví.' },
   { key: 'vehicle_fixed', audience: 'person', label: 'Závada vozidla opravena', who: 'Kdo za vozidlo odpovídá a kdo závadu nahlásil.' },
@@ -4330,6 +4680,7 @@ const BOT_EVENTS = [
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
   { key: 'msu_request', audience: 'channel', label: 'Žádost o zkoušku MSU', who: 'Když si někdo zažádá o zkoušku MSU.' },
   { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
+  { key: 'activity_check', audience: 'channel', label: 'Kontrola aktivity vyhlášena', who: 'Když admin vyhlásí kontrolu aktivity (označí obecnou roli EMS).' },
   { key: 'rules_published', audience: 'channel', label: 'Nové znění interních předpisů', who: 'Když admin zveřejní novou verzi předpisů, kterou musí všichni potvrdit.' },
   { key: 'cash_reminder', audience: 'channel', label: 'Chybí stav kasy', who: 'V neděli v 18:00 a v pondělí ve 12:00, jen když ještě nikdo nezapsal stav kasy k té neděli. Vyber kanál a roli adminů.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
@@ -5443,6 +5794,12 @@ async function getCalendar(request, env, session) {
   const rows = new Map([...rangeVisible, ...upcomingVisible].map((row) => [row.id, row]));
   const ids = [...rows.keys()];
   const signups = new Map(ids.map((id) => [id, []]));
+  const myExcuses = new Map();
+  if (ids.length) {
+    const placeholdersEx = ids.map((_, i) => `?${i + 2}`).join(',');
+    const { results: excuseRows } = await env.DB.prepare(`SELECT event_id, reason, late FROM calendar_excuses WHERE discord_id = ?1 AND event_id IN (${placeholdersEx})`).bind(session.sub, ...ids).all();
+    for (const row of (excuseRows || [])) myExcuses.set(row.event_id, { reason: row.reason, late: Boolean(row.late) });
+  }
   if (ids.length) {
     const placeholders = ids.map((_, i) => `?${i + 1}`).join(',');
     const { results } = await env.DB.prepare(`SELECT event_id, discord_id, member_name FROM calendar_signups WHERE event_id IN (${placeholders}) ORDER BY created_at ASC`).bind(...ids).all();
@@ -5466,6 +5823,11 @@ async function getCalendar(request, env, session) {
       audienceLabel: row.audience ? (row.audience_label || 'vybrané') : null,
       invited,
       audiencePick: canManageEvent(row) ? pick : null,
+      mandatory: Boolean(row.mandatory),
+      mustAttend: Boolean(row.mandatory) && invited && (!row.department_id || myDepts.has(row.department_id)),
+      myExcuse: myExcuses.get(row.id) || null,
+      canTakeAttendance: Boolean(row.mandatory) && row.created_by_id === session.sub && row.starts_at <= nowIso,
+      attendanceTaken: Boolean(row.attendance_taken_at),
       past,
     };
   };
@@ -5497,6 +5859,7 @@ async function saveCalendarEvent(request, env, session) {
   const startsAt = parseEventTime(body?.startsAt);
   const endsAt = body?.endsAt ? parseEventTime(body.endsAt) : null;
   const capacity = body?.capacity ? Number(body.capacity) : null;
+  const mandatory = body?.mandatory === true ? 1 : 0;
   if (!title || !startsAt) return json({ ok: false, error: 'Vyplň název a začátek akce.' }, 400);
   if (body?.endsAt && !endsAt) return json({ ok: false, error: 'Neplatný konec akce.' }, 400);
   if (endsAt && endsAt <= startsAt) return json({ ok: false, error: 'Konec musí být až po začátku.' }, 400);
@@ -5531,6 +5894,7 @@ async function saveCalendarEvent(request, env, session) {
       `UPDATE calendar_events SET title = ?2, description = ?3, location = ?4, starts_at = ?5, ends_at = ?6, department_id = ?7, capacity = ?8${moved ? ', reminded_at = NULL' : ''} WHERE id = ?1`
     ).bind(id, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity).run();
     // no picks sent (the form couldn't load them) → keep who it's for
+    await env.DB.prepare('UPDATE calendar_events SET mandatory = ?2 WHERE id = ?1').bind(id, mandatory).run();
     if (ping) {
       await env.DB.prepare('UPDATE calendar_events SET audience = ?2, audience_label = ?3, audience_pick = ?4 WHERE id = ?1')
         .bind(id, target ? JSON.stringify(target.audience) : null, target ? target.label : null, pick).run();
@@ -5543,12 +5907,12 @@ async function saveCalendarEvent(request, env, session) {
 
   const newId = crypto.randomUUID();
   await env.DB.prepare(
-    `INSERT INTO calendar_events (id, title, description, location, starts_at, ends_at, department_id, capacity, created_by_id, created_by_name, created_at, audience, audience_label, audience_pick)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`
+    `INSERT INTO calendar_events (id, title, description, location, starts_at, ends_at, department_id, capacity, created_by_id, created_by_name, created_at, audience, audience_label, audience_pick, mandatory)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`
   ).bind(newId, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity, session.sub, session.displayName || null, nowIso,
-    target ? JSON.stringify(target.audience) : null, target ? target.label : null, pick).run();
+    target ? JSON.stringify(target.audience) : null, target ? target.label : null, pick, mandatory).run();
   await logActivity(env, session, 'calendar.create', title, { id: newId, departmentId });
-  await botNotify(env, 'event_created', [], `📆 Nová akce: ${eventLine}${target ? ` (jen pro ${target.label})` : ''}\nPřihlásit se můžeš na webu: ${siteLink(env, `calendar/${newId}`)}`, null, ping);
+  await botNotify(env, 'event_created', [], `📆 Nová akce${mandatory ? ' (povinná účast)' : ''}: ${eventLine}${target ? ` (jen pro ${target.label})` : ''}\nPřihlásit se můžeš na webu: ${siteLink(env, `calendar/${newId}`)}`, null, ping);
   return json({ ok: true, id: newId });
 }
 
@@ -5852,6 +6216,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('promotion reminders', () => remindPromotionVoters(env, now));
   await run('event reminders', () => remindCalendarEvents(env, now));
   await run('cash reminder', () => remindCashBalance(env, now));
+  await run('activity check reminder', () => remindActivityCheck(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
   await run('backup', () => backupSlot(env, now));
   if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));
@@ -7733,7 +8098,7 @@ async function getMe(env, session) {
   const nowIso = new Date().toISOString();
   const today = pragueDate();
   const viewer = await vehicleViewer(env, session);
-  const [member, positions, deptResult, vehicleResult, assignmentResult, defectResult, leaveResult, eventResult, promotion, testResult, msuCert, msuRequest, inbox, bonusRow] = await Promise.all([
+  const [member, positions, deptResult, vehicleResult, assignmentResult, defectResult, leaveResult, eventResult, promotion, testResult, msuCert, msuRequest, inbox, bonusRow, attendanceRows] = await Promise.all([
     env.DB.prepare('SELECT tag, number, full_name, phone, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     loadRosterPositions(env),
     env.DB.prepare('SELECT d.department_id, d.is_chief, r.name FROM roster_member_departments d JOIN roster_departments r ON r.id = d.department_id WHERE d.discord_id = ?1 ORDER BY r.name ASC').bind(session.sub).all(),
@@ -7750,7 +8115,9 @@ async function getMe(env, session) {
     env.DB.prepare("SELECT created_at FROM msu_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).first(),
     leadershipAnonKey(env, session.sub).then((key) => env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status != 'closed' THEN 1 ELSE 0 END) AS open, SUM(author_unread) AS unread FROM leadership_threads WHERE (anonymous = 0 AND author_id = ?1) OR (anonymous = 1 AND author_key = ?2)").bind(session.sub, key).first()),
     env.DB.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN paid_on IS NULL THEN amount ELSE 0 END) AS unpaid, MAX(awarded_on) AS last FROM bonuses WHERE discord_id = ?1').bind(session.sub).first(),
+    env.DB.prepare('SELECT status, COUNT(*) AS n FROM calendar_attendance WHERE discord_id = ?1 AND recorded_at >= ?2 GROUP BY status').bind(session.sub, new Date(Date.now() - 90 * 86400e3).toISOString()).all(),
   ]);
+  const attendanceCount = (status) => (attendanceRows.results || []).find((row) => row.status === status)?.n || 0;
   const assignments = new Map();
   for (const row of (assignmentResult.results || [])) {
     if (!assignments.has(row.vehicle_id)) assignments.set(row.vehicle_id, []);
@@ -7780,6 +8147,7 @@ async function getMe(env, session) {
     msu: { certified: Boolean(msuCert && !msuCert.revoked_at), certifiedAt: msuCert && !msuCert.revoked_at ? msuCert.certified_at : null, revoked: Boolean(msuCert?.revoked_at), pending: Boolean(msuRequest) },
     inbox: { total: inbox?.total || 0, open: inbox?.open || 0, unread: inbox?.unread || 0 },
     bonuses: { total: bonusRow?.total || 0, unpaid: bonusRow?.unpaid || 0, last: bonusRow?.last || null },
+    attendance: { present: attendanceCount('present'), excused: attendanceCount('excused'), absent: attendanceCount('absent') },
   });
 }
 
