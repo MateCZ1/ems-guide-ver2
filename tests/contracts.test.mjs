@@ -168,3 +168,38 @@ test('určené online ID: podepsat smí jen ten účet', async () => {
   const other = (await issue(ctx, admin)).body;
   assert.equal((await signForm(ctx, new URL(other.publicUrl).pathname, right, { name: 'X Y', agree: '1' })).status, 403);
 });
+
+test('pracovní smlouva: po podpisu ukazuje aktuální funkci a zařazení podle IS, text smlouvy zůstává', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  const now = new Date().toISOString();
+  ctx.db.prepare("INSERT OR IGNORE INTO roster_positions (id, name, tag, sort_order, created_at) VALUES ('p-emt', 'EMT', 'EMT', 1, ?), ('p-para', 'Paramedic', 'PAR', 2, ?)").run(now, now);
+  ctx.db.prepare("INSERT OR IGNORE INTO roster_departments (id, name, sort_order, created_at) VALUES ('d-ls', 'Letecká služba', 1, ?)").run(now);
+  ctx.db.prepare("INSERT OR REPLACE INTO roster_members (discord_id, tag, number, full_name, active, assigned_at, updated_at) VALUES ('777000111222333444', 'EMT', 12, 'Jane Carter', 1, ?, ?)").run(now, now);
+  const made = (await call(ctx, admin, 'POST', '/api/contracts', {
+    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Jane Carter', partyAddress: 'Grove Street 12', signerOnlineId: '777000111222333444',
+    validFrom: pragueToday(), validTo: '', indefinite: true,
+    values: { funkce: 'EMT', oddeleni: 'bez zařazení do oddělení', zkusebni: '30 dní', plat: 'podle platového řádu', vyplata: 'jednou týdně', sluzba: 'pravidelně', vypoved: '7 dní' },
+  })).body;
+  assert.ok(made.id, JSON.stringify(made));
+  let detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
+  assert.doesNotMatch(detail.html, /ct-current/, 'před podpisem se neukazuje');
+
+  ctx.db.prepare("UPDATE contracts SET signed_at = ?, signed_name = 'Jane Carter', signed_online_id = '777000111222333444' WHERE id = ?").run(new Date(Date.now() - 86400e3).toISOString(), made.id);
+  ctx.db.prepare("UPDATE roster_members SET tag = 'PAR' WHERE discord_id = '777000111222333444'").run();
+  ctx.db.prepare("INSERT INTO roster_member_departments (discord_id, department_id, is_chief, assigned_at) VALUES ('777000111222333444', 'd-ls', 0, ?)").run(now);
+  ctx.db.prepare("INSERT INTO promotion_requests (id, discord_id, applicant_name, current_position, desired_position, status, created_at, decided_at) VALUES ('pr1', '777000111222333444', 'Jane Carter', 'EMT', 'Paramedic', 'approved', ?, ?)").run(now, now);
+  detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
+  assert.match(detail.html, /ct-current/);
+  assert.match(detail.html, /Funkce: <b>Paramedic<\/b> \(od /, 'nová hodnost i datum povýšení');
+  assert.match(detail.html, /Letecká služba/);
+  assert.match(detail.html, /ve funkci <strong><span class="ct-fill">EMT/, 'text smlouvy se nemění');
+  assert.equal(detail.contract.currentPosition, undefined, 'do JSON detailu se neposílá');
+
+  const page = await (await worker.fetch(new Request(made.publicUrl), ctx.env, { waitUntil() {} })).text();
+  assert.match(page, /Aktuální stav podle IS SAMS/);
+
+  ctx.db.prepare("UPDATE roster_members SET active = 0 WHERE discord_id = '777000111222333444'").run();
+  detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
+  assert.match(detail.html, /už není veden v seznamu/);
+});

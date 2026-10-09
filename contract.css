@@ -41,6 +41,10 @@
 /* ended or cancelled: a red stamp across the sheet */
 .ct-void { position: absolute !important; top: 48%; left: 50%; z-index: 2; width: 150%; transform: translate(-50%, -50%) rotate(-28deg); padding: 6mm 0; border-top: 3px solid rgba(180, 20, 30, .75); border-bottom: 3px solid rgba(180, 20, 30, .75); color: rgba(180, 20, 30, .78); text-align: center; font: 800 22pt/1.2 Arial, sans-serif; letter-spacing: .08em; pointer-events: none; }
 .ct-paper.void .ct-body, .ct-paper.void .ct-parties { opacity: .82; }
+/* current rank/department from the IS, under the contract text */
+.ct-current { margin-top: 8mm; padding: 3mm 4mm; border: 1px dashed #8a97b8; background: #f5f6f9; font: 9.5pt/1.45 Arial, sans-serif; break-inside: avoid; }
+.ct-current p { margin: 1mm 0; }
+.ct-current small { color: #555; font-size: 8pt; }
 
 /* ---------- public page (no login) ---------- */
 body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }

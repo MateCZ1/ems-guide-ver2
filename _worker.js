@@ -8946,6 +8946,7 @@ function renderContractSheet(contract) {
       <div class="ct-party"><div class="ct-role">${escapeHtml(contract.partyLabel)}</div><b>${contract.partyName ? fillSpan(contract.partyName) : missingSpan(party ? 'jméno a příjmení' : 'název')}</b><br>${party ? 'bytem' : 'se sídlem'} ${contract.partyAddress ? fillSpan(contract.partyAddress) : missingSpan('adresa')}${!party && (contract.partyRep || contract.partyRepRole) ? `<br>zastoupená: ${contract.partyRep ? fillSpan(contract.partyRep) : missingSpan('zástupce')}${contract.partyRepRole ? `, ${fillSpan(contract.partyRepRole)}` : ''}` : ''}<br><i>(dále jen „${escapeHtml(contract.partyShort)}“)</i></div>
     </div>
     <div class="ct-body">${renderContractBody(contract.body, ctx)}</div>
+    ${contractCurrentPositionHtml(contract.currentPosition)}
     <div class="ct-signs">
       <div class="ct-sign"><div class="ct-place">V Los Santos dne ${escapeHtml(czDateLong(pragueDate(new Date(contract.createdAt || Date.now()))))}</div>
         <div class="ct-line"><span class="ct-sig">${escapeHtml(surname)}</span>${SAMS_STAMP_SVG}</div>
@@ -8956,6 +8957,46 @@ function renderContractSheet(contract) {
     </div>
     <div class="ct-foot"><span>Smlouva č. ${escapeHtml(contract.number || '')}</span><span>Vedeno elektronicky v systému San Andreas Medical Services</span></div>
   </article>`;
+}
+
+// Employment-style contracts (a person with a "funkce" field) keep the text
+// they were signed with; promotions and transfers live in the IS. While the
+// contract is in force, the sheet shows the member's current rank and
+// departments from the roster underneath the text.
+async function attachContractCurrentPosition(env, contract) {
+  const memberId = contract.signedOnlineId || contract.signerOnlineId;
+  const state = contractState(contract);
+  if (contract.partyKind !== 'person' || !memberId || !['active', 'upcoming'].includes(state)) return contract;
+  if (!(contract.fields || []).some((field) => field.key === 'funkce')) return contract;
+  try {
+    const [member, departments, promotion, positions] = await Promise.all([
+      env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(memberId).first(),
+      env.DB.prepare('SELECT d.name FROM roster_member_departments md JOIN roster_departments d ON d.id = md.department_id WHERE md.discord_id = ?1 ORDER BY md.is_chief DESC, d.name ASC').bind(memberId).all(),
+      env.DB.prepare("SELECT decided_at FROM promotion_requests WHERE discord_id = ?1 AND status = 'approved' AND decided_at IS NOT NULL ORDER BY decided_at DESC LIMIT 1").bind(memberId).first(),
+      loadRosterPositions(env),
+    ]);
+    if (!member) {
+      contract.currentPosition = { missing: true, asOf: pragueDate() };
+      return contract;
+    }
+    const rank = positions.find((position) => position.tag === member.tag)?.name || member.tag || '';
+    const promotedOn = promotion?.decided_at ? pragueDate(new Date(promotion.decided_at)) : '';
+    contract.currentPosition = {
+      rank, departments: (departments.results || []).map((row) => row.name), asOf: pragueDate(),
+      promotedOn: promotedOn && contract.signedAt && promotedOn >= pragueDate(new Date(contract.signedAt)) ? promotedOn : '',
+    };
+  } catch (error) {
+    console.error('contract current position failed:', error?.message || error);
+  }
+  return contract;
+}
+
+function contractCurrentPositionHtml(current) {
+  if (!current) return '';
+  const body = current.missing
+    ? 'Zaměstnanec už není veden v seznamu zaměstnanců SAMS.'
+    : `Funkce: <b>${escapeHtml(current.rank || '—')}</b>${current.promotedOn ? ` (od ${escapeHtml(czDateLong(current.promotedOn))})` : ''} · pracovní zařazení: <b>${escapeHtml(current.departments.length ? current.departments.join(', ') : 'bez zařazení do oddělení')}</b>`;
+  return `<aside class="ct-current"><div class="ct-role">Aktuální stav podle IS SAMS ke dni ${escapeHtml(czDateLong(current.asOf))}</div><p>${body}</p><small>Změny funkce a zařazení provádí vedení v informačním systému SAMS podle článku I smlouvy; text smlouvy se jimi nemění.</small></aside>`;
 }
 
 function contractFromRow(row) {
@@ -9097,8 +9138,8 @@ async function getContractDetail(url, env, session, request) {
   if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(url.searchParams.get('id') || '')).first();
   if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
-  const contract = contractFromRow(row);
-  const { body, publicToken, ...rest } = contract;
+  const contract = await attachContractCurrentPosition(env, contractFromRow(row));
+  const { body, publicToken, currentPosition, ...rest } = contract;
   return json({ ok: true, contract: { ...rest, state: contractState(row) }, html: renderContractSheet(contract), publicUrl: contractPublicUrl(env, row.public_token, request) });
 }
 
@@ -9233,7 +9274,7 @@ async function publicContract(request, env, token) {
   const signer = verifiedSigner && verifiedSigner.contract === token ? verifiedSigner : null;
   if (request.method !== 'POST') {
     const url = new URL(request.url);
-    return htmlPage(contractPublicPage(contract, { signer, message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : '' }));
+    return htmlPage(contractPublicPage(await attachContractCurrentPosition(env, contract), { signer, message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : '' }));
   }
   // signing
   const fetchSite = request.headers.get('Sec-Fetch-Site');
