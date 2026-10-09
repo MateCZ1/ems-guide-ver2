@@ -208,6 +208,8 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/reports/bulk' && request.method === 'POST') return bulkUpdateReports(request, env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'GET') return listQuestionBanks(env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'POST') return saveQuestionBank(request, env, session);
+  if (url.pathname === '/api/admin/question-sections' && request.method === 'POST') return saveQuestionSection(request, env, session);
+  if (url.pathname === '/api/admin/question-sections' && request.method === 'DELETE') return deleteQuestionSection(request, env, session);
   if (url.pathname === '/api/admin/test/assign' && request.method === 'POST') return assignTest(request, env, session);
   if (url.pathname === '/api/admin/test/preview' && request.method === 'POST') return previewTestContent(request, env, session);
   if (url.pathname === '/api/admin/test/assign/bulk' && request.method === 'POST') return bulkAssignTest(request, env, session);
@@ -2698,7 +2700,69 @@ async function listQuestionBanks(env, session) {
     banks[row.topic_id].push({ id: row.id, text: row.text, answer: row.answer });
   }
 
-  return json({ ok: true, banks });
+  return json({ ok: true, banks, sections: await loadQuestionSections(env) });
+}
+
+async function loadQuestionSections(env) {
+  try {
+    const { results } = await env.DB.prepare('SELECT * FROM question_sections ORDER BY category_key ASC, title ASC').all();
+    return (results || []).map((row) => ({ id: row.id, categoryKey: row.category_key, title: row.title, createdAt: row.created_at, createdBy: row.created_by_name || '' }));
+  } catch (error) {
+    console.error('question sections load failed:', error?.message || error);
+    return [];
+  }
+}
+
+// Own question sections live under one of the material chapters. Moving one
+// to another chapter re-keys its questions and its test history, because
+// the chapter is part of the id (stats, realm access and badges read it).
+async function saveQuestionSection(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const body = await readBody(request);
+  const title = String(body?.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const categoryKey = String(body?.categoryKey || '');
+  if (title.length < 2) return json({ ok: false, error: 'Napiš název sekce.' }, 400);
+  if (!Object.hasOwn(CATEGORY_REALM, categoryKey)) return json({ ok: false, error: 'Vyber, kam sekce patří.' }, 400);
+  const nowIso = new Date().toISOString();
+  const id = String(body?.id || '');
+  if (!id) {
+    const newId = `${categoryKey}/vlastni-${crypto.randomUUID().slice(0, 8)}`;
+    await env.DB.prepare('INSERT INTO question_sections (id, category_key, title, created_at, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?4)')
+      .bind(newId, categoryKey, title, nowIso, session.displayName || null).run();
+    await logActivity(env, session, 'questions.section_create', title, { id: newId });
+    return json({ ok: true, section: { id: newId, categoryKey, title } });
+  }
+  const row = await env.DB.prepare('SELECT * FROM question_sections WHERE id = ?1').bind(id).first();
+  if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  if (categoryKey === row.category_key) {
+    await env.DB.prepare('UPDATE question_sections SET title = ?2, updated_at = ?3 WHERE id = ?1').bind(id, title, nowIso).run();
+    await logActivity(env, session, 'questions.section_update', title, { id });
+    return json({ ok: true, section: { id, categoryKey, title } });
+  }
+  const newId = `${categoryKey}/${id.split('/').slice(1).join('/')}`;
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO question_sections (id, category_key, title, created_at, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
+      .bind(newId, categoryKey, title, row.created_at, row.created_by_name, nowIso),
+    env.DB.prepare('DELETE FROM question_sections WHERE id = ?1').bind(id),
+    env.DB.prepare('UPDATE question_bank_items SET topic_id = ?2 WHERE topic_id = ?1').bind(id, newId),
+    env.DB.prepare('UPDATE test_questions SET topic_id = ?2 WHERE topic_id = ?1').bind(id, newId),
+  ]);
+  await logActivity(env, session, 'questions.section_move', title, { from: id, to: newId });
+  return json({ ok: true, section: { id: newId, categoryKey, title } });
+}
+
+async function deleteQuestionSection(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM question_sections WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  // the questions go; tests already taken keep their own copies
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM question_bank_items WHERE topic_id = ?1').bind(row.id),
+    env.DB.prepare('DELETE FROM question_sections WHERE id = ?1').bind(row.id),
+  ]);
+  await logActivity(env, session, 'questions.section_delete', row.title, { id: row.id });
+  return json({ ok: true });
 }
 
 async function saveQuestionBank(request, env, session) {
@@ -3118,8 +3182,10 @@ async function getMyWeakTopics(env, session) {
      LIMIT 5`
   ).bind(session.sub).all();
 
+  const sectionTitles = new Map((await loadQuestionSections(env)).map((section) => [section.id, section.title]));
   const topics = results.map((row) => ({
     topicId: row.topicId,
+    sectionTitle: sectionTitles.get(row.topicId) || undefined,
     marked: row.marked,
     correct: row.correct,
     accuracy: Math.round((row.correct / row.marked) * 100),
@@ -3193,8 +3259,10 @@ async function getTopicAccuracyReport(env, session) {
      ORDER BY (CAST(correct AS REAL) / marked) ASC`
   ).bind(TOPIC_ACCURACY_MIN_MARKED).all();
 
+  const sectionTitles = new Map((await loadQuestionSections(env)).map((section) => [section.id, section.title]));
   const topics = results.map((row) => ({
     topicId: row.topicId,
+    sectionTitle: sectionTitles.get(row.topicId) || undefined,
     marked: row.marked,
     correct: row.correct,
     accuracy: Math.round((row.correct / row.marked) * 100),

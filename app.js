@@ -10547,8 +10547,8 @@
       }
       list.innerHTML = result.topics.map((t) => {
         const topic = topicById.get(t.topicId);
-        const title = topic ? topic.title : t.topicId;
-        const categoryTitle = topic ? topic.categoryData.title : '';
+        const title = topic ? topic.title : t.sectionTitle || t.topicId;
+        const categoryTitle = topic ? topic.categoryData.title : t.sectionTitle ? 'vlastní sekce otázek' : '';
         return `
         <div class="admin-row progress-row" data-search="${escapeHtml(title.toLocaleLowerCase('cs'))}">
           <div class="admin-row-info">
@@ -10717,7 +10717,8 @@
     refresh();
   }
 
-  function openBulkAssignDialog(compositeValues) {
+  async function openBulkAssignDialog(compositeValues) {
+    const ownSections = await loadQuestionSectionsForPicker();
     bulkAssignUsers = compositeValues.map((value) => {
       const [discordId, encodedName] = value.split('::');
       return { discordId, userName: decodeURIComponent(encodedName || '') || null };
@@ -10736,7 +10737,10 @@
         <summary><b>${realm.icon} ${escapeHtml(realm.title)}</b></summary>
         <div class="question-category-list">
           ${realmCategories.map((category) => {
-            const realTopics = category.topics.filter((topic) => !topic.reference);
+            const realTopics = [
+              ...category.topics.filter((topic) => !topic.reference),
+              ...ownSections.filter((section) => section.categoryKey === category.key).map(questionSectionTopic),
+            ];
             if (!realTopics.length) return '';
             return `
             <details class="question-category-group">
@@ -10744,9 +10748,9 @@
               <div class="question-topic-list">
                 ${realTopics.map((topic) => `
                   <label class="topic-row test-select-row" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
-                    <span class="topic-row-icon">${topicIcon(topic)}</span>
-                    <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(category.title)}</span></span>
-                    <input type="checkbox" class="test-select-checkbox bulk-test-select-checkbox" value="${topic.id}">
+                    <span class="topic-row-icon">${topic.custom ? '❓' : topicIcon(topic)}</span>
+                    <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(category.title)}${topic.custom ? ' · vlastní sekce otázek' : ''}</span></span>
+                    <input type="checkbox" class="test-select-checkbox bulk-test-select-checkbox" value="${escapeHtml(topic.id)}">
                   </label>`).join('')}
               </div>
             </details>`;
@@ -10996,7 +11000,8 @@
       const response = await fetch(`/api/admin/users?discordId=${encodeURIComponent(discordId)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst data.');
-      const readTopics = (result.read || []).map((id) => topicById.get(id)).filter((topic) => topic && !topic.reference);
+      const ownSections = (await loadQuestionSectionsForPicker()).map(questionSectionTopic);
+      const readTopics = [...(result.read || []).map((id) => topicById.get(id)).filter((topic) => topic && !topic.reference), ...ownSections];
       const row = $(`.admin-row[data-discord-id="${CSS.escape(discordId)}"] b`);
       const userName = row ? row.textContent : 'uživatele';
       dialog.dataset.userName = userName;
@@ -11026,8 +11031,8 @@
                 <div class="question-topic-list">
                   ${topics.map((topic) => `
                     <label class="topic-row test-select-row" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
-                      <span class="topic-row-icon">${topicIcon(topic)}</span>
-                      <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}</span></span>
+                      <span class="topic-row-icon">${topic.custom ? '❓' : topicIcon(topic)}</span>
+                      <span class="topic-row-copy"><b>${escapeHtml(topic.title)}</b><span>${escapeHtml(topic.categoryData.title)}${topic.custom ? ' · vlastní sekce otázek' : ''}</span></span>
                       <input type="checkbox" class="test-select-checkbox" value="${topic.id}" data-category="${topic.categoryData.key}">
                     </label>`).join('')}
                 </div>
@@ -11299,57 +11304,194 @@
     }
   }
 
+  // ---------- Otázky do testů ----------
+  // Question topics = material topics (not reference ones) + own question
+  // sections admins add under a chapter. Each needs 2–10 questions.
+  const QUESTION_MIN = 2;
+  const QUESTION_MAX = 10;
+  let questionAdmin = { banks: {}, sections: [], filter: 'all', query: '' };
+  let questionSectionsCache = null;
+
+  async function fetchQuestionAdminData() {
+    const response = await fetch('/api/admin/questions', { credentials: 'same-origin', cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
+    questionSectionsCache = result.sections || [];
+    return result;
+  }
+
+  // Own sections for the test pickers (cached for the session, refreshed when the question page loads).
+  async function loadQuestionSectionsForPicker() {
+    if (questionSectionsCache) return questionSectionsCache;
+    try { await fetchQuestionAdminData(); } catch { questionSectionsCache = []; }
+    return questionSectionsCache;
+  }
+
+  const questionSectionTopic = (section) => {
+    const category = categories.find((item) => item.key === section.categoryKey);
+    return { id: section.id, title: section.title, custom: true, categoryData: category || { key: section.categoryKey, title: section.categoryKey, realm: '' } };
+  };
+
+  // every question topic of a chapter, own sections last
+  function questionTopicsOf(category) {
+    return [
+      ...category.topics.filter((topic) => !topic.reference),
+      ...questionAdmin.sections.filter((section) => section.categoryKey === category.key).map(questionSectionTopic),
+    ];
+  }
+
+  function questionCountLabel(count) {
+    if (!count) return 'Zatím bez otázek';
+    return czechCount(count, 'otázka', 'otázky', 'otázek');
+  }
+
   async function loadAdminQuestions() {
     const container = $('#adminList');
     try {
-      const response = await fetch('/api/admin/questions', { credentials: 'same-origin', cache: 'no-store' });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst otázky.');
-      const banks = result.banks || {};
-      const realmList = data.realms.filter((realm) => realm.key !== 'all');
-      container.innerHTML = `
-        <div class="admin-toolbar"><input type="search" class="admin-search" id="questionSearchInput" placeholder="Hledat téma…"></div>
-        <div class="admin-list" id="questionRealmList">${realmList.map((realm) => {
-          const realmCategories = categories.filter((category) => category.realm === realm.key);
-          const questionableCount = realmCategories.reduce((sum, category) => sum + category.topics.filter((topic) => !topic.reference).length, 0);
-          const readyCount = realmCategories.reduce((sum, category) => sum + category.topics.filter((topic) => !topic.reference && (banks[topic.id] || []).length >= 2).length, 0);
-          return `
-          <details class="question-realm-group" open>
-            <summary><b>${realm.icon} ${escapeHtml(realm.title)}</b><small>${readyCount}/${questionableCount} témat má otázky</small></summary>
-            <div class="question-category-list">
-              ${realmCategories.map((category) => {
-                const questionableTopics = category.topics.filter((topic) => !topic.reference);
-                const ready = questionableTopics.filter((topic) => (banks[topic.id] || []).length >= 2).length;
-                return `
-                <details class="question-category-group">
-                  <summary><b>${escapeHtml(category.title)}</b><small>${ready}/${questionableTopics.length} témat má otázky</small></summary>
-                  <div class="question-topic-list">
-                    ${questionableTopics.map((topic) => {
-                      const questions = banks[topic.id] || [];
-                      const countLabel = questions.length === 1 ? '1 otázka' : `${questions.length} otázek`;
-                      return `
-                      <div class="admin-row" data-topic-id="${topic.id}" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
-                        <div class="admin-row-info">
-                          <b>${escapeHtml(topic.title)}</b>
-                          <small>${countLabel}${questions.length < 2 ? ' — potřeba minimálně 2 pro použití v testu' : ''}</small>
-                        </div>
-                        <button class="btn ghost question-bank-edit" type="button">Upravit otázky</button>
-                      </div>`;
-                    }).join('')}
-                  </div>
-                </details>`;
-              }).join('')}
-            </div>
-          </details>`;
-        }).join('')}</div>`;
-      $$('.question-bank-edit', container).forEach((button) => {
-        const topicId = button.closest('.admin-row').dataset.topicId;
-        button.onclick = () => openQuestionEditor(topicId, banks[topicId] || []);
-      });
-      $('#questionSearchInput').oninput = (event) => filterAdminNestedList('#questionRealmList', event.target.value);
+      const result = await fetchQuestionAdminData();
+      questionAdmin = { ...questionAdmin, banks: result.banks || {}, sections: result.sections || [] };
+      // a just-created section opens straight in the editor; otherwise start at the list
+      if (questionEditorState?.fresh) {
+        drawQuestionEditor(container);
+        questionEditorState = { topicId: questionEditorState.topicId };
+        return;
+      }
+      questionEditorState = null;
+      drawQuestionList(container);
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst otázky.')}</div>`;
     }
+  }
+
+  function drawQuestionList(container) {
+    const { banks, sections, filter } = questionAdmin;
+    const realmList = data.realms.filter((realm) => realm.key !== 'all');
+    const allTopics = categories.flatMap((category) => questionTopicsOf(category));
+    const ready = allTopics.filter((topic) => (banks[topic.id] || []).length >= QUESTION_MIN).length;
+    const missing = allTopics.length - ready;
+    const matches = (topic) => {
+      const count = (banks[topic.id] || []).length;
+      if (filter === 'missing' && count >= QUESTION_MIN) return false;
+      if (filter === 'own' && !topic.custom) return false;
+      return true;
+    };
+    const rowHtml = (topic) => {
+      const count = (banks[topic.id] || []).length;
+      const short = count < QUESTION_MIN;
+      return `<div class="qa-row${short ? ' short' : ''}" data-topic-id="${escapeHtml(topic.id)}" data-search="${escapeHtml(topic.title.toLocaleLowerCase('cs'))}">
+        <button type="button" class="qa-row-main" data-qa-edit="${escapeHtml(topic.id)}">
+          <b>${escapeHtml(topic.title)}${topic.custom ? ' <span class="qa-chip">vlastní sekce</span>' : ''}</b>
+          <small>${escapeHtml(questionCountLabel(count))}${short ? ` · do testu potřeba aspoň ${QUESTION_MIN}` : ''}</small>
+        </button>
+        <span class="qa-count${short ? ' warn' : ''}" aria-hidden="true">${count}/${QUESTION_MAX}</span>
+        <span class="qa-go" aria-hidden="true">Upravit ›</span>
+        ${topic.custom ? `<details class="row-menu qa-menu"><summary class="btn ghost small" aria-label="Možnosti sekce">⋯</summary><div class="row-menu-list">
+          <button type="button" data-qa-section-edit="${escapeHtml(topic.id)}">Přejmenovat / přesunout</button>
+          <button type="button" class="danger" data-qa-section-delete="${escapeHtml(topic.id)}">Smazat sekci</button>
+        </div></details>` : ''}
+      </div>`;
+    };
+    const body = realmList.map((realm) => {
+      const realmCategories = categories.filter((category) => category.realm === realm.key);
+      const groups = realmCategories.map((category) => {
+        const topics = questionTopicsOf(category).filter(matches);
+        if (!topics.length && filter !== 'all') return '';
+        const all = questionTopicsOf(category);
+        const okCount = all.filter((topic) => (banks[topic.id] || []).length >= QUESTION_MIN).length;
+        return `<details class="qa-category"${filter !== 'all' ? ' open' : ''}>
+          <summary><b>${escapeHtml(category.title)}</b><small>${okCount}/${all.length} s otázkami</small></summary>
+          <div class="qa-rows">${topics.map(rowHtml).join('')}
+            <button type="button" class="qa-add-here" data-qa-new-in="${escapeHtml(category.key)}">+ Nová sekce otázek v kapitole „${escapeHtml(category.title)}“</button>
+          </div>
+        </details>`;
+      }).join('');
+      if (!groups) return '';
+      return `<section class="qa-realm"><h3><span aria-hidden="true">${realm.icon}</span> ${escapeHtml(realm.title)}</h3>${groups}</section>`;
+    }).join('');
+    container.innerHTML = `
+      <div class="qa-toolbar">
+        <input type="search" class="admin-search" id="questionSearchInput" placeholder="Hledat téma nebo sekci…" value="${escapeHtml(questionAdmin.query)}">
+        <button class="btn primary" type="button" id="qaNewSection">+ Nová sekce otázek</button>
+      </div>
+      <div class="admin-subtabs qa-filters" role="tablist">
+        <button type="button" class="admin-subtab${filter === 'all' ? ' active' : ''}" data-qa-filter="all">Vše (${allTopics.length})</button>
+        <button type="button" class="admin-subtab${filter === 'missing' ? ' active' : ''}" data-qa-filter="missing">Chybí otázky (${missing})</button>
+        <button type="button" class="admin-subtab${filter === 'own' ? ' active' : ''}" data-qa-filter="own">Vlastní sekce (${sections.length})</button>
+      </div>
+      <p class="qa-summary"><b>${ready} z ${allTopics.length}</b> témat má otázky do testu. Do testu se téma dá vybrat, když má aspoň ${QUESTION_MIN} otázky.</p>
+      <div class="qa-list" id="questionRealmList">${body || `<div class="empty-card">${filter === 'own' ? 'Zatím žádná vlastní sekce. Přidej ji tlačítkem „Nová sekce otázek“.' : 'Všechna témata mají otázky.'}</div>`}</div>`;
+    $('#qaNewSection').onclick = () => openQuestionSectionDialog(null);
+    $$('[data-qa-new-in]', container).forEach((button) => button.onclick = () => openQuestionSectionDialog(null, button.dataset.qaNewIn));
+    $$('[data-qa-filter]', container).forEach((button) => button.onclick = () => { questionAdmin.filter = button.dataset.qaFilter; drawQuestionList(container); });
+    $$('[data-qa-edit]', container).forEach((button) => button.onclick = () => openQuestionEditor(button.dataset.qaEdit));
+    $$('[data-qa-section-edit]', container).forEach((button) => button.onclick = () => openQuestionSectionDialog(sections.find((section) => section.id === button.dataset.qaSectionEdit)));
+    $$('[data-qa-section-delete]', container).forEach((button) => button.onclick = () => deleteQuestionSection(sections.find((section) => section.id === button.dataset.qaSectionDelete)));
+    const search = $('#questionSearchInput');
+    const applySearch = () => {
+      questionAdmin.query = search.value;
+      const query = search.value.trim().toLocaleLowerCase('cs');
+      $$('.qa-row', container).forEach((row) => { row.hidden = Boolean(query) && !row.dataset.search.includes(query); });
+      $$('.qa-category', container).forEach((group) => {
+        const any = $$('.qa-row', group).some((row) => !row.hidden);
+        group.hidden = Boolean(query) && !any;
+        if (query) group.open = any;
+      });
+      $$('.qa-realm', container).forEach((realm) => { realm.hidden = Boolean(query) && !$$('.qa-category', realm).some((group) => !group.hidden); });
+      $$('.qa-add-here', container).forEach((button) => { button.hidden = Boolean(query); });
+    };
+    search.oninput = applySearch;
+    if (questionAdmin.query) applySearch();
+  }
+
+  function openQuestionSectionDialog(section, presetCategory = '') {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'report-dialog qa-section-dialog';
+    const current = section?.categoryKey || presetCategory;
+    const realmList = data.realms.filter((realm) => realm.key !== 'all');
+    dialog.innerHTML = `<form class="report-box" method="dialog">
+      <b>${section ? 'Upravit sekci otázek' : 'Nová sekce otázek'}</b>
+      <p class="dialog-hint">${section ? 'Přesunem do jiné kapitoly se přesunou i otázky a statistiky z testů.' : 'Sekce otázek, která není kapitolou materiálů — třeba „Radiokomunikace“ nebo „Interní předpisy“. Zařadí se pod vybranou kapitolu a vybírá se do testů stejně jako ostatní témata.'}</p>
+      <label class="ticket-field"><small>Název sekce</small><input type="text" id="qaSectionTitle" maxlength="120" required value="${escapeHtml(section?.title || '')}" placeholder="např. Radiokomunikace"></label>
+      <label class="ticket-field"><small>Patří do kapitoly</small><select id="qaSectionCategory" required>
+        <option value="">— vyber kapitolu —</option>
+        ${realmList.map((realm) => `<optgroup label="${escapeHtml(realm.title)}">${categories.filter((category) => category.realm === realm.key).map((category) => `<option value="${escapeHtml(category.key)}"${category.key === current ? ' selected' : ''}>${escapeHtml(category.title)}</option>`).join('')}</optgroup>`).join('')}
+      </select></label>
+      <small class="content-editor-error" id="qaSectionError" role="alert" hidden></small>
+      <div class="report-actions">
+        <button type="button" class="btn ghost" data-qa-close>Zrušit</button>
+        <button type="submit" class="btn primary" id="qaSectionSave">${section ? 'Uložit' : 'Vytvořit a přidat otázky'}</button>
+      </div>
+    </form>`;
+    document.body.appendChild(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    $('[data-qa-close]', dialog).onclick = () => dialog.close();
+    $('form', dialog).onsubmit = async (event) => {
+      event.preventDefault();
+      const error = $('#qaSectionError', dialog);
+      error.hidden = true;
+      try {
+        const result = await postJson('/api/admin/question-sections', { id: section?.id, title: $('#qaSectionTitle', dialog).value, categoryKey: $('#qaSectionCategory', dialog).value });
+        dialog.close();
+        showToast(section ? 'Sekce uložena.' : 'Sekce vytvořena. Teď do ní přidej otázky.');
+        questionSectionsCache = null;
+        if (!section) questionEditorState = { topicId: result.section.id, fresh: true };
+        await loadAdminQuestions();
+      } catch (err) { error.textContent = err.message; error.hidden = false; }
+    };
+    dialog.showModal();
+    $('#qaSectionTitle', dialog).focus();
+  }
+
+  async function deleteQuestionSection(section) {
+    if (!section) return;
+    const count = (questionAdmin.banks[section.id] || []).length;
+    if (!confirm(`Smazat sekci „${section.title}“${count ? ` i s ${czechCount(count, 'otázkou', 'otázkami', 'otázkami')}` : ''}? Testy, které už někdo psal, zůstanou beze změny.`)) return;
+    try {
+      await postJson('/api/admin/question-sections', { id: section.id }, 'DELETE');
+      showToast('Sekce smazána.');
+      questionSectionsCache = null;
+      await loadAdminQuestions();
+    } catch (error) { alert(error.message); }
   }
 
   function filterAdminNestedList(listSelector, query, rowSelector = '.admin-row[data-search]') {
@@ -11371,65 +11513,151 @@
     });
   }
 
-  let questionEditorTopic = null;
+  // The question editor replaces the list on the page (no modal): numbered
+  // cards, reorder, a save bar that says whether there are unsaved changes.
+  let questionEditorState = null; // { topicId, fresh }
 
-  function questionEditorRow(text, answer) {
-    return `<div class="question-editor-row">
-      <div class="question-editor-fields">
-        <textarea class="question-editor-text" rows="2" maxlength="500" placeholder="Znění otázky…">${escapeHtml(text)}</textarea>
-        <textarea class="question-editor-answer" rows="2" maxlength="1000" placeholder="Odpověď (nepovinné — ukáže se na kartičkách při procvičování a adminům u hodnocení testu, v testu samotném se nezobrazí)…">${escapeHtml(answer || '')}</textarea>
-      </div>
-      <button type="button" class="btn ghost question-editor-remove">✕</button>
-    </div>`;
-  }
-
-  function updateQuestionEditorButtons() {
-    const rows = $$('.question-editor-row', $('#questionEditorList'));
-    $$('.question-editor-remove', $('#questionEditorList')).forEach((button) => { button.disabled = rows.length <= 2; });
-    $('#questionEditorAdd').disabled = rows.length >= 10;
-    $('#questionEditorCount').textContent = `${rows.length}/10 otázek`;
-  }
-
-  function openQuestionEditor(topicId, questions) {
-    questionEditorTopic = topicId;
+  function questionTopicInfo(topicId) {
     const topic = topicById.get(topicId);
-    $('#questionEditorTitle').textContent = `Otázky — ${topic ? topic.title : topicId}`;
-    const rows = questions.map((question) => ({ text: question.text, answer: question.answer || '' }));
-    while (rows.length < 2) rows.push({ text: '', answer: '' });
-    $('#questionEditorList').innerHTML = rows.map((row) => questionEditorRow(row.text, row.answer)).join('');
-    $('#questionEditorMsg').textContent = '';
-    updateQuestionEditorButtons();
-    $('#questionEditorDialog').showModal();
+    if (topic) return { title: topic.title, category: topic.categoryData, custom: false };
+    const section = questionAdmin.sections.find((item) => item.id === topicId);
+    if (section) {
+      const category = categories.find((item) => item.key === section.categoryKey);
+      return { title: section.title, category, custom: true };
+    }
+    return { title: topicId, category: null, custom: false };
   }
 
-  async function saveQuestionEditor(event) {
-    event.preventDefault();
-    const rows = $$('.question-editor-row', $('#questionEditorList'));
-    const questions = rows
-      .map((row) => ({
-        text: $('.question-editor-text', row).value.trim(),
-        answer: $('.question-editor-answer', row).value.trim(),
-      }))
-      .filter((row) => row.text);
-    if (questions.length < 2) {
-      $('#questionEditorMsg').textContent = 'Potřeba jsou minimálně 2 otázky.';
-      return;
-    }
-    $('#questionEditorMsg').textContent = 'Ukládám…';
-    try {
-      const response = await fetch('/api/admin/questions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ topicId: questionEditorTopic, questions }),
+  function openQuestionEditor(topicId) {
+    questionEditorState = { topicId };
+    const container = $('#adminList');
+    drawQuestionEditor(container);
+    container.scrollIntoView({ block: 'start' });
+    window.scrollBy(0, -96);
+  }
+
+  function closeQuestionEditor(force = false) {
+    const form = $('#qaEditor');
+    const topicIdBefore = questionEditorState?.topicId || '';
+    if (!force && form?.dataset.dirty === '1' && !confirm('Máš neuložené změny. Opravdu odejít bez uložení?')) return false;
+    questionEditorState = null;
+    window.removeEventListener('beforeunload', questionEditorUnload);
+    const container = $('#adminList');
+    drawQuestionList(container);
+    const row = $(`.qa-row[data-topic-id="${CSS.escape(topicIdBefore)}"]`, container);
+    if (row) { row.closest('.qa-category').open = true; row.scrollIntoView({ block: 'center' }); }
+    return true;
+  }
+
+  function questionEditorUnload(event) {
+    if ($('#qaEditor')?.dataset.dirty === '1') { event.preventDefault(); event.returnValue = ''; }
+  }
+
+  function questionCardHtml(question, index) {
+    return `<li class="qa-card">
+      <div class="qa-card-head">
+        <b class="qa-card-no">Otázka ${index + 1}</b>
+        <div class="qa-card-tools">
+          <button type="button" class="btn ghost small" data-qa-up title="Posunout nahoru" aria-label="Posunout nahoru">↑</button>
+          <button type="button" class="btn ghost small" data-qa-down title="Posunout dolů" aria-label="Posunout dolů">↓</button>
+          <button type="button" class="btn ghost small danger" data-qa-remove>Odebrat</button>
+        </div>
+      </div>
+      <label class="qa-field"><span>Znění otázky</span>
+        <textarea class="qa-text" rows="2" maxlength="500" placeholder="Na co se ptáme…">${escapeHtml(question.text || '')}</textarea></label>
+      <label class="qa-field qa-field-answer"><span>Správná odpověď <em>(nepovinné — uvidí ji admin při hodnocení a člen na kartičkách při procvičování, v testu ne)</em></span>
+        <textarea class="qa-answer" rows="2" maxlength="1000" placeholder="Co má odpověď obsahovat…">${escapeHtml(question.answer || '')}</textarea></label>
+    </li>`;
+  }
+
+  function drawQuestionEditor(container) {
+    const { topicId, fresh } = questionEditorState;
+    const info = questionTopicInfo(topicId);
+    const saved = questionAdmin.banks[topicId] || [];
+    const start = saved.length ? saved : Array.from({ length: QUESTION_MIN }, () => ({ text: '', answer: '' }));
+    const realm = info.category ? data.realms.find((item) => item.key === info.category.realm) : null;
+    container.innerHTML = `
+      <p><button type="button" class="back-link" data-qa-back>← Otázky do testů</button></p>
+      <form class="qa-editor" id="qaEditor" onsubmit="return false" data-dirty="0">
+        <header class="qa-editor-head">
+          <small>${realm ? `${realm.icon} ${escapeHtml(realm.title)} · ` : ''}${escapeHtml(info.category?.title || '')}</small>
+          <h2>${escapeHtml(info.title)}${info.custom ? ' <span class="qa-chip">vlastní sekce</span>' : ''}</h2>
+          <p>Do testu se z vybraných témat losuje 10 otázek. Téma potřebuje aspoň ${QUESTION_MIN} otázky, nejvíc jich může mít ${QUESTION_MAX}. Prázdné karty se neuloží.${fresh ? ' <b>Nová sekce je vytvořená — přidej do ní otázky a ulož.</b>' : ''}</p>
+        </header>
+        <ol class="qa-cards" id="qaCards">${start.map(questionCardHtml).join('')}</ol>
+        <button type="button" class="qa-add" id="qaAdd">+ Přidat otázku</button>
+        <div class="qa-savebar">
+          <span class="qa-status" id="qaStatus" role="status"></span>
+          <button type="button" class="btn ghost" data-qa-cancel>Zahodit změny</button>
+          <button type="button" class="btn primary" id="qaSave">Uložit otázky</button>
+        </div>
+      </form>`;
+    const form = $('#qaEditor');
+    const list = $('#qaCards');
+    const cards = () => $$('.qa-card', list);
+    const filled = () => cards().map((card) => ({ text: $('.qa-text', card).value.trim(), answer: $('.qa-answer', card).value.trim() })).filter((item) => item.text);
+    const refresh = () => {
+      const all = cards();
+      all.forEach((card, index) => {
+        $('.qa-card-no', card).textContent = `Otázka ${index + 1}`;
+        $('[data-qa-up]', card).disabled = index === 0;
+        $('[data-qa-down]', card).disabled = index === all.length - 1;
+        $('[data-qa-remove]', card).disabled = all.length <= 1;
       });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení selhalo.');
-      $('#questionEditorMsg').textContent = 'Uloženo.';
-      setTimeout(() => { $('#questionEditorDialog').close(); loadAdminQuestions(); }, 500);
-    } catch (error) {
-      $('#questionEditorMsg').textContent = error.message || 'Uložení selhalo.';
-    }
+      const count = filled().length;
+      $('#qaAdd').disabled = all.length >= QUESTION_MAX;
+      $('#qaAdd').textContent = all.length >= QUESTION_MAX ? `Maximum je ${QUESTION_MAX} otázek` : `+ Přidat otázku (${all.length}/${QUESTION_MAX})`;
+      const dirty = form.dataset.dirty === '1';
+      const status = $('#qaStatus');
+      status.className = `qa-status${count < QUESTION_MIN ? ' warn' : dirty ? ' dirty' : ''}`;
+      status.textContent = count < QUESTION_MIN ? `Vyplněno ${count} z potřebných ${QUESTION_MIN} otázek` : dirty ? `Neuložené změny · ${czechCount(count, 'otázka', 'otázky', 'otázek')}` : `Uloženo · ${czechCount(count, 'otázka', 'otázky', 'otázek')}`;
+      $('#qaSave').disabled = !dirty || count < QUESTION_MIN;
+      $('[data-qa-cancel]', form).hidden = !dirty;
+    };
+    const markDirty = () => { form.dataset.dirty = '1'; refresh(); };
+    form.addEventListener('input', markDirty);
+    list.addEventListener('click', (event) => {
+      const card = event.target.closest('.qa-card');
+      if (!card) return;
+      if (event.target.closest('[data-qa-up]') && card.previousElementSibling) { list.insertBefore(card, card.previousElementSibling); markDirty(); }
+      else if (event.target.closest('[data-qa-down]') && card.nextElementSibling) { list.insertBefore(card.nextElementSibling, card); markDirty(); }
+      else if (event.target.closest('[data-qa-remove]')) {
+        const hasText = $('.qa-text', card).value.trim() || $('.qa-answer', card).value.trim();
+        if (hasText && !confirm('Odebrat tuhle otázku?')) return;
+        card.remove();
+        markDirty();
+      }
+    });
+    $('#qaAdd').onclick = () => {
+      list.insertAdjacentHTML('beforeend', questionCardHtml({}, cards().length));
+      refresh();
+      $('.qa-text', list.lastElementChild).focus();
+    };
+    $('[data-qa-back]', container).onclick = () => closeQuestionEditor();
+    $('[data-qa-cancel]', form).onclick = () => {
+      if (!confirm('Zahodit neuložené změny?')) return;
+      drawQuestionEditor(container);
+    };
+    $('#qaSave').onclick = async () => {
+      const questions = filled();
+      if (questions.length < QUESTION_MIN) return;
+      $('#qaSave').disabled = true;
+      $('#qaStatus').textContent = 'Ukládám…';
+      try {
+        const result = await postJson('/api/admin/questions', { topicId, questions });
+        questionAdmin.banks[topicId] = result.questions;
+        questionEditorState = { topicId };
+        showToast('Otázky uloženy.');
+        drawQuestionEditor(container);
+      } catch (error) {
+        $('#qaStatus').className = 'qa-status warn';
+        $('#qaStatus').textContent = error.message || 'Uložení selhalo.';
+        $('#qaSave').disabled = false;
+      }
+    };
+    window.removeEventListener('beforeunload', questionEditorUnload);
+    window.addEventListener('beforeunload', questionEditorUnload);
+    refresh();
   }
 
   async function loadAdminScenarios() {
@@ -12158,14 +12386,15 @@
         <h2 class="badge-section-title">📌 Doporučujeme zopakovat</h2>
         <div class="specialists-grid">${result.topics.map((t) => {
           const topic = topicById.get(t.topicId);
-          const title = topic ? topic.title : t.topicId;
+          const title = topic ? topic.title : t.sectionTitle || t.topicId;
           return `
           <div class="specialist-row" tabindex="0" role="link" style="cursor:pointer" data-topic-id="${escapeHtml(t.topicId)}">
             <span class="specialist-icon">📌</span>
             <span class="specialist-copy"><b>${escapeHtml(title)}</b><span>${t.accuracy} % úspěšnost (${t.correct}/${t.marked})</span></span>
           </div>`;
         }).join('')}</div>`;
-      $$('[data-topic-id]', el).forEach((row) => row.onclick = () => { location.hash = `topic/${row.dataset.topicId}`; });
+      // own question sections have no chapter page to open
+      $$('[data-topic-id]', el).forEach((row) => row.onclick = () => { if (topicById.has(row.dataset.topicId)) location.hash = `topic/${row.dataset.topicId}`; });
     } catch {
       el.innerHTML = '';
     }
@@ -12794,22 +13023,6 @@
     $('#testScenarioSelect').onchange = updateAssignButtonState;
     $('#readListDialog').addEventListener('click', (event) => {
       if (event.target === $('#readListDialog')) $('#readListDialog').close();
-    });
-    $('#questionEditorForm').addEventListener('submit', saveQuestionEditor);
-    $('#questionEditorAdd').onclick = () => {
-      $('#questionEditorList').insertAdjacentHTML('beforeend', questionEditorRow(''));
-      updateQuestionEditorButtons();
-    };
-    $('#questionEditorCancel').onclick = () => $('#questionEditorDialog').close();
-    $('#questionEditorDialog').addEventListener('click', (event) => {
-      if (event.target === $('#questionEditorDialog')) $('#questionEditorDialog').close();
-      if (event.target.classList.contains('question-editor-remove')) {
-        const rows = $$('.question-editor-row', $('#questionEditorList'));
-        if (rows.length > 2) {
-          event.target.closest('.question-editor-row').remove();
-          updateQuestionEditorButtons();
-        }
-      }
     });
     $('#testDetailClose').onclick = () => $('#testDetailDialog').close();
     $('#testDetailCancelBtn').onclick = () => cancelActiveTest($('#testDetailCancelBtn').dataset.discordId);
