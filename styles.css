@@ -3378,3 +3378,11 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 0; border-top: 1px solid var(--line); }
 .settings-row .bonus-week-setting, .settings-row .bonus-week-rule { margin-left: 0; }
 .bonus-week-rule a, .msu-settings-link a { color: var(--accent); }
+
+/* Smlouvy — ukončení pracovního poměru */
+.ct-end-form { display: grid; gap: 10px; margin: 0 0 14px; padding: 14px 16px; border: 1px solid rgba(255, 122, 130, .45); border-radius: 14px; background: var(--panel); }
+.ct-end-form > small { color: var(--muted); font-size: 12.5px; }
+.ct-end-form label { display: grid; gap: 4px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.ct-end-form label > span { display: inline; }
+.ct-end-form .ct-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.ct-signed-note .link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }

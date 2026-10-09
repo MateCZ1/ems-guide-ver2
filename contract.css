@@ -45,6 +45,7 @@
 .ct-current { margin-top: 8mm; padding: 3mm 4mm; border: 1px dashed #8a97b8; background: #f5f6f9; font: 9.5pt/1.45 Arial, sans-serif; break-inside: avoid; }
 .ct-current p { margin: 1mm 0; }
 .ct-current small { color: #555; font-size: 8pt; }
+.ct-ending { border-color: rgba(180, 20, 30, .55); background: #fbf2f2; }
 
 /* ---------- public page (no login) ---------- */
 body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }

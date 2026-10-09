@@ -312,6 +312,8 @@ async function route(request, env) {
   if (url.pathname === '/api/contracts/detail' && request.method === 'GET') return getContractDetail(url, env, session, request);
   if (url.pathname === '/api/contracts/preview' && request.method === 'POST') return previewContract(request, env, session);
   if (url.pathname === '/api/contracts/cancel' && request.method === 'POST') return cancelContract(request, env, session);
+  if (url.pathname === '/api/contracts/end' && request.method === 'POST') return endEmployment(request, env, session);
+  if (url.pathname === '/api/contracts/end' && request.method === 'DELETE') return undoEmploymentEnd(request, env, session);
   if (url.pathname === '/api/contract-templates' && request.method === 'GET') return listContractTemplates(env, session);
   if (url.pathname === '/api/contract-templates' && request.method === 'POST') return saveContractTemplate(request, env, session);
   if (url.pathname === '/api/contract-templates' && request.method === 'DELETE') return archiveContractTemplate(request, env, session);
@@ -8933,7 +8935,8 @@ function renderContractSheet(contract) {
   const state = contractState(contract);
   const surname = String(contract.issuedByName || '').trim().split(/\s+/).pop() || '';
   const party = contract.partyKind === 'person';
-  const voidLabel = state === 'expired' ? `Smlouva pozbyla platnosti dne ${czDateLong(contract.validTo)}`
+  const voidLabel = state === 'expired' && contract.endKind ? `Pracovní poměr skončil dne ${czDateLong(contract.validTo)} – ${EMPLOYMENT_END_KINDS[contract.endKind] || ''}`
+    : state === 'expired' ? `Smlouva pozbyla platnosti dne ${czDateLong(contract.validTo)}`
     : state === 'cancelled' ? `Smlouva zrušena dne ${czDateLong(pragueDate(new Date(contract.cancelledAt)))}` : '';
   return `<article class="ct-paper${voidLabel ? ' void' : ''}">
     ${voidLabel ? `<div class="ct-void" role="note">${escapeHtml(voidLabel.toUpperCase())}</div>` : ''}
@@ -8947,6 +8950,7 @@ function renderContractSheet(contract) {
     </div>
     <div class="ct-body">${renderContractBody(contract.body, ctx)}</div>
     ${contractCurrentPositionHtml(contract.currentPosition)}
+    ${contract.endKind && !contract.cancelledAt ? `<aside class="ct-current ct-ending"><div class="ct-role">Ukončení pracovního poměru</div><p>Pracovní poměr ${state === 'expired' ? 'skončil' : 'skončí'} <b>${escapeHtml(EMPLOYMENT_END_KINDS[contract.endKind] || '')}</b>; posledním dnem služebního poměru ${state === 'expired' ? 'byl' : 'je'} <b>${escapeHtml(czDateLong(contract.validTo))}</b>.</p>${contract.endReason ? `<p>Důvod: ${escapeHtml(contract.endReason)}</p>` : ''}<small>Zapsal/a ${escapeHtml(contract.endedByName || 'vedení SAMS')} dne ${escapeHtml(czDateLong(pragueDate(new Date(contract.endRecordedAt))))} podle článku IX smlouvy.</small></aside>` : ''}
     <div class="ct-signs">
       <div class="ct-sign"><div class="ct-place">V Los Santos dne ${escapeHtml(czDateLong(pragueDate(new Date(contract.createdAt || Date.now()))))}</div>
         <div class="ct-line"><span class="ct-sig">${escapeHtml(surname)}</span>${SAMS_STAMP_SVG}</div>
@@ -9013,6 +9017,8 @@ function contractFromRow(row) {
     createdAt: row.created_at, signedAt: row.signed_at || null, signedName: row.signed_name || '', signedRole: row.signed_role || '',
     cancelledAt: row.cancelled_at || null, cancelledBy: row.cancelled_by_name || '', cancelReason: row.cancel_reason || '', publicToken: row.public_token,
     signerOnlineId: row.signer_online_id || '', signedOnlineId: row.signed_online_id || '', signedOnlineName: row.signed_online_name || '',
+    endKind: row.end_kind || '', endReason: row.end_reason || '', endedByName: row.ended_by_name || '', endRecordedAt: row.end_recorded_at || null,
+    isEmployment: isEmploymentContract(row.party_kind, fields),
   };
 }
 
@@ -9126,7 +9132,7 @@ async function listContracts(request, env, session) {
     ok: true,
     contracts: (results || []).map((row) => ({
       id: row.id, number: row.number, title: row.title, partyName: row.party_name, validFrom: row.valid_from, validTo: row.valid_to || null,
-      state: contractState(row, today), signedName: row.signed_name || '', signedAt: row.signed_at || null, issuedBy: row.issued_by_name, createdAt: row.created_at,
+      state: contractState(row, today), ended: Boolean(row.end_kind), signedName: row.signed_name || '', signedAt: row.signed_at || null, issuedBy: row.issued_by_name, createdAt: row.created_at,
       daysLeft: row.valid_to ? Math.round((new Date(`${row.valid_to}T12:00:00Z`) - new Date(`${today}T12:00:00Z`)) / 86400e3) : null,
       publicUrl: contractPublicUrl(env, row.public_token, request),
     })),
@@ -9153,6 +9159,57 @@ async function cancelContract(request, env, session) {
   await env.DB.prepare('UPDATE contracts SET cancelled_at = ?2, cancelled_by_name = ?3, cancel_reason = ?4 WHERE id = ?1')
     .bind(row.id, new Date().toISOString(), session.displayName || null, String(body?.reason || '').slice(0, 300).trim() || null).run();
   await logActivity(env, session, 'contract.cancel', `${row.number} — ${row.title}`, { id: row.id });
+  return json({ ok: true });
+}
+
+// Ways an employment relationship ends — article IX of the employment contract.
+const EMPLOYMENT_END_KINDS = {
+  vypoved: 'výpovědí zaměstnance',
+  dohoda: 'dohodou stran',
+  zkusebni: 've zkušební době',
+  propusteni: 'propuštěním',
+  rejstrik: 'pro ztrátu čistého trestního rejstříku',
+};
+
+function isEmploymentContract(partyKind, fields) {
+  return partyKind === 'person' && (fields || []).some((field) => field.key === 'funkce');
+}
+
+async function endEmployment(request, env, session) {
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  let fields = [];
+  try { fields = JSON.parse(row.fields_json || '[]'); } catch { fields = []; }
+  if (!isEmploymentContract(row.party_kind, fields)) return json({ ok: false, error: 'Ukončit pracovní poměr jde jen u pracovní smlouvy.' }, 400);
+  if (row.cancelled_at) return json({ ok: false, error: 'Smlouva je zrušená.' }, 400);
+  if (!row.signed_at) return json({ ok: false, error: 'Smlouva ještě není podepsaná — místo ukončení ji zruš.' }, 400);
+  if (row.end_kind) return json({ ok: false, error: 'Ukončení pracovního poměru už je zapsané.' }, 400);
+  const kind = String(body?.kind || '');
+  if (!EMPLOYMENT_END_KINDS[kind]) return json({ ok: false, error: 'Vyber způsob ukončení.' }, 400);
+  const lastDay = String(body?.date || '');
+  if (!isYmd(lastDay)) return json({ ok: false, error: 'Zadej poslední den služebního poměru.' }, 400);
+  if (lastDay < row.valid_from) return json({ ok: false, error: 'Poslední den nemůže být před začátkem smlouvy.' }, 400);
+  if (row.valid_to && lastDay > row.valid_to) return json({ ok: false, error: `Smlouva platí jen do ${czDateLong(row.valid_to)}.` }, 400);
+  const reason = String(body?.reason || '').slice(0, 500).trim();
+  if (kind === 'propusteni' && reason.length < 5) return json({ ok: false, error: 'U propuštění napiš důvod — zaměstnanec ho uvidí.' }, 400);
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(`UPDATE contracts SET end_kind = ?2, end_reason = ?3, ended_by_name = ?4, end_recorded_at = ?5, end_prev_valid_to = valid_to,
+      valid_to = ?6, reminded_at = COALESCE(reminded_at, ?5) WHERE id = ?1 AND end_kind IS NULL`)
+    .bind(row.id, kind, reason || null, await issuerName(env, session), nowIso, lastDay).run();
+  await logActivity(env, session, 'contract.employment_end', `${row.number} — ${row.party_name}`, { id: row.id, kind, lastDay });
+  return json({ ok: true });
+}
+
+async function undoEmploymentEnd(request, env, session) {
+  if (!canUseContracts(session) || !isSuperAdmin(session)) return json({ ok: false, error: 'Zapsané ukončení může vzít zpět jen super admin.' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row?.end_kind) return json({ ok: false, error: 'U smlouvy není zapsané ukončení.' }, 404);
+  await env.DB.prepare('UPDATE contracts SET valid_to = end_prev_valid_to, end_kind = NULL, end_reason = NULL, ended_by_name = NULL, end_recorded_at = NULL, end_prev_valid_to = NULL, reminded_at = NULL WHERE id = ?1')
+    .bind(row.id).run();
+  await logActivity(env, session, 'contract.employment_end_undo', `${row.number} — ${row.party_name}`, { id: row.id });
   return json({ ok: true });
 }
 
@@ -9223,8 +9280,10 @@ function contractPublicPage(contract, { message = '', error = '', signer = null 
   const banner = {
     awaiting: ['wait', '✍️', 'Smlouva čeká na podpis', 'Přečti si ji a pokud souhlasíš, podepiš ji dole pod smlouvou.'],
     upcoming: ['ok', '✅', 'Podepsaná smlouva', `Platí od ${czDateLong(contract.validFrom)}.`],
-    active: ['ok', '✅', 'Platná smlouva', contract.validTo ? `Platí do ${czDateLong(contract.validTo)}.` : 'Platí na dobu neurčitou.'],
-    expired: ['bad', '⌛', 'Smlouva pozbyla platnosti', `Platnost skončila ${czDateLong(contract.validTo)}.`],
+    active: contract.endKind ? ['wait', '📤', 'Pracovní poměr končí', `Posledním dnem je ${czDateLong(contract.validTo)} (${EMPLOYMENT_END_KINDS[contract.endKind] || ''}).`]
+      : ['ok', '✅', 'Platná smlouva', contract.validTo ? `Platí do ${czDateLong(contract.validTo)}.` : 'Platí na dobu neurčitou.'],
+    expired: contract.endKind ? ['bad', '⌛', 'Pracovní poměr skončil', `Posledním dnem byl ${czDateLong(contract.validTo)} (${EMPLOYMENT_END_KINDS[contract.endKind] || ''}).`]
+      : ['bad', '⌛', 'Smlouva pozbyla platnosti', `Platnost skončila ${czDateLong(contract.validTo)}.`],
     cancelled: ['bad', '⛔', 'Smlouva byla zrušena', `Zrušena ${czDateLong(pragueDate(new Date(contract.cancelledAt)))}${contract.cancelReason ? ` — ${contract.cancelReason}` : ''}.`],
   }[state];
   const party = contract.partyKind === 'person';

@@ -5794,6 +5794,15 @@
     awaiting: ['Čeká na podpis', 'pending'], upcoming: ['Podepsaná · začne později', 'approved'], active: ['Platná', 'approved'],
     expired: ['Pozbyla platnosti', 'rejected'], cancelled: ['Zrušená', 'rejected'],
   };
+  const EMPLOYMENT_END_KINDS = [
+    ['vypoved', 'Výpověď zaměstnance', 'výpovědí zaměstnance'],
+    ['dohoda', 'Dohoda stran', 'dohodou stran'],
+    ['zkusebni', 'Ve zkušební době', 've zkušební době'],
+    ['propusteni', 'Propuštění', 'propuštěním'],
+    ['rejstrik', 'Ztráta čistého rejstříku', 'pro ztrátu čistého trestního rejstříku'],
+  ];
+  const contractStateLabel = (c) => (c.ended || c.endKind) && c.state === 'expired' ? ['Poměr skončil', 'rejected']
+    : (c.ended || c.endKind) && ['active', 'upcoming'].includes(c.state) ? ['Poměr končí', 'pending'] : CONTRACT_STATES[c.state];
   const ctDay = (ymd) => (ymd ? ymd.split('-').map(Number).reverse().join('. ') : '');
   const addMonthsYmd = (ymd, months) => { const date = new Date(`${ymd}T12:00:00Z`); date.setUTCMonth(date.getUTCMonth() + months); date.setUTCDate(date.getUTCDate() - 1); return date.toISOString().slice(0, 10); };
 
@@ -5843,7 +5852,7 @@
         <div class="admin-subtabs" role="tablist">${FILTERS.map(([key, label, test]) => `<button type="button" class="admin-subtab${key === filter[0] ? ' active' : ''}" data-ct-filter="${key}">${escapeHtml(label)} (${contracts.filter(test).length})</button>`).join('')}</div>
       </div>
       ${rows.length ? `<div class="ct-list">${rows.map((c) => {
-        const [label, cls] = CONTRACT_STATES[c.state];
+        const [label, cls] = contractStateLabel(c);
         const soon = ['active', 'upcoming', 'awaiting'].includes(c.state) && c.daysLeft !== null && c.daysLeft <= 7;
         return `<button type="button" class="ct-row" data-ct-open="${escapeHtml(c.id)}">
           <span class="ct-row-main"><b>${escapeHtml(c.title)}</b><small>${escapeHtml(c.number)} · ${escapeHtml(c.partyName)}</small></span>
@@ -5868,7 +5877,9 @@
       return;
     }
     const c = data.contract;
-    const [label, cls] = CONTRACT_STATES[c.state];
+    const [label, cls] = contractStateLabel(c);
+    const endLabel = EMPLOYMENT_END_KINDS.find(([key]) => key === c.endKind)?.[2] || '';
+    const canEnd = c.isEmployment && c.signedAt && !c.cancelledAt && !c.endKind && ['active', 'upcoming'].includes(c.state);
     list.innerHTML = `
       <p><button type="button" class="back-link ct-back" data-ct-back>← Přehled smluv</button></p>
       <div class="ct-detail-head">
@@ -5884,15 +5895,56 @@
         </div>
       </div>
       ${c.signedAt ? `<p class="ct-signed-note">✍️ Podepsala druhá strana (${escapeHtml(c.partyShort)}): <b>${escapeHtml(c.signedName)}</b>${c.signedRole ? `, ${escapeHtml(c.signedRole)}` : ''} · ${escapeHtml(formatEditDate(c.signedAt))}${c.signedOnlineId ? `<small>Ověřeno online ID: ${escapeHtml(c.signedOnlineName ? `@${c.signedOnlineName}` : '')} (${escapeHtml(c.signedOnlineId)})</small>` : ''}</p>` : c.signerOnlineId && !c.cancelledAt ? `<p class="ct-signed-note wait">🔐 Podepsat smí jen online ID ${escapeHtml(c.signerOnlineId)}.</p>` : ''}
+      ${c.endKind && !c.cancelledAt ? `<p class="ct-signed-note bad">📤 Pracovní poměr ${c.state === 'expired' ? 'skončil' : 'skončí'} ${escapeHtml(endLabel)} · poslední den ${escapeHtml(ctDay(c.validTo))}${c.endReason ? ` — ${escapeHtml(c.endReason)}` : ''}<small>Zapsal/a ${escapeHtml(c.endedByName)} ${escapeHtml(formatEditDate(c.endRecordedAt))}. Přístup na web a role odeber zvlášť (offboarding).${state.isSuperAdmin ? ' <button type="button" class="link-button" data-ct-end-undo>Vzít ukončení zpět</button>' : ''}</small></p>` : ''}
       ${c.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(c.cancelledAt))}${c.cancelledBy ? ` (${escapeHtml(c.cancelledBy)})` : ''}${c.cancelReason ? ` — ${escapeHtml(c.cancelReason)}` : ''}</p>` : ''}
       <div class="ct-actions ct-detail-actions">
-        <button type="button" class="btn ghost small" data-ct-renew>${c.state === 'expired' || c.state === 'cancelled' ? 'Vystavit znovu' : 'Prodloužit (nová smlouva)'}</button>
+        ${canEnd ? '<button type="button" class="btn primary small" data-ct-end>Ukončit pracovní poměr</button>' : ''}
+        ${c.isEmployment && !['expired', 'cancelled'].includes(c.state) ? '' : `<button type="button" class="btn ghost small" data-ct-renew>${c.state === 'expired' || c.state === 'cancelled' ? 'Vystavit znovu' : 'Prodloužit (nová smlouva)'}</button>`}
         <button type="button" class="btn ghost small" data-ct-print>Vytisknout (pro SAMS)</button>
         ${c.cancelledAt ? '' : '<button type="button" class="btn ghost small" data-ct-cancel>Zrušit smlouvu</button>'}
         ${!c.signedAt || state.isSuperAdmin ? '<button type="button" class="btn ghost small danger" data-ct-delete>Smazat</button>' : ''}
       </div>
+      ${canEnd ? `<form class="ct-end-form" id="ctEndForm" hidden onsubmit="return false">
+        <b>Ukončení pracovního poměru</b>
+        <small>Podle článku IX smlouvy. Smlouva po posledním dni dostane razítko a zaměstnanec uvidí způsob i důvod na svém odkazu.</small>
+        <div class="ct-two">
+          <label>Způsob<select id="ctEndKind">${EMPLOYMENT_END_KINDS.map(([key, text]) => `<option value="${key}">${escapeHtml(text)}</option>`).join('')}</select></label>
+          <label>Poslední den služby<input type="date" id="ctEndDate" value="${escapeHtml(todayYmd())}" min="${escapeHtml(c.validFrom)}"${c.validTo ? ` max="${escapeHtml(c.validTo)}"` : ''}></label>
+        </div>
+        <label>Důvod <span class="optional" id="ctEndReasonHint">(nepovinné)</span><textarea id="ctEndReason" rows="2" maxlength="500"></textarea></label>
+        <p class="content-editor-error" id="ctEndError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary small" id="ctEndSave">Zapsat ukončení</button><button type="button" class="btn ghost small" data-ct-end-close>Zrušit</button></div>
+      </form>` : ''}
       <div class="ct-sheet-wrap" id="ctSheet">${data.html}</div>`;
     const sheet = $('#ctSheet');
+    const endForm = $('#ctEndForm');
+    if (endForm) {
+      $('[data-ct-end]', list).onclick = () => { endForm.hidden = false; $('#ctEndKind').focus(); };
+      $('[data-ct-end-close]', list).onclick = () => { endForm.hidden = true; };
+      const syncHint = () => { $('#ctEndReasonHint').textContent = $('#ctEndKind').value === 'propusteni' ? '(povinné — zaměstnanec ho uvidí)' : '(nepovinné)'; };
+      $('#ctEndKind').onchange = syncHint;
+      $('#ctEndSave').onclick = async () => {
+        const error = $('#ctEndError');
+        error.hidden = true;
+        const kind = $('#ctEndKind').value;
+        const date = $('#ctEndDate').value;
+        const kindText = EMPLOYMENT_END_KINDS.find(([key]) => key === kind)?.[2] || '';
+        if (!confirm(`Zapsat, že pracovní poměr ${c.partyName} skončí ${kindText}, posledním dnem ${ctDay(date)}?`)) return;
+        try {
+          await postJson('/api/contracts/end', { id: c.id, kind, date, reason: $('#ctEndReason').value });
+          showToast('Ukončení pracovního poměru zapsáno.');
+          drawContractDetail(list, c.id);
+        } catch (err) { error.textContent = err.message; error.hidden = false; }
+      };
+    }
+    $('[data-ct-end-undo]', list)?.addEventListener('click', async () => {
+      if (!confirm('Vzít zapsané ukončení zpět? Smlouva bude znovu platit jako dřív.')) return;
+      try {
+        await postJson('/api/contracts/end', { id: c.id }, 'DELETE');
+        showToast('Ukončení vzato zpět.');
+        drawContractDetail(list, c.id);
+      } catch (err) { alert(err.message); }
+    });
     fitContractPaper(sheet);
     $('[data-ct-back]', list).onclick = () => { contractOpenId = null; drawContractList(list); };
     $('[data-ct-copy]', list).onclick = async () => {
@@ -5904,12 +5956,12 @@
       win.document.write(`<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>${escapeHtml(c.number)}</title><link rel="stylesheet" href="${location.origin}/contract.css"><style>body{margin:0;background:#fff}.ct-paper{box-shadow:none;margin:0}@page{size:A4;margin:0}</style></head><body class="ct-final">${data.html}<script>setTimeout(function(){print()},400)<\/script></body></html>`);
       win.document.close();
     };
-    $('[data-ct-renew]', list).onclick = () => {
+    $('[data-ct-renew]', list)?.addEventListener('click', () => {
       const from = c.validTo && c.state !== 'expired' && c.state !== 'cancelled' ? shiftYmd(c.validTo, 1) : todayYmd();
       const months = c.validTo ? Math.max(1, Math.round((new Date(`${c.validTo}T12:00:00Z`) - new Date(`${c.validFrom}T12:00:00Z`)) / 86400e3 / 30.44)) : 0;
       contractDraft = { templateId: c.templateId, partyKind: c.partyKind, partyName: c.partyName, partyAddress: c.partyAddress, partyRep: c.partyRep, partyRepRole: c.partyRepRole, signerOnlineId: c.signedOnlineId || c.signerOnlineId || '', values: { ...c.values }, validFrom: from, validTo: months ? addMonthsYmd(from, months) : '', indefinite: !months };
       location.hash = 'admin/contracts/new';
-    };
+    });
     $('[data-ct-cancel]', list)?.addEventListener('click', async () => {
       const reason = prompt('Důvod zrušení (uvidí ho i druhá strana):', '');
       if (reason === null) return;

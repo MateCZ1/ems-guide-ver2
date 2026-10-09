@@ -206,3 +206,46 @@ test('pracovní smlouva: po podpisu ukazuje aktuální funkci a zařazení podle
   detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
   assert.match(detail.html, /už není veden v seznamu/);
 });
+
+test('ukončení pracovního poměru: způsob, poslední den, razítko po konci, zpět jen super admin', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  const today = pragueToday();
+  const made = (await call(ctx, admin, 'POST', '/api/contracts', {
+    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'John Miller', partyAddress: 'Vespucci 3', validFrom: shift(today, -40), validTo: '', indefinite: true,
+    values: { funkce: 'EMT', oddeleni: 'bez zařazení do oddělení', zkusebni: '30 dní', plat: 'podle řádu', vyplata: 'jednou týdně', sluzba: 'pravidelně', vypoved: '7 dní' },
+  })).body;
+  const end = (body) => call(ctx, admin, 'POST', '/api/contracts/end', { id: made.id, ...body });
+  assert.equal((await end({ kind: 'vypoved', date: today })).status, 400, 'nepodepsanou smlouvu jde jen zrušit');
+  ctx.db.prepare("UPDATE contracts SET signed_at = ?, signed_name = 'John Miller' WHERE id = ?").run(new Date(Date.now() - 30 * 86400e3).toISOString(), made.id);
+  assert.equal((await end({ kind: 'nic', date: today })).status, 400);
+  assert.equal((await end({ kind: 'propusteni', date: today })).status, 400, 'propuštění bez důvodu');
+  assert.equal((await end({ kind: 'vypoved', date: shift(today, -60) })).status, 400, 'před začátkem smlouvy');
+
+  assert.equal((await end({ kind: 'vypoved', date: shift(today, 7), reason: 'odchod k SAFR' })).status, 200);
+  assert.equal((await end({ kind: 'dohoda', date: today })).status, 400, 'podruhé ne');
+  let detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
+  assert.equal(detail.contract.state, 'active', 'do posledního dne platí');
+  assert.equal(detail.contract.endKind, 'vypoved');
+  assert.match(detail.html, /Pracovní poměr skončí <b>výpovědí zaměstnance<\/b>/);
+  assert.doesNotMatch(detail.html, /ct-void/);
+
+  ctx.db.prepare('UPDATE contracts SET valid_to = ? WHERE id = ?').run(shift(today, -1), made.id);
+  detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
+  assert.equal(detail.contract.state, 'expired');
+  assert.match(detail.html, /PRACOVNÍ POMĚR SKONČIL DNE .* – VÝPOVĚDÍ ZAMĚSTNANCE/);
+  const page = await (await worker.fetch(new Request(made.publicUrl), ctx.env, { waitUntil() {} })).text();
+  assert.match(page, /Pracovní poměr skončil/);
+  assert.match(page, /odchod k SAFR/, 'důvod vidí i zaměstnanec');
+
+  const plain = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, plain, 'DELETE', '/api/contracts/end', { id: made.id })).status, 403);
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/contracts/end', { id: made.id })).status, 200);
+  detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
+  assert.equal(detail.contract.state, 'active');
+  assert.equal(detail.contract.validTo, null, 'zpět na dobu neurčitou');
+
+  const other = (await issue(ctx, admin)).body;
+  ctx.db.prepare("UPDATE contracts SET signed_at = ? WHERE id = ?").run(new Date().toISOString(), other.id);
+  assert.equal((await call(ctx, admin, 'POST', '/api/contracts/end', { id: other.id, kind: 'dohoda', date: today })).status, 400, 'jen u pracovní smlouvy');
+});
