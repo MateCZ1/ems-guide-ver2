@@ -3892,7 +3892,9 @@ async function assignRosterDepartment(request, env, session) {
   const department = await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);
 
+  const already = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first();
   await upsertMemberDepartment(env, discordId, departmentId, isChief);
+  if (!already) await welcomeDepartmentMember(env, session, department, discordId, 'přidáním do oddělení');
 
   await logActivity(env, session, 'roster.department_assign',
     `${member.full_name} → ${department.name}${isChief ? ' (Chief)' : ''}`, { discordId, departmentId });
@@ -4778,7 +4780,7 @@ async function givePermission(env, permission, discordId, grantedBy, note, tell 
   const expiresAt = permission.valid_days ? new Date(now.getTime() + permission.valid_days * 86400e3).toISOString() : null;
   await env.DB.prepare(
     `INSERT INTO department_permission_grants (permission_id, discord_id, department_id, granted_at, granted_by_name, expires_at, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-     ON CONFLICT(permission_id, discord_id) DO UPDATE SET granted_at = ?4, granted_by_name = ?5, expires_at = ?6, note = ?7`
+     ON CONFLICT(permission_id, discord_id) DO UPDATE SET granted_at = ?4, granted_by_name = ?5, expires_at = ?6, note = ?7, reminded_at = NULL`
   ).bind(permission.id, discordId, permission.department_id, now.toISOString(), grantedBy, expiresAt, note || null).run();
   if (tell) {
     const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(permission.department_id).first();
@@ -5241,6 +5243,113 @@ async function deleteDepartmentLogo(request, env, session) {
   if (row.logo_key && env.DEPT_FILES) await env.DEPT_FILES.delete(row.logo_key).catch(() => {});
   await logActivity(env, session, 'department.logo_delete', row.name, { departmentId });
   return json({ ok: true });
+}
+
+// ---------- joining a department ----------
+// A new member gets a welcome (web + Discord) pointing at the department's
+// rules, Postup and forms; their folder gets a "joined" note for the Chief.
+// The rules bar and Postup then show up on their own.
+async function welcomeDepartmentMember(env, session, department, discordId, how) {
+  const [rules, tasks, forms] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS n FROM rules_revisions WHERE department_id = ?1').bind(department.id).first(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM department_tasks WHERE department_id = ?1').bind(department.id).first(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM department_forms WHERE department_id = ?1 AND active = 1').bind(department.id).first(),
+  ]);
+  const steps = [
+    ...(rules?.n ? [`přečti a potvrď Předpisy oddělení: ${siteLink(env, `department/${department.id}/rules`)}`] : []),
+    ...(tasks?.n ? [`podívej se na svůj Postup (úkoly, které tě čekají): ${siteLink(env, `department/${department.id}/progress`)}`] : []),
+    ...(forms?.n ? [`formuláře oddělení najdeš tady: ${siteLink(env, `department/${department.id}/forms`)}`] : []),
+  ];
+  const text = how.includes('akreditac') ? `Tvoje žádost o akreditaci na ${department.name} byla schválena. Vítej v oddělení!` : `Vítej v oddělení ${department.name}!`;
+  await notify(env, discordId, 'accreditation_approved', `🎉 ${text}${steps.length ? ' Začni Předpisy a Postupem oddělení.' : ''}`, `department/${department.id}`);
+  await botNotify(env, 'accreditation_decided', [discordId], `🎉 **${text}**${steps.length ? `\n${steps.map((step) => `• ${step}`).join('\n')}` : `\n${siteLink(env, `department/${department.id}`)}`}`);
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO department_member_items (id, department_id, discord_id, kind, title, content, shared, created_at, created_by_name, updated_at) VALUES (?1, ?2, ?3, 'note', ?4, ?5, 0, ?6, ?7, ?6)"
+  ).bind(crypto.randomUUID(), department.id, discordId, `Přijetí do oddělení ${czDateLong(pragueDate())}`, `Přijat/a ${how} (${session.displayName || 'vedení'}).`, nowIso, session.displayName || null).run();
+}
+
+// ---------- reminders: permissions about to expire ----------
+async function remindExpiringPermissions(env, now) {
+  const { results } = await env.DB.prepare(
+    `SELECT g.*, p.name, d.name AS department_name FROM department_permission_grants g
+     JOIN department_permissions p ON p.id = g.permission_id JOIN roster_departments d ON d.id = g.department_id
+     WHERE g.reminded_at IS NULL AND g.expires_at IS NOT NULL AND g.expires_at > ?1 AND g.expires_at <= ?2 LIMIT 40`
+  ).bind(now.toISOString(), new Date(now.getTime() + 7 * 86400e3).toISOString()).all();
+  for (const row of (results || [])) {
+    const claimed = await env.DB.prepare('UPDATE department_permission_grants SET reminded_at = ?3 WHERE permission_id = ?1 AND discord_id = ?2 AND reminded_at IS NULL').bind(row.permission_id, row.discord_id, now.toISOString()).run();
+    if (!claimed?.meta?.changes) continue;
+    const until = czDateLong(pragueDate(new Date(row.expires_at)));
+    const link = `department/${row.department_id}/permissions`;
+    await notify(env, row.discord_id, 'department_permission', `⌛ Tvoje oprávnění „${row.name}“ (${row.department_name}) končí ${until}.`, link);
+    const chiefs = (await departmentChiefIds(env, [row.department_id])).filter((id) => id !== row.discord_id);
+    const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(row.discord_id).first();
+    for (const chiefId of chiefs) await notify(env, chiefId, 'department_permission', `⌛ ${member?.full_name || 'Členovi'} končí ${until} oprávnění „${row.name}“ — prodloužit?`, link);
+    await botNotify(env, 'department_notice', [row.discord_id], `⌛ Tvoje oprávnění „${row.name}“ (${row.department_name}) končí ${until}. ${siteLink(env, link)}`);
+  }
+}
+
+// ---------- weekly digest for Chiefs (Sunday 20:00 Prague) ----------
+async function sendDepartmentDigests(env, now) {
+  const today = pragueDate(now);
+  if (pragueHour(now) !== 20 || new Date(`${today}T12:00:00Z`).getUTCDay() !== 0) return;
+  // one digest per Sunday, even if the hourly job runs twice
+  const claimed = await env.DB.prepare(
+    "INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('department_digest_sent', ?1, ?2, NULL) ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2 WHERE bot_config.value != ?1"
+  ).bind(today, now.toISOString()).run();
+  if (!claimed?.meta?.changes) return;
+  const nowIso = now.toISOString();
+  const weekAgo = new Date(now.getTime() - 7 * 86400e3).toISOString();
+  const soon = new Date(now.getTime() + 7 * 86400e3).toISOString();
+  const [departments, { results: chiefs }, { results: messages }, { results: forms }, { results: expiring }, { results: ticks }, { results: finished }, { results: rules }, { results: checks }] = await Promise.all([
+    loadRosterDepartments(env),
+    env.DB.prepare('SELECT department_id, discord_id FROM roster_member_departments WHERE is_chief = 1').all(),
+    env.DB.prepare("SELECT department_id, COUNT(*) AS n FROM leadership_threads WHERE department_id IS NOT NULL AND status = 'open' GROUP BY department_id").all(),
+    env.DB.prepare("SELECT department_id, COUNT(*) AS n FROM department_form_entries WHERE status = 'new' GROUP BY department_id").all(),
+    env.DB.prepare('SELECT department_id, COUNT(*) AS n FROM department_permission_grants WHERE expires_at > ?1 AND expires_at <= ?2 GROUP BY department_id').bind(nowIso, soon).all(),
+    env.DB.prepare('SELECT department_id, COUNT(*) AS n, COUNT(DISTINCT discord_id) AS people FROM department_task_progress WHERE done_at >= ?1 GROUP BY department_id').bind(weekAgo).all(),
+    env.DB.prepare(
+      `SELECT p.department_id, COUNT(*) AS n FROM (
+         SELECT department_id, discord_id, COUNT(*) AS done, MAX(done_at) AS last FROM department_task_progress GROUP BY department_id, discord_id
+       ) p JOIN (SELECT department_id, COUNT(*) AS total FROM department_tasks GROUP BY department_id) t ON t.department_id = p.department_id
+       WHERE p.done >= t.total AND p.last >= ?1 GROUP BY p.department_id`
+    ).bind(weekAgo).all(),
+    env.DB.prepare(
+      `SELECT r.department_id, COUNT(m.discord_id) AS pending FROM rules_revisions r
+       JOIN roster_member_departments m ON m.department_id = r.department_id
+       WHERE r.department_id IS NOT NULL AND r.published_at = (SELECT MAX(x.published_at) FROM rules_revisions x WHERE x.department_id = r.department_id)
+         AND NOT EXISTS (SELECT 1 FROM rules_acks a WHERE a.revision_id = r.id AND a.discord_id = m.discord_id)
+       GROUP BY r.department_id`
+    ).all(),
+    env.DB.prepare(
+      `SELECT c.department_id, c.deadline, (SELECT COUNT(*) FROM activity_check_acks a WHERE a.check_id = c.id) AS acked,
+              (SELECT COUNT(*) FROM roster_member_departments m WHERE m.department_id = c.department_id) AS members
+       FROM activity_checks c WHERE c.department_id IS NOT NULL AND c.deadline >= ?1`
+    ).bind(weekAgo).all(),
+  ]);
+  const by = (rows) => new Map((rows || []).map((row) => [row.department_id, row]));
+  const maps = { messages: by(messages), forms: by(forms), expiring: by(expiring), ticks: by(ticks), finished: by(finished), rules: by(rules), checks: by(checks) };
+  for (const department of departments) {
+    const recipients = (chiefs || []).filter((row) => row.department_id === department.id).map((row) => row.discord_id);
+    if (!recipients.length) continue;
+    const get = (key, field = 'n') => maps[key].get(department.id)?.[field] || 0;
+    const check = maps.checks.get(department.id);
+    const lines = [
+      `✉️ Zprávy čekající na odpověď: **${get('messages')}**`,
+      `📋 Formuláře ke kontrole: **${get('forms')}**`,
+      ...(get('rules', 'pending') ? [`📜 Nové předpisy zatím nepotvrdilo: **${get('rules', 'pending')}**`] : []),
+      ...(check ? [`🟢 Kontrola aktivity: potvrdilo **${check.acked} z ${check.members}**${check.deadline > nowIso ? ' (běží)' : ''}`] : []),
+      ...(get('expiring') ? [`⌛ Oprávnění končící do 7 dní: **${get('expiring')}**`] : []),
+      `📈 Postup za týden: **${get('ticks')}** splněných úkolů u ${czechCountWorker(get('ticks', 'people'), 'člověka', 'lidí', 'lidí')}${get('finished') ? `, celý postup dokončilo ${get('finished')}` : ''}`,
+    ];
+    const link = `department/${department.id}`;
+    for (const chiefId of recipients) await notify(env, chiefId, 'department_digest', `📊 Týdenní souhrn oddělení ${department.name}: ${get('messages')} zpráv a ${get('forms')} formulářů čeká.`, link);
+    await botNotify(env, 'department_digest', recipients, `📊 **Týdenní souhrn — ${department.name}**\n${lines.join('\n')}\n${siteLink(env, link)}`);
+  }
+}
+
+function czechCountWorker(count, one, few, many) {
+  return `${count} ${count === 1 ? one : count >= 2 && count <= 4 ? few : many}`;
 }
 
 // ---------- department "Postup" checklist ----------
@@ -5884,8 +5993,12 @@ async function decideDepartmentAccreditation(request, env, session) {
   const decisionText = approve
     ? `Tvoje žádost o akreditaci na ${department?.name || 'oddělení'} byla schválena. Vítej!`
     : `Tvoje žádost o akreditaci na ${department?.name || 'oddělení'} nebyla schválena.`;
-  await notify(env, reqRow.discord_id, approve ? 'accreditation_approved' : 'accreditation_rejected', decisionText, approve ? `department/${reqRow.department_id}` : 'board');
-  await botNotify(env, 'accreditation_decided', [reqRow.discord_id], `${approve ? '✅' : '❌'} ${decisionText}`);
+  if (approve) {
+    await welcomeDepartmentMember(env, session, { id: reqRow.department_id, name: department?.name || '' }, reqRow.discord_id, 'schválením žádosti o akreditaci');
+  } else {
+    await notify(env, reqRow.discord_id, 'accreditation_rejected', decisionText, 'board');
+    await botNotify(env, 'accreditation_decided', [reqRow.discord_id], `❌ ${decisionText}`);
+  }
   return json({ ok: true });
 }
 
@@ -5945,6 +6058,7 @@ const BOT_EVENTS = [
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
   { key: 'department_message', audience: 'person', label: 'Zpráva chiefovi oddělení', who: 'Chiefům oddělení, když jim člen napíše nebo zprávu doplní.' },
+  { key: 'department_digest', audience: 'person', label: 'Týdenní souhrn pro chiefa', who: 'Chiefům oddělení každou neděli ve 20:00 — zprávy, formuláře, kontroly, oprávnění a postup za týden.' },
   { key: 'department_notice', audience: 'person', label: 'Oznámení a předpisy oddělení', who: 'Členům oddělení, když jejich Chief zveřejní oznámení nebo novou verzi předpisů oddělení.' },
   { key: 'announcement_ack_reminder', audience: 'person', label: 'Připomínka povinného oznámení', who: 'Kdo ještě nepotvrdil povinné oznámení, když admin klikne „Připomenout“.' },
   { key: 'activity_check_reminder', audience: 'person', label: 'Připomínka kontroly aktivity', who: 'Den před koncem kontroly v 18:00 tomu, kdo ještě nepotvrdil.' },
@@ -7500,6 +7614,8 @@ async function hourlyJobs(env, now = new Date()) {
   await run('cash reminder', () => remindCashBalance(env, now));
   await run('activity check reminder', () => remindActivityCheck(env, now));
   await run('contract expiry', () => remindExpiringContracts(env, now));
+  if (pragueHour(now) === 9) await run('permission expiry', () => remindExpiringPermissions(env, now));
+  await run('department digest', () => sendDepartmentDigests(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
   await run('backup', () => backupSlot(env, now));
   if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));

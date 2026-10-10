@@ -10097,7 +10097,8 @@
     const holderHtml = (grant) => `<li class="dp-holder${grant.expired ? ' expired' : ''}">
       <span><b>${escapeHtml(grant.fullName)}</b> <small>${escapeHtml(grant.callsign)}</small></span>
       <small>${grant.expired ? 'propadlo ' : grant.expiresAt ? 'do ' : 'od '}${escapeHtml(formatEditDate(grant.expired || grant.expiresAt ? grant.expiresAt : grant.grantedAt))}</small>
-      ${canEdit ? `<button type="button" class="dp-revoke" data-dp-revoke="${escapeHtml(grant.permissionId)}" data-person="${escapeHtml(grant.discordId)}" aria-label="Odebrat oprávnění ${escapeHtml(grant.fullName)}" title="Odebrat">✕</button>` : ''}
+      ${canEdit && grant.expiresAt && (grant.expired || new Date(grant.expiresAt).getTime() - Date.now() < 7 * 86400e3) ? `<button type="button" class="btn ghost small" data-dp-renew="${escapeHtml(grant.permissionId)}" data-person="${escapeHtml(grant.discordId)}">Prodloužit</button>` : ''}
+      ${canEdit ? `<button type="button" class="dp-revoke" data-dp-revoke=""${escapeHtml(grant.permissionId)}" data-person="${escapeHtml(grant.discordId)}" aria-label="Odebrat oprávnění ${escapeHtml(grant.fullName)}" title="Odebrat">✕</button>` : ''}
     </li>`;
     if (!canEdit) {
       const mine = new Map(grants.map((grant) => [grant.permissionId, grant]));
@@ -10177,6 +10178,14 @@
       if (!select.value) { select.focus(); return; }
       button.disabled = true;
       try { await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpGrant, discordId: select.value }); showToast('Oprávnění uděleno.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+    });
+    $$('[data-dp-renew]', body).forEach((button) => button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpRenew, discordId: button.dataset.person });
+        showToast(result.expiresAt ? `Prodlouženo do ${formatEditDate(result.expiresAt)}.` : 'Prodlouženo.');
+        reload();
+      } catch (error) { alert(error.message); button.disabled = false; }
     });
     $$('[data-dp-revoke]', body).forEach((button) => button.onclick = async () => {
       if (!confirm('Odebrat oprávnění?')) return;
