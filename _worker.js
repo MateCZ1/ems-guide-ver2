@@ -5274,7 +5274,7 @@ async function remindExpiringPermissions(env, now) {
   const { results } = await env.DB.prepare(
     `SELECT g.*, p.name, d.name AS department_name FROM department_permission_grants g
      JOIN department_permissions p ON p.id = g.permission_id JOIN roster_departments d ON d.id = g.department_id
-     WHERE g.reminded_at IS NULL AND g.expires_at IS NOT NULL AND g.expires_at > ?1 AND g.expires_at <= ?2 LIMIT 40`
+     WHERE g.reminded_at IS NULL AND g.expires_at IS NOT NULL AND g.expires_at > ?1 AND g.expires_at <= ?2 ORDER BY g.expires_at ASC LIMIT 10`
   ).bind(now.toISOString(), new Date(now.getTime() + 7 * 86400e3).toISOString()).all();
   for (const row of (results || [])) {
     const claimed = await env.DB.prepare('UPDATE department_permission_grants SET reminded_at = ?3 WHERE permission_id = ?1 AND discord_id = ?2 AND reminded_at IS NULL').bind(row.permission_id, row.discord_id, now.toISOString()).run();
@@ -6134,10 +6134,22 @@ async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds
   }
 }
 
+// The free plan allows 50 outgoing requests per invocation. Opening a DM
+// channel costs one, so the channel id is remembered (KV) and later DMs to
+// the same person cost a single request — twice as many people per action.
+const DM_CHANNEL_KEY = (discordId) => `dm-channel:${discordId}`;
+
 async function sendDiscordDm(env, discordId, content) {
   const token = botToken(env);
   if (!token) return { ok: false, error: 'Discord bot není na serveru nastavený.' };
   try {
+    const cached = env.USER_DATA ? await env.USER_DATA.get(DM_CHANNEL_KEY(discordId)).catch(() => null) : null;
+    if (cached) {
+      const sent = await sendDiscordChannelMessage(env, cached, content, [discordId]);
+      if (sent.ok) return sent;
+      // the channel is gone or blocked: forget it and open a fresh one
+      await env.USER_DATA.delete(DM_CHANNEL_KEY(discordId)).catch(() => {});
+    }
     const response = await fetch(`${API}/users/@me/channels`, {
       method: 'POST',
       headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
@@ -6145,6 +6157,7 @@ async function sendDiscordDm(env, discordId, content) {
     });
     if (!response.ok) return { ok: false, error: discordErrorText(response.status) };
     const channel = await response.json();
+    if (env.USER_DATA && channel?.id) await env.USER_DATA.put(DM_CHANNEL_KEY(discordId), String(channel.id)).catch(() => {});
     return sendDiscordChannelMessage(env, channel.id, content, [discordId]);
   } catch (error) {
     console.error('discord dm failed:', error?.message || error);
@@ -7479,14 +7492,16 @@ async function morningLeaveJobs(env, now = new Date()) {
 // ---------- nightly database backup to R2 ----------
 // Every night the hourly cron exports each table as JSON into the R2 bucket
 // under backups/<Prague date>/<table>.json. The work is spread over several
-// runs (02:00–05:00 Prague) so no single run gets near the free plan's CPU
-// limit: the large content tables get their own hour, everything else shares
-// one, and the last run writes the schema + a manifest and drops backups older
+// runs (01:00–05:00 Prague) so no single run gets near the free plan's CPU
+// and query limits: the large content tables get their own hour, everything
+// else is split over two, and the last run writes the schema + a manifest and drops backups older
 // than BACKUP_KEEP_DAYS. (D1's own Time Travel also keeps 7 days on top.)
 const BACKUP_PREFIX = 'backups/';
 const BACKUP_KEEP_DAYS = 14;
 const BACKUP_HEAVY_SLOTS = { 2: ['practice_choices'], 3: ['scenarios', 'question_bank_items'] };
-const BACKUP_REST_HOUR = 4;
+// The rest is split across two runs: with 75+ tables one run would get close
+// to the free plan's limit of queries per invocation.
+const BACKUP_REST_HOURS = [1, 4];
 const BACKUP_FINAL_HOUR = 5;
 
 async function backupTables(env) {
@@ -7556,7 +7571,12 @@ async function backupSlot(env, now = new Date()) {
   const tables = (await backupTables(env)).map((table) => table.name);
   const heavy = new Set(Object.values(BACKUP_HEAVY_SLOTS).flat());
   if (BACKUP_HEAVY_SLOTS[hour]) return exportTablesToBackup(env, day, BACKUP_HEAVY_SLOTS[hour].filter((name) => tables.includes(name)));
-  if (hour === BACKUP_REST_HOUR) return exportTablesToBackup(env, day, tables.filter((name) => !heavy.has(name)));
+  const slot = BACKUP_REST_HOURS.indexOf(hour);
+  if (slot >= 0) {
+    const rest = tables.filter((name) => !heavy.has(name));
+    const size = Math.ceil(rest.length / BACKUP_REST_HOURS.length);
+    return exportTablesToBackup(env, day, rest.slice(slot * size, (slot + 1) * size));
+  }
 }
 
 async function getBackups(env, session) {
@@ -7614,7 +7634,8 @@ async function hourlyJobs(env, now = new Date()) {
   await run('cash reminder', () => remindCashBalance(env, now));
   await run('activity check reminder', () => remindActivityCheck(env, now));
   await run('contract expiry', () => remindExpiringContracts(env, now));
-  if (pragueHour(now) === 9) await run('permission expiry', () => remindExpiringPermissions(env, now));
+  // a few per run (each sends a DM), spread over 9:00–20:00 so a big batch still goes out the same day
+  if (pragueHour(now) >= 9 && pragueHour(now) <= 20) await run('permission expiry', () => remindExpiringPermissions(env, now));
   await run('department digest', () => sendDepartmentDigests(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
   await run('backup', () => backupSlot(env, now));

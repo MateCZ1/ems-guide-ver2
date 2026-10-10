@@ -50,7 +50,7 @@ function pragueAt(ymd, hour) {
 }
 
 async function runNight(ctx, ymd) {
-  for (const hour of [2, 3, 4, 5]) await cron(ctx, pragueAt(ymd, hour));
+  for (const hour of [1, 2, 3, 4, 5]) await cron(ctx, pragueAt(ymd, hour));
 }
 
 test('v noci se postupně zálohují všechny tabulky, na konci schema + manifest bez chybějících', async () => {
@@ -59,9 +59,11 @@ test('v noci se postupně zálohují všechny tabulky, na konci schema + manifes
   const admin = await login(ctx, '100', ADMIN);
   await call(ctx, admin, 'POST', '/api/vehicles', { callsign: 'MED-12', kind: 'ambulance' });
 
-  await cron(ctx, pragueAt('2026-09-20', 2));
+  await cron(ctx, pragueAt('2026-09-20', 1));
   const afterFirst = [...ctx.env.DEPT_FILES.objects.keys()];
-  assert.deepEqual(afterFirst, ['backups/2026-09-20/practice_choices.json'], 'první hodina jen velká tabulka');
+  assert.ok(afterFirst.length > 10 && !afterFirst.includes('backups/2026-09-20/practice_choices.json'), 'v 1:00 první polovina malých tabulek, velké mají svou hodinu');
+  await cron(ctx, pragueAt('2026-09-20', 2));
+  assert.ok(ctx.env.DEPT_FILES.objects.has('backups/2026-09-20/practice_choices.json'), 've 2:00 velká tabulka');
   await runNight(ctx, '2026-09-20');
 
   const tables = ctx.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'd1_migrations'").all().map((row) => row.name);
