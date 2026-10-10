@@ -3558,3 +3558,53 @@ button.dc-toggle:hover { border-color: var(--line-strong); background: var(--pan
 .dn-text { margin: 0; font-size: 14px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
 .dn-ended { color: var(--muted); font-size: 12px; }
 .dn-item > .btn { justify-self: start; }
+
+/* ---------- Oddělení: vlastní menu místo levého menu webu (návrh) ---------- */
+.dept-side { display: none; }
+body.dept-mode .sidebar > :not(.dept-side) { display: none !important; }
+body.dept-mode .dept-side { display: grid; gap: 14px; }
+.dept-side-back { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font-size: 13px; font-weight: 700; text-decoration: none; transition: .18s ease; }
+.dept-side-back:hover { border-color: var(--line-strong); background: var(--panel-soft); }
+.dept-side-back span { color: var(--accent); font-size: 16px; }
+.dept-side-head { display: flex; align-items: center; gap: 12px; padding: 4px 6px 2px; }
+.dept-side-head > span:last-child { display: grid; gap: 3px; min-width: 0; }
+.dept-side-head b { overflow: hidden; font: 800 17px/1.2 var(--display); text-overflow: ellipsis; }
+.dept-side-head small { color: var(--muted); font-size: 12px; }
+.dept-side-mark, .dh-mark { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: linear-gradient(135deg, var(--accent-strong), color-mix(in srgb, var(--accent) 50%, var(--blue))); color: #04221d; font: 800 16px/1 var(--display); letter-spacing: .04em; box-shadow: 0 10px 24px rgba(30, 195, 165, .18); }
+.dept-side-nav .nav-heading, .dept-side-tools .nav-heading { margin: 12px 12px 4px; }
+.dept-side-tools { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--line); }
+.dept-side-tools .nav-link { width: 100%; border: 0; background: none; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.dept-side-switch { display: grid; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.dept-side-switch select { min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; letter-spacing: 0; text-transform: none; }
+body.dept-mode .dept-node-layout { grid-template-columns: minmax(0, 1fr); }
+
+.dh-hero { display: flex; align-items: center; gap: 18px; padding: 30px 0 18px; }
+.dh-hero .dh-mark { width: 64px; height: 64px; border-radius: 18px; font-size: 22px; }
+.dh-hero-text { display: grid; gap: 6px; min-width: 0; }
+.dh-hero h1 { margin: 0; font: 800 clamp(30px, 5vw, 44px)/1.05 var(--display); letter-spacing: -.02em; text-wrap: balance; }
+.dh-pinned { max-width: 70ch; color: var(--muted); font-size: 14px; line-height: 1.55; }
+.dh-pinned p { margin: 0; }
+.dh-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 26px; }
+.dh-card { display: grid; align-content: start; gap: 6px; min-height: 108px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--text); text-decoration: none; }
+a.dh-card:hover { border-color: var(--line-strong); background: var(--panel-soft); }
+.dh-card.attention { border-color: color-mix(in srgb, var(--amber) 55%, var(--line)); background: color-mix(in srgb, var(--amber-soft) 55%, var(--panel)); }
+.dh-card-label { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.dh-card-label .ico { width: 15px; height: 15px; }
+.dh-card > b { font: 800 19px/1.2 var(--display); }
+.dh-card > small { color: var(--muted); font-size: 12.5px; }
+.dh-card .dc-progress { margin: 4px 0 2px; }
+.dh-skeleton { animation: tc-pulse 1.4s ease-in-out infinite; }
+.dh-todo { display: grid; gap: 6px; }
+.dh-todo a { display: grid; gap: 1px; color: var(--text); font-size: 13.5px; font-weight: 700; text-decoration: none; }
+.dh-todo a small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.dh-todo a:hover { color: var(--accent); }
+.dh-block { margin-bottom: 26px; }
+.dh-block-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.dh-block-head h2 { margin: 0; font: 800 19px/1.2 var(--display); }
+.dh-block-head a { color: var(--accent); font-size: 13px; font-weight: 700; text-decoration: none; }
+.dh-news { display: grid; gap: 8px; }
+.dh-news-item { display: grid; gap: 4px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); text-decoration: none; }
+.dh-news-item:hover { border-color: var(--line-strong); }
+.dh-news-item > span { color: var(--muted); font-size: 12px; }
+.dh-news-item p { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-line; }
+@media (max-width: 640px) { .dh-hero { padding-top: 18px; } .dh-hero .dh-mark { width: 52px; height: 52px; font-size: 18px; } }

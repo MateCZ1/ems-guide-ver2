@@ -767,7 +767,7 @@ async function pendingMandatoryAnnouncements(env, session) {
   ]);
   return (results || [])
     .filter((row) => row.created_by_id !== session.sub && announcementVisibleTo(row, viewer))
-    .map((row) => ({ id: row.id, message: row.message, author: row.created_by_name || '', createdAt: row.created_at }));
+    .map((row) => ({ id: row.id, message: row.message, author: row.created_by_name || '', createdAt: row.created_at, departmentId: row.department_id || null }));
 }
 
 async function ackAnnouncement(request, env, session) {
