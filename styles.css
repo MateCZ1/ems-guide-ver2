@@ -3562,20 +3562,26 @@ button.dc-toggle:hover { border-color: var(--line-strong); background: var(--pan
 /* ---------- Oddělení: vlastní menu místo levého menu webu (návrh) ---------- */
 .dept-side { display: none; }
 body.dept-mode .sidebar > :not(.dept-side) { display: none !important; }
-body.dept-mode .dept-side { display: grid; gap: 14px; }
+body.dept-mode .dept-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+/* long department names must wrap or shorten, never widen the menu (it then scrolls sideways) */
+body.dept-mode .sidebar { overflow-x: hidden; }
+.dept-side > *, .dept-side-nav, .dept-side-tools { min-width: 0; }
+.dept-side-nav .nav-link, .dept-side-tools .nav-link { min-width: 0; overflow: hidden; }
+.dept-side-nav .nav-link > :not(span):not(em), .dept-side-nav .nav-sublink { overflow: hidden; text-overflow: ellipsis; }
+.dept-side-head b { overflow-wrap: anywhere; }
 .dept-side-back { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font-size: 13px; font-weight: 700; text-decoration: none; transition: .18s ease; }
 .dept-side-back:hover { border-color: var(--line-strong); background: var(--panel-soft); }
 .dept-side-back span { color: var(--accent); font-size: 16px; }
 .dept-side-head { display: flex; align-items: center; gap: 12px; padding: 4px 6px 2px; }
 .dept-side-head > span:last-child { display: grid; gap: 3px; min-width: 0; }
-.dept-side-head b { overflow: hidden; font: 800 17px/1.2 var(--display); text-overflow: ellipsis; }
+.dept-side-head b { font: 800 17px/1.2 var(--display); }
 .dept-side-head small { color: var(--muted); font-size: 12px; }
 .dept-side-mark, .dh-mark { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: linear-gradient(135deg, var(--accent-strong), color-mix(in srgb, var(--accent) 50%, var(--blue))); color: #04221d; font: 800 16px/1 var(--display); letter-spacing: .04em; box-shadow: 0 10px 24px rgba(30, 195, 165, .18); }
 .dept-side-nav .nav-heading, .dept-side-tools .nav-heading { margin: 12px 12px 4px; }
 .dept-side-tools { display: grid; gap: 2px; padding-top: 6px; border-top: 1px solid var(--line); }
 .dept-side-tools .nav-link { width: 100%; border: 0; background: none; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .dept-side-switch { display: grid; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.dept-side-switch select { min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; letter-spacing: 0; text-transform: none; }
+.dept-side-switch select { width: 100%; min-width: 0; max-width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; letter-spacing: 0; text-transform: none; }
 body.dept-mode .dept-node-layout { grid-template-columns: minmax(0, 1fr); }
 
 .dh-hero { display: flex; align-items: center; gap: 18px; padding: 30px 0 18px; }

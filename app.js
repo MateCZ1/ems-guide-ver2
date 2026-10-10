@@ -9626,7 +9626,7 @@
     const badge = (count, title) => (count ? `<em class="nav-badge" title="${escapeHtml(title)}">${count}</em>` : '');
     const others = state.myDepartments.filter((item) => item.id !== department.id);
     host.innerHTML = `
-      <a class="dept-side-back" href="#home"><span aria-hidden="true">←</span> Zpět do EMS</a>
+      <a class="dept-side-back" href="#home"><span aria-hidden="true">←</span> Zpět na hlavní stranu</a>
       <div class="dept-side-head">
         <span class="dept-side-mark" aria-hidden="true">${escapeHtml(departmentInitials(department.name))}</span>
         <span><b>${escapeHtml(department.name)}</b><small>${role} · ${czechCount(members.length, 'člen', 'členové', 'členů')}</small></span>
