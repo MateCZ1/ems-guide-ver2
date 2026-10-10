@@ -273,3 +273,17 @@ test('admin vidí a spravuje jen pracovní smlouvy; ostatní smlouvy a předlohy
   assert.equal((await call(ctx, plain, 'POST', '/api/contract-templates', { title: 'X', body: 'Y' })).status, 403);
   assert.equal((await call(ctx, sup, 'GET', '/api/contracts')).body.contracts.length, 2, 'super admin vidí vše');
 });
+
+test('pracovní smlouva: zkušební doba 0 dní pro lidi, kteří už v SAMS slouží', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const tpl = (await call(ctx, admin, 'GET', '/api/contracts')).body.templates.find((t) => t.id === 'tpl-pracovni');
+  const zero = tpl.fields.find((f) => f.key === 'zkusebni').options[0];
+  assert.match(zero, /^0 dní/);
+  const preview = (await call(ctx, admin, 'POST', '/api/contracts/preview', {
+    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Old Timer', partyAddress: 'Paleto 1', validFrom: pragueToday(), indefinite: true,
+    values: { funkce: 'Paramedic', oddeleni: 'bez zařazení do oddělení', zkusebni: zero, plat: 'podle řádu', vyplata: 'jednou týdně', sluzba: 'pravidelně', vypoved: '7 dní' },
+  })).body;
+  assert.match(preview.html, /Zkušební doba činí <span class="ct-fill">0 dní – zaměstnanec již v SAMS slouží/);
+  assert.match(preview.html, /není-li zkušební doba sjednána, získává je dnem vzniku služebního poměru/);
+});
