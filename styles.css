@@ -3686,3 +3686,36 @@ a.dh-card:hover { border-color: var(--line-strong); background: var(--panel-soft
 .da-missing select { min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 12.5px; }
 #dmForm input { min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; }
 a.dt-row { color: var(--text); text-decoration: none; }
+
+/* Formuláře oddělení */
+.ff-heading { margin: 10px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.ff-star { color: var(--red); font-style: normal; }
+.ff-fill .qa-field input, .ff-fill .qa-field select, .ff-fill .qa-field textarea, .ff-card input, .ff-card select { min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 14px; }
+.ff-fill .qa-field textarea { padding: 10px 12px; line-height: 1.5; resize: vertical; }
+.ff-returned { padding: 8px 12px; border-radius: 10px; background: var(--amber-soft); color: var(--amber) !important; }
+.ff-entry { display: grid; gap: 12px; margin-bottom: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.ff-answers { display: grid; gap: 10px; }
+.ff-answer { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 4px 14px; font-size: 14px; }
+.ff-answer > span { color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.ff-answer > div { overflow-wrap: anywhere; }
+@media (max-width: 560px) { .ff-answer { grid-template-columns: 1fr; } }
+.df-inactive { opacity: .65; }
+.ff-review textarea { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; }
+
+/* Administrace — přehled oddělení */
+.do-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.do-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.do-card.warn { border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); }
+.do-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.do-head a { color: var(--text); font-size: 15.5px; text-decoration: none; }
+.do-head a:hover { color: var(--accent); }
+.do-head span, .do-chief { color: var(--muted); font-size: 12.5px; margin: 0; }
+.do-bad { color: var(--red); font-weight: 700; }
+.do-stats { display: grid; gap: 4px; margin: 0; }
+.do-stats div { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.do-stats dt { color: var(--muted); }
+.do-stats dd { margin: 0; font-weight: 800; font-variant-numeric: tabular-nums; }
+.do-attn { color: var(--amber); }
+.do-warn { margin: 0; color: var(--amber); font-size: 12.5px; font-weight: 700; }
+#ffEditor > .qa-field input, #ffEditor > .qa-field textarea { min-width: 0; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 14px; }
+#ffEditor > .qa-field input:focus, #ffEditor > .qa-field textarea:focus { outline: 0; border-color: var(--accent); }

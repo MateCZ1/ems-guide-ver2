@@ -284,6 +284,14 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/folders' && request.method === 'GET') return listDepartmentFolders(request, env, session);
+  if (url.pathname === '/api/department/forms' && request.method === 'GET') return listDepartmentForms(request, env, session);
+  if (url.pathname === '/api/department/forms' && request.method === 'POST') return saveDepartmentForm(request, env, session);
+  if (url.pathname === '/api/department/forms' && request.method === 'DELETE') return deleteDepartmentForm(request, env, session);
+  if (url.pathname === '/api/department/form-entries' && request.method === 'GET') return listDepartmentFormEntries(request, env, session);
+  if (url.pathname === '/api/department/form-entries' && request.method === 'POST') return saveDepartmentFormEntry(request, env, session);
+  if (url.pathname === '/api/department/form-entries' && request.method === 'DELETE') return deleteDepartmentFormEntry(request, env, session);
+  if (url.pathname === '/api/department/form-entries/review' && request.method === 'POST') return reviewDepartmentFormEntry(request, env, session);
+  if (url.pathname === '/api/admin/departments/overview' && request.method === 'GET') return departmentsOverview(env, session);
   if (url.pathname === '/api/department/messages' && request.method === 'GET') return listDepartmentMessages(request, env, session);
   if (url.pathname === '/api/department/activity-checks' && request.method === 'GET') return listDepartmentActivityChecks(request, env, session);
   if (url.pathname === '/api/department/activity-checks' && request.method === 'POST') return startDepartmentActivityCheck(request, env, session);
@@ -4704,7 +4712,7 @@ async function getDepartmentPermissions(request, env, session) {
   return json({
     ok: true,
     canEdit,
-    permissions: permissions.map((row) => ({ id: row.id, name: row.name, description: row.description || '', validDays: row.valid_days || null })),
+    permissions: permissions.map((row) => ({ id: row.id, name: row.name, description: row.description || '', validDays: row.valid_days || null, stage: row.stage || '' })),
     grants: visible.map((row) => permissionGrantView(row, nowIso)),
   });
 }
@@ -4716,20 +4724,21 @@ async function saveDepartmentPermission(request, env, session) {
   const name = String(body?.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
   const description = String(body?.description || '').trim().slice(0, 600);
   const validDays = body?.validDays ? Math.round(Number(body.validDays)) : null;
+  const stage = String(body?.stage || '').replace(/\s+/g, ' ').trim().slice(0, 80) || null;
   if (name.length < 2) return json({ ok: false, error: 'Napiš název oprávnění.' }, 400);
   if (validDays !== null && (!Number.isFinite(validDays) || validDays < 1 || validDays > 730)) return json({ ok: false, error: 'Platnost musí být 1 až 730 dní, nebo bez omezení.' }, 400);
   const nowIso = new Date().toISOString();
   if (body?.id) {
     const row = await env.DB.prepare('SELECT id FROM department_permissions WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
     if (!row) return json({ ok: false, error: 'Oprávnění nenalezeno.' }, 404);
-    await env.DB.prepare('UPDATE department_permissions SET name = ?2, description = ?3, valid_days = ?4 WHERE id = ?1').bind(row.id, name, description || null, validDays).run();
+    await env.DB.prepare('UPDATE department_permissions SET name = ?2, description = ?3, valid_days = ?4, stage = ?5 WHERE id = ?1').bind(row.id, name, description || null, validDays, stage).run();
     await logActivity(env, session, 'department.permission_update', name, { departmentId });
     return json({ ok: true, id: row.id });
   }
   const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM department_permissions WHERE department_id = ?1').bind(departmentId).first();
   const id = crypto.randomUUID();
-  await env.DB.prepare('INSERT INTO department_permissions (id, department_id, name, description, valid_days, sort_order, created_at, created_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
-    .bind(id, departmentId, name, description || null, validDays, (last?.n || 0) + 10, nowIso, session.displayName || null).run();
+  await env.DB.prepare('INSERT INTO department_permissions (id, department_id, name, description, valid_days, sort_order, created_at, created_by_name, stage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)')
+    .bind(id, departmentId, name, description || null, validDays, (last?.n || 0) + 10, nowIso, session.displayName || null, stage).run();
   await logActivity(env, session, 'department.permission_create', name, { departmentId });
   return json({ ok: true, id });
 }
@@ -4759,17 +4768,43 @@ async function grantDepartmentPermission(request, env, session) {
   ]);
   if (!permission) return json({ ok: false, error: 'Oprávnění nenalezeno.' }, 404);
   if (!member) return json({ ok: false, error: 'Oprávnění jde udělit jen členovi oddělení.' }, 404);
+  const expiresAt = await givePermission(env, permission, discordId, session.displayName || null, String(body?.note || '').trim().slice(0, 300), discordId !== session.sub);
+  await logActivity(env, session, 'department.permission_grant', permission.name, { departmentId, discordId });
+  return json({ ok: true, expiresAt });
+}
+
+async function givePermission(env, permission, discordId, grantedBy, note, tell = true) {
   const now = new Date();
   const expiresAt = permission.valid_days ? new Date(now.getTime() + permission.valid_days * 86400e3).toISOString() : null;
-  const note = String(body?.note || '').trim().slice(0, 300);
   await env.DB.prepare(
     `INSERT INTO department_permission_grants (permission_id, discord_id, department_id, granted_at, granted_by_name, expires_at, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
      ON CONFLICT(permission_id, discord_id) DO UPDATE SET granted_at = ?4, granted_by_name = ?5, expires_at = ?6, note = ?7`
-  ).bind(permission.id, discordId, departmentId, now.toISOString(), session.displayName || null, expiresAt, note || null).run();
-  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
-  if (discordId !== session.sub) await notify(env, discordId, 'department_permission', `🎖 Získal/a jsi oprávnění „${permission.name}“ (${department?.name || 'oddělení'})${expiresAt ? ` do ${czDateLong(pragueDate(new Date(expiresAt)))}` : ''}.`, `department/${departmentId}/permissions`);
-  await logActivity(env, session, 'department.permission_grant', permission.name, { departmentId, discordId });
-  return json({ ok: true, expiresAt });
+  ).bind(permission.id, discordId, permission.department_id, now.toISOString(), grantedBy, expiresAt, note || null).run();
+  if (tell) {
+    const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(permission.department_id).first();
+    await notify(env, discordId, 'department_permission', `🎖 Získal/a jsi oprávnění „${permission.name}“ (${department?.name || 'oddělení'})${expiresAt ? ` do ${czDateLong(pragueDate(new Date(expiresAt)))}` : ''}.`, `department/${permission.department_id}/permissions`);
+  }
+  return expiresAt;
+}
+
+// Postup → Oprávnění: when every task of a phase is ticked for a member, the
+// permissions tied to that phase are granted (unless they already hold a valid one).
+async function grantStagePermissions(env, departmentId, discordId, taskId) {
+  const task = await env.DB.prepare('SELECT stage FROM department_tasks WHERE id = ?1').bind(taskId).first();
+  if (!task?.stage) return [];
+  const counts = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM department_tasks WHERE department_id = ?1 AND stage = ?2) AS total,
+            (SELECT COUNT(*) FROM department_task_progress p JOIN department_tasks t ON t.id = p.task_id
+              WHERE p.department_id = ?1 AND p.discord_id = ?3 AND t.stage = ?2) AS done`
+  ).bind(departmentId, task.stage, discordId).first();
+  if (!counts?.total || counts.done < counts.total) return [];
+  const nowIso = new Date().toISOString();
+  const { results } = await env.DB.prepare(
+    `SELECT p.* FROM department_permissions p WHERE p.department_id = ?1 AND p.stage = ?2
+       AND NOT EXISTS (SELECT 1 FROM department_permission_grants g WHERE g.permission_id = p.id AND g.discord_id = ?3 AND (g.expires_at IS NULL OR g.expires_at > ?4))`
+  ).bind(departmentId, task.stage, discordId, nowIso).all();
+  for (const permission of (results || [])) await givePermission(env, permission, discordId, `automaticky (fáze ${task.stage})`, '', true);
+  return (results || []).map((permission) => permission.name);
 }
 
 async function revokeDepartmentPermission(request, env, session) {
@@ -4781,6 +4816,242 @@ async function revokeDepartmentPermission(request, env, session) {
   if (!result?.meta?.changes) return json({ ok: false, error: 'Udělení nenalezeno.' }, 404);
   await logActivity(env, session, 'department.permission_revoke', String(body?.permissionId || ''), { departmentId, discordId: body?.discordId });
   return json({ ok: true });
+}
+
+// ---------- department forms ("Formuláře") ----------
+// The Chief builds a form (e.g. operation protocol); members fill it in; the
+// Chief reviews entries (checked / returned with a note). An entry keeps a
+// copy of the fields it was filled against, so editing a form never breaks
+// old entries.
+const FORM_FIELD_TYPES = new Set(['heading', 'text', 'textarea', 'number', 'date', 'select', 'checkbox']);
+
+function cleanFormFields(input) {
+  const used = new Set();
+  return (Array.isArray(input) ? input : []).slice(0, 40).map((field, index) => {
+    const type = FORM_FIELD_TYPES.has(field?.type) ? field.type : 'text';
+    let key = String(field?.key || '').replace(/[^a-z0-9_]/gi, '').slice(0, 24) || `f${index + 1}`;
+    while (used.has(key)) key = `${key}_${index}`;
+    used.add(key);
+    return {
+      key, type,
+      label: String(field?.label || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+      required: type !== 'heading' && field?.required === true,
+      options: type === 'select' ? (Array.isArray(field?.options) ? field.options : String(field?.options || '').split('\n')).map((option) => String(option).trim().slice(0, 100)).filter(Boolean).slice(0, 20) : undefined,
+    };
+  }).filter((field) => field.label && (field.type !== 'select' || field.options.length));
+}
+
+function formView(row, counts) {
+  let fields = [];
+  try { fields = JSON.parse(row.fields || '[]'); } catch { fields = []; }
+  return { id: row.id, title: row.title, description: row.description || '', fields, active: Boolean(row.active), updatedAt: row.updated_at, entries: counts?.n || 0, waiting: counts?.waiting || 0 };
+}
+
+function formEntryView(row) {
+  let fields = [];
+  let answers = {};
+  try { fields = JSON.parse(row.fields || '[]'); } catch { fields = []; }
+  try { answers = JSON.parse(row.answers || '{}'); } catch { answers = {}; }
+  return {
+    id: row.id, formId: row.form_id, formTitle: row.form_title, authorId: row.author_id, authorName: row.author_name || '', fields, answers,
+    status: row.status, reviewNote: row.review_note || '', reviewedBy: row.reviewed_by_name || '', reviewedAt: row.reviewed_at || null,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+async function listDepartmentForms(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const canEdit = await canEditDepartment(env, session, departmentId);
+  const [{ results: forms }, { results: counts }] = await Promise.all([
+    env.DB.prepare(`SELECT * FROM department_forms WHERE department_id = ?1 ${canEdit ? '' : 'AND active = 1'} ORDER BY sort_order ASC, title ASC`).bind(departmentId).all(),
+    env.DB.prepare(`SELECT form_id, COUNT(*) AS n, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS waiting FROM department_form_entries WHERE department_id = ?1 ${canEdit ? '' : 'AND author_id = ?2'} GROUP BY form_id`)
+      .bind(...(canEdit ? [departmentId] : [departmentId, session.sub])).all(),
+  ]);
+  const byForm = new Map((counts || []).map((row) => [row.form_id, row]));
+  return json({ ok: true, canEdit, forms: (forms || []).map((row) => formView(row, byForm.get(row.id))) });
+}
+
+async function saveDepartmentForm(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Formuláře spravuje Chief oddělení.' }, 403);
+  const title = String(body?.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const description = String(body?.description || '').trim().slice(0, 1000);
+  const fields = cleanFormFields(body?.fields);
+  if (title.length < 2) return json({ ok: false, error: 'Dej formuláři název.' }, 400);
+  if (!fields.some((field) => field.type !== 'heading')) return json({ ok: false, error: 'Formulář potřebuje aspoň jedno pole k vyplnění.' }, 400);
+  const nowIso = new Date().toISOString();
+  const active = body?.active === false ? 0 : 1;
+  if (body?.id) {
+    const row = await env.DB.prepare('SELECT id FROM department_forms WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
+    if (!row) return json({ ok: false, error: 'Formulář nenalezen.' }, 404);
+    await env.DB.prepare('UPDATE department_forms SET title = ?2, description = ?3, fields = ?4, active = ?5, updated_at = ?6 WHERE id = ?1')
+      .bind(row.id, title, description || null, JSON.stringify(fields), active, nowIso).run();
+    await logActivity(env, session, 'department.form_update', title, { departmentId });
+    return json({ ok: true, id: row.id });
+  }
+  const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM department_forms WHERE department_id = ?1').bind(departmentId).first();
+  const id = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO department_forms (id, department_id, title, description, fields, active, sort_order, created_at, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8)')
+    .bind(id, departmentId, title, description || null, JSON.stringify(fields), active, (last?.n || 0) + 10, nowIso, session.displayName || null).run();
+  await logActivity(env, session, 'department.form_create', title, { departmentId });
+  return json({ ok: true, id });
+}
+
+async function deleteDepartmentForm(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Formuláře spravuje Chief oddělení.' }, 403);
+  const row = await env.DB.prepare('SELECT id, title FROM department_forms WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
+  if (!row) return json({ ok: false, error: 'Formulář nenalezen.' }, 404);
+  // filled-in entries are records: they stay (with their own copy of the fields)
+  await env.DB.prepare('DELETE FROM department_forms WHERE id = ?1').bind(row.id).run();
+  await logActivity(env, session, 'department.form_delete', row.title, { departmentId });
+  return json({ ok: true });
+}
+
+async function listDepartmentFormEntries(request, env, session) {
+  const url = new URL(request.url);
+  const departmentId = String(url.searchParams.get('departmentId') || '');
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const canEdit = await canEditDepartment(env, session, departmentId);
+  const formId = String(url.searchParams.get('formId') || '');
+  const id = String(url.searchParams.get('id') || '');
+  const where = ['department_id = ?1'];
+  const args = [departmentId];
+  if (!canEdit) { args.push(session.sub); where.push(`author_id = ?${args.length}`); }
+  if (formId) { args.push(formId); where.push(`form_id = ?${args.length}`); }
+  if (id) { args.push(id); where.push(`id = ?${args.length}`); }
+  const { results } = await env.DB.prepare(`SELECT * FROM department_form_entries WHERE ${where.join(' AND ')} ORDER BY CASE status WHEN 'new' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`).bind(...args).all();
+  return json({ ok: true, canEdit, entries: (results || []).map(formEntryView) });
+}
+
+function cleanFormAnswers(fields, input) {
+  const answers = {};
+  const missing = [];
+  for (const field of fields) {
+    if (field.type === 'heading') continue;
+    const raw = input?.[field.key];
+    let value;
+    if (field.type === 'checkbox') value = raw === true;
+    else if (field.type === 'number') value = raw === '' || raw === null || raw === undefined || !Number.isFinite(Number(raw)) ? '' : String(Number(raw));
+    else if (field.type === 'date') value = isYmd(String(raw || '')) ? String(raw) : '';
+    else if (field.type === 'select') value = field.options.includes(String(raw || '')) ? String(raw) : '';
+    else value = String(raw ?? '').trim().slice(0, field.type === 'textarea' ? 6000 : 300);
+    if (field.required && (value === '' || value === false)) missing.push(field.label);
+    answers[field.key] = value;
+  }
+  return { answers, missing };
+}
+
+async function saveDepartmentFormEntry(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const nowIso = new Date().toISOString();
+  if (body?.id) {
+    const entry = await env.DB.prepare('SELECT * FROM department_form_entries WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
+    if (!entry || entry.author_id !== session.sub) return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
+    if (entry.status === 'checked') return json({ ok: false, error: 'Zkontrolovaný záznam už upravit nejde.' }, 400);
+    const { answers, missing } = cleanFormAnswers(JSON.parse(entry.fields || '[]'), body?.answers);
+    if (missing.length) return json({ ok: false, error: `Vyplň: ${missing.join(', ')}.` }, 400);
+    await env.DB.prepare("UPDATE department_form_entries SET answers = ?2, status = 'new', updated_at = ?3 WHERE id = ?1").bind(entry.id, JSON.stringify(answers), nowIso).run();
+    return json({ ok: true, id: entry.id });
+  }
+  const form = await env.DB.prepare('SELECT * FROM department_forms WHERE id = ?1 AND department_id = ?2 AND active = 1').bind(String(body?.formId || ''), departmentId).first();
+  if (!form) return json({ ok: false, error: 'Formulář nenalezen.' }, 404);
+  const fields = JSON.parse(form.fields || '[]');
+  const { answers, missing } = cleanFormAnswers(fields, body?.answers);
+  if (missing.length) return json({ ok: false, error: `Vyplň: ${missing.join(', ')}.` }, 400);
+  const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
+  const authorName = member ? `${member.tag}-${member.number} ${member.full_name}` : session.displayName || '';
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO department_form_entries (id, form_id, department_id, author_id, author_name, form_title, fields, answers, status, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new', ?9, ?9)`
+  ).bind(id, form.id, departmentId, session.sub, authorName, form.title, form.fields, JSON.stringify(answers), nowIso).run();
+  const chiefs = (await departmentChiefIds(env, [departmentId])).filter((discordId) => discordId !== session.sub);
+  for (const discordId of chiefs) await notify(env, discordId, 'department_form', `📋 ${authorName} vyplnil/a formulář „${form.title}“.`, `department/${departmentId}/forms/entry-${id}`);
+  return json({ ok: true, id });
+}
+
+async function reviewDepartmentFormEntry(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Záznamy kontroluje Chief oddělení.' }, 403);
+  const status = String(body?.status || '');
+  if (!['checked', 'returned', 'new'].includes(status)) return json({ ok: false, error: 'Neznámý stav.' }, 400);
+  const entry = await env.DB.prepare('SELECT * FROM department_form_entries WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
+  if (!entry) return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
+  const note = String(body?.note || '').trim().slice(0, 1000);
+  if (status === 'returned' && note.length < 3) return json({ ok: false, error: 'Napiš, co je potřeba opravit.' }, 400);
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare('UPDATE department_form_entries SET status = ?2, review_note = ?3, reviewed_by_name = ?4, reviewed_at = ?5, updated_at = ?5 WHERE id = ?1')
+    .bind(entry.id, status, note || null, status === 'new' ? null : session.displayName || null, nowIso).run();
+  if (status !== 'new' && entry.author_id !== session.sub) {
+    await notify(env, entry.author_id, 'department_form', status === 'checked' ? `✅ Tvůj záznam „${entry.form_title}“ byl zkontrolován.` : `↩️ Tvůj záznam „${entry.form_title}“ je vrácený k opravě: ${note}`, `department/${departmentId}/forms/entry-${entry.id}`);
+  }
+  return json({ ok: true });
+}
+
+async function deleteDepartmentFormEntry(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  const entry = await env.DB.prepare('SELECT * FROM department_form_entries WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
+  if (!entry) return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
+  const chief = await canEditDepartment(env, session, departmentId);
+  if (!chief && !(entry.author_id === session.sub && entry.status !== 'checked')) return json({ ok: false, error: 'Tenhle záznam smazat nemůžeš.' }, 403);
+  await env.DB.prepare('DELETE FROM department_form_entries WHERE id = ?1').bind(entry.id).run();
+  await logActivity(env, session, 'department.form_entry_delete', entry.form_title, { departmentId });
+  return json({ ok: true });
+}
+
+// ---------- Administrace → Přehled oddělení ----------
+async function departmentsOverview(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const nowIso = new Date().toISOString();
+  const [departments, { results: links }, { results: messages }, { results: checks }, { results: tasks }, { results: done }, { results: accreditations }, { results: forms }, { results: news }] = await Promise.all([
+    loadRosterDepartments(env),
+    env.DB.prepare('SELECT d.department_id, d.discord_id, d.is_chief, m.full_name, m.tag, m.number FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1').all(),
+    env.DB.prepare("SELECT department_id, COUNT(*) AS n, MIN(updated_at) AS oldest FROM leadership_threads WHERE department_id IS NOT NULL AND status = 'open' GROUP BY department_id").all(),
+    env.DB.prepare(`SELECT c.department_id, c.id, c.created_at, c.deadline, (SELECT COUNT(*) FROM activity_check_acks a WHERE a.check_id = c.id) AS acked
+                    FROM activity_checks c WHERE c.department_id IS NOT NULL AND c.created_at = (SELECT MAX(x.created_at) FROM activity_checks x WHERE x.department_id = c.department_id)`).all(),
+    env.DB.prepare('SELECT department_id, COUNT(*) AS n FROM department_tasks GROUP BY department_id').all(),
+    env.DB.prepare('SELECT department_id, discord_id, COUNT(*) AS n FROM department_task_progress GROUP BY department_id, discord_id').all(),
+    env.DB.prepare("SELECT department_id, COUNT(*) AS n FROM department_accreditation_requests WHERE status = 'pending' GROUP BY department_id").all(),
+    env.DB.prepare("SELECT department_id, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS waiting FROM department_form_entries GROUP BY department_id").all(),
+    env.DB.prepare('SELECT department_id, MAX(created_at) AS last FROM announcements WHERE department_id IS NOT NULL GROUP BY department_id').all(),
+  ]);
+  const by = (rows, key = 'department_id') => new Map((rows || []).map((row) => [row[key], row]));
+  const messageBy = by(messages);
+  const checkBy = by(checks);
+  const taskBy = by(tasks);
+  const accBy = by(accreditations);
+  const formBy = by(forms);
+  const newsBy = by(news);
+  return json({
+    ok: true,
+    departments: departments.map((department) => {
+      const people = (links || []).filter((row) => row.department_id === department.id);
+      const taskTotal = taskBy.get(department.id)?.n || 0;
+      const finished = taskTotal ? (done || []).filter((row) => row.department_id === department.id && row.n >= taskTotal && people.some((p) => p.discord_id === row.discord_id)).length : 0;
+      const check = checkBy.get(department.id);
+      return {
+        id: department.id,
+        name: department.name,
+        members: people.length,
+        chiefs: people.filter((row) => row.is_chief).map((row) => `${row.tag}-${row.number} ${row.full_name}`),
+        openMessages: messageBy.get(department.id)?.n || 0,
+        oldestOpenMessage: messageBy.get(department.id)?.oldest || null,
+        lastCheck: check ? { createdAt: check.created_at, deadline: check.deadline, open: check.deadline > nowIso, acked: check.acked } : null,
+        progress: taskTotal ? { tasks: taskTotal, finished } : null,
+        pendingAccreditations: accBy.get(department.id)?.n || 0,
+        formsWaiting: formBy.get(department.id)?.waiting || 0,
+        lastAnnouncement: newsBy.get(department.id)?.last || null,
+      };
+    }),
+  });
 }
 
 // ---------- "Zaměstnanci": a folder per member, kept by the Chief ----------
@@ -5068,6 +5339,7 @@ async function setDepartmentTaskProgress(request, env, session) {
     `INSERT INTO department_task_progress (task_id, discord_id, department_id, done_at, done_by_name, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
      ON CONFLICT(task_id, discord_id) DO UPDATE SET done_at = ?4, done_by_name = ?5, note = ?6`
   ).bind(taskId, discordId, departmentId, done.at, done.by || null, done.note || null).run();
+  const granted = await grantStagePermissions(env, departmentId, discordId, taskId);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   const counts = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM department_tasks WHERE department_id = ?1) AS total,
@@ -5079,7 +5351,7 @@ async function setDepartmentTaskProgress(request, env, session) {
       ? `🎉 Splnil/a jsi všechny úkoly v oddělení ${department?.name || ''}.`
       : `✅ ${session.displayName || 'Chief'} ti potvrdil/a úkol „${task.title}“ (${department?.name || 'oddělení'}).`, `department/${departmentId}/progress`);
   }
-  return json({ ok: true, done, allDone: Boolean(all) });
+  return json({ ok: true, done, allDone: Boolean(all), granted });
 }
 
 // ---------- department announcements ----------

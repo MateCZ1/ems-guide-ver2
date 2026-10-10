@@ -3666,6 +3666,44 @@
   }
 
   // ---------- Administrace → Kontrola aktivity ----------
+  // Administrace → Přehled oddělení
+  async function renderDepartmentsOverview() {
+    const container = $('#adminList');
+    let data;
+    try {
+      data = await fetchJson('/api/admin/departments/overview');
+    } catch (error) {
+      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const daysAgo = (iso) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400e3) : null);
+    const card = (department) => {
+      const warnings = [];
+      if (!department.chiefs.length) warnings.push('nemá chiefa');
+      const oldest = daysAgo(department.oldestOpenMessage);
+      if (department.openMessages && oldest >= 3) warnings.push(`zpráva čeká ${oldest} dní`);
+      const check = department.lastCheck;
+      const progress = department.progress;
+      return `<article class="do-card${warnings.length ? ' warn' : ''}">
+        <div class="do-head">
+          <a href="#department/${encodeURIComponent(department.id)}"><b>${escapeHtml(department.name)}</b></a>
+          <span>${czechCount(department.members, 'člen', 'členové', 'členů')}</span>
+        </div>
+        <p class="do-chief">${department.chiefs.length ? `👑 ${department.chiefs.map(escapeHtml).join(', ')}` : '<span class="do-bad">Bez chiefa</span>'}</p>
+        <dl class="do-stats">
+          <div><dt>Zprávy čekající na chiefa</dt><dd class="${department.openMessages ? 'do-attn' : ''}">${department.openMessages}</dd></div>
+          <div><dt>Žádosti o akreditaci</dt><dd class="${department.pendingAccreditations ? 'do-attn' : ''}">${department.pendingAccreditations}</dd></div>
+          <div><dt>Formuláře ke kontrole</dt><dd class="${department.formsWaiting ? 'do-attn' : ''}">${department.formsWaiting}</dd></div>
+          <div><dt>Postup — vše splněno</dt><dd>${progress ? `${progress.finished} z ${department.members}` : '—'}</dd></div>
+          <div><dt>Poslední kontrola aktivity</dt><dd>${check ? `${check.acked} z ${department.members}${check.open ? ' (běží)' : ''}` : '—'}</dd></div>
+          <div><dt>Poslední oznámení</dt><dd>${department.lastAnnouncement ? escapeHtml(formatEditDate(department.lastAnnouncement)) : '—'}</dd></div>
+        </dl>
+        ${warnings.length ? `<p class="do-warn">⚠️ ${warnings.map(escapeHtml).join(' · ')}</p>` : ''}
+      </article>`;
+    };
+    container.innerHTML = data.departments.length ? `<div class="do-grid">${data.departments.map(card).join('')}</div>` : '<div class="empty-card">Zatím žádná oddělení.</div>';
+  }
+
   async function renderActivityCheckAdmin() {
     const list = $('#adminList');
     let data;
@@ -8456,6 +8494,7 @@
   const ADMIN_SECTIONS = [
     { key: 'overview', label: 'Co čeká na vyřízení', desc: 'Co právě čeká na vyřízení.' },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
+    { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
     { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
@@ -8519,7 +8558,7 @@
   // Admin menu split into three blocks instead of 15 items in a row.
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
-    ['Lidé', ['leaves', 'activitycheck']],
+    ['Lidé', ['leaves', 'activitycheck', 'departments']],
     ['Služba', ['msu', 'bonuses', 'finance', 'contracts']],
     ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
   ];
@@ -8599,6 +8638,7 @@
     else if (state.adminTab === 'backups') await renderBackupsAdmin();
     else if (state.adminTab === 'provoz') await renderOperationsSettings();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
+    else if (state.adminTab === 'departments') await renderDepartmentsOverview();
     else if (state.adminTab === 'activitycheck') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : renderActivityCheckAdmin());
     else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
@@ -9430,6 +9470,7 @@
     if (nodeId === 'news') return renderDepartmentNews();
     if (nodeId === 'people') return renderDepartmentPeople(departmentPageCache.subId);
     if (nodeId === 'messages') return renderDepartmentMessages(departmentPageCache.subId);
+    if (nodeId === 'forms') return renderDepartmentForms(departmentPageCache.subId);
     if (nodeId === 'permissions') return renderDepartmentPermissions();
     if (nodeId === 'activity' && departmentPageCache.canEdit) return renderDepartmentActivity();
     if (nodeId === 'rules') return renderDepartmentRules();
@@ -9675,6 +9716,7 @@
         ${link('news', 'megaphone', 'Oznámení', badge(pending.announcements, 'Čeká na tvoje potvrzení'))}
         ${link('rules', 'scale', 'Předpisy', badge(pending.rules ? 1 : 0, 'Nová verze k potvrzení'))}
         ${link('messages', 'mail', canEdit ? 'Zprávy od členů' : 'Zpráva chiefovi')}
+        ${link('forms', 'note', 'Formuláře')}
         ${link('progress', 'checklist', 'Postup')}
         ${link('permissions', 'award', 'Oprávnění')}
         ${canEdit ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
@@ -10036,10 +10078,15 @@
       ? 'Oprávnění, která v oddělení uděluješ — např. „Samostatná anestezie“. Můžou mít platnost na počet dní. Platná oprávnění jsou vidět i u člověka v seznamu zaměstnanců.'
       : 'Oprávnění oddělení a která z nich máš ty.');
     let data;
+    let stages = [];
     try {
       const response = await fetch(`/api/department/permissions?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' });
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Oprávnění se nepodařilo načíst.');
+      if (data.canEdit) {
+        const checklist = await fetch(`/api/department/checklist?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+        stages = [...new Set((checklist?.tasks || []).map((task) => task.stage).filter(Boolean))];
+      }
     } catch (error) {
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
@@ -10068,6 +10115,7 @@
       <b>${permission ? 'Upravit oprávnění' : 'Nové oprávnění'}</b>
       <input type="text" class="dp-name" maxlength="100" placeholder="Název, např. Samostatná anestezie" value="${escapeHtml(permission?.name || '')}">
       <textarea class="dp-desc" rows="2" maxlength="600" placeholder="Co přesně smí (nepovinné)">${escapeHtml(permission?.description || '')}</textarea>
+      <label class="dn-days">Udělit automaticky po splnění fáze Postupu <select class="dp-stage"><option value="">— ne, jen ručně —</option>${[...new Set([...stages, ...(permission?.stage ? [permission.stage] : [])])].map((stage) => `<option${stage === permission?.stage ? ' selected' : ''}>${escapeHtml(stage)}</option>`).join('')}</select></label>
       <label class="dn-days">Platnost <select class="dp-days">${[['', 'bez omezení'], ['30', '30 dní'], ['60', '60 dní'], ['90', '90 dní'], ['180', '180 dní'], ['365', '1 rok']].map(([value, label]) => `<option value="${value}"${String(permission?.validDays || '') === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
       <div class="ct-actions"><button type="button" class="btn primary small" data-dp-save>${permission ? 'Uložit' : 'Vytvořit'}</button>${permission ? '<button type="button" class="btn ghost small" data-dp-cancel>Zrušit</button>' : ''}</div>
     </form>`;
@@ -10084,7 +10132,7 @@
             <button type="button" class="btn ghost small danger" data-dp-delete="${escapeHtml(permission.id)}">Smazat</button>
           </span></div>
           ${permission.description ? `<p class="dn-text">${escapeHtml(permission.description)}</p>` : ''}
-          <small class="df-meta">${escapeHtml(validity(permission))} · má ${holderIds.size}</small>
+          <small class="df-meta">${escapeHtml(validity(permission))} · má ${holderIds.size}${permission.stage ? ` · uděluje se automaticky po fázi „${escapeHtml(permission.stage)}“` : ''}</small>
           ${holders.length ? `<ul class="dp-holders">${holders.map(holderHtml).join('')}</ul>` : ''}
           ${candidates.length ? `<div class="dp-grant">
             <select data-dp-person="${escapeHtml(permission.id)}" aria-label="Komu udělit"><option value="">— udělit členovi —</option>${candidates.map((member) => `<option value="${escapeHtml(member.discordId)}">${escapeHtml(member.fullName)} (${escapeHtml(member.callsign)})</option>`).join('')}</select>
@@ -10097,7 +10145,7 @@
         const button = event.currentTarget;
         button.disabled = true;
         try {
-          await postJson('/api/department/permissions', { departmentId: department.id, id: form.dataset.dpForm || undefined, name: $('.dp-name', form).value, description: $('.dp-desc', form).value, validDays: Number($('.dp-days', form).value) || null });
+          await postJson('/api/department/permissions', { departmentId: department.id, id: form.dataset.dpForm || undefined, name: $('.dp-name', form).value, description: $('.dp-desc', form).value, validDays: Number($('.dp-days', form).value) || null, stage: $('.dp-stage', form).value });
           showToast('Oprávnění uloženo.');
           reload();
         } catch (error) { alert(error.message); button.disabled = false; }
@@ -10133,6 +10181,244 @@
     $$('[data-dp-revoke]', body).forEach((button) => button.onclick = async () => {
       if (!confirm('Odebrat oprávnění?')) return;
       try { await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpRevoke, discordId: button.dataset.person }, 'DELETE'); showToast('Oprávnění odebráno.'); reload(); } catch (error) { alert(error.message); }
+    });
+  }
+
+  // ----- "Formuláře": the Chief builds forms, members fill them in -----
+  const FORM_FIELD_TYPES = [
+    ['text', 'Krátký text'], ['textarea', 'Dlouhý text'], ['number', 'Číslo'], ['date', 'Datum'],
+    ['select', 'Výběr z možností'], ['checkbox', 'Zaškrtávací políčko'], ['heading', 'Nadpis oddílu'],
+  ];
+  const FORM_ENTRY_STATES = { new: ['Čeká na kontrolu', 'pending'], checked: ['Zkontrolováno', 'approved'], returned: ['Vráceno k opravě', 'rejected'] };
+
+  async function renderDepartmentForms(subId) {
+    const { department, canEdit } = departmentPageCache;
+    const body = deptNodeShell('forms', 'Formuláře', canEdit
+      ? 'Vlastní formuláře oddělení — třeba operační protokol nebo hlášení ze směny. Členové je vyplní tady na webu a ty je zkontroluješ.'
+      : 'Formuláře, které oddělení vyplňuje — vyplníš je tady a vedení oddělení je zkontroluje.');
+    const sub = subId || '';
+    try {
+      if (sub === 'new' && canEdit) return drawFormBuilder(body, null);
+      if (sub.startsWith('edit-') && canEdit) {
+        const list = await fetchJson(`/api/department/forms?departmentId=${encodeURIComponent(department.id)}`);
+        return drawFormBuilder(body, list.forms.find((form) => form.id === sub.slice(5)) || null);
+      }
+      if (sub.startsWith('fill-')) {
+        const list = await fetchJson(`/api/department/forms?departmentId=${encodeURIComponent(department.id)}`);
+        const form = list.forms.find((item) => item.id === sub.slice(5));
+        if (!form) throw new Error('Formulář nenalezen.');
+        return drawFormFill(body, form, null);
+      }
+      if (sub.startsWith('entry-')) {
+        const data = await fetchJson(`/api/department/form-entries?departmentId=${encodeURIComponent(department.id)}&id=${encodeURIComponent(sub.slice(6))}`);
+        if (!data.entries[0]) throw new Error('Záznam nenalezen.');
+        return drawFormEntry(body, data.entries[0], data.canEdit);
+      }
+      const [list, entries] = await Promise.all([
+        fetchJson(`/api/department/forms?departmentId=${encodeURIComponent(department.id)}`),
+        fetchJson(`/api/department/form-entries?departmentId=${encodeURIComponent(department.id)}`),
+      ]);
+      drawFormList(body, list, entries.entries);
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  async function fetchJson(url) {
+    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst data.');
+    return data;
+  }
+
+  const formsHref = (sub = '') => `${departmentHref('forms')}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
+
+  function formEntryRow(entry, showAuthor) {
+    const [label, cls] = FORM_ENTRY_STATES[entry.status] || FORM_ENTRY_STATES.new;
+    return `<a class="dt-row" href="${formsHref(`entry-${entry.id}`)}">
+      <span class="dt-main"><b>${escapeHtml(entry.formTitle)}</b><small>${showAuthor ? `${escapeHtml(entry.authorName)} · ` : ''}${escapeHtml(formatEditDate(entry.createdAt))}</small></span>
+      <span class="promo-status ${cls}">${label}</span>
+    </a>`;
+  }
+
+  function drawFormList(body, { canEdit, forms }, entries) {
+    const waiting = entries.filter((entry) => entry.status === 'new').length;
+    body.innerHTML = `
+      ${canEdit ? `<div class="qa-toolbar"><a class="btn primary" href="${formsHref('new')}">+ Nový formulář</a></div>` : ''}
+      <div class="dp-list">${forms.map((form) => `<article class="dp-card${form.active ? '' : ' df-inactive'}">
+        <div class="dp-head"><b>${escapeHtml(form.title)}</b><span class="dp-tools">
+          ${form.active ? `<a class="btn primary small" href="${formsHref(`fill-${form.id}`)}">Vyplnit</a>` : '<span class="df-share">Skrytý — členové ho nevidí</span>'}
+          ${canEdit ? `<a class="btn ghost small" href="${formsHref(`edit-${form.id}`)}">Upravit</a>` : ''}
+        </span></div>
+        ${form.description ? `<p class="dn-text">${escapeHtml(form.description)}</p>` : ''}
+        <small class="df-meta">${czechCount(form.fields.filter((field) => field.type !== 'heading').length, 'pole', 'pole', 'polí')} · ${canEdit ? `${czechCount(form.entries, 'záznam', 'záznamy', 'záznamů')}${form.waiting ? ` · ${form.waiting} čeká na kontrolu` : ''}` : `vyplnil/a jsi ${form.entries}×`}</small>
+      </article>`).join('') || `<div class="empty-card">${canEdit ? 'Zatím žádný formulář. Vytvoř první tlačítkem nahoře.' : 'Oddělení zatím nemá žádné formuláře.'}</div>`}</div>
+      <h2 class="df-subhead">${canEdit ? `Vyplněné záznamy${waiting ? ` <span class="dn-chip">${waiting} čeká</span>` : ''}` : 'Moje záznamy'}</h2>
+      <div class="dt-list">${entries.map((entry) => formEntryRow(entry, canEdit)).join('') || `<div class="empty-card">${canEdit ? 'Zatím nikdo nic nevyplnil.' : 'Zatím jsi nic nevyplnil/a.'}</div>`}</div>`;
+  }
+
+  function drawFormBuilder(body, form) {
+    const { department } = departmentPageCache;
+    const fields = form ? form.fields.map((field) => ({ ...field })) : [{ type: 'text', label: '', required: true }];
+    const fieldCard = (field, index) => `<li class="qa-card ff-card" data-key="${escapeHtml(field.key || '')}">
+      <div class="qa-card-head">
+        <b class="qa-card-no">Pole ${index + 1}</b>
+        <div class="qa-card-tools">
+          <button type="button" class="btn ghost small" data-ff-up aria-label="Posunout nahoru">↑</button>
+          <button type="button" class="btn ghost small" data-ff-down aria-label="Posunout dolů">↓</button>
+          <button type="button" class="btn ghost small danger" data-ff-remove>Odebrat</button>
+        </div>
+      </div>
+      <div class="dc-edit-row">
+        <label class="qa-field"><span>Typ</span><select class="ff-type">${FORM_FIELD_TYPES.map(([value, label]) => `<option value="${value}"${field.type === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label class="qa-field"><span>Popisek</span><input type="text" class="ff-label" maxlength="120" value="${escapeHtml(field.label || '')}" placeholder="např. Jméno pacienta"></label>
+      </div>
+      <label class="qa-field ff-options"${field.type === 'select' ? '' : ' hidden'}><span>Možnosti <em>(každá na nový řádek)</em></span><textarea class="ff-opts" rows="3">${escapeHtml((field.options || []).join('\n'))}</textarea></label>
+      <label class="dt-check ff-required"${field.type === 'heading' ? ' hidden' : ''}><input type="checkbox" class="ff-req"${field.required ? ' checked' : ''}> Povinné</label>
+    </li>`;
+    body.innerHTML = `
+      <p><a class="back-link" href="${formsHref()}">← Formuláře</a></p>
+      <form class="qa-editor" id="ffEditor" onsubmit="return false">
+        <label class="qa-field"><span>Název formuláře</span><input type="text" id="ffTitle" maxlength="120" value="${escapeHtml(form?.title || '')}" placeholder="např. Operační protokol"></label>
+        <label class="qa-field"><span>Popis <em>(nepovinné — kdy a proč se vyplňuje)</em></span><textarea id="ffDesc" rows="2" maxlength="1000">${escapeHtml(form?.description || '')}</textarea></label>
+        <ol class="qa-cards" id="ffCards">${fields.map(fieldCard).join('')}</ol>
+        <button type="button" class="qa-add" id="ffAdd">+ Přidat pole</button>
+        <label class="dt-check"><input type="checkbox" id="ffActive"${!form || form.active ? ' checked' : ''}> Členové formulář vidí a můžou ho vyplňovat</label>
+        <div class="qa-savebar">
+          <span class="qa-status">${form ? 'Úpravy se projeví u nových záznamů; vyplněné zůstanou, jak byly.' : 'Nový formulář'}</span>
+          ${form ? '<button type="button" class="btn ghost danger" id="ffDelete">Smazat formulář</button>' : ''}
+          <button type="button" class="btn primary" id="ffSave">Uložit formulář</button>
+        </div>
+      </form>`;
+    const list = $('#ffCards');
+    const refresh = () => $$('.ff-card', list).forEach((card, index) => {
+      $('.qa-card-no', card).textContent = `Pole ${index + 1}`;
+      $('[data-ff-up]', card).disabled = index === 0;
+      $('[data-ff-down]', card).disabled = index === $$('.ff-card', list).length - 1;
+    });
+    list.addEventListener('change', (event) => {
+      if (!event.target.classList.contains('ff-type')) return;
+      const card = event.target.closest('.ff-card');
+      $('.ff-options', card).hidden = event.target.value !== 'select';
+      $('.ff-required', card).hidden = event.target.value === 'heading';
+    });
+    list.addEventListener('click', (event) => {
+      const card = event.target.closest('.ff-card');
+      if (!card) return;
+      if (event.target.closest('[data-ff-up]') && card.previousElementSibling) list.insertBefore(card, card.previousElementSibling);
+      else if (event.target.closest('[data-ff-down]') && card.nextElementSibling) list.insertBefore(card.nextElementSibling, card);
+      else if (event.target.closest('[data-ff-remove]')) card.remove();
+      refresh();
+    });
+    $('#ffAdd').onclick = () => {
+      list.insertAdjacentHTML('beforeend', fieldCard({ type: 'text', label: '' }, $$('.ff-card', list).length));
+      refresh();
+      $('.ff-label', list.lastElementChild).focus();
+    };
+    $('#ffSave').onclick = async () => {
+      const payload = $$('.ff-card', list).map((card) => ({
+        key: card.dataset.key || undefined, type: $('.ff-type', card).value, label: $('.ff-label', card).value,
+        required: $('.ff-req', card).checked, options: $('.ff-opts', card).value.split('\n'),
+      }));
+      $('#ffSave').disabled = true;
+      try {
+        await postJson('/api/department/forms', { departmentId: department.id, id: form?.id, title: $('#ffTitle').value, description: $('#ffDesc').value, fields: payload, active: $('#ffActive').checked });
+        showToast('Formulář uložen.');
+        location.hash = formsHref().slice(1);
+      } catch (error) { alert(error.message); $('#ffSave').disabled = false; }
+    };
+    $('#ffDelete')?.addEventListener('click', async () => {
+      if (!confirm(`Smazat formulář „${form.title}“? Už vyplněné záznamy zůstanou.`)) return;
+      try { await postJson('/api/department/forms', { departmentId: department.id, id: form.id }, 'DELETE'); showToast('Formulář smazán.'); location.hash = formsHref().slice(1); } catch (error) { alert(error.message); }
+    });
+    refresh();
+  }
+
+  function formFieldInput(field, value) {
+    const id = `ffv-${field.key}`;
+    const required = field.required ? ' required' : '';
+    const label = `${escapeHtml(field.label)}${field.required ? ' <em class="ff-star">*</em>' : ''}`;
+    if (field.type === 'heading') return `<h3 class="ff-heading">${escapeHtml(field.label)}</h3>`;
+    if (field.type === 'checkbox') return `<label class="dt-check"><input type="checkbox" id="${id}" data-ff-key="${escapeHtml(field.key)}"${value === true ? ' checked' : ''}> ${label}</label>`;
+    if (field.type === 'textarea') return `<label class="qa-field"><span>${label}</span><textarea id="${id}" data-ff-key="${escapeHtml(field.key)}" rows="4"${required}>${escapeHtml(value || '')}</textarea></label>`;
+    if (field.type === 'select') return `<label class="qa-field"><span>${label}</span><select id="${id}" data-ff-key="${escapeHtml(field.key)}"${required}><option value="">— vyber —</option>${field.options.map((option) => `<option${option === value ? ' selected' : ''}>${escapeHtml(option)}</option>`).join('')}</select></label>`;
+    const type = field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text';
+    return `<label class="qa-field"><span>${label}</span><input type="${type}" id="${id}" data-ff-key="${escapeHtml(field.key)}" value="${escapeHtml(value ?? '')}"${required}></label>`;
+  }
+
+  // fills a form, or edits my own entry (entry set) that's waiting or was returned
+  function drawFormFill(body, form, entry) {
+    const { department } = departmentPageCache;
+    const fields = entry ? entry.fields : form.fields;
+    body.innerHTML = `
+      <p><a class="back-link" href="${entry ? formsHref(`entry-${entry.id}`) : formsHref()}">← ${entry ? 'Zpět na záznam' : 'Formuláře'}</a></p>
+      <form class="qa-editor ff-fill" id="ffFill" onsubmit="return false">
+        <header class="qa-editor-head"><h2>${escapeHtml(entry ? entry.formTitle : form.title)}</h2>${!entry && form.description ? `<p>${escapeHtml(form.description)}</p>` : ''}${entry?.status === 'returned' ? `<p class="ff-returned">↩️ Vráceno k opravě: ${escapeHtml(entry.reviewNote)}</p>` : ''}</header>
+        ${fields.map((field) => formFieldInput(field, entry?.answers?.[field.key])).join('')}
+        <p class="content-editor-error" id="ffError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary" id="ffSend">${entry ? 'Uložit a poslat ke kontrole' : 'Odeslat'}</button></div>
+      </form>`;
+    $$('textarea[data-ff-key]', body).forEach((textarea) => attachTextCheck(textarea));
+    if (!entry) $$('[data-ff-key]', body).forEach((input) => { if (input.tagName === 'TEXTAREA') bindDraft(input, `dept-form:${form.id}:${input.dataset.ffKey}`); });
+    $('#ffSend').onclick = async () => {
+      const answers = Object.fromEntries($$('[data-ff-key]', body).map((input) => [input.dataset.ffKey, input.type === 'checkbox' ? input.checked : input.value]));
+      const error = $('#ffError');
+      error.hidden = true;
+      $('#ffSend').disabled = true;
+      try {
+        const result = await postJson('/api/department/form-entries', { departmentId: department.id, formId: form?.id, id: entry?.id, answers });
+        $$('textarea[data-ff-key]', body).forEach((textarea) => { textarea.value = ''; textarea.dispatchEvent(new Event('input', { bubbles: true })); });
+        showToast(entry ? 'Uloženo a posláno ke kontrole.' : 'Formulář odeslán.');
+        location.hash = formsHref(`entry-${result.id}`).slice(1);
+      } catch (err) { error.textContent = err.message; error.hidden = false; $('#ffSend').disabled = false; }
+    };
+  }
+
+  function formAnswerHtml(field, value) {
+    if (field.type === 'heading') return `<h3 class="ff-heading">${escapeHtml(field.label)}</h3>`;
+    let shown;
+    if (field.type === 'checkbox') shown = value === true ? '✅ Ano' : '— Ne';
+    else if (field.type === 'date' && value) shown = escapeHtml(value.split('-').reverse().map(Number).join('. '));
+    else shown = value === '' || value === undefined || value === null ? '<span class="dept-widget-empty">nevyplněno</span>' : escapeHtml(String(value)).replace(/\n/g, '<br>');
+    return `<div class="ff-answer"><span>${escapeHtml(field.label)}</span><div>${shown}</div></div>`;
+  }
+
+  function drawFormEntry(body, entry, canEdit) {
+    const { department } = departmentPageCache;
+    const [label, cls] = FORM_ENTRY_STATES[entry.status] || FORM_ENTRY_STATES.new;
+    const mine = entry.authorId === state.userId;
+    body.innerHTML = `
+      <p><a class="back-link" href="${formsHref()}">← Formuláře</a></p>
+      <article class="ff-entry">
+        <header class="qa-editor-head">
+          <h2>${escapeHtml(entry.formTitle)}</h2>
+          <p><span class="promo-status ${cls}">${label}</span> ${escapeHtml(entry.authorName)} · ${escapeHtml(formatEditDate(entry.createdAt))}${entry.updatedAt !== entry.createdAt ? ` · upraveno ${escapeHtml(formatEditDate(entry.updatedAt))}` : ''}</p>
+          ${entry.reviewNote ? `<p class="ff-returned">${entry.status === 'returned' ? '↩️' : '💬'} ${escapeHtml(entry.reviewNote)}${entry.reviewedBy ? ` — ${escapeHtml(entry.reviewedBy)}` : ''}</p>` : ''}
+        </header>
+        <div class="ff-answers">${entry.fields.map((field) => formAnswerHtml(field, entry.answers[field.key])).join('')}</div>
+      </article>
+      ${canEdit ? `<div class="dn-form ff-review">
+        <b>Kontrola záznamu</b>
+        <textarea id="ffNote" rows="2" maxlength="1000" placeholder="Poznámka pro autora (při vrácení povinná)">${escapeHtml(entry.reviewNote)}</textarea>
+        <div class="ct-actions">
+          <button type="button" class="btn primary small" data-ff-review="checked">✅ Zkontrolováno</button>
+          <button type="button" class="btn ghost small" data-ff-review="returned">↩️ Vrátit k opravě</button>
+          <button type="button" class="btn ghost small danger" id="ffEntryDelete">Smazat záznam</button>
+        </div>
+      </div>` : ''}
+      ${!canEdit && mine && entry.status !== 'checked' ? `<div class="ct-actions"><button type="button" class="btn primary" id="ffEdit">Upravit záznam</button><button type="button" class="btn ghost danger" id="ffEntryDelete">Smazat</button></div>` : ''}`;
+    $$('[data-ff-review]', body).forEach((button) => button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await postJson('/api/department/form-entries/review', { departmentId: department.id, id: entry.id, status: button.dataset.ffReview, note: $('#ffNote').value });
+        showToast(button.dataset.ffReview === 'checked' ? 'Označeno jako zkontrolované.' : 'Vráceno autorovi k opravě.');
+        renderDepartmentForms(`entry-${entry.id}`);
+      } catch (error) { alert(error.message); button.disabled = false; }
+    });
+    $('#ffEdit')?.addEventListener('click', () => drawFormFill(body, null, entry));
+    $('#ffEntryDelete')?.addEventListener('click', async () => {
+      if (!confirm('Smazat tento záznam?')) return;
+      try { await postJson('/api/department/form-entries', { departmentId: department.id, id: entry.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = formsHref().slice(1); } catch (error) { alert(error.message); }
     });
   }
 
@@ -10364,6 +10650,7 @@
         const result = await postJson('/api/department/checklist/progress', { departmentId: departmentPageCache.department.id, discordId: member.discordId, taskId, done: !wasDone });
         if (result.done) member.done[taskId] = result.done; else delete member.done[taskId];
         if (result.allDone) showToast(`${member.fullName} má splněné všechny úkoly 🎉`);
+        else if (result.granted?.length) showToast(`Fáze splněna — ${member.fullName} získal/a: ${result.granted.join(', ')}`);
         drawDepartmentProgressMembers(body);
       } catch (error) { alert(error.message); button.disabled = false; }
     });
