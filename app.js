@@ -10196,23 +10196,6 @@
   // pages don't draw their own tree any more.
   function departmentTreeNavHtml() { return ''; }
 
-  function departmentTreeNavHtmlOld(activeId) {
-    const { department } = departmentPageCache;
-    return `<nav class="dept-tree" aria-label="Obsah oddělení">
-      <a class="dept-tree-home" href="${departmentHref(null)}">${icon('home')}${escapeHtml(department.name)}</a>
-      <div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'news' ? ' active' : ''}" href="${departmentHref('news')}">${icon('megaphone')}Oznámení</a></div>
-      <div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'rules' ? ' active' : ''}" href="${departmentHref('rules')}">${icon('scale')}Předpisy oddělení</a></div>
-      <div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'progress' ? ' active' : ''}" href="${departmentHref('progress')}">${icon('checklist')}Postup</a></div>
-      ${departmentPageCache.canEdit ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'tests' ? ' active' : ''}" href="${departmentHref('tests')}">${icon('clipboard')}Testy oddělení</a></div>` : ''}
-      ${department.coronerEnabled ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'deaths' ? ' active' : ''}" href="${departmentHref('deaths')}">${icon('clipboard')}Záznamy o úmrtí</a></div>` : ''}
-      ${department.uniformsEnabled ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'uniforms' ? ' active' : ''}" href="${departmentHref('uniforms')}">${icon('shirt')}Oblečení</a></div>` : ''}
-      ${departmentTree().map((section) => `<div class="dept-tree-group">
-        <a class="dept-tree-section${section.id === activeId ? ' active' : ''}" href="${departmentHref(section.id)}">${escapeHtml(section.title)}</a>
-        ${section.pages.map((page) => `<a class="dept-tree-page${page.id === activeId ? ' active' : ''}" href="${departmentHref(page.id)}">${escapeHtml(page.title)}</a>`).join('')}
-      </div>`).join('')}
-    </nav>`;
-  }
-
   function renderDepartmentNode(node) {
     const { department, canEdit } = departmentPageCache;
     const isSection = !node.parentId;
