@@ -3621,3 +3621,42 @@ a.dh-card:hover { border-color: var(--line-strong); background: var(--panel-soft
 .dept-logo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 260px; }
 .dept-logo-actions label.btn { cursor: pointer; }
 .dept-logo-actions small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+
+/* Oddělení — složky zaměstnanců */
+.df-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.df-person { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); text-decoration: none; }
+.df-person:hover { border-color: var(--line-strong); background: var(--panel-soft); }
+.df-person.former { opacity: .7; }
+.df-avatar { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--blue-soft); color: var(--blue); font-size: 13px; font-weight: 800; }
+.df-avatar.big { width: 56px; height: 56px; font-size: 18px; }
+.df-person-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.df-person-text b { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.df-person-text small { color: var(--muted); font-size: 12px; }
+.df-count { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.df-count .ico { width: 14px; height: 14px; }
+.df-count em { font-style: normal; font-weight: 400; color: var(--subtle); }
+.df-subhead { margin: 22px 0 4px; font-size: 16px; }
+.df-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.df-head h2 { margin: 0; font: 800 22px/1.2 var(--display); }
+.df-head small { color: var(--muted); font-size: 13px; }
+.df-summary { margin-bottom: 14px; }
+.df-tests { display: grid; gap: 3px; margin: 2px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.df-tests span { margin-right: 8px; color: var(--muted); font-size: 12px; }
+.df-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.df-form { display: grid; gap: 10px; margin-bottom: 14px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 14px; background: var(--panel); }
+.df-form input[type="text"], .df-form textarea { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 14px; }
+.df-form textarea { line-height: 1.5; resize: vertical; }
+.df-form input:focus, .df-form textarea:focus { outline: 0; border-color: var(--accent); }
+.df-items { display: grid; gap: 10px; }
+.df-item { display: grid; gap: 6px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.df-item-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 10px; }
+.df-item-head b { font-size: 14.5px; }
+.df-share { padding: 1px 8px; border-radius: 999px; background: var(--panel-soft); color: var(--muted); font-size: 11.5px; font-weight: 700; }
+.df-share.on { background: var(--accent-soft); color: var(--accent); }
+.df-meta { color: var(--muted); font-size: 12px; }
+.df-note { font-size: 14px; line-height: 1.55; }
+.df-note > :first-child { margin-top: 0; }
+.df-note > :last-child { margin-bottom: 0; }
+.df-image { display: block; max-width: min(100%, 420px); max-height: 320px; border: 1px solid var(--line); border-radius: 10px; object-fit: contain; }
+.df-open { justify-self: start; }
+.df-actions { display: flex; flex-wrap: wrap; gap: 6px; }

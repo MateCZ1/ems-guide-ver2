@@ -283,6 +283,12 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/backups' && request.method === 'GET') return getBackups(env, session);
   if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
+  if (url.pathname === '/api/department/folders' && request.method === 'GET') return listDepartmentFolders(request, env, session);
+  if (url.pathname === '/api/department/folder' && request.method === 'GET') return getDepartmentFolder(request, env, session);
+  if (url.pathname === '/api/department/folder' && request.method === 'POST') return saveDepartmentFolderNote(request, env, session);
+  if (url.pathname === '/api/department/folder' && request.method === 'DELETE') return deleteDepartmentFolderItem(request, env, session);
+  if (url.pathname === '/api/department/folder/file' && request.method === 'POST') return uploadDepartmentFolderFile(request, env, session);
+  if (url.pathname === '/api/department/folder/file' && request.method === 'GET') return getDepartmentFolderFile(request, env, session);
   if (url.pathname === '/api/department/logo' && request.method === 'GET') return getDepartmentLogo(request, env);
   if (url.pathname === '/api/department/logo' && request.method === 'POST') return uploadDepartmentLogo(request, env, session);
   if (url.pathname === '/api/department/logo' && request.method === 'DELETE') return deleteDepartmentLogo(request, env, session);
@@ -4527,6 +4533,142 @@ async function saveDepartmentSettings(request, env, session) {
     .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0, coronerEnabled ? 1 : 0).run();
   await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets });
   return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled, coronerEnabled });
+}
+
+// ---------- "Zaměstnanci": a folder per member, kept by the Chief ----------
+// Notes and files about a member. Private to the Chief/admins unless shared,
+// then the member sees the item in "Moje složka". Folders outlive membership
+// (a former member's folder stays for the record).
+const DEPT_FOLDER_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+function folderItemView(row) {
+  return {
+    id: row.id, kind: row.kind, title: row.title, content: row.content || '', filename: row.filename || '', contentType: row.content_type || '',
+    size: row.size || 0, shared: Boolean(row.shared), createdAt: row.created_at, createdBy: row.created_by_name || '', updatedAt: row.updated_at,
+    url: row.kind === 'file' ? `/api/department/folder/file?id=${encodeURIComponent(row.id)}` : '',
+  };
+}
+
+async function listDepartmentFolders(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Složky zaměstnanců vidí jen Chief oddělení.' }, 403);
+  const [members, { results }] = await Promise.all([
+    departmentMembers(env, departmentId),
+    env.DB.prepare(
+      `SELECT i.discord_id, COUNT(*) AS n, MAX(i.updated_at) AS last, rm.tag, rm.number, rm.full_name
+       FROM department_member_items i LEFT JOIN roster_members rm ON rm.discord_id = i.discord_id
+       WHERE i.department_id = ?1 GROUP BY i.discord_id`
+    ).bind(departmentId).all(),
+  ]);
+  const counts = new Map((results || []).map((row) => [row.discord_id, row]));
+  const current = new Set(members.map((member) => member.discordId));
+  return json({
+    ok: true,
+    members: members.map((member) => ({ ...member, items: counts.get(member.discordId)?.n || 0, lastAt: counts.get(member.discordId)?.last || null })),
+    former: (results || []).filter((row) => !current.has(row.discord_id)).map((row) => ({
+      discordId: row.discord_id, fullName: row.full_name || row.discord_id, callsign: row.tag ? `${row.tag}-${row.number}` : '', items: row.n, lastAt: row.last,
+    })),
+  });
+}
+
+async function getDepartmentFolder(request, env, session) {
+  const url = new URL(request.url);
+  const departmentId = String(url.searchParams.get('departmentId') || '');
+  const discordId = String(url.searchParams.get('discordId') || session.sub);
+  const canEdit = await canEditDepartment(env, session, departmentId);
+  if (!canEdit && (discordId !== session.sub || !(await canViewDepartment(env, session, departmentId)))) return json({ ok: false, error: 'Tuhle složku nevidíš.' }, 403);
+  const [person, { results }] = await Promise.all([
+    env.DB.prepare('SELECT tag, number, full_name, phone, active FROM roster_members WHERE discord_id = ?1').bind(discordId).first(),
+    env.DB.prepare(`SELECT * FROM department_member_items WHERE department_id = ?1 AND discord_id = ?2 ${canEdit ? '' : 'AND shared = 1'} ORDER BY created_at DESC`).bind(departmentId, discordId).all(),
+  ]);
+  return json({
+    ok: true,
+    canEdit,
+    person: { discordId, fullName: person?.full_name || discordId, callsign: person ? `${person.tag}-${person.number}` : '', phone: person?.phone || '', active: Boolean(person?.active) },
+    items: (results || []).map(folderItemView),
+  });
+}
+
+async function saveDepartmentFolderNote(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Do složek zaměstnanců píše jen Chief oddělení.' }, 403);
+  const title = String(body?.title || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const content = String(body?.content || '').trim().slice(0, 20000);
+  if (!title) return json({ ok: false, error: 'Dej poznámce název.' }, 400);
+  const shared = body?.shared === true ? 1 : 0;
+  const nowIso = new Date().toISOString();
+  if (body?.id) {
+    const row = await env.DB.prepare('SELECT id, kind FROM department_member_items WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
+    if (!row) return json({ ok: false, error: 'Položka nenalezena.' }, 404);
+    if (row.kind === 'note') {
+      await env.DB.prepare('UPDATE department_member_items SET title = ?2, content = ?3, shared = ?4, updated_at = ?5 WHERE id = ?1').bind(row.id, title, content || null, shared, nowIso).run();
+    } else {
+      await env.DB.prepare('UPDATE department_member_items SET title = ?2, shared = ?3, updated_at = ?4 WHERE id = ?1').bind(row.id, title, shared, nowIso).run();
+    }
+    return json({ ok: true, id: row.id });
+  }
+  const discordId = String(body?.discordId || '');
+  const known = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first();
+  if (!known) return json({ ok: false, error: 'Člověk není v tomhle oddělení.' }, 404);
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    'INSERT INTO department_member_items (id, department_id, discord_id, kind, title, content, shared, created_at, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8)'
+  ).bind(id, departmentId, discordId, 'note', title, content || null, shared, nowIso, session.displayName || null).run();
+  await logActivity(env, session, 'department.folder_note', title, { departmentId, discordId });
+  if (shared && discordId !== session.sub) await notify(env, discordId, 'department_folder', `📁 Do tvé složky v oddělení přibylo: „${title}“.`, `department/${departmentId}/people`);
+  return json({ ok: true, id });
+}
+
+async function uploadDepartmentFolderFile(request, env, session) {
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  let form;
+  try { form = await request.formData(); } catch { return json({ ok: false, error: 'Neplatný požadavek.' }, 400); }
+  const departmentId = String(form.get('departmentId') || '');
+  const discordId = String(form.get('discordId') || '');
+  const file = form.get('file');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Do složek zaměstnanců přidává jen Chief oddělení.' }, 403);
+  if (!(file instanceof File)) return json({ ok: false, error: 'Chybí soubor.' }, 400);
+  if (!DEPT_ATTACHMENT_ALLOWED_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen obrázky (PNG/JPEG/WEBP/GIF) nebo PDF.' }, 400);
+  if (file.size > DEPT_FOLDER_FILE_MAX_BYTES) return json({ ok: false, error: 'Soubor je moc velký (max 5 MB).' }, 400);
+  const known = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first();
+  if (!known) return json({ ok: false, error: 'Člověk není v tomhle oddělení.' }, 404);
+  const id = crypto.randomUUID();
+  const filename = String(file.name || 'soubor').slice(0, 180);
+  const title = String(form.get('title') || '').replace(/\s+/g, ' ').trim().slice(0, 160) || filename;
+  const shared = form.get('shared') === '1' ? 1 : 0;
+  const key = `dept-folder/${departmentId}/${discordId}/${id}`;
+  await env.DEPT_FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO department_member_items (id, department_id, discord_id, kind, title, r2_key, filename, content_type, size, shared, created_at, created_by_name, updated_at)
+     VALUES (?1, ?2, ?3, 'file', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?10)`
+  ).bind(id, departmentId, discordId, title, key, filename, file.type, file.size, shared, nowIso, session.displayName || null).run();
+  await logActivity(env, session, 'department.folder_file', filename, { departmentId, discordId });
+  if (shared && discordId !== session.sub) await notify(env, discordId, 'department_folder', `📁 Do tvé složky v oddělení přibylo: „${title}“.`, `department/${departmentId}/people`);
+  return json({ ok: true, id });
+}
+
+async function getDepartmentFolderFile(request, env, session) {
+  const row = await env.DB.prepare('SELECT * FROM department_member_items WHERE id = ?1 AND kind = ?2').bind(String(new URL(request.url).searchParams.get('id') || ''), 'file').first();
+  if (!row) return json({ ok: false, error: 'Soubor nenalezen.' }, 404);
+  const allowed = (await canEditDepartment(env, session, row.department_id)) || (row.shared && row.discord_id === session.sub);
+  if (!allowed) return json({ ok: false, error: 'Tenhle soubor nevidíš.' }, 403);
+  const object = env.DEPT_FILES ? await env.DEPT_FILES.get(row.r2_key) : null;
+  if (!object) return json({ ok: false, error: 'Soubor nenalezen v úložišti.' }, 404);
+  return new Response(object.body, { headers: { ...securityHeaders(row.content_type), 'Content-Disposition': contentDisposition(row.filename) } });
+}
+
+async function deleteDepartmentFolderItem(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Ze složek maže jen Chief oddělení.' }, 403);
+  const row = await env.DB.prepare('SELECT * FROM department_member_items WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
+  if (!row) return json({ ok: false, error: 'Položka nenalezena.' }, 404);
+  await env.DB.prepare('DELETE FROM department_member_items WHERE id = ?1').bind(row.id).run();
+  if (row.r2_key && env.DEPT_FILES) await env.DEPT_FILES.delete(row.r2_key).catch(() => {});
+  await logActivity(env, session, 'department.folder_delete', row.title, { departmentId, discordId: row.discord_id });
+  return json({ ok: true });
 }
 
 // ---------- department logo ----------

@@ -9423,6 +9423,7 @@
     if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
     if (nodeId === 'progress') return renderDepartmentProgress(departmentPageCache.subId);
     if (nodeId === 'news') return renderDepartmentNews();
+    if (nodeId === 'people') return renderDepartmentPeople(departmentPageCache.subId);
     if (nodeId === 'rules') return renderDepartmentRules();
     if (nodeId === 'tests' && departmentPageCache.canEdit) return renderDepartmentTests(departmentPageCache.subId);
     const node = sections.find((item) => item.id === nodeId);
@@ -9666,6 +9667,7 @@
         ${link('news', 'megaphone', 'Oznámení', badge(pending.announcements, 'Čeká na tvoje potvrzení'))}
         ${link('rules', 'scale', 'Předpisy', badge(pending.rules ? 1 : 0, 'Nová verze k potvrzení'))}
         ${link('progress', 'checklist', 'Postup')}
+        ${link('people', canEdit ? 'users' : 'folder', canEdit ? 'Zaměstnanci' : 'Moje složka')}
         ${canEdit ? link('tests', 'clipboard', 'Testy oddělení') : ''}
         ${department.coronerEnabled ? link('deaths', 'clipboard', 'Záznamy o úmrtí') : ''}
         ${department.uniformsEnabled ? link('uniforms', 'shirt', 'Oblečení') : ''}
@@ -9740,6 +9742,164 @@
           <p>${escapeHtml(entry.message.length > 220 ? `${entry.message.slice(0, 220)}…` : entry.message)}</p>
         </a>`).join('') : `<p class="dept-widget-empty">${canEdit ? 'Zatím žádné oznámení — napiš první v části Oznámení.' : 'Teď tu žádné oznámení není.'}</p>`;
     }
+  }
+
+  // ----- "Zaměstnanci": a folder per member (Chief), "Moje složka" (member) -----
+  async function renderDepartmentPeople(subId) {
+    const { department, canEdit } = departmentPageCache;
+    if (!canEdit || subId) return renderDepartmentFolder(canEdit ? subId : null);
+    const body = deptNodeShell('people', 'Zaměstnanci', 'Složka ke každému členovi oddělení — poznámky z pohovorů, hodnocení, certifikáty, fotky. Položky vidí jen vedení oddělení, pokud je neoznačíš „vidí i zaměstnanec“.');
+    let data;
+    try {
+      const response = await fetch(`/api/department/folders?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Složky se nepodařilo načíst.');
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const card = (person, former = false) => `<a class="df-person${former ? ' former' : ''}" href="${departmentHref('people')}/${encodeURIComponent(person.discordId)}">
+      <span class="df-avatar" aria-hidden="true">${escapeHtml(departmentInitials(person.fullName))}</span>
+      <span class="df-person-text"><b>${escapeHtml(person.fullName)}</b><small>${escapeHtml(person.callsign || '')}${person.isChief ? ' · Chief' : ''}</small></span>
+      <span class="df-count">${person.items ? `${icon('folder')}${person.items}` : '<em>prázdná</em>'}</span>
+    </a>`;
+    body.innerHTML = `
+      <div class="df-people">${data.members.map((person) => card(person)).join('') || '<div class="empty-card">Oddělení zatím nemá žádné členy.</div>'}</div>
+      ${data.former.length ? `<h2 class="df-subhead">Bývalí členové</h2><p class="qa-summary">Jejich složky zůstávají pro záznam.</p><div class="df-people">${data.former.map((person) => card(person, true)).join('')}</div>` : ''}`;
+  }
+
+  async function renderDepartmentFolder(discordId) {
+    const { department, canEdit } = departmentPageCache;
+    const body = deptNodeShell('people', canEdit ? 'Složka zaměstnance' : 'Moje složka', canEdit
+      ? 'Poznámky a soubory k tomuto členovi. 🔒 = vidí jen vedení oddělení, 👁 = vidí i zaměstnanec.'
+      : 'Co ti vedení oddělení sdílelo — hodnocení, certifikáty, dokumenty.');
+    const query = `departmentId=${encodeURIComponent(department.id)}${discordId ? `&discordId=${encodeURIComponent(discordId)}` : ''}`;
+    let folder;
+    let progress = null;
+    let tests = [];
+    try {
+      const requests = [fetch(`/api/department/folder?${query}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json())];
+      if (canEdit) {
+        requests.push(fetch(`/api/department/checklist?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null));
+        requests.push(fetch(`/api/department/tests?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null));
+      }
+      const [folderResult, checklist, testList] = await Promise.all(requests);
+      if (!folderResult?.ok) throw new Error(folderResult?.error || 'Složku se nepodařilo načíst.');
+      folder = folderResult;
+      const person = checklist?.ok ? checklist.members.find((member) => member.discordId === folder.person.discordId) : null;
+      if (person && checklist.tasks.length) progress = checklistSummary(checklist.tasks, person.done);
+      tests = (testList?.tests || []).filter((test) => test.discordId === folder.person.discordId).slice(0, 4);
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const { person, items } = folder;
+    const testLabel = (test) => test.status === 'in_progress' ? 'píše' : test.status === 'cancelled' ? 'zrušeno' : test.grade === 'passed' ? '✅ prošel/a' : test.grade === 'failed' ? '❌ neprošel/a' : 'čeká na ohodnocení';
+    const itemHtml = (item) => {
+      const isImage = item.kind === 'file' && item.contentType.startsWith('image/');
+      return `<article class="df-item" data-item="${escapeHtml(item.id)}">
+        <div class="df-item-head">
+          <b>${item.kind === 'file' ? `${isImage ? '🖼' : '📄'} ` : ''}${escapeHtml(item.title)}</b>
+          ${canEdit ? `<span class="df-share${item.shared ? ' on' : ''}">${item.shared ? '👁 Vidí i zaměstnanec' : '🔒 Jen vedení'}</span>` : ''}
+        </div>
+        <small class="df-meta">${escapeHtml(item.createdBy || '')} · ${escapeHtml(formatEditDate(item.createdAt))}${item.updatedAt !== item.createdAt ? ` · upraveno ${escapeHtml(formatEditDate(item.updatedAt))}` : ''}</small>
+        ${item.kind === 'note' && item.content ? `<div class="df-note">${markdownToHtml(item.content, `df-${item.id}`)}</div>` : ''}
+        ${isImage ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener"><img class="df-image" src="${escapeHtml(item.url)}" alt="${escapeHtml(item.title)}" loading="lazy"></a>` : ''}
+        ${item.kind === 'file' && !isImage ? `<a class="btn ghost small df-open" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">Otevřít ${escapeHtml(item.filename)}</a>` : ''}
+        ${canEdit ? `<div class="df-actions">
+          ${item.kind === 'note' ? `<button type="button" class="btn ghost small" data-df-edit="${escapeHtml(item.id)}">Upravit</button>` : ''}
+          <button type="button" class="btn ghost small" data-df-share="${escapeHtml(item.id)}">${item.shared ? 'Skrýt před zaměstnancem' : 'Sdílet se zaměstnancem'}</button>
+          <button type="button" class="btn ghost small danger" data-df-delete="${escapeHtml(item.id)}">Smazat</button>
+        </div>` : ''}
+      </article>`;
+    };
+    const noteForm = (item = null) => `<form class="df-form" id="dfNoteForm" data-id="${escapeHtml(item?.id || '')}" onsubmit="return false">
+      <b>${item ? 'Upravit poznámku' : 'Nová poznámka'}</b>
+      <input type="text" id="dfNoteTitle" maxlength="160" placeholder="Název, např. Pohovor 10. 10." value="${escapeHtml(item?.title || '')}">
+      <textarea id="dfNoteText" rows="5" maxlength="20000" placeholder="Text poznámky…">${escapeHtml(item?.content || '')}</textarea>
+      <label class="dt-check"><input type="checkbox" id="dfNoteShared"${item?.shared ? ' checked' : ''}> Vidí i zaměstnanec (přijde mu upozornění)</label>
+      <div class="ct-actions"><button type="button" class="btn primary small" id="dfNoteSave">${item ? 'Uložit' : 'Přidat poznámku'}</button><button type="button" class="btn ghost small" data-df-cancel>Zrušit</button></div>
+    </form>`;
+    const fileForm = `<form class="df-form" id="dfFileForm" onsubmit="return false">
+      <b>Nahrát soubor</b>
+      <input type="file" id="dfFile" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf">
+      <input type="text" id="dfFileTitle" maxlength="160" placeholder="Název (nepovinné), např. Certifikát ACLS">
+      <label class="dt-check"><input type="checkbox" id="dfFileShared"> Vidí i zaměstnanec</label>
+      <small class="df-meta">Obrázek nebo PDF, nejvýš 5 MB.</small>
+      <div class="ct-actions"><button type="button" class="btn primary small" id="dfFileSave">Nahrát</button><button type="button" class="btn ghost small" data-df-cancel>Zrušit</button></div>
+    </form>`;
+    body.innerHTML = `
+      ${canEdit ? `<p><a class="back-link" href="${departmentHref('people')}">← Všichni zaměstnanci</a></p>` : ''}
+      <header class="df-head">
+        <span class="df-avatar big" aria-hidden="true">${escapeHtml(departmentInitials(person.fullName))}</span>
+        <div><h2>${escapeHtml(person.fullName)}</h2><small>${escapeHtml(person.callsign)}${person.phone ? ` · ${escapeHtml(person.phone)}` : ''}${person.active ? '' : ' · už není v EMS'}</small></div>
+      </header>
+      ${canEdit ? `<div class="dh-cards df-summary">
+        <a class="dh-card" href="${departmentHref('progress')}"><span class="dh-card-label">${icon('checklist')}Postup</span>${progress ? `${checklistProgressHtml(progress)}<small>${progress.complete ? 'Vše splněno 🎉' : progress.stage ? `Fáze ${escapeHtml(progress.stage)}` : ''}</small>` : '<small>Oddělení nemá úkoly</small>'}</a>
+        <a class="dh-card" href="${departmentHref('tests')}"><span class="dh-card-label">${icon('clipboard')}Testy oddělení</span>${tests.length ? `<ul class="df-tests">${tests.map((test) => `<li><span>${escapeHtml(formatEditDate(test.assignedAt))}</span>${escapeHtml(testLabel(test))}</li>`).join('')}</ul>` : '<small>Zatím žádný test</small>'}</a>
+      </div>
+      <div class="df-toolbar"><button type="button" class="btn primary small" id="dfAddNote">+ Poznámka</button><button type="button" class="btn ghost small" id="dfAddFile">+ Soubor</button></div>
+      <div id="dfFormHost"></div>` : ''}
+      <div class="df-items">${items.map(itemHtml).join('') || `<div class="empty-card">${canEdit ? 'Složka je zatím prázdná.' : 'Vedení oddělení ti zatím nic nesdílelo.'}</div>`}</div>`;
+    if (!canEdit) return;
+    const reload = () => renderDepartmentFolder(discordId);
+    const host = $('#dfFormHost');
+    const openNote = (item) => {
+      host.innerHTML = noteForm(item);
+      attachTextCheck($('#dfNoteText'));
+      $('#dfNoteTitle').focus();
+      $('[data-df-cancel]', host).onclick = () => { host.innerHTML = ''; };
+      $('#dfNoteSave').onclick = async () => {
+        $('#dfNoteSave').disabled = true;
+        try {
+          await postJson('/api/department/folder', { departmentId: department.id, discordId: person.discordId, id: $('#dfNoteForm').dataset.id || undefined, title: $('#dfNoteTitle').value, content: $('#dfNoteText').value, shared: $('#dfNoteShared').checked });
+          showToast('Uloženo.');
+          reload();
+        } catch (error) { alert(error.message); $('#dfNoteSave').disabled = false; }
+      };
+      host.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    $('#dfAddNote').onclick = () => openNote(null);
+    $('#dfAddFile').onclick = () => {
+      host.innerHTML = fileForm;
+      $('[data-df-cancel]', host).onclick = () => { host.innerHTML = ''; };
+      $('#dfFileSave').onclick = async () => {
+        const file = $('#dfFile').files?.[0];
+        if (!file) { alert('Vyber soubor.'); return; }
+        $('#dfFileSave').disabled = true;
+        try {
+          const form = new FormData();
+          form.append('departmentId', department.id);
+          form.append('discordId', person.discordId);
+          form.append('title', $('#dfFileTitle').value);
+          form.append('shared', $('#dfFileShared').checked ? '1' : '0');
+          form.append('file', file);
+          const response = await fetch('/api/department/folder/file', { method: 'POST', credentials: 'same-origin', body: form });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.error || 'Nahrání se nepovedlo.');
+          showToast('Soubor nahrán.');
+          reload();
+        } catch (error) { alert(error.message); $('#dfFileSave').disabled = false; }
+      };
+    };
+    $$('[data-df-edit]', body).forEach((button) => button.onclick = () => openNote(items.find((item) => item.id === button.dataset.dfEdit)));
+    $$('[data-df-share]', body).forEach((button) => button.onclick = async () => {
+      const item = items.find((entry) => entry.id === button.dataset.dfShare);
+      button.disabled = true;
+      try {
+        await postJson('/api/department/folder', { departmentId: department.id, id: item.id, title: item.title, content: item.content, shared: !item.shared });
+        reload();
+      } catch (error) { alert(error.message); button.disabled = false; }
+    });
+    $$('[data-df-delete]', body).forEach((button) => button.onclick = async () => {
+      const item = items.find((entry) => entry.id === button.dataset.dfDelete);
+      if (!confirm(`Smazat „${item.title}“? Nejde to vzít zpátky.`)) return;
+      try {
+        await postJson('/api/department/folder', { departmentId: department.id, id: item.id }, 'DELETE');
+        showToast('Smazáno.');
+        reload();
+      } catch (error) { alert(error.message); }
+    });
   }
 
   // ----- "Předpisy oddělení": the department's own rules (same page as Interní předpisy) -----
