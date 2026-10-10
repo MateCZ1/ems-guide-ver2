@@ -90,7 +90,8 @@ test('oprávnění: chief je vytváří, uděluje s platností a odebírá; ukaz
   await call(ctx, chief, 'POST', '/api/department/permissions/grant', { departmentId: 'surg', permissionId: forever.id, discordId: MEMBER });
   const timed = (await call(ctx, chief, 'POST', '/api/department/permissions/grant', { departmentId: 'surg', permissionId: yearly.id, discordId: MEMBER })).body;
   assert.ok(timed.expiresAt > new Date(Date.now() + 29 * 86400e3).toISOString());
-  assert.match(notificationsOf(ctx, MEMBER).at(-1).message, /Získal\/a jsi oprávnění „Asistence u operací“/);
+  // both grants land in the same millisecond, so don't rely on their order
+  assert.ok(notificationsOf(ctx, MEMBER).some((n) => /Získal\/a jsi oprávnění „Asistence u operací“/.test(n.message)));
 
   const mine = (await call(ctx, member, 'GET', '/api/department/permissions?departmentId=surg')).body;
   assert.equal(mine.canEdit, false);
