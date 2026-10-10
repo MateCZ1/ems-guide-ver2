@@ -206,6 +206,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/reports' && request.method === 'POST') return updateReport(request, env, session);
   if (url.pathname === '/api/admin/reports' && request.method === 'DELETE') return deleteReport(request, env, session);
   if (url.pathname === '/api/admin/reports/bulk' && request.method === 'POST') return bulkUpdateReports(request, env, session);
+  if (url.pathname === '/api/text-check' && request.method === 'POST') return checkText(request, env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'GET') return listQuestionBanks(env, session);
   if (url.pathname === '/api/admin/questions' && request.method === 'POST') return saveQuestionBank(request, env, session);
   if (url.pathname === '/api/admin/question-sections' && request.method === 'POST') return saveQuestionSection(request, env, session);
@@ -2704,6 +2705,93 @@ async function listQuestionBanks(env, session) {
 }
 
 const OWN_SECTION_QUESTION_CAP = 500;
+
+// ---------- AI text check ----------
+// "✓ Zkontrolovat text" next to editors and member requests. Workers AI on the
+// free plan has a daily allocation (~80 checks of this size), so every person
+// has a daily limit and the whole site a daily ceiling below the allocation.
+const TEXT_CHECK_MODEL = '@cf/openai/gpt-oss-120b';
+const TEXT_CHECK_LIMIT_ADMIN = 15;
+const TEXT_CHECK_LIMIT_MEMBER = 5;
+// Free allocation is 10 000 neurons a day; the site stops at 9 000 measured
+// (the model reports what each check used; long texts cost more).
+const TEXT_CHECK_NEURON_BUDGET = 9000;
+const TEXT_CHECK_NEURON_ROW = '__neurons';
+const TEXT_CHECK_MAX_CHARS = 5000;
+const TEXT_CHECK_PROMPT = `Jsi korektor českých textů pro interní systém záchranné služby (RP komunita). Najdi v textu chyby v pravopisu, gramatice, interpunkci (hlavně čárky), překlepy a velmi nesrozumitelné formulace.
+Pravidla:
+- Neměň význam, obsah ani tón. Nehodnoť obsah.
+- Nesahej na značky formátování (#, **, __, ~~, -, čísla seznamů, odkazy).
+- Odborné výrazy, zkratky, jména, volací znaky a anglické názvy (EMS, SAMS, SASP, Paramedic…) nech být.
+- Každá oprava: "original" = přesný úsek z textu (doslova, co nejkratší, ale jednoznačný), "replacement" = opravené znění, "reason" = 1–3 slova česky (pravopis, čárka, překlep, gramatika, srozumitelnost).
+- Když je text v pořádku, vrať prázdný seznam.
+Odpověz POUZE jako JSON: {"suggestions":[{"original":"...","replacement":"...","reason":"..."}]}`;
+
+function parseTextCheckOutput(output) {
+  const content = output?.choices?.[0]?.message?.content ?? output?.response ?? '';
+  if (content && typeof content === 'object') return content;
+  const raw = String(content).replace(/^\s*```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try { return JSON.parse(raw); } catch { /* fall through */ }
+  const match = raw.match(/\{[\s\S]*\}/);
+  if (match) { try { return JSON.parse(match[0]); } catch { /* ignore */ } }
+  return null;
+}
+
+// Keep only suggestions that point at real text and change something.
+function cleanTextCheckSuggestions(text, parsed) {
+  // the same fix may repeat as many times as the text has that spot
+  const seen = new Map();
+  const occurrences = (needle) => text.split(needle).length - 1;
+  const list = Array.isArray(parsed?.suggestions) ? parsed.suggestions : [];
+  return list.map((item) => ({
+    original: String(item?.original ?? ''),
+    replacement: String(item?.replacement ?? ''),
+    reason: String(item?.reason ?? '').trim().slice(0, 40) || 'oprava',
+  })).filter((item) => {
+    if (!item.original.trim() || item.original.length > 400 || item.replacement.length > 600) return false;
+    if (item.original === item.replacement || !text.includes(item.original)) return false;
+    const key = `${item.original}\u0000${item.replacement}`;
+    const count = (seen.get(key) || 0) + 1;
+    if (count > occurrences(item.original)) return false;
+    seen.set(key, count);
+    return true;
+  }).slice(0, 40);
+}
+
+async function checkText(request, env, session) {
+  if (!env.AI) return json({ ok: false, error: 'Kontrola textu teď není dostupná.' }, 503);
+  const body = await readBody(request);
+  const text = String(body?.text ?? '');
+  if (text.trim().length < 3) return json({ ok: false, error: 'Není co kontrolovat.' }, 400);
+  if (text.length > TEXT_CHECK_MAX_CHARS) return json({ ok: false, error: `Text je na kontrolu moc dlouhý (nejvýš ${TEXT_CHECK_MAX_CHARS} znaků). Zkontroluj ho po částech.` }, 400);
+  const day = pragueDate();
+  const limit = isAdmin(session) ? TEXT_CHECK_LIMIT_ADMIN : TEXT_CHECK_LIMIT_MEMBER;
+  const [mine, site] = await Promise.all([
+    env.DB.prepare('SELECT count FROM ai_usage WHERE day = ?1 AND discord_id = ?2').bind(day, session.sub).first(),
+    env.DB.prepare('SELECT count FROM ai_usage WHERE day = ?1 AND discord_id = ?2').bind(day, TEXT_CHECK_NEURON_ROW).first(),
+  ]);
+  const used = mine?.count || 0;
+  if (used >= limit) return json({ ok: false, error: `Dnešní kontroly už máš vyčerpané (${limit} denně). Zítra to půjde zase.`, remaining: 0 }, 429);
+  if ((site?.count || 0) >= TEXT_CHECK_NEURON_BUDGET) return json({ ok: false, error: 'Kontrola textu má na dnešek vyčerpaný limit celého webu. Zítra to půjde zase.', remaining: 0 }, 429);
+  // count the check before running it, so parallel clicks can't go over
+  await env.DB.prepare('INSERT INTO ai_usage (day, discord_id, count) VALUES (?1, ?2, 1) ON CONFLICT(day, discord_id) DO UPDATE SET count = count + 1').bind(day, session.sub).run();
+  let output;
+  try {
+    output = await env.AI.run(TEXT_CHECK_MODEL, {
+      messages: [{ role: 'system', content: TEXT_CHECK_PROMPT }, { role: 'user', content: text }],
+      max_tokens: 3000, temperature: 0.1, reasoning: { effort: 'low' },
+    });
+  } catch (error) {
+    console.error('text check AI failed:', error?.message || error);
+    await env.DB.prepare('UPDATE ai_usage SET count = MAX(count - 1, 0) WHERE day = ?1 AND discord_id = ?2').bind(day, session.sub).run();
+    return json({ ok: false, error: 'Kontrola se teď nepovedla. Zkus to za chvíli.' }, 502);
+  }
+  const neurons = Math.ceil(Number(output?.usage?.neurons) || 0);
+  if (neurons) await env.DB.prepare('INSERT INTO ai_usage (day, discord_id, count) VALUES (?1, ?2, ?3) ON CONFLICT(day, discord_id) DO UPDATE SET count = count + ?3').bind(day, TEXT_CHECK_NEURON_ROW, neurons).run();
+  const parsed = parseTextCheckOutput(output);
+  if (!parsed) return json({ ok: false, error: 'Kontrola vrátila nečitelnou odpověď. Zkus to prosím znovu.', remaining: limit - used - 1 }, 502);
+  return json({ ok: true, suggestions: cleanTextCheckSuggestions(text, parsed), remaining: limit - used - 1 });
+}
 
 async function loadQuestionSections(env) {
   try {

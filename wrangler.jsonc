@@ -3,6 +3,8 @@
   "name": "ems-guide-ver2",
   "compatibility_date": "2026-08-20",
   "main": "_worker.js",
+  // Workers AI (free daily allocation) — the "✓ Zkontrolovat text" button
+  "ai": { "binding": "AI" },
   "assets": {
     "directory": ".",
     "binding": "ASSETS",

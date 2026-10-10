@@ -466,6 +466,109 @@
     return blocks.join('\n\n');
   }
 
+  // ---------- AI text check ----------
+  // "✓ Zkontrolovat text": the server asks Workers AI for spelling/comma/typo
+  // fixes; nothing changes until the person clicks Použít. Works on the
+  // markdown in the textarea, so rich editors are refreshed after a change.
+  function attachTextCheck(textarea, { toolbar = null, after = null } = {}) {
+    if (!textarea || textarea.dataset.textCheck) return;
+    textarea.dataset.textCheck = '1';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = toolbar ? 'tc-button tc-in-toolbar' : 'tc-button';
+    button.title = 'Zkontrolovat pravopis, čárky a překlepy (AI)';
+    button.innerHTML = '<span aria-hidden="true">✓</span> Zkontrolovat text';
+    const panel = document.createElement('div');
+    panel.className = 'tc-panel';
+    panel.hidden = true;
+    panel.setAttribute('aria-live', 'polite');
+    if (toolbar) {
+      const sep = document.createElement('span');
+      sep.className = 'rte-sep tc-sep';
+      sep.setAttribute('aria-hidden', 'true');
+      toolbar.append(sep, button);
+      (after || textarea).after(panel);
+    } else {
+      const bar = document.createElement('div');
+      bar.className = 'tc-bar';
+      bar.append(button);
+      textarea.after(bar);
+      bar.after(panel);
+    }
+
+    let items = [];
+    const setValue = (value) => {
+      textarea.value = value;
+      textarea.richRefresh?.();
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const context = (text, original) => {
+      const at = text.indexOf(original);
+      if (at < 0) return null;
+      // shown without markdown marks (###, **, …) — only the words around the fix
+      const plain = (part) => part.replace(/(^|\n)\s*(#{1,6}|>|[-*]|\d+\.)\s+/g, '$1').replace(/\*\*|__|~~/g, '').replace(/\s+/g, ' ');
+      const before = plain(text.slice(Math.max(0, at - 28), at));
+      const afterText = plain(text.slice(at + original.length, at + original.length + 28));
+      return `${at > 28 ? '…' : ''}${escapeHtml(before)}<mark>${escapeHtml(original)}</mark>${escapeHtml(afterText)}${at + original.length + 28 < text.length ? '…' : ''}`;
+    };
+    const draw = (remaining) => {
+      const open = items.filter((item) => item.state === 'open');
+      const value = textarea.value;
+      open.forEach((item) => { if (!value.includes(item.original)) item.state = 'stale'; });
+      const pending = items.filter((item) => item.state === 'open');
+      panel.innerHTML = `
+        <div class="tc-head">
+          <b>Kontrola textu</b>
+          <span>${items.length ? (pending.length ? czechCount(pending.length, 'návrh', 'návrhy', 'návrhů') : 'Hotovo') : 'Bez připomínek 👍'}</span>
+          ${pending.length > 1 ? '<button type="button" class="btn ghost small" data-tc-all>Použít vše</button>' : ''}
+          <button type="button" class="tc-close" data-tc-close aria-label="Zavřít kontrolu">✕</button>
+        </div>
+        ${items.length ? `<ul class="tc-list">${items.map((item, index) => `
+          <li class="tc-item ${item.state}">
+            <div class="tc-where">${item.state === 'open' ? context(value, item.original) || '' : escapeHtml(item.original)}</div>
+            <div class="tc-fix"><span class="tc-reason">${escapeHtml(item.reason)}</span><del>${escapeHtml(item.original)}</del><span aria-hidden="true">→</span><ins>${escapeHtml(item.replacement) || '<i>(smazat)</i>'}</ins></div>
+            <div class="tc-actions">${item.state === 'open' ? `<button type="button" class="btn primary small" data-tc-apply="${index}">Použít</button><button type="button" class="btn ghost small" data-tc-skip="${index}">Přeskočit</button>`
+              : `<small>${item.state === 'applied' ? '✔ Použito' : item.state === 'skipped' ? 'Přeskočeno' : 'Text se mezitím změnil'}</small>`}</div>
+          </li>`).join('')}</ul>` : '<p class="tc-empty">AI v textu nenašla chyby v pravopisu ani čárkách. Obsah nekontroluje.</p>'}
+        <p class="tc-foot">Návrhy dělá AI a může se splést — použij jen ty, se kterými souhlasíš.${typeof remaining === 'number' ? ` Dnes ti zbývá ${czechCount(remaining, 'kontrola', 'kontroly', 'kontrol')}.` : ''}</p>`;
+      panel.dataset.remaining = remaining ?? '';
+    };
+    const apply = (item) => {
+      const value = textarea.value;
+      const at = value.indexOf(item.original);
+      if (at < 0) { item.state = 'stale'; return; }
+      setValue(value.slice(0, at) + item.replacement + value.slice(at + item.original.length));
+      item.state = 'applied';
+    };
+    panel.addEventListener('click', (event) => {
+      const remaining = panel.dataset.remaining === '' ? undefined : Number(panel.dataset.remaining);
+      if (event.target.closest('[data-tc-close]')) { panel.hidden = true; return; }
+      const applyBtn = event.target.closest('[data-tc-apply]');
+      const skipBtn = event.target.closest('[data-tc-skip]');
+      if (applyBtn) apply(items[Number(applyBtn.dataset.tcApply)]);
+      else if (skipBtn) items[Number(skipBtn.dataset.tcSkip)].state = 'skipped';
+      else if (event.target.closest('[data-tc-all]')) items.filter((item) => item.state === 'open').forEach(apply);
+      else return;
+      draw(remaining);
+    });
+    button.addEventListener('click', async () => {
+      const text = textarea.value;
+      if (text.trim().length < 3) { showToast('Nejdřív něco napiš.'); return; }
+      button.disabled = true;
+      panel.hidden = false;
+      panel.innerHTML = '<div class="tc-head"><b>Kontrola textu</b><span class="tc-wait">Kontroluji… může to trvat až půl minuty</span></div>';
+      try {
+        const result = await postJson('/api/text-check', { text });
+        items = (result.suggestions || []).map((item) => ({ ...item, state: 'open' }));
+        draw(result.remaining);
+      } catch (error) {
+        panel.innerHTML = `<div class="tc-head"><b>Kontrola textu</b><button type="button" class="tc-close" data-tc-close aria-label="Zavřít">✕</button></div><p class="tc-error">${escapeHtml(error.message || 'Kontrola se nepovedla.')}</p>`;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
   function attachRichEditor(textarea, { compact = false } = {}) {
     if (!textarea || textarea.dataset.rich) return;
     textarea.dataset.rich = '1';
@@ -494,6 +597,7 @@
     if (textarea.placeholder) area.dataset.placeholder = textarea.placeholder;
     textarea.before(wrapper);
     textarea.hidden = true;
+    attachTextCheck(textarea, { toolbar: $('.rte-toolbar', wrapper), after: wrapper });
 
     const load = () => {
       area.innerHTML = markdownToHtml(textarea.value, 'rte');
@@ -3034,6 +3138,7 @@
     $$('[data-promo-execute]', container).forEach((button) => button.onclick = () => executePromotion(button));
     $$('[data-promo-delete]', container).forEach((button) => button.onclick = () => deletePromotion(button));
     if (canSubmit) $('#promoSubmitBtn').onclick = submitPromotionRequest;
+    attachTextCheck($('#promoMessage'));
   }
 
   async function submitPromotionRequest() {
@@ -3272,6 +3377,7 @@
       const form = $('#inboxCompose');
       bindDraft($('#inboxSubject'), 'inbox:new:subject');
       bindDraft($('#inboxText'), 'inbox:new:body');
+      attachTextCheck($('#inboxText'));
       if ($('#inboxText').value || $('#inboxSubject').value) form.hidden = false;
       $('#inboxNewBtn').onclick = () => { form.hidden = false; $('#inboxSubject').focus(); };
       $('#inboxCancel').onclick = () => { form.hidden = true; };
@@ -3338,6 +3444,7 @@
       </form>` : `<div class="empty-card inbox-closed">Konverzace je uzavřená.${data.canClose ? ' <button type="button" class="btn ghost small" id="inboxReopen">Znovu otevřít</button>' : ''}</div>`}`;
     const form = $('#inboxReply');
     bindDraft($('#inboxReplyText'), `inbox:reply:${thread.id}`);
+    attachTextCheck($('#inboxReplyText'));
     if (form) form.onsubmit = async (event) => {
       event.preventDefault();
       const submit = form.querySelector('[type="submit"]');
@@ -3453,6 +3560,7 @@
       if ($('#leaveEnd').value < $('#leaveStart').value) $('#leaveEnd').value = $('#leaveStart').value;
     };
     bindDraft($('#leaveReason'), 'leave:reason');
+    attachTextCheck($('#leaveReason'));
     $('#leaveSubmitBtn').onclick = submitLeave;
     $$('[data-leave-end]', container).forEach((button) => button.onclick = () => endLeave(button));
   }
@@ -9984,6 +10092,7 @@
     const form = $('form', host);
     const textarea = $('textarea', form);
     bindDraft(textarea, `board:apply:${posting.id}`);
+    attachTextCheck(textarea);
     const count = () => { $('.board-apply-count', form).textContent = `${textarea.value.length} / 3000`; };
     count();
     textarea.addEventListener('input', count);
