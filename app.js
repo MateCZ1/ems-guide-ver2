@@ -9508,7 +9508,7 @@
     ];
     $('#specialView').innerHTML = `
       <header class="dh-hero">
-        <span class="dh-mark" aria-hidden="true">${escapeHtml(departmentInitials(department.name))}</span>
+        ${departmentMarkHtml(department, 'dh-mark')}
         <div class="dh-hero-text">
           <div class="eyebrow"><span></span>ODDĚLENÍ</div>
           <h1>${escapeHtml(department.name)}</h1>
@@ -9615,6 +9615,36 @@
     return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
   }
 
+  // The Chief's logo, or the initials when there is none.
+  function departmentMarkHtml(department, className) {
+    return department.logoUrl
+      ? `<span class="${className} has-logo" aria-hidden="true"><img src="${escapeHtml(department.logoUrl)}" alt=""></span>`
+      : `<span class="${className}" aria-hidden="true">${escapeHtml(departmentInitials(department.name))}</span>`;
+  }
+
+  // Crop to the centre square and shrink to 256 px in the browser, so the
+  // upload is a few KB whatever photo the Chief picks.
+  async function departmentLogoBlob(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Tenhle soubor se nedá otevřít jako obrázek.'));
+        img.src = url;
+      });
+      const side = Math.min(image.naturalWidth, image.naturalHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      canvas.getContext('2d').drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+      const webp = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+      return webp && webp.type === 'image/webp' ? webp : await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
   function renderDepartmentSidebar() {
     const host = $('#deptSide');
     if (!host || !departmentPageCache) return;
@@ -9628,7 +9658,7 @@
     host.innerHTML = `
       <a class="dept-side-back" href="#home"><span aria-hidden="true">←</span> Zpět na hlavní stranu</a>
       <div class="dept-side-head">
-        <span class="dept-side-mark" aria-hidden="true">${escapeHtml(departmentInitials(department.name))}</span>
+        ${departmentMarkHtml(department, 'dept-side-mark')}
         <span><b>${escapeHtml(department.name)}</b><small>${role} · ${czechCount(members.length, 'člen', 'členové', 'členů')}</small></span>
       </div>
       <nav class="main-nav dept-side-nav" aria-label="Menu oddělení">
@@ -10439,6 +10469,17 @@
     editor.innerHTML = `
       <div class="content-editor-head"><b>Hlavní strana oddělení</b><span>Nastavení platí pro všechny členy oddělení.</span></div>
       <fieldset class="dept-settings-group">
+        <legend>Logo oddělení</legend>
+        <div class="dept-logo-row">
+          <span id="deptLogoPreview">${departmentMarkHtml(department, 'dh-mark')}</span>
+          <div class="dept-logo-actions">
+            <label class="btn ghost small">Nahrát obrázek<input type="file" id="deptLogoFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+            <button type="button" class="btn ghost small danger" id="deptLogoRemove"${department.logoUrl ? '' : ' hidden'}>Odebrat logo</button>
+            <small>Obrázek se ořízne na čtverec. Bez loga se ukazují počáteční písmena názvu. Logo se uloží hned.</small>
+          </div>
+        </div>
+      </fieldset>
+      <fieldset class="dept-settings-group">
         <legend>Widgety — zaškrtni, co se má zobrazit, a šipkami urči pořadí</legend>
         <ol class="dept-widget-picker" id="deptWidgetPicker"></ol>
       </fieldset>
@@ -10467,6 +10508,40 @@
       </div>`;
     anchor.appendChild(editor);
     enhanceMarkdownEditor(editor, '#deptAnnouncementInput', { compact: true });
+
+    const refreshLogo = () => {
+      $('#deptLogoPreview', editor).innerHTML = departmentMarkHtml(department, 'dh-mark');
+      $('#deptLogoRemove', editor).hidden = !department.logoUrl;
+      const hero = $('.dh-hero .dh-mark');
+      if (hero) hero.outerHTML = departmentMarkHtml(department, 'dh-mark');
+      renderDepartmentSidebar();
+    };
+    $('#deptLogoFile', editor).onchange = async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      try {
+        const blob = await departmentLogoBlob(file);
+        const form = new FormData();
+        form.append('departmentId', department.id);
+        form.append('file', blob, blob.type === 'image/webp' ? 'logo.webp' : 'logo.png');
+        const response = await fetch('/api/department/logo', { method: 'POST', credentials: 'same-origin', body: form });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Logo se nepodařilo nahrát.');
+        department.logoUrl = result.logoUrl;
+        refreshLogo();
+        showToast('Logo uloženo.');
+      } catch (error) { alert(error.message); }
+    };
+    $('#deptLogoRemove', editor).onclick = async () => {
+      if (!confirm('Odebrat logo? Místo něj se zase ukážou počáteční písmena.')) return;
+      try {
+        await postJson('/api/department/logo', { departmentId: department.id }, 'DELETE');
+        department.logoUrl = '';
+        refreshLogo();
+        showToast('Logo odebráno.');
+      } catch (error) { alert(error.message); }
+    };
 
     const picker = $('#deptWidgetPicker', editor);
     const renderPicker = () => {

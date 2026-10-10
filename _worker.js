@@ -283,6 +283,9 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/backups' && request.method === 'GET') return getBackups(env, session);
   if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
+  if (url.pathname === '/api/department/logo' && request.method === 'GET') return getDepartmentLogo(request, env);
+  if (url.pathname === '/api/department/logo' && request.method === 'POST') return uploadDepartmentLogo(request, env, session);
+  if (url.pathname === '/api/department/logo' && request.method === 'DELETE') return deleteDepartmentLogo(request, env, session);
   if (url.pathname === '/api/department/checklist' && request.method === 'GET') return getDepartmentChecklist(request, env, session);
   if (url.pathname === '/api/department/checklist/tasks' && request.method === 'POST') return saveDepartmentTasks(request, env, session);
   if (url.pathname === '/api/department/checklist/progress' && request.method === 'POST') return setDepartmentTaskProgress(request, env, session);
@@ -4323,7 +4326,7 @@ async function getDepartmentPage(request, env, session) {
   const url = new URL(request.url);
   const departmentId = String(url.searchParams.get('id') || '').trim();
   if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
-  const department = await env.DB.prepare('SELECT id, name, widgets, announcement, pinned_pages, uniforms_enabled, coroner_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const department = await env.DB.prepare('SELECT id, name, widgets, announcement, pinned_pages, uniforms_enabled, coroner_enabled, logo_key, logo_updated_at FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
   const canEdit = await canEditDepartment(env, session, departmentId);
@@ -4363,7 +4366,7 @@ async function getDepartmentPage(request, env, session) {
 
   return json({
     ok: true,
-    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled) },
+    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled), logoUrl: departmentLogoUrl(department) },
     canEdit,
     members: (memberRows || []).map((row) => ({
       discordId: row.discord_id,
@@ -4524,6 +4527,59 @@ async function saveDepartmentSettings(request, env, session) {
     .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0, coronerEnabled ? 1 : 0).run();
   await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets });
   return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled, coronerEnabled });
+}
+
+// ---------- department logo ----------
+// The client crops and shrinks the picture to a 256 px square before upload,
+// so 512 KB is plenty. Logos are not sensitive: any signed-in person may load one.
+const DEPT_LOGO_MAX_BYTES = 512 * 1024;
+const DEPT_LOGO_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+function departmentLogoUrl(row) {
+  return row?.logo_key ? `/api/department/logo?id=${encodeURIComponent(row.id)}&v=${encodeURIComponent(row.logo_updated_at || '')}` : '';
+}
+
+async function getDepartmentLogo(request, env) {
+  if (!env.DEPT_FILES) return new Response('Not found', { status: 404 });
+  const row = await env.DB.prepare('SELECT logo_key FROM roster_departments WHERE id = ?1').bind(String(new URL(request.url).searchParams.get('id') || '')).first();
+  const object = row?.logo_key ? await env.DEPT_FILES.get(row.logo_key) : null;
+  if (!object) return new Response('Not found', { status: 404 });
+  return new Response(object.body, {
+    headers: { ...securityHeaders(object.httpMetadata?.contentType || 'image/webp'), 'Cache-Control': 'private, max-age=86400' },
+  });
+}
+
+async function uploadDepartmentLogo(request, env, session) {
+  if (!env.DEPT_FILES) return json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+  let form;
+  try { form = await request.formData(); } catch { return json({ ok: false, error: 'Neplatný požadavek.' }, 400); }
+  const departmentId = String(form.get('departmentId') || '');
+  const file = form.get('file');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Logo mění Chief oddělení.' }, 403);
+  if (!(file instanceof File)) return json({ ok: false, error: 'Chybí obrázek.' }, 400);
+  if (!DEPT_LOGO_TYPES.has(file.type)) return json({ ok: false, error: 'Logo musí být obrázek PNG, JPEG, WEBP nebo GIF.' }, 400);
+  if (file.size > DEPT_LOGO_MAX_BYTES) return json({ ok: false, error: 'Obrázek je moc velký.' }, 400);
+  const row = await env.DB.prepare('SELECT id, name, logo_key FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!row) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+  const key = `dept-logo/${departmentId}/${crypto.randomUUID()}`;
+  await env.DEPT_FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare('UPDATE roster_departments SET logo_key = ?2, logo_updated_at = ?3 WHERE id = ?1').bind(departmentId, key, nowIso).run();
+  if (row.logo_key) await env.DEPT_FILES.delete(row.logo_key).catch(() => {});
+  await logActivity(env, session, 'department.logo_upload', row.name, { departmentId });
+  return json({ ok: true, logoUrl: departmentLogoUrl({ id: departmentId, logo_key: key, logo_updated_at: nowIso }) });
+}
+
+async function deleteDepartmentLogo(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Logo mění Chief oddělení.' }, 403);
+  const row = await env.DB.prepare('SELECT name, logo_key FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!row) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+  await env.DB.prepare('UPDATE roster_departments SET logo_key = NULL, logo_updated_at = NULL WHERE id = ?1').bind(departmentId).run();
+  if (row.logo_key && env.DEPT_FILES) await env.DEPT_FILES.delete(row.logo_key).catch(() => {});
+  await logActivity(env, session, 'department.logo_delete', row.name, { departmentId });
+  return json({ ok: true });
 }
 
 // ---------- department "Postup" checklist ----------

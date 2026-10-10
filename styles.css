@@ -3614,3 +3614,10 @@ a.dh-card:hover { border-color: var(--line-strong); background: var(--panel-soft
 .dh-news-item > span { color: var(--muted); font-size: 12px; }
 .dh-news-item p { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-line; }
 @media (max-width: 640px) { .dh-hero { padding-top: 18px; } .dh-hero .dh-mark { width: 52px; height: 52px; font-size: 18px; } }
+.dept-side-mark.has-logo, .dh-mark.has-logo { overflow: hidden; padding: 0; background: var(--panel-soft); }
+.dept-side-mark.has-logo img, .dh-mark.has-logo img { width: 100%; height: 100%; object-fit: cover; }
+.dept-logo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.dept-logo-row .dh-mark { width: 64px; height: 64px; border-radius: 18px; font-size: 22px; }
+.dept-logo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 260px; }
+.dept-logo-actions label.btn { cursor: pointer; }
+.dept-logo-actions small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
