@@ -285,6 +285,9 @@ async function route(request, env) {
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/folders' && request.method === 'GET') return listDepartmentFolders(request, env, session);
   if (url.pathname === '/api/department/forms' && request.method === 'GET') return listDepartmentForms(request, env, session);
+  if (url.pathname === '/api/department/deputies' && request.method === 'GET') return listDepartmentDeputies(request, env, session);
+  if (url.pathname === '/api/department/deputies' && request.method === 'POST') return saveDepartmentDeputy(request, env, session);
+  if (url.pathname === '/api/department/deputies' && request.method === 'DELETE') return removeDepartmentDeputy(request, env, session);
   if (url.pathname === '/api/department/forms' && request.method === 'POST') return saveDepartmentForm(request, env, session);
   if (url.pathname === '/api/department/forms' && request.method === 'DELETE') return deleteDepartmentForm(request, env, session);
   if (url.pathname === '/api/department/form-entries' && request.method === 'GET') return listDepartmentFormEntries(request, env, session);
@@ -4389,6 +4392,11 @@ async function getDepartmentPage(request, env, session) {
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
   const canEdit = await canEditDepartment(env, session, departmentId);
+  const [myDeputy, { results: deputyRows }] = await Promise.all([
+    canEdit ? null : deputyRights(env, session.sub, departmentId),
+    env.DB.prepare('SELECT discord_id FROM department_deputies WHERE department_id = ?1').bind(departmentId).all(),
+  ]);
+  const deputyIds = new Set((deputyRows || []).map((row) => row.discord_id));
 
   const [{ results: memberRows }, { results: sectionRows }, { results: attachmentRows }, { results: postingRows }, pendingRow] = await Promise.all([
     env.DB.prepare(
@@ -4427,12 +4435,16 @@ async function getDepartmentPage(request, env, session) {
     ok: true,
     department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled), logoUrl: departmentLogoUrl(department) },
     canEdit,
+    // what this person may do here: everything for the Chief/admin, the picked rights for a deputy
+    myRights: canEdit ? Object.keys(DEPUTY_RIGHTS) : [...(myDeputy || [])],
+    isDeputy: !canEdit && Boolean(myDeputy?.size),
     members: (memberRows || []).map((row) => ({
       discordId: row.discord_id,
       callsign: `${row.tag}-${row.number}`,
       fullName: row.full_name,
       phone: row.phone || '',
       isChief: Boolean(row.is_chief),
+      isDeputy: deputyIds.has(row.discord_id),
     })),
     recruitment: {
       postings: (postingRows || []).map((row) => ({ id: row.id, title: row.title, createdAt: row.created_at })),
@@ -4588,6 +4600,107 @@ async function saveDepartmentSettings(request, env, session) {
   return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled, coronerEnabled });
 }
 
+// ---------- deputies of a department's Chief (optional) ----------
+// A Chief may appoint deputies and pick, per deputy, which of these they may
+// do. Department settings, pages, building forms, the Postup task list,
+// creating permissions and appointing deputies stay with the Chief.
+const DEPUTY_RIGHTS = {
+  messages: 'Odpovídat na zprávy od členů',
+  news: 'Psát oznámení oddělení',
+  progress: 'Potvrzovat úkoly v Postupu',
+  tests: 'Spravovat testy oddělení (otázky, zadávání, hodnocení)',
+  forms: 'Kontrolovat vyplněné formuláře',
+  permissions: 'Udělovat a odebírat oprávnění',
+  people: 'Vést složky zaměstnanců',
+  activity: 'Vyhlašovat kontroly aktivity',
+  rules: 'Upravovat a zveřejňovat předpisy oddělení',
+  accreditations: 'Vyřizovat žádosti o akreditaci',
+};
+
+function parseDeputyRights(raw) {
+  try { return new Set((JSON.parse(raw || '[]') || []).filter((right) => Object.hasOwn(DEPUTY_RIGHTS, right))); } catch { return new Set(); }
+}
+
+async function deputyRights(env, discordId, departmentId) {
+  const row = await env.DB.prepare(
+    `SELECT d.rights FROM department_deputies d JOIN roster_member_departments m ON m.department_id = d.department_id AND m.discord_id = d.discord_id
+     WHERE d.department_id = ?1 AND d.discord_id = ?2`
+  ).bind(departmentId, discordId).first();
+  return parseDeputyRights(row?.rights);
+}
+
+// Chief/admin, or a deputy who was given this right.
+async function canDepartment(env, session, departmentId, right) {
+  if (!departmentId) return false;
+  if (await canEditDepartment(env, session, departmentId)) return true;
+  return (await deputyRights(env, session.sub, departmentId)).has(right);
+}
+
+async function deputyDepartmentIds(env, discordId, right) {
+  const { results } = await env.DB.prepare('SELECT department_id, rights FROM department_deputies WHERE discord_id = ?1').bind(discordId).all();
+  return (results || []).filter((row) => parseDeputyRights(row.rights).has(right)).map((row) => row.department_id);
+}
+
+// who to tell about something in a department: its Chiefs + deputies with that right
+async function departmentLeaders(env, departmentId, right) {
+  const [chiefs, { results }] = await Promise.all([
+    departmentChiefIds(env, [departmentId]),
+    env.DB.prepare('SELECT d.discord_id, d.rights FROM department_deputies d JOIN roster_member_departments m ON m.department_id = d.department_id AND m.discord_id = d.discord_id WHERE d.department_id = ?1').bind(departmentId).all(),
+  ]);
+  return [...new Set([...chiefs, ...(results || []).filter((row) => parseDeputyRights(row.rights).has(right)).map((row) => row.discord_id)])];
+}
+
+async function listDepartmentDeputies(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Zástupce spravuje Chief oddělení.' }, 403);
+  const { results } = await env.DB.prepare(
+    `SELECT d.*, m.tag, m.number, m.full_name FROM department_deputies d
+     JOIN roster_member_departments x ON x.department_id = d.department_id AND x.discord_id = d.discord_id
+     LEFT JOIN roster_members m ON m.discord_id = d.discord_id
+     WHERE d.department_id = ?1 ORDER BY m.full_name ASC`
+  ).bind(departmentId).all();
+  return json({
+    ok: true,
+    rights: Object.entries(DEPUTY_RIGHTS).map(([key, label]) => ({ key, label })),
+    deputies: (results || []).map((row) => ({
+      discordId: row.discord_id, fullName: row.full_name || row.discord_id, callsign: row.tag ? `${row.tag}-${row.number}` : '',
+      rights: [...parseDeputyRights(row.rights)], appointedAt: row.appointed_at, appointedBy: row.appointed_by_name || '',
+    })),
+  });
+}
+
+async function saveDepartmentDeputy(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Zástupce jmenuje Chief oddělení.' }, 403);
+  const discordId = String(body?.discordId || '');
+  const member = await env.DB.prepare('SELECT is_chief FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first();
+  if (!member) return json({ ok: false, error: 'Zástupcem může být jen člen oddělení.' }, 404);
+  if (member.is_chief) return json({ ok: false, error: 'Chief zástupce nepotřebuje — smí všechno.' }, 400);
+  const rights = [...new Set((Array.isArray(body?.rights) ? body.rights : []).map(String).filter((right) => Object.hasOwn(DEPUTY_RIGHTS, right)))];
+  if (!rights.length) return json({ ok: false, error: 'Vyber aspoň jednu věc, kterou zástupce smí.' }, 400);
+  const existing = await env.DB.prepare('SELECT 1 AS x FROM department_deputies WHERE department_id = ?1 AND discord_id = ?2').bind(departmentId, discordId).first();
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO department_deputies (department_id, discord_id, rights, appointed_at, appointed_by_name) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(department_id, discord_id) DO UPDATE SET rights = ?3`
+  ).bind(departmentId, discordId, JSON.stringify(rights), nowIso, session.displayName || null).run();
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!existing) await notify(env, discordId, 'department_deputy', `⭐ Jsi zástupce chiefa oddělení ${department?.name || ''}. Co smíš, najdeš v menu oddělení.`, `department/${departmentId}`);
+  await logActivity(env, session, existing ? 'department.deputy_update' : 'department.deputy_appoint', department?.name || departmentId, { departmentId, discordId, rights });
+  return json({ ok: true });
+}
+
+async function removeDepartmentDeputy(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Zástupce spravuje Chief oddělení.' }, 403);
+  const result = await env.DB.prepare('DELETE FROM department_deputies WHERE department_id = ?1 AND discord_id = ?2').bind(departmentId, String(body?.discordId || '')).run();
+  if (!result?.meta?.changes) return json({ ok: false, error: 'Zástupce nenalezen.' }, 404);
+  await logActivity(env, session, 'department.deputy_remove', departmentId, { departmentId, discordId: body?.discordId });
+  return json({ ok: true });
+}
+
 // ---------- department activity checks ----------
 // A Chief calls a check for their department; members confirm it in the bar
 // on top of the page like the site-wide one.
@@ -4608,7 +4721,7 @@ async function pendingDepartmentChecks(env, session) {
 
 async function listDepartmentActivityChecks(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Kontroly aktivity oddělení vidí jeho Chief.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'activity'))) return json({ ok: false, error: 'Kontroly aktivity oddělení vidí jeho Chief.' }, 403);
   const [{ results }, viewers] = await Promise.all([
     env.DB.prepare('SELECT * FROM activity_checks WHERE department_id = ?1 ORDER BY created_at DESC LIMIT 6').bind(departmentId).all(),
     departmentViewers(env, departmentId),
@@ -4621,7 +4734,7 @@ async function listDepartmentActivityChecks(request, env, session) {
 async function startDepartmentActivityCheck(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Kontrolu aktivity oddělení vyhlašuje jeho Chief.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'activity'))) return json({ ok: false, error: 'Kontrolu aktivity oddělení vyhlašuje jeho Chief.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
   const days = Number(body?.days ?? 7);
@@ -4649,7 +4762,7 @@ async function startDepartmentActivityCheck(request, env, session) {
 async function resolveDepartmentActivityCheck(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'activity'))) return json({ ok: false, error: 'Jen Chief oddělení.' }, 403);
   const resolution = String(body?.resolution || '');
   if (!['resolved', 'discipline', 'offboarded'].includes(resolution)) return json({ ok: false, error: 'Neznámé řešení.' }, 400);
   const check = await env.DB.prepare('SELECT id FROM activity_checks WHERE id = ?1 AND department_id = ?2').bind(String(body?.checkId || ''), departmentId).first();
@@ -4667,7 +4780,7 @@ async function resolveDepartmentActivityCheck(request, env, session) {
 async function listDepartmentMessages(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
-  const leads = await canEditDepartment(env, session, departmentId);
+  const leads = await canDepartment(env, session, departmentId, 'messages');
   const [{ results: mine }, all] = await Promise.all([
     env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE t.department_id = ?1 AND t.author_id = ?2 ORDER BY t.updated_at DESC LIMIT 100`).bind(departmentId, session.sub).all(),
     leads ? env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE t.department_id = ?1 ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END, t.updated_at DESC LIMIT 200`).bind(departmentId).all() : null,
@@ -4707,13 +4820,15 @@ function permissionGrantView(row, nowIso) {
 async function getDepartmentPermissions(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
-  const canEdit = await canEditDepartment(env, session, departmentId);
+  const canManage = await canEditDepartment(env, session, departmentId);
+  const canEdit = canManage || (await canDepartment(env, session, departmentId, 'permissions'));
   const { permissions, grants } = await departmentPermissionRows(env, departmentId);
   const nowIso = new Date().toISOString();
   const visible = canEdit ? grants : grants.filter((row) => row.discord_id === session.sub);
   return json({
     ok: true,
     canEdit,
+    canManage,
     permissions: permissions.map((row) => ({ id: row.id, name: row.name, description: row.description || '', validDays: row.valid_days || null, stage: row.stage || '' })),
     grants: visible.map((row) => permissionGrantView(row, nowIso)),
   });
@@ -4762,7 +4877,7 @@ async function deleteDepartmentPermission(request, env, session) {
 async function grantDepartmentPermission(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Oprávnění uděluje Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'permissions'))) return json({ ok: false, error: 'Oprávnění uděluje Chief oddělení.' }, 403);
   const discordId = String(body?.discordId || '');
   const [permission, member] = await Promise.all([
     env.DB.prepare('SELECT * FROM department_permissions WHERE id = ?1 AND department_id = ?2').bind(String(body?.permissionId || ''), departmentId).first(),
@@ -4812,7 +4927,7 @@ async function grantStagePermissions(env, departmentId, discordId, taskId) {
 async function revokeDepartmentPermission(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Oprávnění odebírá Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'permissions'))) return json({ ok: false, error: 'Oprávnění odebírá Chief oddělení.' }, 403);
   const result = await env.DB.prepare('DELETE FROM department_permission_grants WHERE permission_id = ?1 AND discord_id = ?2 AND department_id = ?3')
     .bind(String(body?.permissionId || ''), String(body?.discordId || ''), departmentId).run();
   if (!result?.meta?.changes) return json({ ok: false, error: 'Udělení nenalezeno.' }, 404);
@@ -4864,14 +4979,15 @@ function formEntryView(row) {
 async function listDepartmentForms(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
-  const canEdit = await canEditDepartment(env, session, departmentId);
+  const canBuild = await canEditDepartment(env, session, departmentId);
+  const canEdit = canBuild || (await canDepartment(env, session, departmentId, 'forms'));
   const [{ results: forms }, { results: counts }] = await Promise.all([
     env.DB.prepare(`SELECT * FROM department_forms WHERE department_id = ?1 ${canEdit ? '' : 'AND active = 1'} ORDER BY sort_order ASC, title ASC`).bind(departmentId).all(),
     env.DB.prepare(`SELECT form_id, COUNT(*) AS n, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS waiting FROM department_form_entries WHERE department_id = ?1 ${canEdit ? '' : 'AND author_id = ?2'} GROUP BY form_id`)
       .bind(...(canEdit ? [departmentId] : [departmentId, session.sub])).all(),
   ]);
   const byForm = new Map((counts || []).map((row) => [row.form_id, row]));
-  return json({ ok: true, canEdit, forms: (forms || []).map((row) => formView(row, byForm.get(row.id))) });
+  return json({ ok: true, canEdit, canBuild, forms: (forms || []).map((row) => formView(row, byForm.get(row.id))) });
 }
 
 async function saveDepartmentForm(request, env, session) {
@@ -4917,7 +5033,7 @@ async function listDepartmentFormEntries(request, env, session) {
   const url = new URL(request.url);
   const departmentId = String(url.searchParams.get('departmentId') || '');
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
-  const canEdit = await canEditDepartment(env, session, departmentId);
+  const canEdit = await canDepartment(env, session, departmentId, 'forms');
   const formId = String(url.searchParams.get('formId') || '');
   const id = String(url.searchParams.get('id') || '');
   const where = ['department_id = ?1'];
@@ -4973,7 +5089,7 @@ async function saveDepartmentFormEntry(request, env, session) {
     `INSERT INTO department_form_entries (id, form_id, department_id, author_id, author_name, form_title, fields, answers, status, created_at, updated_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new', ?9, ?9)`
   ).bind(id, form.id, departmentId, session.sub, authorName, form.title, form.fields, JSON.stringify(answers), nowIso).run();
-  const chiefs = (await departmentChiefIds(env, [departmentId])).filter((discordId) => discordId !== session.sub);
+  const chiefs = (await departmentLeaders(env, departmentId, 'forms')).filter((discordId) => discordId !== session.sub);
   for (const discordId of chiefs) await notify(env, discordId, 'department_form', `📋 ${authorName} vyplnil/a formulář „${form.title}“.`, `department/${departmentId}/forms/entry-${id}`);
   return json({ ok: true, id });
 }
@@ -4981,7 +5097,7 @@ async function saveDepartmentFormEntry(request, env, session) {
 async function reviewDepartmentFormEntry(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Záznamy kontroluje Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'forms'))) return json({ ok: false, error: 'Záznamy kontroluje Chief oddělení.' }, 403);
   const status = String(body?.status || '');
   if (!['checked', 'returned', 'new'].includes(status)) return json({ ok: false, error: 'Neznámý stav.' }, 400);
   const entry = await env.DB.prepare('SELECT * FROM department_form_entries WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
@@ -5002,7 +5118,7 @@ async function deleteDepartmentFormEntry(request, env, session) {
   const departmentId = String(body?.departmentId || '');
   const entry = await env.DB.prepare('SELECT * FROM department_form_entries WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
   if (!entry) return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
-  const chief = await canEditDepartment(env, session, departmentId);
+  const chief = await canDepartment(env, session, departmentId, 'forms');
   if (!chief && !(entry.author_id === session.sub && entry.status !== 'checked')) return json({ ok: false, error: 'Tenhle záznam smazat nemůžeš.' }, 403);
   await env.DB.prepare('DELETE FROM department_form_entries WHERE id = ?1').bind(entry.id).run();
   await logActivity(env, session, 'department.form_entry_delete', entry.form_title, { departmentId });
@@ -5072,7 +5188,7 @@ function folderItemView(row) {
 
 async function listDepartmentFolders(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Složky zaměstnanců vidí jen Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'people'))) return json({ ok: false, error: 'Složky zaměstnanců vidí jen Chief oddělení.' }, 403);
   const [members, { results }] = await Promise.all([
     departmentMembers(env, departmentId),
     env.DB.prepare(
@@ -5096,7 +5212,7 @@ async function getDepartmentFolder(request, env, session) {
   const url = new URL(request.url);
   const departmentId = String(url.searchParams.get('departmentId') || '');
   const discordId = String(url.searchParams.get('discordId') || session.sub);
-  const canEdit = await canEditDepartment(env, session, departmentId);
+  const canEdit = await canDepartment(env, session, departmentId, 'people');
   if (!canEdit && (discordId !== session.sub || !(await canViewDepartment(env, session, departmentId)))) return json({ ok: false, error: 'Tuhle složku nevidíš.' }, 403);
   const [person, { results }] = await Promise.all([
     env.DB.prepare('SELECT tag, number, full_name, phone, active FROM roster_members WHERE discord_id = ?1').bind(discordId).first(),
@@ -5113,7 +5229,7 @@ async function getDepartmentFolder(request, env, session) {
 async function saveDepartmentFolderNote(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Do složek zaměstnanců píše jen Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'people'))) return json({ ok: false, error: 'Do složek zaměstnanců píše jen Chief oddělení.' }, 403);
   const title = String(body?.title || '').replace(/\s+/g, ' ').trim().slice(0, 160);
   const content = String(body?.content || '').trim().slice(0, 20000);
   if (!title) return json({ ok: false, error: 'Dej poznámce název.' }, 400);
@@ -5148,7 +5264,7 @@ async function uploadDepartmentFolderFile(request, env, session) {
   const departmentId = String(form.get('departmentId') || '');
   const discordId = String(form.get('discordId') || '');
   const file = form.get('file');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Do složek zaměstnanců přidává jen Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'people'))) return json({ ok: false, error: 'Do složek zaměstnanců přidává jen Chief oddělení.' }, 403);
   if (!(file instanceof File)) return json({ ok: false, error: 'Chybí soubor.' }, 400);
   if (!DEPT_ATTACHMENT_ALLOWED_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen obrázky (PNG/JPEG/WEBP/GIF) nebo PDF.' }, 400);
   if (file.size > DEPT_FOLDER_FILE_MAX_BYTES) return json({ ok: false, error: 'Soubor je moc velký (max 5 MB).' }, 400);
@@ -5173,7 +5289,7 @@ async function uploadDepartmentFolderFile(request, env, session) {
 async function getDepartmentFolderFile(request, env, session) {
   const row = await env.DB.prepare('SELECT * FROM department_member_items WHERE id = ?1 AND kind = ?2').bind(String(new URL(request.url).searchParams.get('id') || ''), 'file').first();
   if (!row) return json({ ok: false, error: 'Soubor nenalezen.' }, 404);
-  const allowed = (await canEditDepartment(env, session, row.department_id)) || (row.shared && row.discord_id === session.sub);
+  const allowed = (await canDepartment(env, session, row.department_id, 'people')) || (row.shared && row.discord_id === session.sub);
   if (!allowed) return json({ ok: false, error: 'Tenhle soubor nevidíš.' }, 403);
   const object = env.DEPT_FILES ? await env.DEPT_FILES.get(row.r2_key) : null;
   if (!object) return json({ ok: false, error: 'Soubor nenalezen v úložišti.' }, 404);
@@ -5183,7 +5299,7 @@ async function getDepartmentFolderFile(request, env, session) {
 async function deleteDepartmentFolderItem(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Ze složek maže jen Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'people'))) return json({ ok: false, error: 'Ze složek maže jen Chief oddělení.' }, 403);
   const row = await env.DB.prepare('SELECT * FROM department_member_items WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
   if (!row) return json({ ok: false, error: 'Položka nenalezena.' }, 404);
   await env.DB.prepare('DELETE FROM department_member_items WHERE id = ?1').bind(row.id).run();
@@ -5282,7 +5398,7 @@ async function remindExpiringPermissions(env, now) {
     const until = czDateLong(pragueDate(new Date(row.expires_at)));
     const link = `department/${row.department_id}/permissions`;
     await notify(env, row.discord_id, 'department_permission', `⌛ Tvoje oprávnění „${row.name}“ (${row.department_name}) končí ${until}.`, link);
-    const chiefs = (await departmentChiefIds(env, [row.department_id])).filter((id) => id !== row.discord_id);
+    const chiefs = (await departmentLeaders(env, row.department_id, 'permissions')).filter((id) => id !== row.discord_id);
     const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(row.discord_id).first();
     for (const chiefId of chiefs) await notify(env, chiefId, 'department_permission', `⌛ ${member?.full_name || 'Členovi'} končí ${until} oprávnění „${row.name}“ — prodloužit?`, link);
     await botNotify(env, 'department_notice', [row.discord_id], `⌛ Tvoje oprávnění „${row.name}“ (${row.department_name}) končí ${until}. ${siteLink(env, link)}`);
@@ -5371,7 +5487,8 @@ async function departmentMembers(env, departmentId) {
 async function getDepartmentChecklist(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
-  const canEdit = await canEditDepartment(env, session, departmentId);
+  const canManage = await canEditDepartment(env, session, departmentId);
+  const canEdit = canManage || (await canDepartment(env, session, departmentId, 'progress'));
   const [{ results: taskRows }, { results: doneRows }, members] = await Promise.all([
     env.DB.prepare('SELECT id, stage, title, description FROM department_tasks WHERE department_id = ?1 ORDER BY sort_order ASC').bind(departmentId).all(),
     canEdit
@@ -5388,6 +5505,7 @@ async function getDepartmentChecklist(request, env, session) {
   return json({
     ok: true,
     canEdit,
+    canManage,
     tasks: (taskRows || []).map((row) => ({ id: row.id, stage: row.stage || '', title: row.title, description: row.description || '' })),
     members: visible.map((member) => ({ ...member, done: done.get(member.discordId) || {} })),
   });
@@ -5430,7 +5548,7 @@ async function saveDepartmentTasks(request, env, session) {
 async function setDepartmentTaskProgress(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Úkoly potvrzuje Chief oddělení.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'progress'))) return json({ ok: false, error: 'Úkoly potvrzuje Chief oddělení.' }, 403);
   const discordId = String(body?.discordId || '');
   const taskId = String(body?.taskId || '');
   const [task, member] = await Promise.all([
@@ -5471,7 +5589,7 @@ const DEPT_ANNOUNCEMENT_MAX = 1000;
 
 async function departmentAnnouncementRow(env, session, body) {
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return { error: json({ ok: false, error: 'Oznámení oddělení posílá jeho Chief.' }, 403) };
+  if (!(await canDepartment(env, session, departmentId, 'news'))) return { error: json({ ok: false, error: 'Oznámení oddělení posílá jeho Chief.' }, 403) };
   const row = await env.DB.prepare('SELECT * FROM announcements WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
   if (!row) return { error: json({ ok: false, error: 'Oznámení nenalezeno.' }, 404) };
   return { row, departmentId };
@@ -5480,7 +5598,7 @@ async function departmentAnnouncementRow(env, session, body) {
 async function listDepartmentAnnouncements(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
-  const canEdit = await canEditDepartment(env, session, departmentId);
+  const canEdit = await canDepartment(env, session, departmentId, 'news');
   const nowIso = new Date().toISOString();
   const { results } = await env.DB.prepare(
     `SELECT a.*, EXISTS (SELECT 1 FROM announcement_acks k WHERE k.announcement_id = a.id AND k.discord_id = ?2) AS my_ack
@@ -5503,7 +5621,7 @@ async function listDepartmentAnnouncements(request, env, session) {
 async function createDepartmentAnnouncement(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Oznámení oddělení posílá jeho Chief.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'news'))) return json({ ok: false, error: 'Oznámení oddělení posílá jeho Chief.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
   const message = String(body?.message || '').trim().slice(0, DEPT_ANNOUNCEMENT_MAX);
@@ -5559,7 +5677,7 @@ async function remindDepartmentAnnouncement(request, env, session) {
 // assigns to the department's members and grades in the usual test dialog.
 async function getDepartmentQuestions(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'tests'))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const { results: sectionRows } = await env.DB.prepare('SELECT * FROM question_sections WHERE department_id = ?1 ORDER BY title ASC').bind(departmentId).all();
   const ids = (sectionRows || []).map((row) => row.id);
   const banks = {};
@@ -5573,7 +5691,7 @@ async function getDepartmentQuestions(request, env, session) {
 async function saveDepartmentQuestionSection(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'tests'))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const title = String(body?.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   if (title.length < 2) return json({ ok: false, error: 'Napiš název sekce.' }, 400);
   const nowIso = new Date().toISOString();
@@ -5593,7 +5711,7 @@ async function saveDepartmentQuestionSection(request, env, session) {
 async function deleteDepartmentQuestionSection(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'tests'))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const row = await env.DB.prepare('SELECT id, title FROM question_sections WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
   if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
   await env.DB.batch([
@@ -5607,7 +5725,7 @@ async function deleteDepartmentQuestionSection(request, env, session) {
 async function saveDepartmentQuestions(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'tests'))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const topicId = String(body?.topicId || '');
   const row = await env.DB.prepare('SELECT id FROM question_sections WHERE id = ?1 AND department_id = ?2').bind(topicId, departmentId).first();
   if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
@@ -5620,7 +5738,7 @@ async function saveDepartmentQuestions(request, env, session) {
 
 async function listDepartmentTests(request, env, session) {
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'tests'))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const { results } = await env.DB.prepare(
     `SELECT t.id, t.discord_id, t.user_name, t.assigned_by_name, t.status, t.grade, t.assigned_at, t.submitted_at,
             COUNT(q.id) AS question_count, SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
@@ -5637,7 +5755,7 @@ async function listDepartmentTests(request, env, session) {
 async function assignDepartmentTest(request, env, session) {
   const body = await readBody(request);
   const departmentId = String(body?.departmentId || '');
-  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Testy oddělení zadává jeho Chief.' }, 403);
+  if (!(await canDepartment(env, session, departmentId, 'tests'))) return json({ ok: false, error: 'Testy oddělení zadává jeho Chief.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   const memberIds = Array.isArray(body?.discordIds) ? [...new Set(body.discordIds.map(String))].slice(0, 50) : [];
   const sectionIds = Array.isArray(body?.sectionIds) ? [...new Set(body.sectionIds.map(String))].slice(0, 50) : [];
@@ -5700,7 +5818,7 @@ async function assignDepartmentTest(request, env, session) {
 async function canManageTest(env, session, testRow) {
   if (isAdmin(session)) return true;
   if (!testRow?.department_id) return false;
-  return canEditDepartment(env, session, testRow.department_id);
+  return canDepartment(env, session, testRow.department_id, 'tests');
 }
 
 // ---------- department section attachments (R2) ----------
@@ -5835,6 +5953,8 @@ async function getDepartmentBoard(request, env, session) {
   const myMemberDeptIds = new Set((myDeptRows || []).map((row) => row.department_id));
   const myChiefDeptIds = new Set((myDeptRows || []).filter((row) => row.is_chief).map((row) => row.department_id));
   const manageableDeptIds = isAdmin(session) ? new Set(allDepartments.map((d) => d.id)) : myChiefDeptIds;
+  // deputies with the "accreditations" right decide requests too (postings stay the Chief's)
+  const deciding = new Set([...manageableDeptIds, ...(await deputyDepartmentIds(env, session.sub, 'accreditations'))]);
   const myPendingDeptIds = new Set((myPendingRows || []).map((row) => row.department_id));
 
   const postings = (postingRows || []).map((row) => ({
@@ -5852,7 +5972,7 @@ async function getDepartmentBoard(request, env, session) {
   }));
 
   const pendingRequests = (reqRows || [])
-    .filter((row) => manageableDeptIds.has(row.department_id))
+    .filter((row) => deciding.has(row.department_id))
     .map((row) => ({
       id: row.id,
       departmentId: row.department_id,
@@ -5957,7 +6077,7 @@ async function requestDepartmentAccreditation(request, env, session) {
     "INSERT INTO department_accreditation_requests (id, department_id, discord_id, applicant_name, message, status, created_at, posting_id) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)"
   ).bind(id, departmentId, session.sub, member.full_name, message || null, nowIso, posting?.id || null).run();
   await logActivity(env, session, 'department.accreditation_request', `${member.full_name} → ${department.name}`, { departmentId });
-  const chiefs = (await departmentChiefIds(env, [departmentId])).filter((discordId) => discordId !== session.sub);
+  const chiefs = (await departmentLeaders(env, departmentId, 'accreditations')).filter((discordId) => discordId !== session.sub);
   for (const discordId of chiefs) await notify(env, discordId, 'accreditation_request', `Nová žádost o akreditaci: ${member.full_name} → ${department.name}.`, 'board');
   await botNotify(env, 'accreditation_request', chiefs, `🏥 Nová žádost o akreditaci: **${member.full_name}** → ${department.name}.${message ? ' Přihlášku si přečti na webu.' : ''}\n${siteLink(env, 'board')}`);
   return json({ ok: true, id });
@@ -5976,7 +6096,7 @@ async function decideDepartmentAccreditation(request, env, session) {
   if (!id) return json({ ok: false, error: 'Chybí žádost.' }, 400);
   const reqRow = await env.DB.prepare('SELECT department_id, discord_id, applicant_name, status FROM department_accreditation_requests WHERE id = ?1').bind(id).first();
   if (!reqRow) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
-  if (!(await canEditDepartment(env, session, reqRow.department_id))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  if (!(await canDepartment(env, session, reqRow.department_id, 'accreditations'))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   if (reqRow.status !== 'pending') return json({ ok: false, error: 'Žádost už byla vyřízená.' }, 400);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(reqRow.department_id).first();
 
@@ -8012,7 +8132,7 @@ async function prunePromotionVoters(env, guildMembers) {
 // written by its Chief; a new version shows a bar instead of locking the site.
 async function rulesAccess(env, session, departmentId, write) {
   if (!departmentId) return write ? isAdmin(session) : true;
-  return write ? canEditDepartment(env, session, departmentId) : canViewDepartment(env, session, departmentId);
+  return write ? canDepartment(env, session, departmentId, 'rules') : canViewDepartment(env, session, departmentId);
 }
 const rulesChangedKey = (departmentId) => (departmentId ? `rules_changed_at:${departmentId}` : 'rules_changed_at');
 
@@ -10839,7 +10959,7 @@ async function leadershipAnonKey(env, discordId) {
 const ownsLeadershipThread = (thread, session, key) => (thread.anonymous ? Boolean(key) && thread.author_key === key : thread.author_id === session.sub);
 // A thread with department_id is a "Zpráva chiefovi": answered by that
 // department's Chief (and admins, who have Chief rights everywhere).
-const leadsThread = async (env, session, thread) => (thread.department_id ? canEditDepartment(env, session, thread.department_id) : isAdmin(session));
+const leadsThread = async (env, session, thread) => (thread.department_id ? canDepartment(env, session, thread.department_id, 'messages') : isAdmin(session));
 
 function leadershipThreadView(row) {
   return {
@@ -10963,7 +11083,7 @@ async function tellLeadership(env, session, threadId, discordText, bellText, ano
 // Bell + Discord DM for the department's Chiefs (not the author, if a Chief writes).
 async function tellDepartmentChiefs(env, session, department, threadId, text) {
   // a department without a Chief falls back to the admins (they have Chief rights there)
-  let chiefs = await departmentChiefIds(env, [department.id]);
+  let chiefs = await departmentLeaders(env, department.id, 'messages');
   if (!chiefs.length) chiefs = await adminDiscordIds(env);
   chiefs = chiefs.filter((discordId) => discordId !== session.sub);
   const link = `department/${department.id}/messages/${threadId}`;

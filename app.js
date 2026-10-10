@@ -9410,6 +9410,11 @@
     return `${count} ${many}`;
   }
 
+  // Chief/admin may do everything; a deputy only what the Chief picked.
+  function deptCan(right) {
+    return Boolean(departmentPageCache && (departmentPageCache.canEdit || (departmentPageCache.myRights || []).includes(right)));
+  }
+
   function departmentHref(nodeId) {
     const base = `#department/${encodeURIComponent(departmentPageCache.id)}`;
     return nodeId ? `${base}/${encodeURIComponent(nodeId)}` : base;
@@ -9472,9 +9477,10 @@
     if (nodeId === 'messages') return renderDepartmentMessages(departmentPageCache.subId);
     if (nodeId === 'forms') return renderDepartmentForms(departmentPageCache.subId);
     if (nodeId === 'permissions') return renderDepartmentPermissions();
-    if (nodeId === 'activity' && departmentPageCache.canEdit) return renderDepartmentActivity();
+    if (nodeId === 'activity' && deptCan('activity')) return renderDepartmentActivity();
+    if (nodeId === 'deputies' && departmentPageCache.canEdit) return renderDepartmentDeputies();
     if (nodeId === 'rules') return renderDepartmentRules();
-    if (nodeId === 'tests' && departmentPageCache.canEdit) return renderDepartmentTests(departmentPageCache.subId);
+    if (nodeId === 'tests' && deptCan('tests')) return renderDepartmentTests(departmentPageCache.subId);
     const node = sections.find((item) => item.id === nodeId);
     if (!node) {
       document.title = `${department.name} · EMS Internal System`;
@@ -9495,7 +9501,7 @@
     if (key === 'members') {
       if (!members.length) return '<p class="dept-widget-empty">Zatím tu nikdo není.</p>';
       const shown = members.slice(0, 8);
-      return `<ul class="dept-widget-list">${shown.map((member) => `<li><span>${escapeHtml(member.fullName)}</span>${member.isChief ? '<span class="dept-chip">Chief</span>' : `<small>${escapeHtml(member.callsign)}</small>`}</li>`).join('')}</ul>
+      return `<ul class="dept-widget-list">${shown.map((member) => `<li><span>${escapeHtml(member.fullName)}</span>${member.isChief ? '<span class="dept-chip">Chief</span>' : member.isDeputy ? '<span class="dept-chip deputy">Zástupce</span>' : `<small>${escapeHtml(member.callsign)}</small>`}</li>`).join('')}</ul>
         ${members.length > shown.length ? `<p class="dept-widget-more">a dalších ${members.length - shown.length}</p>` : ''}`;
     }
     if (key === 'recent') {
@@ -9700,7 +9706,7 @@
     if (!host || !departmentPageCache) return;
     const { department, canEdit, members, nodeId } = departmentPageCache;
     const mine = state.myDepartments.find((item) => item.id === department.id);
-    const role = canEdit && mine?.isChief ? 'Chief' : canEdit ? 'Správce' : 'Člen';
+    const role = canEdit && mine?.isChief ? 'Chief' : canEdit ? 'Správce' : departmentPageCache.isDeputy ? 'Zástupce chiefa' : 'Člen';
     const pending = deptPendingCache.departmentId === department.id ? deptPendingCache : { announcements: 0, rules: null };
     const link = (key, iconName, label, badge = '') => `<a class="nav-link${(nodeId || null) === key ? ' active' : ''}" href="${departmentHref(key)}"><span>${icon(iconName)}</span>${label}${badge}</a>`;
     const badge = (count, title) => (count ? `<em class="nav-badge" title="${escapeHtml(title)}">${count}</em>` : '');
@@ -9715,13 +9721,13 @@
         ${link(null, 'home', 'Přehled')}
         ${link('news', 'megaphone', 'Oznámení', badge(pending.announcements, 'Čeká na tvoje potvrzení'))}
         ${link('rules', 'scale', 'Předpisy', badge(pending.rules ? 1 : 0, 'Nová verze k potvrzení'))}
-        ${link('messages', 'mail', canEdit ? 'Zprávy od členů' : 'Zpráva chiefovi')}
+        ${link('messages', 'mail', deptCan('messages') ? 'Zprávy od členů' : 'Zpráva chiefovi')}
         ${link('forms', 'note', 'Formuláře')}
         ${link('progress', 'checklist', 'Postup')}
         ${link('permissions', 'award', 'Oprávnění')}
-        ${canEdit ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
-        ${link('people', canEdit ? 'users' : 'folder', canEdit ? 'Zaměstnanci' : 'Moje složka')}
-        ${canEdit ? link('tests', 'clipboard', 'Testy oddělení') : ''}
+        ${deptCan('activity') ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
+        ${link('people', deptCan('people') ? 'users' : 'folder', deptCan('people') ? 'Zaměstnanci' : 'Moje složka')}
+        ${deptCan('tests') ? link('tests', 'clipboard', 'Testy oddělení') : ''}
         ${department.coronerEnabled ? link('deaths', 'clipboard', 'Záznamy o úmrtí') : ''}
         ${department.uniformsEnabled ? link('uniforms', 'shirt', 'Oblečení') : ''}
         ${departmentTree().length ? '<div class="nav-heading">Sekce</div>' : ''}
@@ -9734,6 +9740,7 @@
         <button type="button" class="nav-link" data-dept-tool="settings"><span>${icon('sliders')}</span>Upravit přehled</button>
         <button type="button" class="nav-link" data-dept-tool="section"><span>${icon('plus')}</span>Nová sekce</button>
         <button type="button" class="nav-link" data-dept-tool="logs"><span>${icon('clock')}</span>Logy</button>
+        <a class="nav-link${nodeId === 'deputies' ? ' active' : ''}" href="${departmentHref('deputies')}"><span>${icon('star')}</span>Zástupci</a>
       </div>` : ''}
       ${others.length ? `<label class="dept-side-switch">Přepnout oddělení<select id="deptSwitch"><option value="">${escapeHtml(department.name)}</option>${others.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('')}</select></label>` : ''}`;
     $('#deptSwitch', host)?.addEventListener('change', (event) => { if (event.target.value) location.hash = `department/${encodeURIComponent(event.target.value)}`; });
@@ -9767,7 +9774,7 @@
     ];
     let progressCard = '';
     if (checklist?.ok && checklist.tasks.length) {
-      if (canEdit) {
+      if (checklist.canEdit) {
         const people = checklist.members.filter((member) => !member.isChief);
         const finished = people.filter((member) => checklistSummary(checklist.tasks, member.done).complete).length;
         progressCard = `<a class="dh-card" href="${departmentHref('progress')}"><span class="dh-card-label">${icon('checklist')}Postup členů</span><b>${finished} z ${people.length}</b><small>má splněné všechny úkoly</small></a>`;
@@ -9799,7 +9806,8 @@
 
   // ----- "Zaměstnanci": a folder per member (Chief), "Moje složka" (member) -----
   async function renderDepartmentPeople(subId) {
-    const { department, canEdit } = departmentPageCache;
+    const { department } = departmentPageCache;
+    const canEdit = deptCan('people');
     if (!canEdit || subId) return renderDepartmentFolder(canEdit ? subId : null);
     const body = deptNodeShell('people', 'Zaměstnanci', 'Složka ke každému členovi oddělení — poznámky z pohovorů, hodnocení, certifikáty, fotky. Položky vidí jen vedení oddělení, pokud je neoznačíš „vidí i zaměstnanec“.');
     let data;
@@ -9822,7 +9830,8 @@
   }
 
   async function renderDepartmentFolder(discordId) {
-    const { department, canEdit } = departmentPageCache;
+    const { department } = departmentPageCache;
+    const canEdit = deptCan('people');
     const body = deptNodeShell('people', canEdit ? 'Složka zaměstnance' : 'Moje složka', canEdit
       ? 'Poznámky a soubory k tomuto členovi. 🔒 = vidí jen vedení oddělení, 👁 = vidí i zaměstnanec.'
       : 'Co ti vedení oddělení sdílelo — hodnocení, certifikáty, dokumenty.');
@@ -9964,7 +9973,8 @@
 
   // ----- "Zprávy": a member writes to the department's Chief -----
   async function renderDepartmentMessages(threadId) {
-    const { department, canEdit } = departmentPageCache;
+    const { department } = departmentPageCache;
+    const canEdit = deptCan('messages');
     const body = deptNodeShell('messages', canEdit ? 'Zprávy od členů' : 'Zpráva chiefovi', canEdit
       ? 'Členové oddělení ti tu píšou dotazy, žádosti a problémy. Vidí je jen autor a vedení oddělení.'
       : `Napiš vedení oddělení ${escapeHtml(department.name)} — dotaz, žádost nebo problém. Zprávu uvidí jen chief oddělení.`);
@@ -10074,7 +10084,7 @@
   // ----- "Oprávnění": what members may do on their own (Chief manages) -----
   async function renderDepartmentPermissions() {
     const { department, members } = departmentPageCache;
-    const body = deptNodeShell('permissions', 'Oprávnění', departmentPageCache.canEdit
+    const body = deptNodeShell('permissions', 'Oprávnění', deptCan('permissions')
       ? 'Oprávnění, která v oddělení uděluješ — např. „Samostatná anestezie“. Můžou mít platnost na počet dní. Platná oprávnění jsou vidět i u člověka v seznamu zaměstnanců.'
       : 'Oprávnění oddělení a která z nich máš ty.');
     let data;
@@ -10091,7 +10101,7 @@
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { canEdit, permissions, grants } = data;
+    const { canEdit, canManage, permissions, grants } = data;
     const reload = () => renderDepartmentPermissions();
     const validity = (permission) => (permission.validDays ? `platí ${czechCount(permission.validDays, 'den', 'dny', 'dní')} od udělení` : 'bez omezení platnosti');
     const holderHtml = (grant) => `<li class="dp-holder${grant.expired ? ' expired' : ''}">
@@ -10121,17 +10131,17 @@
       <div class="ct-actions"><button type="button" class="btn primary small" data-dp-save>${permission ? 'Uložit' : 'Vytvořit'}</button>${permission ? '<button type="button" class="btn ghost small" data-dp-cancel>Zrušit</button>' : ''}</div>
     </form>`;
     body.innerHTML = `
-      <div class="qa-toolbar"><button type="button" class="btn primary" id="dpNew">+ Nové oprávnění</button></div>
-      <div id="dpNewHost" hidden>${permissionForm()}</div>
+      ${canManage ? '<div class="qa-toolbar"><button type="button" class="btn primary" id="dpNew">+ Nové oprávnění</button></div>' : ''}
+      ${canManage ? `<div id="dpNewHost" hidden>${permissionForm()}</div>` : ''}
       <div class="dp-list">${permissions.map((permission) => {
         const holders = grants.filter((grant) => grant.permissionId === permission.id);
         const holderIds = new Set(holders.filter((grant) => !grant.expired).map((grant) => grant.discordId));
         const candidates = members.filter((member) => !holderIds.has(member.discordId));
         return `<article class="dp-card" data-dp-card="${escapeHtml(permission.id)}">
-          <div class="dp-head"><b>${escapeHtml(permission.name)}</b><span class="dp-tools">
+          <div class="dp-head"><b>${escapeHtml(permission.name)}</b>${canManage ? `<span class="dp-tools">
             <button type="button" class="btn ghost small" data-dp-edit="${escapeHtml(permission.id)}">Upravit</button>
             <button type="button" class="btn ghost small danger" data-dp-delete="${escapeHtml(permission.id)}">Smazat</button>
-          </span></div>
+          </span>` : ''}</div>
           ${permission.description ? `<p class="dn-text">${escapeHtml(permission.description)}</p>` : ''}
           <small class="df-meta">${escapeHtml(validity(permission))} · má ${holderIds.size}${permission.stage ? ` · uděluje se automaticky po fázi „${escapeHtml(permission.stage)}“` : ''}</small>
           ${holders.length ? `<ul class="dp-holders">${holders.map(holderHtml).join('')}</ul>` : ''}
@@ -10153,15 +10163,17 @@
       };
       $('[data-dp-cancel]', form)?.addEventListener('click', reload);
     };
-    bindForm($('[data-dp-form]', body));
-    $('#dpNew').onclick = () => {
+    if (canManage) bindForm($('[data-dp-form]', body));
+    if (canManage) $('#dpNew').onclick = () => {
       $('#dpNewHost').hidden = false;
       $('#dpNew').hidden = true;
       $('#dpNewHost .dp-name').focus();
     };
     // a new permission's form closes with Zrušit like the edit form
-    $('#dpNewHost .ct-actions').insertAdjacentHTML('beforeend', '<button type="button" class="btn ghost small" data-dp-new-cancel>Zrušit</button>');
-    $('[data-dp-new-cancel]', body).onclick = () => { $('#dpNewHost').hidden = true; $('#dpNew').hidden = false; };
+    if (canManage) {
+      $('#dpNewHost .ct-actions').insertAdjacentHTML('beforeend', '<button type="button" class="btn ghost small" data-dp-new-cancel>Zrušit</button>');
+      $('[data-dp-new-cancel]', body).onclick = () => { $('#dpNewHost').hidden = true; $('#dpNew').hidden = false; };
+    }
     $$('[data-dp-edit]', body).forEach((button) => button.onclick = () => {
       const permission = permissions.find((item) => item.id === button.dataset.dpEdit);
       const card = button.closest('[data-dp-card]');
@@ -10201,14 +10213,15 @@
   const FORM_ENTRY_STATES = { new: ['Čeká na kontrolu', 'pending'], checked: ['Zkontrolováno', 'approved'], returned: ['Vráceno k opravě', 'rejected'] };
 
   async function renderDepartmentForms(subId) {
-    const { department, canEdit } = departmentPageCache;
+    const { department } = departmentPageCache;
+    const canEdit = departmentPageCache.canEdit || deptCan('forms');
     const body = deptNodeShell('forms', 'Formuláře', canEdit
       ? 'Vlastní formuláře oddělení — třeba operační protokol nebo hlášení ze směny. Členové je vyplní tady na webu a ty je zkontroluješ.'
       : 'Formuláře, které oddělení vyplňuje — vyplníš je tady a vedení oddělení je zkontroluje.');
     const sub = subId || '';
     try {
-      if (sub === 'new' && canEdit) return drawFormBuilder(body, null);
-      if (sub.startsWith('edit-') && canEdit) {
+      if (sub === 'new' && departmentPageCache.canEdit) return drawFormBuilder(body, null);
+      if (sub.startsWith('edit-') && departmentPageCache.canEdit) {
         const list = await fetchJson(`/api/department/forms?departmentId=${encodeURIComponent(department.id)}`);
         return drawFormBuilder(body, list.forms.find((form) => form.id === sub.slice(5)) || null);
       }
@@ -10250,14 +10263,14 @@
     </a>`;
   }
 
-  function drawFormList(body, { canEdit, forms }, entries) {
+  function drawFormList(body, { canEdit, canBuild, forms }, entries) {
     const waiting = entries.filter((entry) => entry.status === 'new').length;
     body.innerHTML = `
-      ${canEdit ? `<div class="qa-toolbar"><a class="btn primary" href="${formsHref('new')}">+ Nový formulář</a></div>` : ''}
+      ${canBuild ? `<div class="qa-toolbar"><a class="btn primary" href="${formsHref('new')}">+ Nový formulář</a></div>` : ''}
       <div class="dp-list">${forms.map((form) => `<article class="dp-card${form.active ? '' : ' df-inactive'}">
         <div class="dp-head"><b>${escapeHtml(form.title)}</b><span class="dp-tools">
           ${form.active ? `<a class="btn primary small" href="${formsHref(`fill-${form.id}`)}">Vyplnit</a>` : '<span class="df-share">Skrytý — členové ho nevidí</span>'}
-          ${canEdit ? `<a class="btn ghost small" href="${formsHref(`edit-${form.id}`)}">Upravit</a>` : ''}
+          ${canBuild ? `<a class="btn ghost small" href="${formsHref(`edit-${form.id}`)}">Upravit</a>` : ''}
         </span></div>
         ${form.description ? `<p class="dn-text">${escapeHtml(form.description)}</p>` : ''}
         <small class="df-meta">${czechCount(form.fields.filter((field) => field.type !== 'heading').length, 'pole', 'pole', 'polí')} · ${canEdit ? `${czechCount(form.entries, 'záznam', 'záznamy', 'záznamů')}${form.waiting ? ` · ${form.waiting} čeká na kontrolu` : ''}` : `vyplnil/a jsi ${form.entries}×`}</small>
@@ -10431,6 +10444,56 @@
     });
   }
 
+  // ----- "Zástupci" (optional): the Chief picks deputies and what each may do -----
+  async function renderDepartmentDeputies() {
+    const { department, members } = departmentPageCache;
+    const body = deptNodeShell('deputies', 'Zástupci', 'Volitelné — když nechceš všechno dělat sám/sama, jmenuj zástupce a vyber, co smí. Nastavení oddělení, sekce, sestavování formulářů, seznam úkolů Postupu, vytváření oprávnění a jmenování zástupců zůstávají jen tobě.');
+    let data;
+    try {
+      data = await fetchJson(`/api/department/deputies?departmentId=${encodeURIComponent(department.id)}`);
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const deputyIds = new Set(data.deputies.map((deputy) => deputy.discordId));
+    const candidates = members.filter((member) => !member.isChief && !deputyIds.has(member.discordId));
+    const rightsHtml = (selected, prefix) => `<div class="dz-rights">${data.rights.map((right) => `<label class="dt-check"><input type="checkbox" data-${prefix}-right="${right.key}"${selected.includes(right.key) ? ' checked' : ''}> ${escapeHtml(right.label)}</label>`).join('')}</div>`;
+    body.innerHTML = `
+      <div class="dp-list">${data.deputies.map((deputy) => `<article class="dp-card" data-dz="${escapeHtml(deputy.discordId)}">
+        <div class="dp-head"><b>⭐ ${escapeHtml(deputy.fullName)} <small class="df-meta">${escapeHtml(deputy.callsign)}</small></b>
+          <span class="dp-tools"><button type="button" class="btn primary small" data-dz-save>Uložit práva</button><button type="button" class="btn ghost small danger" data-dz-remove>Odvolat</button></span></div>
+        ${rightsHtml(deputy.rights, 'dz')}
+        <small class="df-meta">Jmenoval/a ${escapeHtml(deputy.appointedBy)} · ${escapeHtml(formatEditDate(deputy.appointedAt))}</small>
+      </article>`).join('') || '<div class="empty-card">Oddělení zatím nemá žádného zástupce — a nemusí.</div>'}</div>
+      ${candidates.length ? `<form class="dn-form" id="dzNew" onsubmit="return false">
+        <b>Jmenovat zástupce</b>
+        <select id="dzMember"><option value="">— vyber člena oddělení —</option>${candidates.map((member) => `<option value="${escapeHtml(member.discordId)}">${escapeHtml(member.fullName)} (${escapeHtml(member.callsign)})</option>`).join('')}</select>
+        <span class="df-meta">Co smí:</span>
+        ${rightsHtml(['messages'], 'new')}
+        <div class="ct-actions"><button type="button" class="btn primary" id="dzAdd">Jmenovat</button></div>
+      </form>` : ''}`;
+    const save = async (discordId, rights, button) => {
+      button.disabled = true;
+      try {
+        await postJson('/api/department/deputies', { departmentId: department.id, discordId, rights });
+        showToast('Uloženo.');
+        rerenderDepartment();
+      } catch (error) { alert(error.message); button.disabled = false; }
+    };
+    $$('[data-dz]', body).forEach((card) => {
+      $('[data-dz-save]', card).onclick = (event) => save(card.dataset.dz, $$('[data-dz-right]:checked', card).map((input) => input.dataset.dzRight), event.currentTarget);
+      $('[data-dz-remove]', card).onclick = async () => {
+        if (!confirm('Odvolat zástupce? Přijde o všechna práva zástupce, v oddělení zůstane jako člen.')) return;
+        try { await postJson('/api/department/deputies', { departmentId: department.id, discordId: card.dataset.dz }, 'DELETE'); showToast('Zástupce odvolán.'); rerenderDepartment(); } catch (error) { alert(error.message); }
+      };
+    });
+    $('#dzAdd')?.addEventListener('click', (event) => {
+      const discordId = $('#dzMember').value;
+      if (!discordId) { $('#dzMember').focus(); return; }
+      save(discordId, $$('[data-new-right]:checked', body).map((input) => input.dataset.newRight), event.currentTarget);
+    });
+  }
+
   // ----- "Předpisy oddělení": the department's own rules (same page as Interní předpisy) -----
   async function renderDepartmentRules() {
     const { department } = departmentPageCache;
@@ -10448,7 +10511,7 @@
   // ----- "Oznámení": a Chief writes to the members of the department -----
   async function renderDepartmentNews() {
     const { department } = departmentPageCache;
-    const body = deptNodeShell('news', 'Oznámení oddělení', departmentPageCache.canEdit
+    const body = deptNodeShell('news', 'Oznámení oddělení', deptCan('news')
       ? 'Zpráva jen pro členy oddělení — přijde jim do zvonečku na webu i na Discord. Povinné oznámení musí každý potvrdit a ty vidíš, kdo ještě ne.'
       : 'Zprávy od vedení oddělení.');
     let data;
@@ -10586,7 +10649,8 @@
   }
 
   async function renderDepartmentProgress(subId) {
-    const { department, canEdit } = departmentPageCache;
+    const { department } = departmentPageCache;
+    const canEdit = deptCan('progress');
     const body = deptNodeShell('progress', 'Postup', canEdit
       ? 'Úkoly, které členové oddělení postupně plní. Seznam úkolů upravuješ v záložce Úkoly, splnění potvrzuješ u každého člena.'
       : 'Tvoje úkoly v oddělení. Splnění potvrzuje Chief.');
@@ -10599,15 +10663,15 @@
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    if (canEdit && subId === 'tasks') drawDepartmentTaskEditor(body);
-    else if (canEdit) drawDepartmentProgressMembers(body);
+    if (deptChecklist.canManage && subId === 'tasks') drawDepartmentTaskEditor(body);
+    else if (deptChecklist.canEdit) drawDepartmentProgressMembers(body);
     else drawDepartmentProgressMine(body);
   }
 
   function deptProgressTabs(active) {
     return `<div class="admin-subtabs dc-tabs" role="tablist">
       <a role="tab" class="admin-subtab${active === 'members' ? ' active' : ''}" href="${departmentHref('progress')}">Členové</a>
-      <a role="tab" class="admin-subtab${active === 'tasks' ? ' active' : ''}" href="${departmentHref('progress')}/tasks">Úkoly (${deptChecklist.tasks.length})</a>
+      ${deptChecklist.canManage ? `<a role="tab" class="admin-subtab${active === 'tasks' ? ' active' : ''}" href="${departmentHref('progress')}/tasks">Úkoly (${deptChecklist.tasks.length})</a>` : ''}
     </div>`;
   }
 
