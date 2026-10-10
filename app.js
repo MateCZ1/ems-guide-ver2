@@ -5256,22 +5256,31 @@
   // right here; everyone else reads. Text is markdown via the rich editor.
   let rulesCache = null;
   let rulesEditing = null; // chapter id, 'new' or null
+  // site-wide rules, or a department's own rules (Předpisy oddělení) drawn into its page
+  let rulesScope = { departmentId: null, reload: () => renderRules() };
+  const rulesUrl = (path = '') => `/api/rules${path}${rulesScope.departmentId ? `?departmentId=${encodeURIComponent(rulesScope.departmentId)}` : ''}`;
+  const rulesPayload = (payload) => (rulesScope.departmentId ? { ...payload, departmentId: rulesScope.departmentId } : payload);
 
   async function renderRules() {
+    rulesScope = { departmentId: null, reload: () => renderRules() };
     document.title = 'Interní předpisy · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Interní předpisy</h1><p>Pravidla, povinnosti a práva zaměstnanců San Andreas Medical Services.</p><p class="special-note">Předpisy vydává vedení nemocnice. Platí vždy v souladu se zákoníkem státu San Andreas.</p></header>
       <div id="rulesBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
-      const response = await fetch('/api/rules', { credentials: 'same-origin', cache: 'no-store' });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Předpisy se nepodařilo načíst.');
-      rulesCache = result;
+      await loadRulesInto();
       drawRules();
     } catch (error) {
       $('#rulesBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
     }
+  }
+
+  async function loadRulesInto() {
+    const response = await fetch(rulesUrl(), { credentials: 'same-origin', cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Předpisy se nepodařilo načíst.');
+    rulesCache = result;
   }
 
   function rulesEditorHtml(section) {
@@ -5291,20 +5300,21 @@
     const body = $('#rulesBody');
     if (!body || !rulesCache) return;
     const { sections, canEdit, latest: revision, unpublishedChanges, myAck, acks } = rulesCache;
+    const dept = Boolean(rulesScope.departmentId);
     const last = sections.reduce((latest, section) => (!latest || section.updatedAt > latest.updatedAt ? section : latest), null);
     const versionHtml = `
       ${revision ? `<div class="rules-version">
         <div><b>Platná verze z ${escapeHtml(formatEditDate(revision.publishedAt))}</b>${revision.publishedBy ? ` <small>· zveřejnil/a ${escapeHtml(revision.publishedBy)}</small>` : ''}<p>${escapeHtml(revision.summary)}</p></div>
-        ${myAck ? `<span class="rules-acked">✓ Potvrzeno ${escapeHtml(formatEditDate(myAck))}</span>` : ''}
+        ${myAck ? `<span class="rules-acked">✓ Potvrzeno ${escapeHtml(formatEditDate(myAck))}</span>` : dept ? '<button type="button" class="btn primary small" data-rules-ack>Přečetl/a jsem a potvrzuji</button>' : ''}
       </div>` : ''}
-      ${canEdit && acks ? `<details class="rules-acks"><summary>Potvrdilo <b>${acks.confirmed} z ${acks.total}</b> aktivních členů${acks.pending.length ? ` · čeká ${acks.pending.length}` : ' · všichni ✓'}</summary>${acks.pending.length ? `<ul>${acks.pending.map((name) => `<li>${escapeHtml(name)}</li>`).join('')}</ul>` : ''}</details>` : ''}
+      ${canEdit && acks ? `<details class="rules-acks"><summary>Potvrdilo <b>${acks.confirmed} z ${acks.total}</b> ${dept ? 'členů oddělení' : 'aktivních členů'}${acks.pending.length ? ` · čeká ${acks.pending.length}` : ' · všichni ✓'}</summary>${acks.pending.length ? `<ul>${acks.pending.map((name) => `<li>${escapeHtml(name)}</li>`).join('')}</ul>` : ''}</details>` : ''}
       ${canEdit && sections.length && (unpublishedChanges || !revision) ? `<div class="rules-publish">
-        <div><b>${revision ? 'V předpisech jsou změny, které ještě nejsou zveřejněné.' : 'Předpisy zatím nejsou zveřejněné.'}</b><span>Úpravy vidí všichni hned, ale potvrdit je musí až po zveřejnění nové verze. Zveřejnění web všem zamkne, dokud si předpisy nepřečtou a nepotvrdí. Drobné opravy (překlepy) zveřejňovat nemusíš.</span></div>
+        <div><b>${revision ? 'V předpisech jsou změny, které ještě nejsou zveřejněné.' : 'Předpisy zatím nejsou zveřejněné.'}</b><span>Úpravy vidí všichni hned, ale potvrdit je musí až po zveřejnění nové verze. ${dept ? 'Po zveřejnění se členům oddělení ukáže lišta, dokud předpisy nepotvrdí, a přijde jim zpráva na Discord.' : 'Zveřejnění web všem zamkne, dokud si předpisy nepřečtou a nepotvrdí.'} Drobné opravy (překlepy) zveřejňovat nemusíš.</span></div>
         <button type="button" class="btn primary small" data-rules-publish>Zveřejnit novou verzi</button>
       </div>` : ''}
       <div id="rulesPublishPanel"></div>`;
     body.innerHTML = `${versionHtml}
-      ${canEdit ? `<div class="rules-toolbar">${rulesEditing === 'new' ? '' : '<button type="button" class="btn ghost" data-rules-new>+ Nová kapitola</button>'}<small>Předpisy upravují správci. Každá změna se zapíše do logu aktivity.</small></div>` : ''}
+      ${canEdit ? `<div class="rules-toolbar">${rulesEditing === 'new' ? '' : '<button type="button" class="btn ghost" data-rules-new>+ Nová kapitola</button>'}<small>${dept ? 'Předpisy oddělení upravuje jeho Chief.' : 'Předpisy upravují správci.'} Každá změna se zapíše do logu aktivity.</small></div>` : ''}
       ${rulesEditing === 'new' ? rulesEditorHtml(null) : ''}
       ${sections.length ? `
         ${sections.length > 1 ? `<nav class="rules-toc" aria-label="Obsah předpisů"><b>Obsah</b><ol>${sections.map((section) => `<li><a href="#rules" data-rules-jump="${escapeHtml(section.id)}">${escapeHtml(section.title)}</a></li>`).join('')}</ol></nav>` : ''}
@@ -5322,7 +5332,7 @@
             <div class="rules-text">${section.content ? markdownToHtml(section.content, `rules-${section.id}`) : '<p class="exp-muted">Kapitola je zatím prázdná.</p>'}</div>
           </article>`)).join('')}</div>
         ${last ? `<p class="rules-updated">Naposledy upraveno ${escapeHtml(formatEditDate(last.updatedAt))}${last.updatedBy ? ` · ${escapeHtml(last.updatedBy)}` : ''}</p>` : ''}`
-        : (rulesEditing === 'new' ? '' : `<div class="empty-card">${canEdit ? 'Zatím tu není žádná kapitola. Přidej první tlačítkem „+ Nová kapitola“.' : 'Interní předpisy se připravují. Jakmile je vedení zveřejní, najdeš je tady.'}</div>`)}`;
+        : (rulesEditing === 'new' ? '' : `<div class="empty-card">${canEdit ? 'Zatím tu není žádná kapitola. Přidej první tlačítkem „+ Nová kapitola“.' : dept ? 'Oddělení zatím nemá vlastní předpisy.' : 'Interní předpisy se připravují. Jakmile je vedení zveřejní, najdeš je tady.'}</div>`)}`;
 
     const editor = $('[data-rules-editor]', body);
     if (editor) {
@@ -5336,10 +5346,10 @@
         button.disabled = true;
         try {
           const id = editor.dataset.rulesEditor === 'new' ? undefined : editor.dataset.rulesEditor;
-          await postJson('/api/rules', { id, title: $('#rulesTitle').value, content: $('#rulesText').value });
+          await postJson('/api/rules', rulesPayload({ id, title: $('#rulesTitle').value, content: $('#rulesText').value }));
           showToast(id ? 'Kapitola uložena.' : 'Kapitola přidána.');
           rulesEditing = null;
-          renderRules();
+          rulesScope.reload();
         } catch (error) {
           errorBox.textContent = error.message;
           errorBox.hidden = false;
@@ -5353,7 +5363,7 @@
       if (panel.innerHTML) return;
       panel.innerHTML = `<div class="content-editor rules-publish-form">
         <div class="content-editor-head"><b>Zveřejnit novou verzi předpisů</b></div>
-        <label class="rules-publish-label" for="rulesSummary">Co se změnilo (uvidí to každý na zamykací obrazovce)</label>
+        <label class="rules-publish-label" for="rulesSummary">Co se změnilo (${dept ? 'uvidí to členové oddělení v liště a na Discordu' : 'uvidí to každý na zamykací obrazovce'})</label>
         <textarea id="rulesSummary" rows="3" maxlength="1000" placeholder="např. Doplněna povinnost vypínat GPS při přestávce; upraven dress code na sále."></textarea>
         <p class="content-editor-error" role="alert" hidden></p>
         <div class="content-editor-actions">
@@ -5361,18 +5371,18 @@
           <button type="button" class="btn ghost small" data-publish-cancel>Zrušit</button>
         </div>
       </div>`;
-      bindDraft($('#rulesSummary'), 'rules:publish-summary');
+      bindDraft($('#rulesSummary'), `rules:publish-summary${dept ? `:${rulesScope.departmentId}` : ''}`);
       $('#rulesSummary').focus();
       $('[data-publish-cancel]', panel).onclick = () => { panel.innerHTML = ''; };
       $('[data-publish-confirm]', panel).onclick = async (event) => {
         const button = event.currentTarget;
         const errorBox = $('.content-editor-error', panel);
-        if (!confirm('Zveřejnit novou verzi? Všem členům se web zamkne, dokud předpisy nepotvrdí.')) return;
+        if (!confirm(dept ? 'Zveřejnit novou verzi? Členové oddělení ji budou muset potvrdit.' : 'Zveřejnit novou verzi? Všem členům se web zamkne, dokud předpisy nepotvrdí.')) return;
         button.disabled = true;
         try {
-          await postJson('/api/rules/publish', { summary: $('#rulesSummary').value });
+          await postJson('/api/rules/publish', rulesPayload({ summary: $('#rulesSummary').value }));
           showToast('Nová verze zveřejněna. Členové ji musí potvrdit.');
-          renderRules();
+          rulesScope.reload();
         } catch (error) {
           errorBox.textContent = error.message;
           errorBox.hidden = false;
@@ -5387,8 +5397,8 @@
     });
     $$('[data-rules-move]', body).forEach((button) => button.onclick = async () => {
       try {
-        await postJson('/api/rules/move', { id: button.dataset.rulesMove, direction: Number(button.dataset.dir) });
-        renderRules();
+        await postJson('/api/rules/move', rulesPayload({ id: button.dataset.rulesMove, direction: Number(button.dataset.dir) }));
+        rulesScope.reload();
       } catch (error) {
         alert(error.message);
       }
@@ -5397,12 +5407,22 @@
       const section = rulesCache.sections.find((item) => item.id === button.dataset.rulesDelete);
       if (!confirm(`Smazat kapitolu „${section.title}“ i s jejím textem? Nejde to vzít zpátky.`)) return;
       try {
-        await postJson('/api/rules', { id: section.id }, 'DELETE');
+        await postJson('/api/rules', rulesPayload({ id: section.id }), 'DELETE');
         showToast('Kapitola smazána.');
-        renderRules();
+        rulesScope.reload();
       } catch (error) {
         alert(error.message);
       }
+    });
+    $('[data-rules-ack]', body)?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await postJson('/api/rules/ack', rulesPayload({ revisionId: revision.id }));
+        showToast('Předpisy potvrzeny.');
+        loadPendingAcks();
+        rulesScope.reload();
+      } catch (error) { alert(error.message); button.disabled = false; }
     });
     $$('[data-rules-jump]', body).forEach((link) => link.onclick = (event) => {
       event.preventDefault();
@@ -9400,6 +9420,8 @@
     if (nodeId === 'uniforms' && department.uniformsEnabled) return renderDepartmentUniforms();
     if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
     if (nodeId === 'progress') return renderDepartmentProgress(departmentPageCache.subId);
+    if (nodeId === 'news') return renderDepartmentNews();
+    if (nodeId === 'rules') return renderDepartmentRules();
     if (nodeId === 'tests' && departmentPageCache.canEdit) return renderDepartmentTests(departmentPageCache.subId);
     const node = sections.find((item) => item.id === nodeId);
     if (!node) {
@@ -9488,6 +9510,14 @@
       ${widgets ? `<div class="dept-widgets">${widgets}</div>` : ''}
       <h2 class="dept-block-title">Sekce</h2>
       <div class="dept-section-tiles">
+        <a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('news')}">
+          <b>${icon('megaphone')}Oznámení</b>
+          <span>${canEdit ? 'Zprávy pro členy oddělení' : 'Zprávy od vedení oddělení'}</span>
+        </a>
+        <a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('rules')}">
+          <b>${icon('scale')}Předpisy oddělení</b>
+          <span>Pravidla a postupy, které člen potvrzuje</span>
+        </a>
         <a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('progress')}">
           <b>${icon('checklist')}Postup</b>
           <span>${canEdit ? 'Úkoly členů a jejich plnění' : 'Moje úkoly v oddělení'}</span>
@@ -9573,6 +9603,95 @@
       href: (id) => (id ? `${list}/${encodeURIComponent(id)}` : list),
       toast: showToast,
     });
+  }
+
+  // ----- "Předpisy oddělení": the department's own rules (same page as Interní předpisy) -----
+  async function renderDepartmentRules() {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('rules', 'Předpisy oddělení', `Pravidla a postupy oddělení ${escapeHtml(department.name)}. Platí vedle interních předpisů SAMS. Novou verzi musí každý člen oddělení potvrdit.`);
+    body.id = 'rulesBody';
+    rulesScope = { departmentId: department.id, reload: () => { if (departmentPageCache?.nodeId === 'rules') renderDepartmentRules(); } };
+    try {
+      await loadRulesInto();
+      drawRules();
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  // ----- "Oznámení": a Chief writes to the members of the department -----
+  async function renderDepartmentNews() {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('news', 'Oznámení oddělení', departmentPageCache.canEdit
+      ? 'Zpráva jen pro členy oddělení — přijde jim do zvonečku na webu i na Discord. Povinné oznámení musí každý potvrdit a ty vidíš, kdo ještě ne.'
+      : 'Zprávy od vedení oddělení.');
+    let data;
+    try {
+      const response = await fetch(`/api/department/announcements?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Oznámení se nepodařilo načíst.');
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const { canEdit, announcements } = data;
+    const item = (entry) => `<article class="dn-item${entry.active ? '' : ' ended'}">
+      <div class="dn-head">
+        <span>${entry.requiresAck ? '<span class="dn-chip">Povinné</span>' : ''}${escapeHtml(entry.author || '')} · ${escapeHtml(formatEditDate(entry.createdAt))}</span>
+        ${canEdit ? `<span class="dn-tools">
+          ${entry.requiresAck && entry.active ? `<button type="button" class="btn ghost small" data-dn-remind="${escapeHtml(entry.id)}">Připomenout</button><button type="button" class="btn ghost small" data-dn-close="${escapeHtml(entry.id)}">Uzavřít</button>` : ''}
+          <button type="button" class="btn ghost small danger" data-dn-delete="${escapeHtml(entry.id)}">Smazat</button>
+        </span>` : ''}
+      </div>
+      <p class="dn-text">${escapeHtml(entry.message)}</p>
+      ${canEdit && entry.acks ? `<details class="rules-acks"><summary>Potvrdilo <b>${entry.acks.confirmed} z ${entry.acks.total}</b>${entry.acks.pending.length ? ` · čeká ${entry.acks.pending.length}` : ' · všichni ✓'}</summary>${entry.acks.pending.length ? `<ul>${entry.acks.pending.map((person) => `<li>${escapeHtml(person.label)}</li>`).join('')}</ul>` : ''}</details>` : ''}
+      ${!canEdit && entry.requiresAck ? (entry.acked ? '<p class="rules-acked">✓ Potvrzeno</p>' : `<button type="button" class="btn primary small" data-dn-ack="${escapeHtml(entry.id)}">Beru na vědomí</button>`) : ''}
+      ${canEdit && !entry.active ? `<small class="dn-ended">${entry.closed ? 'Uzavřeno' : 'Platnost skončila'} — členové ho už nevidí.</small>` : ''}
+    </article>`;
+    body.innerHTML = `
+      ${canEdit ? `<form class="dn-form" id="dnForm" onsubmit="return false">
+        <label for="dnText"><b>Nové oznámení</b></label>
+        <textarea id="dnText" rows="4" maxlength="1000" placeholder="např. Od pondělí platí nový protokol sálu — přečtěte si ho v Předpisech oddělení."></textarea>
+        <div class="dn-options">
+          <label class="dt-check"><input type="checkbox" id="dnAck"> Povinné — členové musí potvrdit „Beru na vědomí“</label>
+          <label class="dn-days" id="dnDaysWrap">Zobrazovat <select id="dnDays">${[3, 7, 14, 30].map((days) => `<option value="${days}"${days === 14 ? ' selected' : ''}>${days} dní</option>`).join('')}</select></label>
+        </div>
+        <p class="content-editor-error" id="dnError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary" id="dnSend">Poslat členům oddělení</button></div>
+      </form>` : ''}
+      <div class="dn-list">${announcements.map(item).join('') || `<div class="empty-card">${canEdit ? 'Zatím žádné oznámení.' : 'Teď tu žádné oznámení není.'}</div>`}</div>`;
+    const reload = () => renderDepartmentNews();
+    if (canEdit) {
+      bindDraft($('#dnText'), `dept-news:${department.id}`);
+      attachTextCheck($('#dnText'));
+      $('#dnAck').onchange = () => { $('#dnDaysWrap').hidden = $('#dnAck').checked; };
+      $('#dnSend').onclick = async () => {
+        const error = $('#dnError');
+        error.hidden = true;
+        const requireAck = $('#dnAck').checked;
+        if (!confirm(`Poslat ${requireAck ? 'povinné ' : ''}oznámení všem členům oddělení ${department.name}?`)) return;
+        $('#dnSend').disabled = true;
+        try {
+          await postJson('/api/department/announcements', { departmentId: department.id, message: $('#dnText').value, requireAck, days: Number($('#dnDays').value) });
+          $('#dnText').value = '';
+          $('#dnText').dispatchEvent(new Event('input', { bubbles: true }));
+          showToast('Oznámení odesláno.');
+          reload();
+        } catch (err) { error.textContent = err.message; error.hidden = false; $('#dnSend').disabled = false; }
+      };
+    }
+    const act = (selector, handler) => $$(selector, body).forEach((button) => button.onclick = async () => {
+      button.disabled = true;
+      try {
+        // a handler returns false when the person cancels its confirm()
+        if (await handler(button) === false) { button.disabled = false; return; }
+        reload();
+      } catch (err) { alert(err.message); button.disabled = false; }
+    });
+    act('[data-dn-remind]', async (button) => { const result = await postJson('/api/department/announcements/remind', { departmentId: department.id, id: button.dataset.dnRemind }); showToast(result.reminded ? `Připomenuto ${czechCount(result.reminded, 'člověku', 'lidem', 'lidem')}.` : 'Všichni už potvrdili.'); });
+    act('[data-dn-close]', async (button) => { if (!confirm('Uzavřít oznámení? Členové ho už neuvidí a nebudou ho muset potvrzovat.')) return false; await postJson('/api/department/announcements/close', { departmentId: department.id, id: button.dataset.dnClose }); });
+    act('[data-dn-delete]', async (button) => { if (!confirm('Smazat oznámení i s potvrzeními?')) return false; await postJson('/api/department/announcements', { departmentId: department.id, id: button.dataset.dnDelete }, 'DELETE'); });
+    act('[data-dn-ack]', async (button) => { await postJson('/api/announcements/ack', { id: button.dataset.dnAck }); showToast('Potvrzeno.'); loadPendingAcks(); });
   }
 
   // ----- "Postup": the department's checklist of tasks per member -----
@@ -9970,6 +10089,8 @@
     const { department } = departmentPageCache;
     return `<nav class="dept-tree" aria-label="Obsah oddělení">
       <a class="dept-tree-home" href="${departmentHref(null)}">${icon('home')}${escapeHtml(department.name)}</a>
+      <div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'news' ? ' active' : ''}" href="${departmentHref('news')}">${icon('megaphone')}Oznámení</a></div>
+      <div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'rules' ? ' active' : ''}" href="${departmentHref('rules')}">${icon('scale')}Předpisy oddělení</a></div>
       <div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'progress' ? ' active' : ''}" href="${departmentHref('progress')}">${icon('checklist')}Postup</a></div>
       ${departmentPageCache.canEdit ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'tests' ? ' active' : ''}" href="${departmentHref('tests')}">${icon('clipboard')}Testy oddělení</a></div>` : ''}
       ${department.coronerEnabled ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'deaths' ? ' active' : ''}" href="${departmentHref('deaths')}">${icon('clipboard')}Záznamy o úmrtí</a></div>` : ''}
@@ -13668,6 +13789,11 @@
         <div class="ack-text"><b>Kontrola aktivity</b><span>Potvrď do ${escapeHtml(new Date(data.activityCheck.deadline).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }))}, že jsi v EMS aktivní.${data.activityCheck.message ? ` ${escapeHtml(data.activityCheck.message)}` : ''}</span></div>
         <button type="button" class="btn primary small" data-ack-activity>Jsem aktivní</button>
       </div>`] : []),
+      ...(data.departmentRules || []).map((entry) => `<div class="ack-item">
+        <span class="ack-icon" aria-hidden="true">📜</span>
+        <div class="ack-text"><b>Nové předpisy oddělení ${escapeHtml(entry.departmentName)}</b><span>${escapeHtml(entry.summary)}</span></div>
+        <a class="btn primary small" href="#department/${encodeURIComponent(entry.departmentId)}/rules">Přečíst a potvrdit</a>
+      </div>`),
       ...data.announcements.map((entry) => `<div class="ack-item">
         <span class="ack-icon" aria-hidden="true">📣</span>
         <div class="ack-text"><b>Povinné oznámení${entry.author ? ` · ${escapeHtml(entry.author)}` : ''}</b><span>${escapeHtml(entry.message)}</span></div>

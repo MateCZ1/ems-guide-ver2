@@ -291,6 +291,11 @@ async function route(request, env) {
   if (url.pathname === '/api/department/question-sections' && request.method === 'POST') return saveDepartmentQuestionSection(request, env, session);
   if (url.pathname === '/api/department/question-sections' && request.method === 'DELETE') return deleteDepartmentQuestionSection(request, env, session);
   if (url.pathname === '/api/department/tests' && request.method === 'GET') return listDepartmentTests(request, env, session);
+  if (url.pathname === '/api/department/announcements' && request.method === 'GET') return listDepartmentAnnouncements(request, env, session);
+  if (url.pathname === '/api/department/announcements' && request.method === 'POST') return createDepartmentAnnouncement(request, env, session);
+  if (url.pathname === '/api/department/announcements' && request.method === 'DELETE') return deleteDepartmentAnnouncement(request, env, session);
+  if (url.pathname === '/api/department/announcements/close' && request.method === 'POST') return closeDepartmentAnnouncement(request, env, session);
+  if (url.pathname === '/api/department/announcements/remind' && request.method === 'POST') return remindDepartmentAnnouncement(request, env, session);
   if (url.pathname === '/api/department/tests' && request.method === 'POST') return assignDepartmentTest(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
@@ -329,7 +334,7 @@ async function route(request, env) {
   if (url.pathname === '/api/contract-templates' && request.method === 'GET') return listContractTemplates(env, session);
   if (url.pathname === '/api/contract-templates' && request.method === 'POST') return saveContractTemplate(request, env, session);
   if (url.pathname === '/api/contract-templates' && request.method === 'DELETE') return archiveContractTemplate(request, env, session);
-  if (url.pathname === '/api/rules' && request.method === 'GET') return getInternalRules(env, session);
+  if (url.pathname === '/api/rules' && request.method === 'GET') return getInternalRules(env, session, request);
   if (url.pathname === '/api/rules' && request.method === 'POST') return saveInternalRule(request, env, session);
   if (url.pathname === '/api/rules' && request.method === 'DELETE') return deleteInternalRule(request, env, session);
   if (url.pathname === '/api/rules/move' && request.method === 'POST') return moveInternalRule(request, env, session);
@@ -1036,7 +1041,7 @@ async function remindActivityCheck(env, now) {
 // everything a member still has to confirm, for the bar on top of the page
 async function getPendingAcks(env, session) {
   if (!env.DB) return json({ ok: true, announcements: [], activityCheck: null });
-  const [announcements, check] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env)]);
+  const [announcements, check, departmentRules] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env), pendingDepartmentRules(env, session)]);
   let activityCheck = null;
   if (check) {
     const [acked, member, onLeave] = await Promise.all([
@@ -1046,7 +1051,7 @@ async function getPendingAcks(env, session) {
     ]);
     if (!acked && member && !onLeave.has(session.sub)) activityCheck = { id: check.id, deadline: check.deadline, message: check.message || '' };
   }
-  return json({ ok: true, announcements, activityCheck });
+  return json({ ok: true, announcements, activityCheck, departmentRules });
 }
 
 async function listNotifications(env, session) {
@@ -4631,6 +4636,97 @@ async function setDepartmentTaskProgress(request, env, session) {
   return json({ ok: true, done, allDone: Boolean(all) });
 }
 
+// ---------- department announcements ----------
+// A Chief writes to the members of their department: it is a normal
+// announcement whose audience is the department (bell, ack bar, ack stats all
+// work as for site-wide ones) and members also get it on Discord.
+const DEPT_ANNOUNCEMENT_MAX = 1000;
+
+async function departmentAnnouncementRow(env, session, body) {
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return { error: json({ ok: false, error: 'Oznámení oddělení posílá jeho Chief.' }, 403) };
+  const row = await env.DB.prepare('SELECT * FROM announcements WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
+  if (!row) return { error: json({ ok: false, error: 'Oznámení nenalezeno.' }, 404) };
+  return { row, departmentId };
+}
+
+async function listDepartmentAnnouncements(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const canEdit = await canEditDepartment(env, session, departmentId);
+  const nowIso = new Date().toISOString();
+  const { results } = await env.DB.prepare(
+    `SELECT a.*, EXISTS (SELECT 1 FROM announcement_acks k WHERE k.announcement_id = a.id AND k.discord_id = ?2) AS my_ack
+     FROM announcements a WHERE a.department_id = ?1 ${canEdit ? '' : 'AND a.expires_at > ?3 AND a.closed_at IS NULL'}
+     ORDER BY a.created_at DESC LIMIT 30`
+  ).bind(departmentId, session.sub, ...(canEdit ? [] : [nowIso])).all();
+  const rows = results || [];
+  const stats = canEdit ? await announcementAckStats(env, rows.filter((row) => !row.closed_at && row.expires_at > nowIso)) : new Map();
+  return json({
+    ok: true,
+    canEdit,
+    announcements: rows.map((row) => ({
+      id: row.id, message: row.message, author: row.created_by_name || '', createdAt: row.created_at, expiresAt: row.expires_at,
+      requiresAck: Boolean(row.requires_ack), closed: Boolean(row.closed_at), active: !row.closed_at && row.expires_at > nowIso,
+      acked: Boolean(row.my_ack) || row.created_by_id === session.sub, acks: stats.get(row.id) || null,
+    })),
+  });
+}
+
+async function createDepartmentAnnouncement(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Oznámení oddělení posílá jeho Chief.' }, 403);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+  const message = String(body?.message || '').trim().slice(0, DEPT_ANNOUNCEMENT_MAX);
+  if (message.length < 3) return json({ ok: false, error: 'Napiš text oznámení.' }, 400);
+  const requireAck = body?.requireAck === true;
+  const days = Math.max(1, Math.min(Number(body?.days) || 14, 60));
+  // a mandatory one stays until the Chief closes it (capped at a year)
+  const expiresAt = new Date(Date.now() + (requireAck ? 365 : days) * 86400000).toISOString();
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack, department_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)'
+  ).bind(id, message, session.sub, session.displayName || null, nowIso, expiresAt, JSON.stringify({ tags: [], departments: [departmentId], chiefs: [], people: [] }), department.name, requireAck ? 1 : 0, departmentId).run();
+  await logActivity(env, session, 'department.announcement_create', message.slice(0, 80), { departmentId, requireAck });
+  const members = (await departmentMembers(env, departmentId)).map((member) => member.discordId).filter((memberId) => memberId !== session.sub);
+  await botNotify(env, 'department_notice', members, `📣 **${requireAck ? 'Povinné oznámení' : 'Oznámení'} oddělení ${department.name}**\n${message}\n— ${session.displayName || 'Chief'}${requireAck ? `\nPotvrď ho na webu tlačítkem „Beru na vědomí“: ${siteLink(env, `department/${departmentId}/news`)}` : ''}`);
+  return json({ ok: true, id });
+}
+
+async function closeDepartmentAnnouncement(request, env, session) {
+  const { row, error } = await departmentAnnouncementRow(env, session, await readBody(request));
+  if (error) return error;
+  await env.DB.prepare('UPDATE announcements SET closed_at = ?2, expires_at = ?2 WHERE id = ?1').bind(row.id, new Date().toISOString()).run();
+  await logActivity(env, session, 'department.announcement_close', row.message.slice(0, 80), { id: row.id });
+  return json({ ok: true });
+}
+
+async function deleteDepartmentAnnouncement(request, env, session) {
+  const { row, error } = await departmentAnnouncementRow(env, session, await readBody(request));
+  if (error) return error;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM announcement_acks WHERE announcement_id = ?1').bind(row.id),
+    env.DB.prepare('DELETE FROM announcements WHERE id = ?1').bind(row.id),
+  ]);
+  await logActivity(env, session, 'department.announcement_delete', row.message.slice(0, 80), { id: row.id });
+  return json({ ok: true });
+}
+
+async function remindDepartmentAnnouncement(request, env, session) {
+  const { row, error, departmentId } = await departmentAnnouncementRow(env, session, await readBody(request));
+  if (error) return error;
+  if (!row.requires_ack || row.closed_at) return json({ ok: false, error: 'Připomenout jde jen otevřené povinné oznámení.' }, 400);
+  const stats = (await announcementAckStats(env, [row])).get(row.id);
+  const pending = (stats?.pending || []).map((item) => item.id);
+  if (!pending.length) return json({ ok: true, reminded: 0 });
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  await botNotify(env, 'announcement_ack_reminder', pending, `⏰ Ještě jsi nepotvrdil/a oznámení oddělení ${department?.name || ''}: „${row.message.slice(0, 200)}“ — potvrď ho na webu: ${siteLink(env, `department/${departmentId}/news`)}`);
+  return json({ ok: true, reminded: pending.length });
+}
+
 // ---------- department tests ----------
 // Own question sections of a department ("dept/<id>") and tests the Chief
 // assigns to the department's members and grades in the usual test dialog.
@@ -5130,6 +5226,7 @@ const BOT_EVENTS = [
   { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Zhruba hodinu před začátkem: u akce pro celé EMS všem, u akce oddělení přihlášeným.' },
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
+  { key: 'department_notice', audience: 'person', label: 'Oznámení a předpisy oddělení', who: 'Členům oddělení, když jejich Chief zveřejní oznámení nebo novou verzi předpisů oddělení.' },
   { key: 'announcement_ack_reminder', audience: 'person', label: 'Připomínka povinného oznámení', who: 'Kdo ještě nepotvrdil povinné oznámení, když admin klikne „Připomenout“.' },
   { key: 'activity_check_reminder', audience: 'person', label: 'Připomínka kontroly aktivity', who: 'Den před koncem kontroly v 18:00 tomu, kdo ještě nepotvrdil.' },
   { key: 'msu_result', audience: 'person', label: 'Výsledek zkoušky MSU', who: 'Tomu, kdo jel zkoušku MSU (splněno / nesplněno).' },
@@ -7054,42 +7151,65 @@ async function prunePromotionVoters(env, guildMembers) {
 // ---------- interní předpisy ----------
 // Chapters of SAMS internal rules. Everyone reads them; admins write them
 // straight on the web (the text is markdown like elsewhere).
-async function getInternalRules(env, session) {
+// The same chapters + versions serve a department's own rules ("Předpisy
+// oddělení"): departmentId set = that department, read by its members and
+// written by its Chief; a new version shows a bar instead of locking the site.
+async function rulesAccess(env, session, departmentId, write) {
+  if (!departmentId) return write ? isAdmin(session) : true;
+  return write ? canEditDepartment(env, session, departmentId) : canViewDepartment(env, session, departmentId);
+}
+const rulesChangedKey = (departmentId) => (departmentId ? `rules_changed_at:${departmentId}` : 'rules_changed_at');
+
+async function getInternalRules(env, session, request) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
-  const { results } = await env.DB.prepare('SELECT id, title, content, updated_at, updated_by_name FROM internal_rules ORDER BY sort_order ASC, created_at ASC').all();
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '') || null;
+  if (!(await rulesAccess(env, session, departmentId, false))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const { results } = await env.DB.prepare('SELECT id, title, content, updated_at, updated_by_name FROM internal_rules WHERE department_id IS ?1 ORDER BY sort_order ASC, created_at ASC').bind(departmentId).all();
   return json({
     ok: true,
     sections: (results || []).map((row) => ({ id: row.id, title: row.title, content: row.content, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '' })),
-    canEdit: isAdmin(session),
-    ...(await rulesRevisionStatus(env, session)),
+    canEdit: await rulesAccess(env, session, departmentId, true),
+    ...(await rulesRevisionStatus(env, session, departmentId)),
   });
 }
 
 // Publishing a version of the rules makes everyone confirm it before they can
 // use the site again (the page shows a lock screen until they do). Plain edits
 // don't — admins fix typos freely and publish when the change matters.
-async function latestRulesRevision(env) {
-  return env.DB.prepare('SELECT * FROM rules_revisions ORDER BY published_at DESC LIMIT 1').first();
+async function latestRulesRevision(env, departmentId = null) {
+  return env.DB.prepare('SELECT * FROM rules_revisions WHERE department_id IS ?1 ORDER BY published_at DESC LIMIT 1').bind(departmentId).first();
 }
 
-async function markRulesChanged(env) {
+async function markRulesChanged(env, departmentId = null) {
   await env.DB.prepare(
-    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('rules_changed_at', ?1, ?1, NULL)
+    `INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES (?2, ?1, ?1, NULL)
      ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?1`
-  ).bind(new Date().toISOString()).run();
+  ).bind(new Date().toISOString(), rulesChangedKey(departmentId)).run();
+}
+
+// For the ack bar: the newest version of each of my departments' rules I haven't confirmed.
+async function pendingDepartmentRules(env, session) {
+  const { results } = await env.DB.prepare(
+    `SELECT r.id, r.summary, r.published_at, r.published_by_name, r.department_id, d.name
+     FROM rules_revisions r
+     JOIN roster_member_departments m ON m.department_id = r.department_id AND m.discord_id = ?1
+     JOIN roster_departments d ON d.id = r.department_id
+     WHERE r.published_at = (SELECT MAX(x.published_at) FROM rules_revisions x WHERE x.department_id = r.department_id)
+       AND NOT EXISTS (SELECT 1 FROM rules_acks a WHERE a.revision_id = r.id AND a.discord_id = ?1)`
+  ).bind(session.sub).all();
+  return (results || []).map((row) => ({ id: row.id, departmentId: row.department_id, departmentName: row.name, summary: row.summary, publishedAt: row.published_at, publishedBy: row.published_by_name || '' }));
 }
 
 // For /api/session: the version this person still has to confirm, if any.
 async function pendingRulesRevision(env, session) {
   if (!env.DB || session.needsProfile) return null;
-  const latest = await latestRulesRevision(env);
+  const latest = await latestRulesRevision(env, null);
   if (!latest) return null;
   const acked = await env.DB.prepare('SELECT 1 AS x FROM rules_acks WHERE revision_id = ?1 AND discord_id = ?2').bind(latest.id, session.sub).first();
   return acked ? null : { id: latest.id, summary: latest.summary, publishedAt: latest.published_at, publishedBy: latest.published_by_name || '' };
 }
 
 async function publishRulesRevision(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Novou verzi předpisů zveřejňují jen správci.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -7097,21 +7217,29 @@ async function publishRulesRevision(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
+  const departmentId = String(body?.departmentId || '') || null;
+  if (!(await rulesAccess(env, session, departmentId, true))) return json({ ok: false, error: departmentId ? 'Předpisy oddělení zveřejňuje jeho Chief.' : 'Novou verzi předpisů zveřejňují jen správci.' }, 403);
   const summary = String(body?.summary || '').slice(0, 1000).trim();
   if (summary.length < 3) return json({ ok: false, error: 'Napiš krátce, co se v předpisech změnilo.' }, 400);
-  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM internal_rules').first();
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM internal_rules WHERE department_id IS ?1').bind(departmentId).first();
   if (!count?.n) return json({ ok: false, error: 'Předpisy jsou prázdné — nejdřív přidej aspoň jednu kapitolu.' }, 400);
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
   const name = member?.full_name || session.displayName || null;
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO rules_revisions (id, summary, published_at, published_by_id, published_by_name) VALUES (?1, ?2, ?3, ?4, ?5)').bind(id, summary, nowIso, session.sub, name),
+    env.DB.prepare('INSERT INTO rules_revisions (id, summary, published_at, published_by_id, published_by_name, department_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, summary, nowIso, session.sub, name, departmentId),
     // whoever publishes it has obviously read it
     env.DB.prepare('INSERT INTO rules_acks (revision_id, discord_id, member_name, acked_at) VALUES (?1, ?2, ?3, ?4)').bind(id, session.sub, name, nowIso),
   ]);
-  await logActivity(env, session, 'rules.publish', summary.slice(0, 120), { id });
-  await botNotify(env, 'rules_published', [], `📜 **Nové znění interních předpisů**\n${summary}\nPřed dalším použitím webu je každý musí přečíst a potvrdit: ${siteLink(env, 'rules')}`);
+  await logActivity(env, session, 'rules.publish', summary.slice(0, 120), { id, departmentId });
+  if (departmentId) {
+    const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+    const members = (await departmentMembers(env, departmentId)).map((member) => member.discordId).filter((memberId) => memberId !== session.sub);
+    await botNotify(env, 'department_notice', members, `📜 **Nové předpisy oddělení ${department?.name || ''}**\n${summary}\nPřečti si je a potvrď na webu: ${siteLink(env, `department/${departmentId}/rules`)}`);
+  } else {
+    await botNotify(env, 'rules_published', [], `📜 **Nové znění interních předpisů**\n${summary}\nPřed dalším použitím webu je každý musí přečíst a potvrdit: ${siteLink(env, 'rules')}`);
+  }
   return json({ ok: true, id });
 }
 
@@ -7123,7 +7251,9 @@ async function acknowledgeRules(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const latest = await latestRulesRevision(env);
+  const departmentId = String(body?.departmentId || '') || null;
+  if (!(await rulesAccess(env, session, departmentId, false))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const latest = await latestRulesRevision(env, departmentId);
   if (!latest) return json({ ok: true });
   // confirming an older version than the current one doesn't count
   if (String(body?.revisionId || '') !== latest.id) return json({ ok: false, error: 'Předpisy se mezitím změnily — obnov stránku a přečti si nové znění.' }, 409);
@@ -7135,10 +7265,10 @@ async function acknowledgeRules(request, env, session) {
 
 // Rules page extras: current version, unpublished edits and (for admins) who
 // hasn't confirmed yet among active members.
-async function rulesRevisionStatus(env, session) {
+async function rulesRevisionStatus(env, session, departmentId = null) {
   const [latest, changed] = await Promise.all([
-    latestRulesRevision(env),
-    env.DB.prepare("SELECT value FROM bot_config WHERE key = 'rules_changed_at'").first(),
+    latestRulesRevision(env, departmentId),
+    env.DB.prepare('SELECT value FROM bot_config WHERE key = ?1').bind(rulesChangedKey(departmentId)).first(),
   ]);
   const status = {
     latest: latest ? { id: latest.id, summary: latest.summary, publishedAt: latest.published_at, publishedBy: latest.published_by_name || '' } : null,
@@ -7149,9 +7279,11 @@ async function rulesRevisionStatus(env, session) {
   if (!latest) return status;
   const mine = await env.DB.prepare('SELECT acked_at FROM rules_acks WHERE revision_id = ?1 AND discord_id = ?2').bind(latest.id, session.sub).first();
   status.myAck = mine?.acked_at || null;
-  if (isAdmin(session)) {
+  if (await rulesAccess(env, session, departmentId, true)) {
     const [{ results: members }, { results: acks }] = await Promise.all([
-      env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY full_name COLLATE NOCASE').all(),
+      departmentId
+        ? env.DB.prepare('SELECT rm.discord_id, rm.tag, rm.number, rm.full_name FROM roster_member_departments rmd JOIN roster_members rm ON rm.discord_id = rmd.discord_id AND rm.active = 1 WHERE rmd.department_id = ?1 ORDER BY rm.full_name COLLATE NOCASE').bind(departmentId).all()
+        : env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY full_name COLLATE NOCASE').all(),
       env.DB.prepare('SELECT discord_id FROM rules_acks WHERE revision_id = ?1').bind(latest.id).all(),
     ]);
     const done = new Set((acks || []).map((row) => row.discord_id));
@@ -7166,7 +7298,6 @@ async function rulesRevisionStatus(env, session) {
 }
 
 async function saveInternalRule(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravují jen správci.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -7174,31 +7305,32 @@ async function saveInternalRule(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
+  const departmentId = String(body?.departmentId || '') || null;
+  if (!(await rulesAccess(env, session, departmentId, true))) return json({ ok: false, error: departmentId ? 'Předpisy oddělení upravuje jeho Chief.' : 'Interní předpisy upravují jen správci.' }, 403);
   const title = String(body?.title || '').slice(0, 160).trim();
   const content = String(body?.content || '').slice(0, 40000).trim();
   if (!title) return json({ ok: false, error: 'Kapitola musí mít název.' }, 400);
   const nowIso = new Date().toISOString();
   const id = String(body?.id || '').trim();
   if (id) {
-    const existing = await env.DB.prepare('SELECT id FROM internal_rules WHERE id = ?1').bind(id).first();
+    const existing = await env.DB.prepare('SELECT id FROM internal_rules WHERE id = ?1 AND department_id IS ?2').bind(id, departmentId).first();
     if (!existing) return json({ ok: false, error: 'Kapitola nenalezena.' }, 404);
     await env.DB.prepare('UPDATE internal_rules SET title = ?2, content = ?3, updated_at = ?4, updated_by_name = ?5 WHERE id = ?1')
       .bind(id, title, content, nowIso, session.displayName || null).run();
-    await logActivity(env, session, 'rules.update', title, { id });
-    await markRulesChanged(env);
+    await logActivity(env, session, 'rules.update', title, { id, departmentId });
+    await markRulesChanged(env, departmentId);
     return json({ ok: true, id });
   }
-  const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM internal_rules').first();
+  const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM internal_rules WHERE department_id IS ?1').bind(departmentId).first();
   const newId = crypto.randomUUID();
-  await env.DB.prepare('INSERT INTO internal_rules (id, title, content, sort_order, created_at, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)')
-    .bind(newId, title, content, (last?.n || 0) + 10, nowIso, session.displayName || null).run();
-  await logActivity(env, session, 'rules.create', title, { id: newId });
-  await markRulesChanged(env);
+  await env.DB.prepare('INSERT INTO internal_rules (id, title, content, sort_order, created_at, updated_at, updated_by_name, department_id) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)')
+    .bind(newId, title, content, (last?.n || 0) + 10, nowIso, session.displayName || null, departmentId).run();
+  await logActivity(env, session, 'rules.create', title, { id: newId, departmentId });
+  await markRulesChanged(env, departmentId);
   return json({ ok: true, id: newId });
 }
 
 async function moveInternalRule(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravují jen správci.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -7206,7 +7338,9 @@ async function moveInternalRule(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const { results } = await env.DB.prepare('SELECT id, sort_order FROM internal_rules ORDER BY sort_order ASC, created_at ASC').all();
+  const departmentId = String(body?.departmentId || '') || null;
+  if (!(await rulesAccess(env, session, departmentId, true))) return json({ ok: false, error: 'Předpisy upravuje jen ten, kdo je spravuje.' }, 403);
+  const { results } = await env.DB.prepare('SELECT id, sort_order FROM internal_rules WHERE department_id IS ?1 ORDER BY sort_order ASC, created_at ASC').bind(departmentId).all();
   const rows = results || [];
   const index = rows.findIndex((row) => row.id === String(body?.id || ''));
   const target = index + (Number(body?.direction) < 0 ? -1 : 1);
@@ -7214,12 +7348,11 @@ async function moveInternalRule(request, env, session) {
   if (target < 0 || target >= rows.length) return json({ ok: true });
   [rows[index], rows[target]] = [rows[target], rows[index]];
   await env.DB.batch(rows.map((row, position) => env.DB.prepare('UPDATE internal_rules SET sort_order = ?2 WHERE id = ?1').bind(row.id, (position + 1) * 10)));
-  await markRulesChanged(env);
+  await markRulesChanged(env, departmentId);
   return json({ ok: true });
 }
 
 async function deleteInternalRule(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Interní předpisy upravují jen správci.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -7227,11 +7360,13 @@ async function deleteInternalRule(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const row = await env.DB.prepare('SELECT id, title FROM internal_rules WHERE id = ?1').bind(String(body?.id || '')).first();
+  const departmentId = String(body?.departmentId || '') || null;
+  if (!(await rulesAccess(env, session, departmentId, true))) return json({ ok: false, error: departmentId ? 'Předpisy oddělení upravuje jeho Chief.' : 'Interní předpisy upravují jen správci.' }, 403);
+  const row = await env.DB.prepare('SELECT id, title FROM internal_rules WHERE id = ?1 AND department_id IS ?2').bind(String(body?.id || ''), departmentId).first();
   if (!row) return json({ ok: false, error: 'Kapitola nenalezena.' }, 404);
   await env.DB.prepare('DELETE FROM internal_rules WHERE id = ?1').bind(row.id).run();
-  await logActivity(env, session, 'rules.delete', row.title, { id: row.id });
-  await markRulesChanged(env);
+  await logActivity(env, session, 'rules.delete', row.title, { id: row.id, departmentId });
+  await markRulesChanged(env, departmentId);
   return json({ ok: true });
 }
 

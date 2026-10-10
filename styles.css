@@ -3541,3 +3541,20 @@ button.dc-toggle:hover { border-color: var(--line-strong); background: var(--pan
 .dt-count { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; }
 .dt-count input { width: 80px; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; }
 .dt-count small { color: var(--muted); font-weight: 400; }
+
+/* Oddělení — oznámení */
+.dn-form { display: grid; gap: 10px; margin-bottom: 18px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 14px; background: var(--panel); }
+.dn-form textarea { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 14px; line-height: 1.5; resize: vertical; }
+.dn-form textarea:focus { outline: 0; border-color: var(--accent); }
+.dn-options { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.dn-days { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.dn-days select { min-height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-deep); color: var(--text); font: inherit; }
+.dn-list { display: grid; gap: 10px; }
+.dn-item { display: grid; gap: 8px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.dn-item.ended { opacity: .6; }
+.dn-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; color: var(--muted); font-size: 12.5px; }
+.dn-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.dn-chip { margin-right: 8px; padding: 1px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 11px; font-weight: 800; }
+.dn-text { margin: 0; font-size: 14px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.dn-ended { color: var(--muted); font-size: 12px; }
+.dn-item > .btn { justify-self: start; }
