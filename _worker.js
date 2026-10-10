@@ -284,6 +284,15 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/folders' && request.method === 'GET') return listDepartmentFolders(request, env, session);
+  if (url.pathname === '/api/department/messages' && request.method === 'GET') return listDepartmentMessages(request, env, session);
+  if (url.pathname === '/api/department/activity-checks' && request.method === 'GET') return listDepartmentActivityChecks(request, env, session);
+  if (url.pathname === '/api/department/activity-checks' && request.method === 'POST') return startDepartmentActivityCheck(request, env, session);
+  if (url.pathname === '/api/department/activity-checks/resolve' && request.method === 'POST') return resolveDepartmentActivityCheck(request, env, session);
+  if (url.pathname === '/api/department/permissions' && request.method === 'GET') return getDepartmentPermissions(request, env, session);
+  if (url.pathname === '/api/department/permissions' && request.method === 'POST') return saveDepartmentPermission(request, env, session);
+  if (url.pathname === '/api/department/permissions' && request.method === 'DELETE') return deleteDepartmentPermission(request, env, session);
+  if (url.pathname === '/api/department/permissions/grant' && request.method === 'POST') return grantDepartmentPermission(request, env, session);
+  if (url.pathname === '/api/department/permissions/grant' && request.method === 'DELETE') return revokeDepartmentPermission(request, env, session);
   if (url.pathname === '/api/department/folder' && request.method === 'GET') return getDepartmentFolder(request, env, session);
   if (url.pathname === '/api/department/folder' && request.method === 'POST') return saveDepartmentFolderNote(request, env, session);
   if (url.pathname === '/api/department/folder' && request.method === 'DELETE') return deleteDepartmentFolderItem(request, env, session);
@@ -938,8 +947,13 @@ async function listUnexcusedAbsences(env, session) {
 // --- 3) kontrola aktivity ---
 const ACTIVITY_CHECK_MAX_DAYS = 30;
 
-async function currentActivityCheck(env) {
-  return env.DB.prepare('SELECT * FROM activity_checks WHERE deadline > ?1 ORDER BY created_at DESC LIMIT 1').bind(new Date().toISOString()).first();
+async function currentActivityCheck(env, departmentId = null) {
+  return env.DB.prepare('SELECT * FROM activity_checks WHERE deadline > ?1 AND department_id IS ?2 ORDER BY created_at DESC LIMIT 1').bind(new Date().toISOString(), departmentId).first();
+}
+
+// department members as the "viewers" activityCheckStatus counts
+async function departmentViewers(env, departmentId) {
+  return new Map((await departmentMembers(env, departmentId)).map((member) => [member.discordId, { id: member.discordId, label: `${member.callsign} ${member.fullName}` }]));
 }
 
 // members a check applies to: active then, not on leave during it
@@ -993,8 +1007,14 @@ async function startActivityCheck(request, env, session) {
 }
 
 async function ackActivityCheck(request, env, session) {
-  const check = await currentActivityCheck(env);
+  const body = await readBody(request);
+  const check = body?.id
+    ? await env.DB.prepare('SELECT * FROM activity_checks WHERE id = ?1 AND deadline > ?2').bind(String(body.id), new Date().toISOString()).first()
+    : await currentActivityCheck(env);
   if (!check) return json({ ok: false, error: 'Žádná kontrola aktivity teď neběží.' }, 404);
+  if (check.department_id && !(await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(session.sub, check.department_id).first())) {
+    return json({ ok: false, error: 'Tahle kontrola je pro jiné oddělení.' }, 403);
+  }
   const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
   await env.DB.prepare('INSERT INTO activity_check_acks (check_id, discord_id, member_name, acked_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(check_id, discord_id) DO NOTHING')
     .bind(check.id, session.sub, member?.full_name || session.displayName || null, new Date().toISOString()).run();
@@ -1004,7 +1024,7 @@ async function ackActivityCheck(request, env, session) {
 async function listActivityChecks(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   const [{ results }, viewers] = await Promise.all([
-    env.DB.prepare('SELECT * FROM activity_checks ORDER BY created_at DESC LIMIT 6').all(),
+    env.DB.prepare('SELECT * FROM activity_checks WHERE department_id IS NULL ORDER BY created_at DESC LIMIT 6').all(),
     activeMemberViewers(env),
   ]);
   const checks = [];
@@ -1031,14 +1051,20 @@ async function resolveActivityCheck(request, env, session) {
 // day before the deadline, 18:00 Prague: nudge whoever hasn't confirmed
 async function remindActivityCheck(env, now) {
   if (pragueHour(now) !== 18) return;
-  const check = await env.DB.prepare('SELECT * FROM activity_checks WHERE deadline > ?1 AND reminded_at IS NULL ORDER BY created_at DESC LIMIT 1').bind(now.toISOString()).first();
-  if (!check || pragueDate(new Date(check.deadline)) !== addDaysYmd(pragueDate(now), 1)) return;
-  const claimed = await env.DB.prepare('UPDATE activity_checks SET reminded_at = ?2 WHERE id = ?1 AND reminded_at IS NULL').bind(check.id, now.toISOString()).run();
-  if (!claimed?.meta?.changes) return;
-  const status = await activityCheckStatus(env, check, await activeMemberViewers(env));
+  const { results: due } = await env.DB.prepare('SELECT * FROM activity_checks WHERE deadline > ?1 AND reminded_at IS NULL ORDER BY created_at DESC LIMIT 5').bind(now.toISOString()).all();
+  for (const check of (due || [])) {
+    if (pragueDate(new Date(check.deadline)) !== addDaysYmd(pragueDate(now), 1)) continue;
+    const claimed = await env.DB.prepare('UPDATE activity_checks SET reminded_at = ?2 WHERE id = ?1 AND reminded_at IS NULL').bind(check.id, now.toISOString()).run();
+    if (!claimed?.meta?.changes) continue;
+    await remindOneActivityCheck(env, check, now);
+  }
+}
+
+async function remindOneActivityCheck(env, check, now) {
+  const status = await activityCheckStatus(env, check, check.department_id ? await departmentViewers(env, check.department_id) : await activeMemberViewers(env));
   const ids = status.missing.map((person) => person.id);
   if (!ids.length) return;
-  const text = 'Zítra končí kontrola aktivity a ty jsi ještě nepotvrdil/a. Klikni na webu na „Jsem aktivní“.';
+  const text = `Zítra končí kontrola aktivity${check.department_id ? ' oddělení' : ''} a ty jsi ještě nepotvrdil/a. Klikni na webu na „Jsem aktivní“.`;
   for (let i = 0; i < ids.length; i += 50) {
     await env.DB.batch(ids.slice(i, i + 50).map((discordId) => env.DB.prepare(
       'INSERT INTO notifications (id, discord_id, kind, message, link, read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)'
@@ -1050,7 +1076,7 @@ async function remindActivityCheck(env, now) {
 // everything a member still has to confirm, for the bar on top of the page
 async function getPendingAcks(env, session) {
   if (!env.DB) return json({ ok: true, announcements: [], activityCheck: null });
-  const [announcements, check, departmentRules] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env), pendingDepartmentRules(env, session)]);
+  const [announcements, check, departmentRules, departmentChecks] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env), pendingDepartmentRules(env, session), pendingDepartmentChecks(env, session)]);
   let activityCheck = null;
   if (check) {
     const [acked, member, onLeave] = await Promise.all([
@@ -1060,7 +1086,7 @@ async function getPendingAcks(env, session) {
     ]);
     if (!acked && member && !onLeave.has(session.sub)) activityCheck = { id: check.id, deadline: check.deadline, message: check.message || '' };
   }
-  return json({ ok: true, announcements, activityCheck, departmentRules });
+  return json({ ok: true, announcements, activityCheck, departmentRules, departmentChecks });
 }
 
 async function listNotifications(env, session) {
@@ -3677,6 +3703,22 @@ async function getRoster(env, session) {
   const absentUntil = await activeLeaveMap(env);
   const msuCertified = await msuCertifiedIds(env);
   const discipline = isAdmin(session) ? await disciplineCounts(env) : null;
+  // valid department permissions ("Oprávnění") shown next to people
+  const permissionsByMember = new Map();
+  try {
+    const { results: grantRows } = await env.DB.prepare(
+      `SELECT g.discord_id, p.name, g.department_id, g.expires_at FROM department_permission_grants g
+       JOIN department_permissions p ON p.id = g.permission_id
+       WHERE g.expires_at IS NULL OR g.expires_at > ?1 ORDER BY p.sort_order ASC, p.name ASC`
+    ).bind(new Date().toISOString()).all();
+    for (const row of (grantRows || [])) {
+      const list = permissionsByMember.get(row.discord_id) || [];
+      list.push({ name: row.name, department: departmentById.get(row.department_id) || '', expiresAt: row.expires_at || null });
+      permissionsByMember.set(row.discord_id, list);
+    }
+  } catch (error) {
+    console.error('roster permissions failed:', error?.message || error);
+  }
   const tagOrder = new Map();
   positions.forEach((position) => { if (!tagOrder.has(position.tag)) tagOrder.set(position.tag, position.sort_order); });
   const tags = [...tagOrder.entries()].sort((a, b) => a[1] - b[1]).map(([tag]) => tag);
@@ -3693,6 +3735,7 @@ async function getRoster(env, session) {
     updatedAt: row.updated_at,
     absentUntil: absentUntil.get(row.discord_id) || null,
     msu: msuCertified.has(row.discord_id),
+    permissions: permissionsByMember.get(row.discord_id) || [],
     ...(discipline ? { discipline: discipline.get(row.discord_id) || emptyDisciplineCounts() } : {}),
   }));
   return json({
@@ -4533,6 +4576,211 @@ async function saveDepartmentSettings(request, env, session) {
     .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0, coronerEnabled ? 1 : 0).run();
   await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets });
   return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled, coronerEnabled });
+}
+
+// ---------- department activity checks ----------
+// A Chief calls a check for their department; members confirm it in the bar
+// on top of the page like the site-wide one.
+async function pendingDepartmentChecks(env, session) {
+  const nowIso = new Date().toISOString();
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.deadline, c.message, c.created_at, c.department_id, d.name
+     FROM activity_checks c
+     JOIN roster_member_departments m ON m.department_id = c.department_id AND m.discord_id = ?1
+     JOIN roster_departments d ON d.id = c.department_id
+     WHERE c.deadline > ?2 AND NOT EXISTS (SELECT 1 FROM activity_check_acks a WHERE a.check_id = c.id AND a.discord_id = ?1)`
+  ).bind(session.sub, nowIso).all();
+  if (!(results || []).length) return [];
+  const onLeave = await membersOnLeave(env, pragueDate(), pragueDate());
+  if (onLeave.has(session.sub)) return [];
+  return results.map((row) => ({ id: row.id, departmentId: row.department_id, departmentName: row.name, deadline: row.deadline, message: row.message || '' }));
+}
+
+async function listDepartmentActivityChecks(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Kontroly aktivity oddělení vidí jeho Chief.' }, 403);
+  const [{ results }, viewers] = await Promise.all([
+    env.DB.prepare('SELECT * FROM activity_checks WHERE department_id = ?1 ORDER BY created_at DESC LIMIT 6').bind(departmentId).all(),
+    departmentViewers(env, departmentId),
+  ]);
+  const checks = [];
+  for (const check of (results || [])) checks.push(await activityCheckStatus(env, check, viewers));
+  return json({ ok: true, checks, maxDays: ACTIVITY_CHECK_MAX_DAYS });
+}
+
+async function startDepartmentActivityCheck(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Kontrolu aktivity oddělení vyhlašuje jeho Chief.' }, 403);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+  const days = Number(body?.days ?? 7);
+  if (!Number.isInteger(days) || days < 1 || days > ACTIVITY_CHECK_MAX_DAYS) return json({ ok: false, error: `Termín musí být 1 až ${ACTIVITY_CHECK_MAX_DAYS} dní.` }, 400);
+  if (await currentActivityCheck(env, departmentId)) return json({ ok: false, error: 'V oddělení už jedna kontrola běží. Počkej, až skončí.' }, 400);
+  const message = String(body?.message || '').slice(0, 500).trim();
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const deadlineDay = addDaysYmd(pragueDate(now), days);
+  const deadline = new Date(`${deadlineDay}T21:59:59Z`).toISOString();
+  await env.DB.prepare('INSERT INTO activity_checks (id, message, created_by_id, created_by_name, created_at, deadline, department_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
+    .bind(id, message || null, session.sub, session.displayName || null, now.toISOString(), deadline, departmentId).run();
+  const members = (await departmentMembers(env, departmentId)).map((member) => member.discordId).filter((discordId) => discordId !== session.sub);
+  const text = `Kontrola aktivity oddělení ${department.name}: potvrď do ${czDay(deadlineDay)} na webu tlačítkem „Jsem aktivní“.${message ? ` ${message}` : ''}`;
+  for (let i = 0; i < members.length; i += 40) {
+    await env.DB.batch(members.slice(i, i + 40).map((discordId) => env.DB.prepare(
+      'INSERT INTO notifications (id, discord_id, kind, message, link, read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)'
+    ).bind(crypto.randomUUID(), discordId, 'activity_check', text, 'home', now.toISOString())));
+  }
+  await botNotify(env, 'department_notice', members, `🟢 ${text}\n${siteLink(env, 'home')}`);
+  await logActivity(env, session, 'department.activity_check_start', `${department.name} do ${czDay(deadlineDay)}`, { id, departmentId });
+  return json({ ok: true, id, deadline });
+}
+
+async function resolveDepartmentActivityCheck(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief oddělení.' }, 403);
+  const resolution = String(body?.resolution || '');
+  if (!['resolved', 'discipline', 'offboarded'].includes(resolution)) return json({ ok: false, error: 'Neznámé řešení.' }, 400);
+  const check = await env.DB.prepare('SELECT id FROM activity_checks WHERE id = ?1 AND department_id = ?2').bind(String(body?.checkId || ''), departmentId).first();
+  if (!check) return json({ ok: false, error: 'Kontrola nenalezena.' }, 404);
+  const discordId = String(body?.discordId || '').trim();
+  if (!discordId) return json({ ok: false, error: 'Chybí člověk.' }, 400);
+  await env.DB.prepare(
+    `INSERT INTO activity_check_resolutions (check_id, discord_id, resolution, resolved_by_name, resolved_at) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(check_id, discord_id) DO UPDATE SET resolution = ?3, resolved_by_name = ?4, resolved_at = ?5`
+  ).bind(check.id, discordId, resolution, session.displayName || null, new Date().toISOString()).run();
+  return json({ ok: true });
+}
+
+// ---------- department messages ("Zpráva chiefovi") list ----------
+async function listDepartmentMessages(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const leads = await canEditDepartment(env, session, departmentId);
+  const [{ results: mine }, all] = await Promise.all([
+    env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE t.department_id = ?1 AND t.author_id = ?2 ORDER BY t.updated_at DESC LIMIT 100`).bind(departmentId, session.sub).all(),
+    leads ? env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE t.department_id = ?1 ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END, t.updated_at DESC LIMIT 200`).bind(departmentId).all() : null,
+  ]);
+  return json({
+    ok: true,
+    leads,
+    mine: (mine || []).map(leadershipThreadView),
+    all: leads ? (all.results || []).map(leadershipThreadView) : null,
+    waiting: leads ? (all.results || []).filter((row) => row.status === 'open').length : 0,
+  });
+}
+
+// ---------- department permissions ("Oprávnění") ----------
+// The Chief defines what members of the department may do on their own (e.g.
+// "Samostatná anestezie"), optionally valid for N days, and grants it. Valid
+// permissions also show next to the person in the staff list.
+async function departmentPermissionRows(env, departmentId) {
+  const [{ results: permissions }, { results: grants }] = await Promise.all([
+    env.DB.prepare('SELECT * FROM department_permissions WHERE department_id = ?1 ORDER BY sort_order ASC, name ASC').bind(departmentId).all(),
+    env.DB.prepare(
+      `SELECT g.*, rm.tag, rm.number, rm.full_name FROM department_permission_grants g LEFT JOIN roster_members rm ON rm.discord_id = g.discord_id
+       WHERE g.department_id = ?1 ORDER BY rm.full_name ASC`
+    ).bind(departmentId).all(),
+  ]);
+  return { permissions: permissions || [], grants: grants || [] };
+}
+
+function permissionGrantView(row, nowIso) {
+  return {
+    permissionId: row.permission_id, discordId: row.discord_id, fullName: row.full_name || row.discord_id, callsign: row.tag ? `${row.tag}-${row.number}` : '',
+    grantedAt: row.granted_at, grantedBy: row.granted_by_name || '', expiresAt: row.expires_at || null, note: row.note || '',
+    expired: Boolean(row.expires_at && row.expires_at <= nowIso),
+  };
+}
+
+async function getDepartmentPermissions(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const canEdit = await canEditDepartment(env, session, departmentId);
+  const { permissions, grants } = await departmentPermissionRows(env, departmentId);
+  const nowIso = new Date().toISOString();
+  const visible = canEdit ? grants : grants.filter((row) => row.discord_id === session.sub);
+  return json({
+    ok: true,
+    canEdit,
+    permissions: permissions.map((row) => ({ id: row.id, name: row.name, description: row.description || '', validDays: row.valid_days || null })),
+    grants: visible.map((row) => permissionGrantView(row, nowIso)),
+  });
+}
+
+async function saveDepartmentPermission(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Oprávnění spravuje Chief oddělení.' }, 403);
+  const name = String(body?.name || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const description = String(body?.description || '').trim().slice(0, 600);
+  const validDays = body?.validDays ? Math.round(Number(body.validDays)) : null;
+  if (name.length < 2) return json({ ok: false, error: 'Napiš název oprávnění.' }, 400);
+  if (validDays !== null && (!Number.isFinite(validDays) || validDays < 1 || validDays > 730)) return json({ ok: false, error: 'Platnost musí být 1 až 730 dní, nebo bez omezení.' }, 400);
+  const nowIso = new Date().toISOString();
+  if (body?.id) {
+    const row = await env.DB.prepare('SELECT id FROM department_permissions WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
+    if (!row) return json({ ok: false, error: 'Oprávnění nenalezeno.' }, 404);
+    await env.DB.prepare('UPDATE department_permissions SET name = ?2, description = ?3, valid_days = ?4 WHERE id = ?1').bind(row.id, name, description || null, validDays).run();
+    await logActivity(env, session, 'department.permission_update', name, { departmentId });
+    return json({ ok: true, id: row.id });
+  }
+  const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM department_permissions WHERE department_id = ?1').bind(departmentId).first();
+  const id = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO department_permissions (id, department_id, name, description, valid_days, sort_order, created_at, created_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
+    .bind(id, departmentId, name, description || null, validDays, (last?.n || 0) + 10, nowIso, session.displayName || null).run();
+  await logActivity(env, session, 'department.permission_create', name, { departmentId });
+  return json({ ok: true, id });
+}
+
+async function deleteDepartmentPermission(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Oprávnění spravuje Chief oddělení.' }, 403);
+  const row = await env.DB.prepare('SELECT id, name FROM department_permissions WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
+  if (!row) return json({ ok: false, error: 'Oprávnění nenalezeno.' }, 404);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM department_permission_grants WHERE permission_id = ?1').bind(row.id),
+    env.DB.prepare('DELETE FROM department_permissions WHERE id = ?1').bind(row.id),
+  ]);
+  await logActivity(env, session, 'department.permission_delete', row.name, { departmentId });
+  return json({ ok: true });
+}
+
+async function grantDepartmentPermission(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Oprávnění uděluje Chief oddělení.' }, 403);
+  const discordId = String(body?.discordId || '');
+  const [permission, member] = await Promise.all([
+    env.DB.prepare('SELECT * FROM department_permissions WHERE id = ?1 AND department_id = ?2').bind(String(body?.permissionId || ''), departmentId).first(),
+    env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first(),
+  ]);
+  if (!permission) return json({ ok: false, error: 'Oprávnění nenalezeno.' }, 404);
+  if (!member) return json({ ok: false, error: 'Oprávnění jde udělit jen členovi oddělení.' }, 404);
+  const now = new Date();
+  const expiresAt = permission.valid_days ? new Date(now.getTime() + permission.valid_days * 86400e3).toISOString() : null;
+  const note = String(body?.note || '').trim().slice(0, 300);
+  await env.DB.prepare(
+    `INSERT INTO department_permission_grants (permission_id, discord_id, department_id, granted_at, granted_by_name, expires_at, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+     ON CONFLICT(permission_id, discord_id) DO UPDATE SET granted_at = ?4, granted_by_name = ?5, expires_at = ?6, note = ?7`
+  ).bind(permission.id, discordId, departmentId, now.toISOString(), session.displayName || null, expiresAt, note || null).run();
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (discordId !== session.sub) await notify(env, discordId, 'department_permission', `🎖 Získal/a jsi oprávnění „${permission.name}“ (${department?.name || 'oddělení'})${expiresAt ? ` do ${czDateLong(pragueDate(new Date(expiresAt)))}` : ''}.`, `department/${departmentId}/permissions`);
+  await logActivity(env, session, 'department.permission_grant', permission.name, { departmentId, discordId });
+  return json({ ok: true, expiresAt });
+}
+
+async function revokeDepartmentPermission(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Oprávnění odebírá Chief oddělení.' }, 403);
+  const result = await env.DB.prepare('DELETE FROM department_permission_grants WHERE permission_id = ?1 AND discord_id = ?2 AND department_id = ?3')
+    .bind(String(body?.permissionId || ''), String(body?.discordId || ''), departmentId).run();
+  if (!result?.meta?.changes) return json({ ok: false, error: 'Udělení nenalezeno.' }, 404);
+  await logActivity(env, session, 'department.permission_revoke', String(body?.permissionId || ''), { departmentId, discordId: body?.discordId });
+  return json({ ok: true });
 }
 
 // ---------- "Zaměstnanci": a folder per member, kept by the Chief ----------
@@ -5424,6 +5672,7 @@ const BOT_EVENTS = [
   { key: 'event_reminder', audience: 'person', label: 'Připomínka akce', who: 'Zhruba hodinu před začátkem: u akce pro celé EMS všem, u akce oddělení přihlášeným.' },
   { key: 'test_assigned', audience: 'person', label: 'Přidělený test', who: 'Komu byl test zadán.' },
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
+  { key: 'department_message', audience: 'person', label: 'Zpráva chiefovi oddělení', who: 'Chiefům oddělení, když jim člen napíše nebo zprávu doplní.' },
   { key: 'department_notice', audience: 'person', label: 'Oznámení a předpisy oddělení', who: 'Členům oddělení, když jejich Chief zveřejní oznámení nebo novou verzi předpisů oddělení.' },
   { key: 'announcement_ack_reminder', audience: 'person', label: 'Připomínka povinného oznámení', who: 'Kdo ještě nepotvrdil povinné oznámení, když admin klikne „Připomenout“.' },
   { key: 'activity_check_reminder', audience: 'person', label: 'Připomínka kontroly aktivity', who: 'Den před koncem kontroly v 18:00 tomu, kdo ještě nepotvrdil.' },
@@ -10179,12 +10428,17 @@ async function leadershipAnonKey(env, discordId) {
   return signature(`leadership-anon:${discordId}`, env.SESSION_SECRET);
 }
 const ownsLeadershipThread = (thread, session, key) => (thread.anonymous ? Boolean(key) && thread.author_key === key : thread.author_id === session.sub);
+// A thread with department_id is a "Zpráva chiefovi": answered by that
+// department's Chief (and admins, who have Chief rights everywhere).
+const leadsThread = async (env, session, thread) => (thread.department_id ? canEditDepartment(env, session, thread.department_id) : isAdmin(session));
 
 function leadershipThreadView(row) {
   return {
     id: row.id, subject: row.subject, status: row.status,
     author: row.anonymous ? { id: null, name: ANON_NAME } : { id: row.author_id, name: row.author_name || 'Neznámý člen' },
     anonymous: Boolean(row.anonymous),
+    departmentId: row.department_id || null,
+    departmentName: row.department_name || '',
     authorUnread: Boolean(row.author_unread),
     createdAt: row.created_at, updatedAt: row.updated_at,
     lastMessage: row.last_body ? { body: String(row.last_body).slice(0, 160), fromLeadership: Boolean(row.last_from_leadership) } : null,
@@ -10193,7 +10447,8 @@ function leadershipThreadView(row) {
 
 const LEADERSHIP_LIST_SQL = `SELECT t.*,
   (SELECT body FROM leadership_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_body,
-  (SELECT from_leadership FROM leadership_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_from_leadership
+  (SELECT from_leadership FROM leadership_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_from_leadership,
+  (SELECT name FROM roster_departments d WHERE d.id = t.department_id) AS department_name
   FROM leadership_threads t`;
 
 async function listLeadershipThreads(env, session) {
@@ -10202,7 +10457,7 @@ async function listLeadershipThreads(env, session) {
   const key = await leadershipAnonKey(env, session.sub);
   const [{ results: mine }, all] = await Promise.all([
     env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE (t.anonymous = 0 AND t.author_id = ?1) OR (t.anonymous = 1 AND t.author_key = ?2) ORDER BY t.updated_at DESC LIMIT 100`).bind(session.sub, key).all(),
-    admin ? env.DB.prepare(`${LEADERSHIP_LIST_SQL} ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END, t.updated_at DESC LIMIT 300`).all() : null,
+    admin ? env.DB.prepare(`${LEADERSHIP_LIST_SQL} WHERE t.department_id IS NULL ORDER BY CASE t.status WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END, t.updated_at DESC LIMIT 300`).all() : null,
   ]);
   return json({
     ok: true,
@@ -10218,8 +10473,10 @@ async function loadLeadershipThread(env, session, id) {
   const thread = id ? await env.DB.prepare('SELECT * FROM leadership_threads WHERE id = ?1').bind(id).first() : null;
   if (!thread) return null;
   thread.own = ownsLeadershipThread(thread, session, thread.anonymous ? await leadershipAnonKey(env, session.sub) : null);
+  thread.leads = await leadsThread(env, session, thread);
   // someone else's conversation looks exactly like a missing one
-  if (!thread.own && !isAdmin(session)) return null;
+  if (!thread.own && !thread.leads) return null;
+  if (thread.department_id) thread.department_name = (await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(thread.department_id).first())?.name || '';
   return thread;
 }
 
@@ -10233,7 +10490,7 @@ async function getLeadershipThread(url, env, session) {
     await env.DB.prepare('UPDATE leadership_threads SET author_unread = 0 WHERE id = ?1').bind(thread.id).run();
     thread.author_unread = 0;
   }
-  const admin = isAdmin(session);
+  const admin = thread.leads;
   return json({
     ok: true,
     thread: leadershipThreadView(thread),
@@ -10255,7 +10512,15 @@ async function createLeadershipThread(request, env, session) {
   const subject = String(body?.subject || '').replace(/\s+/g, ' ').slice(0, 120).trim();
   const text = String(body?.body || '').slice(0, 4000).trim();
   if (!subject || !text) return json({ ok: false, error: 'Vyplň předmět i zprávu.' }, 400);
-  const anonymous = body?.anonymous === true;
+  const departmentId = String(body?.departmentId || '') || null;
+  let department = null;
+  if (departmentId) {
+    if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Psát můžeš jen chiefovi svého oddělení.' }, 403);
+    department = await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+    if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+  }
+  // a message to a department's Chief is never anonymous
+  const anonymous = body?.anonymous === true && !departmentId;
   const key = await leadershipAnonKey(env, session.sub);
   const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM leadership_threads WHERE ((anonymous = 0 AND author_id = ?1) OR (anonymous = 1 AND author_key = ?2)) AND status != 'closed'").bind(session.sub, key).first();
   if ((open?.n || 0) >= LEADERSHIP_MAX_OPEN) return json({ ok: false, error: `Máš otevřených už ${LEADERSHIP_MAX_OPEN} zpráv. Pokračuj v některé z nich nebo počkej, až je vedení uzavře.` }, 400);
@@ -10266,13 +10531,14 @@ async function createLeadershipThread(request, env, session) {
   const nowIso = new Date().toISOString();
   const id = crypto.randomUUID();
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO leadership_threads (id, author_id, author_name, subject, status, author_unread, created_at, updated_at, anonymous, author_key) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6, ?7, ?8)')
-      .bind(id, authorId, authorName, subject, 'open', nowIso, anonymous ? 1 : 0, anonymous ? key : null),
+    env.DB.prepare('INSERT INTO leadership_threads (id, author_id, author_name, subject, status, author_unread, created_at, updated_at, anonymous, author_key, department_id) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6, ?7, ?8, ?9)')
+      .bind(id, authorId, authorName, subject, 'open', nowIso, anonymous ? 1 : 0, anonymous ? key : null, departmentId),
     env.DB.prepare('INSERT INTO leadership_messages (id, thread_id, sender_id, sender_name, from_leadership, body, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)')
       .bind(crypto.randomUUID(), id, authorId, authorName, text, nowIso),
   ]);
   const who = anonymous ? '🕶 anonymního člena' : member ? `${authorName} (${member.tag}-${member.number})` : authorName;
-  await tellLeadership(env, session, id, `✉️ Nová zpráva vedení od **${who}**: „${subject}“`, `Nová zpráva vedení od ${who}: „${subject}“`, anonymous);
+  if (department) await tellDepartmentChiefs(env, session, department, id, `Nová zpráva pro chiefa ${department.name} od ${who}: „${subject}“`);
+  else await tellLeadership(env, session, id, `✉️ Nová zpráva vedení od **${who}**: „${subject}“`, `Nová zpráva vedení od ${who}: „${subject}“`, anonymous);
   return json({ ok: true, id });
 }
 
@@ -10283,6 +10549,17 @@ async function tellLeadership(env, session, threadId, discordText, bellText, ano
   const admins = (await adminDiscordIds(env)).filter((discordId) => anonymous || discordId !== session.sub);
   for (const discordId of admins) await notify(env, discordId, 'leadership_message', bellText, `inbox/${threadId}`);
   await botNotify(env, 'leadership_message', [], `${discordText}\nOdpovědět na webu: ${siteLink(env, `inbox/${threadId}`)}`);
+}
+
+// Bell + Discord DM for the department's Chiefs (not the author, if a Chief writes).
+async function tellDepartmentChiefs(env, session, department, threadId, text) {
+  // a department without a Chief falls back to the admins (they have Chief rights there)
+  let chiefs = await departmentChiefIds(env, [department.id]);
+  if (!chiefs.length) chiefs = await adminDiscordIds(env);
+  chiefs = chiefs.filter((discordId) => discordId !== session.sub);
+  const link = `department/${department.id}/messages/${threadId}`;
+  for (const discordId of chiefs) await notify(env, discordId, 'leadership_message', text, link);
+  await botNotify(env, 'department_message', chiefs, `✉️ ${text}\nOdpovědět na webu: ${siteLink(env, link)}`);
 }
 
 async function replyLeadershipThread(request, env, session) {
@@ -10300,7 +10577,7 @@ async function replyLeadershipThread(request, env, session) {
   if (thread.status === 'closed') return json({ ok: false, error: 'Tahle konverzace je uzavřená.' }, 400);
   const own = thread.own;
   // An admin writing in their own conversation is still the one asking.
-  const asLeadership = !own && isAdmin(session);
+  const asLeadership = !own && thread.leads;
   const hidden = own && thread.anonymous;
   const member = hidden ? null : await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
   const senderName = hidden ? ANON_NAME : member?.full_name || session.displayName || (asLeadership ? 'Vedení' : 'Neznámý člen');
@@ -10315,10 +10592,13 @@ async function replyLeadershipThread(request, env, session) {
     await logActivity(env, session, 'leadership.reply', thread.subject.slice(0, 80), { threadId: thread.id });
     // an anonymous author can't be reached — they see the reply on the web
     if (!thread.anonymous) {
-      const message = `Vedení ti odpovědělo na zprávu „${thread.subject}“.`;
-      await notify(env, thread.author_id, 'leadership_reply', message, `inbox/${thread.id}`);
-      await botNotify(env, 'leadership_reply', [thread.author_id], `✉️ ${message} Přečíst: ${siteLink(env, `inbox/${thread.id}`)}`);
+      const message = thread.department_id ? `Chief oddělení ${thread.department_name} ti odpověděl/a na zprávu „${thread.subject}“.` : `Vedení ti odpovědělo na zprávu „${thread.subject}“.`;
+      const link = thread.department_id ? `department/${thread.department_id}/messages/${thread.id}` : `inbox/${thread.id}`;
+      await notify(env, thread.author_id, 'leadership_reply', message, link);
+      await botNotify(env, 'leadership_reply', [thread.author_id], `✉️ ${message} Přečíst: ${siteLink(env, link)}`);
     }
+  } else if (thread.department_id) {
+    await tellDepartmentChiefs(env, session, { id: thread.department_id, name: thread.department_name }, thread.id, `${thread.author_name} doplnil/a zprávu „${thread.subject}“ (${thread.department_name})`);
   } else {
     const who = thread.anonymous ? '🕶 Anonymní člen' : thread.author_name;
     await tellLeadership(env, session, thread.id, `✉️ **${who}** doplnil/a zprávu vedení „${thread.subject}“`, `${who} doplnil/a zprávu vedení „${thread.subject}“`, Boolean(thread.anonymous));
@@ -10327,7 +10607,6 @@ async function replyLeadershipThread(request, env, session) {
 }
 
 async function setLeadershipThreadStatus(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
   try {
@@ -10337,6 +10616,7 @@ async function setLeadershipThreadStatus(request, env, session) {
   }
   const thread = await loadLeadershipThread(env, session, String(body?.id || '').trim());
   if (!thread) return json({ ok: false, error: 'Zpráva nenalezena.' }, 404);
+  if (!thread.leads) return json({ ok: false, error: 'Jen pro vedení.' }, 403);
   const close = body?.close !== false;
   const lastFromLeadership = (await env.DB.prepare('SELECT from_leadership FROM leadership_messages WHERE thread_id = ?1 ORDER BY created_at DESC LIMIT 1').bind(thread.id).first())?.from_leadership;
   const status = close ? 'closed' : (lastFromLeadership ? 'answered' : 'open');

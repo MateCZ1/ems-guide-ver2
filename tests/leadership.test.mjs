@@ -20,7 +20,8 @@ test('zprávu vidí jen autor a vedení; ostatní ani nepoznají, že existuje',
   assert.equal(olgaList.all, null, 'člen nevidí seznam všech');
   assert.equal((await call(ctx, olga, 'GET', `/api/leadership/thread?id=${id}`)).status, 404);
   assert.equal((await call(ctx, olga, 'POST', '/api/leadership/reply', { id, body: 'Já taky!' })).status, 404, 'cizí zprávě neodpoví');
-  assert.equal((await call(ctx, olga, 'POST', '/api/leadership/status', { id })).status, 403);
+  assert.equal((await call(ctx, olga, 'POST', '/api/leadership/status', { id })).status, 404, 'cizí zprávu nezavře a ani se nedozví, že existuje');
+  assert.equal((await call(ctx, diego, 'POST', '/api/leadership/status', { id })).status, 403, 'autor si zprávu sám neuzavře');
 
   const admin = await login(ctx, '100', ADMIN);
   const adminList = (await call(ctx, admin, 'GET', '/api/leadership')).body;

@@ -3401,9 +3401,14 @@
     draw();
   }
 
-  async function renderInboxThread(threadId) {
-    document.title = 'Zpráva vedení · EMS Internal System';
-    $('#specialView').innerHTML = `<div id="inboxThread"><div class="empty-card">${skeletonHtml()}</div></div>`;
+  // ctx (department "Zprávy"): { host, backHref, backLabel, leaderLabel } — the
+  // same conversation view inside a department page.
+  async function renderInboxThread(threadId, ctx = null) {
+    const backHref = ctx?.backHref || '#inbox';
+    const backLabel = ctx?.backLabel || 'Zpráva vedení';
+    const leaderLabel = ctx?.leaderLabel || 'Vedení';
+    document.title = `${backLabel} · EMS Internal System`;
+    (ctx?.host || $('#specialView')).innerHTML = `<div id="inboxThread"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let data;
     try {
       const response = await fetch(`/api/leadership/thread?id=${encodeURIComponent(threadId)}`, { credentials: 'same-origin', cache: 'no-store' });
@@ -3411,7 +3416,7 @@
       if (!response.ok || !data.ok) throw new Error(data.error || 'Zprávu se nepodařilo načíst.');
     } catch (error) {
       const box = $('#inboxThread');
-      if (box) box.innerHTML = `<p><a class="back-link" href="#inbox">← Zpráva vedení</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (box) box.innerHTML = `<p><a class="back-link" href="${backHref}">← ${escapeHtml(backLabel)}</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
     const box = $('#inboxThread');
@@ -3420,24 +3425,24 @@
     loadNavBadges();
     const { thread, messages } = data;
     const [label, cls] = inboxStatus(thread.status);
-    document.title = `${thread.subject} · Zpráva vedení · EMS Internal System`;
+    document.title = `${thread.subject} · ${backLabel} · EMS Internal System`;
     box.innerHTML = `
-      <a class="back-link" href="#inbox">← Zpráva vedení</a>
+      <a class="back-link" href="${backHref}">← ${escapeHtml(backLabel)}</a>
       <header class="special-head inbox-head">
-        <div class="eyebrow"><span></span>ZPRÁVA VEDENÍ${data.isAuthor ? '' : ` · OD ${escapeHtml(thread.author.name.toUpperCase())}`}</div>
+        <div class="eyebrow"><span></span>${escapeHtml(backLabel.toUpperCase())}${data.isAuthor ? '' : ` · OD ${escapeHtml(thread.author.name.toUpperCase())}`}</div>
         <h1>${escapeHtml(thread.subject)}</h1>
         <p><span class="inbox-chip ${cls}">${label}</span> Založeno ${escapeHtml(inboxWhen(thread.createdAt))}${thread.anonymous ? ` · <span class="inbox-anon-note">🕶 ${data.isAuthor ? 'Posláno anonymně — vedení nevidí, kdo jsi. Odpověď se ukáže jen tady.' : 'Anonymní zpráva — autor není známý ani webu. Odpověď uvidí jen tady.'}</span>` : ''}</p>
       </header>
       <div class="inbox-messages">${messages.map((message) => {
         const mine = data.isAuthor ? !message.fromLeadership : message.fromLeadership;
         return `<article class="inbox-msg${message.fromLeadership ? ' leadership' : ''}${mine ? ' mine' : ''}">
-          <header><b>${message.fromLeadership ? `Vedení · ${escapeHtml(message.sender)}` : escapeHtml(message.sender)}</b><time>${escapeHtml(inboxWhen(message.createdAt))}</time></header>
+          <header><b>${message.fromLeadership ? `${escapeHtml(leaderLabel)} · ${escapeHtml(message.sender)}` : escapeHtml(message.sender)}</b><time>${escapeHtml(inboxWhen(message.createdAt))}</time></header>
           <p>${escapeHtml(message.body).replace(/\n/g, '<br>')}</p>
         </article>`;
       }).join('')}</div>
       ${data.canReply ? `<form class="inbox-reply" id="inboxReply">
-        <label for="inboxReplyText">${data.isAuthor ? 'Doplnit zprávu' : 'Odpověď vedení'}</label>
-        <textarea id="inboxReplyText" rows="4" maxlength="4000" required placeholder="${data.isAuthor ? 'Doplň, co potřebuješ…' : 'Odpověď uvidí jen autor zprávy a vedení.'}"></textarea>
+        <label for="inboxReplyText">${data.isAuthor ? 'Doplnit zprávu' : `Odpověď (${escapeHtml(leaderLabel.toLowerCase())})`}</label>
+        <textarea id="inboxReplyText" rows="4" maxlength="4000" required placeholder="${data.isAuthor ? 'Doplň, co potřebuješ…' : 'Odpověď uvidí jen autor zprávy.'}"></textarea>
         <div class="inbox-compose-actions">
           ${data.canClose ? '<button type="button" class="btn ghost" id="inboxClose">Uzavřít konverzaci</button>' : ''}
           <button type="submit" class="btn primary">${data.isAuthor ? 'Odeslat' : 'Odpovědět'}</button>
@@ -3453,7 +3458,7 @@
       try {
         await postJson('/api/leadership/reply', { id: thread.id, body: $('#inboxReplyText').value });
         showToast(data.isAuthor ? 'Doplněno.' : 'Odpověď odeslána.');
-        renderInboxThread(thread.id);
+        renderInboxThread(thread.id, ctx);
       } catch (error) {
         alert(error.message);
         submit.disabled = false;
@@ -3464,7 +3469,7 @@
         await postJson('/api/leadership/status', { id: thread.id, close });
         showToast(close ? 'Konverzace uzavřena.' : 'Konverzace znovu otevřena.');
         navBadgesCache = null;
-        renderInboxThread(thread.id);
+        renderInboxThread(thread.id, ctx);
       } catch (error) {
         alert(error.message);
       }
@@ -9038,7 +9043,7 @@
             ${member.isYou ? '<span class="you-pill">Ty</span>' : ''}
             ${member.absentUntil ? `<span class="absent-pill">Nepřítomen/á do ${escapeHtml(czDay(member.absentUntil))}</span>` : ''}
           </div>
-          ${member.departments.length || member.msu ? `<div class="dept-tags">${member.msu ? '<span class="dept-tag msu-tag" title="Certifikace MSU — smí řídit QRV">🚙 MSU</span>' : ''}${member.departments.map((department) => `<span class="dept-tag${department.isChief ? ' is-chief' : ''}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</span>`).join('')}</div>` : ''}
+          ${member.departments.length || member.msu || member.permissions?.length ? `<div class="dept-tags">${member.msu ? '<span class="dept-tag msu-tag" title="Certifikace MSU — smí řídit QRV">🚙 MSU</span>' : ''}${member.departments.map((department) => `<span class="dept-tag${department.isChief ? ' is-chief' : ''}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</span>`).join('')}${(member.permissions || []).map((permission) => `<span class="dept-tag perm-tag" title="Oprávnění oddělení ${escapeHtml(permission.department)}${permission.expiresAt ? ` · platí do ${escapeHtml(formatEditDate(permission.expiresAt))}` : ''}">🎖 ${escapeHtml(permission.name)}</span>`).join('')}</div>` : ''}
         </div>
         <div class="roster-meta">
           <div class="meta-field"><span class="k">Telefon</span><span class="v">${empty(member.phone)}</span></div>
@@ -9424,6 +9429,9 @@
     if (nodeId === 'progress') return renderDepartmentProgress(departmentPageCache.subId);
     if (nodeId === 'news') return renderDepartmentNews();
     if (nodeId === 'people') return renderDepartmentPeople(departmentPageCache.subId);
+    if (nodeId === 'messages') return renderDepartmentMessages(departmentPageCache.subId);
+    if (nodeId === 'permissions') return renderDepartmentPermissions();
+    if (nodeId === 'activity' && departmentPageCache.canEdit) return renderDepartmentActivity();
     if (nodeId === 'rules') return renderDepartmentRules();
     if (nodeId === 'tests' && departmentPageCache.canEdit) return renderDepartmentTests(departmentPageCache.subId);
     const node = sections.find((item) => item.id === nodeId);
@@ -9666,7 +9674,10 @@
         ${link(null, 'home', 'Přehled')}
         ${link('news', 'megaphone', 'Oznámení', badge(pending.announcements, 'Čeká na tvoje potvrzení'))}
         ${link('rules', 'scale', 'Předpisy', badge(pending.rules ? 1 : 0, 'Nová verze k potvrzení'))}
+        ${link('messages', 'mail', canEdit ? 'Zprávy od členů' : 'Zpráva chiefovi')}
         ${link('progress', 'checklist', 'Postup')}
+        ${link('permissions', 'award', 'Oprávnění')}
+        ${canEdit ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
         ${link('people', canEdit ? 'users' : 'folder', canEdit ? 'Zaměstnanci' : 'Moje složka')}
         ${canEdit ? link('tests', 'clipboard', 'Testy oddělení') : ''}
         ${department.coronerEnabled ? link('deaths', 'clipboard', 'Záznamy o úmrtí') : ''}
@@ -9777,13 +9788,19 @@
     let folder;
     let progress = null;
     let tests = [];
+    let personPermissions = [];
     try {
       const requests = [fetch(`/api/department/folder?${query}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json())];
       if (canEdit) {
         requests.push(fetch(`/api/department/checklist?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null));
         requests.push(fetch(`/api/department/tests?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null));
+        requests.push(fetch(`/api/department/permissions?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null));
       }
-      const [folderResult, checklist, testList] = await Promise.all(requests);
+      const [folderResult, checklist, testList, permissionList] = await Promise.all(requests);
+      if (permissionList?.ok) {
+        const names = new Map(permissionList.permissions.map((permission) => [permission.id, permission.name]));
+        personPermissions = permissionList.grants.filter((grant) => grant.discordId === folderResult.person?.discordId).map((grant) => ({ ...grant, name: names.get(grant.permissionId) || '' }));
+      }
       if (!folderResult?.ok) throw new Error(folderResult?.error || 'Složku se nepodařilo načíst.');
       folder = folderResult;
       const person = checklist?.ok ? checklist.members.find((member) => member.discordId === folder.person.discordId) : null;
@@ -9836,6 +9853,7 @@
       </header>
       ${canEdit ? `<div class="dh-cards df-summary">
         <a class="dh-card" href="${departmentHref('progress')}"><span class="dh-card-label">${icon('checklist')}Postup</span>${progress ? `${checklistProgressHtml(progress)}<small>${progress.complete ? 'Vše splněno 🎉' : progress.stage ? `Fáze ${escapeHtml(progress.stage)}` : ''}</small>` : '<small>Oddělení nemá úkoly</small>'}</a>
+        <a class="dh-card" href="${departmentHref('permissions')}"><span class="dh-card-label">${icon('award')}Oprávnění</span>${personPermissions.length ? `<ul class="df-tests">${personPermissions.map((grant) => `<li>${grant.expired ? '⌛' : '🎖'} ${escapeHtml(grant.name)}${grant.expiresAt ? ` <span>${grant.expired ? 'propadlo' : 'do'} ${escapeHtml(formatEditDate(grant.expiresAt))}</span>` : ''}</li>`).join('')}</ul>` : '<small>Zatím žádné</small>'}</a>
         <a class="dh-card" href="${departmentHref('tests')}"><span class="dh-card-label">${icon('clipboard')}Testy oddělení</span>${tests.length ? `<ul class="df-tests">${tests.map((test) => `<li><span>${escapeHtml(formatEditDate(test.assignedAt))}</span>${escapeHtml(testLabel(test))}</li>`).join('')}</ul>` : '<small>Zatím žádný test</small>'}</a>
       </div>
       <div class="df-toolbar"><button type="button" class="btn primary small" id="dfAddNote">+ Poznámka</button><button type="button" class="btn ghost small" id="dfAddFile">+ Soubor</button></div>
@@ -9899,6 +9917,222 @@
         showToast('Smazáno.');
         reload();
       } catch (error) { alert(error.message); }
+    });
+  }
+
+  // ----- "Zprávy": a member writes to the department's Chief -----
+  async function renderDepartmentMessages(threadId) {
+    const { department, canEdit } = departmentPageCache;
+    const body = deptNodeShell('messages', canEdit ? 'Zprávy od členů' : 'Zpráva chiefovi', canEdit
+      ? 'Členové oddělení ti tu píšou dotazy, žádosti a problémy. Vidí je jen autor a vedení oddělení.'
+      : `Napiš vedení oddělení ${escapeHtml(department.name)} — dotaz, žádost nebo problém. Zprávu uvidí jen chief oddělení.`);
+    if (threadId) {
+      renderInboxThread(threadId, { host: body, backHref: departmentHref('messages'), backLabel: canEdit ? 'Zprávy od členů' : 'Zpráva chiefovi', leaderLabel: 'Chief' });
+      return;
+    }
+    let data;
+    try {
+      const response = await fetch(`/api/department/messages?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Zprávy se nepodařilo načíst.');
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const row = (thread, showAuthor) => {
+      const [statusLabel, cls] = inboxStatus(thread.status);
+      const label = statusLabel.replace('vedení', 'chiefa');
+      return `<a class="dt-row" href="${departmentHref('messages')}/${encodeURIComponent(thread.id)}">
+        <span class="dt-main"><b>${escapeHtml(thread.subject)}</b><small>${showAuthor ? `${escapeHtml(thread.author.name)} · ` : ''}${escapeHtml(inboxWhen(thread.updatedAt))}${thread.lastMessage ? ` · ${escapeHtml(thread.lastMessage.body.slice(0, 70))}` : ''}</small></span>
+        <span class="inbox-chip ${cls}">${label}${!showAuthor && thread.authorUnread ? ' · nová odpověď' : ''}</span>
+      </a>`;
+    };
+    body.innerHTML = `
+      ${data.leads ? `<h2 class="df-subhead">Došlé zprávy${data.waiting ? ` <span class="dn-chip">${data.waiting} čeká</span>` : ''}</h2>
+        <div class="dt-list">${data.all.map((thread) => row(thread, true)).join('') || '<div class="empty-card">Zatím ti nikdo nenapsal.</div>'}</div>` : ''}
+      ${data.leads ? '' : `<form class="dn-form" id="dmForm" onsubmit="return false">
+        <label for="dmSubject"><b>Nová zpráva chiefovi</b></label>
+        <input type="text" id="dmSubject" maxlength="120" placeholder="Předmět, např. Výměna směny v sobotu">
+        <textarea id="dmText" rows="5" maxlength="4000" placeholder="Napiš, co potřebuješ…"></textarea>
+        <p class="content-editor-error" id="dmError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary" id="dmSend">Odeslat chiefovi</button></div>
+      </form>
+      <h2 class="df-subhead">Moje zprávy</h2>
+      <div class="dt-list">${data.mine.map((thread) => row(thread, false)).join('') || '<div class="empty-card">Zatím jsi chiefovi nepsal/a.</div>'}</div>`}`;
+    if (data.leads) return;
+    bindDraft($('#dmText'), `dept-message:${department.id}`);
+    attachTextCheck($('#dmText'));
+    $('#dmSend').onclick = async () => {
+      const error = $('#dmError');
+      error.hidden = true;
+      $('#dmSend').disabled = true;
+      try {
+        const result = await postJson('/api/leadership', { departmentId: department.id, subject: $('#dmSubject').value, body: $('#dmText').value });
+        $('#dmText').value = '';
+        $('#dmText').dispatchEvent(new Event('input', { bubbles: true }));
+        showToast('Zpráva odeslána chiefovi.');
+        location.hash = `${departmentHref('messages')}/${encodeURIComponent(result.id)}`.slice(1);
+      } catch (err) { error.textContent = err.message; error.hidden = false; $('#dmSend').disabled = false; }
+    };
+  }
+
+  // ----- "Kontrola aktivity" of a department (Chief) -----
+  const DEPT_CHECK_RESOLUTIONS = [['resolved', 'Vyřešeno / omluveno'], ['discipline', 'Řeším s člověkem'], ['offboarded', 'Odchází z oddělení']];
+
+  async function renderDepartmentActivity() {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('activity', 'Kontrola aktivity', 'Vyhlas kontrolu jen pro své oddělení — každý člen musí do termínu kliknout „Jsem aktivní“ (lišta nahoře na webu). Kdo je na omluvence, se nepočítá.');
+    let data;
+    try {
+      const response = await fetch(`/api/department/activity-checks?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Kontroly se nepodařilo načíst.');
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const running = data.checks.find((check) => check.open);
+    const checkHtml = (check) => `<article class="dn-item${check.open ? '' : ' ended'}">
+      <div class="dn-head"><span>${check.open ? '<span class="dn-chip">Běží</span>' : ''}${escapeHtml(check.createdBy)} · ${escapeHtml(formatEditDate(check.createdAt))} · do ${escapeHtml(formatEditDate(check.deadline))}</span></div>
+      ${check.message ? `<p class="dn-text">${escapeHtml(check.message)}</p>` : ''}
+      <div class="dc-progress"><span class="dc-bar"><span style="width:${check.total ? Math.round((check.confirmed / check.total) * 100) : 0}%"></span></span><b>${check.confirmed}/${check.total}</b></div>
+      <small class="df-meta">Potvrdilo ${check.confirmed} z ${check.total}${check.onLeave ? ` · ${check.onLeave} na omluvence` : ''}${check.missing.length ? ` · chybí ${check.missing.length}` : ' · všichni ✓'}</small>
+      ${check.missing.length ? `<ul class="da-missing">${check.missing.map((person) => `<li>
+        <span>${escapeHtml(person.label)}</span>
+        ${person.resolution ? `<em>${escapeHtml((DEPT_CHECK_RESOLUTIONS.find(([key]) => key === person.resolution) || [])[1] || '')}${person.resolvedBy ? ` · ${escapeHtml(person.resolvedBy)}` : ''}</em>` : check.open ? '<em>zatím nepotvrdil/a</em>' : `<select data-da-resolve="${escapeHtml(check.id)}" data-person="${escapeHtml(person.id)}" aria-label="Jak to řešíš"><option value="">— jak to řešíš? —</option>${DEPT_CHECK_RESOLUTIONS.map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select>`}
+      </li>`).join('')}</ul>` : ''}
+    </article>`;
+    body.innerHTML = `
+      ${running ? '' : `<form class="dn-form" id="daForm" onsubmit="return false">
+        <b>Vyhlásit kontrolu aktivity</b>
+        <textarea id="daText" rows="2" maxlength="500" placeholder="Zpráva pro členy (nepovinné), např. Kdo plánuje příští týden sloužit?"></textarea>
+        <label class="dn-days">Termín <select id="daDays">${[2, 3, 5, 7, 14].map((days) => `<option value="${days}"${days === 7 ? ' selected' : ''}>${days} dní</option>`).join('')}</select></label>
+        <div class="ct-actions"><button type="button" class="btn primary" id="daStart">Vyhlásit kontrolu</button></div>
+      </form>`}
+      <div class="dn-list">${data.checks.map(checkHtml).join('') || '<div class="empty-card">Zatím žádná kontrola.</div>'}</div>`;
+    $('#daStart')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      if (!confirm(`Vyhlásit kontrolu aktivity pro oddělení ${department.name}?`)) return;
+      button.disabled = true;
+      try {
+        await postJson('/api/department/activity-checks', { departmentId: department.id, days: Number($('#daDays').value), message: $('#daText').value });
+        showToast('Kontrola vyhlášena. Členům přišlo upozornění.');
+        renderDepartmentActivity();
+      } catch (error) { alert(error.message); button.disabled = false; }
+    });
+    $$('[data-da-resolve]', body).forEach((select) => select.onchange = async () => {
+      if (!select.value) return;
+      try {
+        await postJson('/api/department/activity-checks/resolve', { departmentId: department.id, checkId: select.dataset.daResolve, discordId: select.dataset.person, resolution: select.value });
+        renderDepartmentActivity();
+      } catch (error) { alert(error.message); }
+    });
+  }
+
+  // ----- "Oprávnění": what members may do on their own (Chief manages) -----
+  async function renderDepartmentPermissions() {
+    const { department, members } = departmentPageCache;
+    const body = deptNodeShell('permissions', 'Oprávnění', departmentPageCache.canEdit
+      ? 'Oprávnění, která v oddělení uděluješ — např. „Samostatná anestezie“. Můžou mít platnost na počet dní. Platná oprávnění jsou vidět i u člověka v seznamu zaměstnanců.'
+      : 'Oprávnění oddělení a která z nich máš ty.');
+    let data;
+    try {
+      const response = await fetch(`/api/department/permissions?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Oprávnění se nepodařilo načíst.');
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const { canEdit, permissions, grants } = data;
+    const reload = () => renderDepartmentPermissions();
+    const validity = (permission) => (permission.validDays ? `platí ${czechCount(permission.validDays, 'den', 'dny', 'dní')} od udělení` : 'bez omezení platnosti');
+    const holderHtml = (grant) => `<li class="dp-holder${grant.expired ? ' expired' : ''}">
+      <span><b>${escapeHtml(grant.fullName)}</b> <small>${escapeHtml(grant.callsign)}</small></span>
+      <small>${grant.expired ? 'propadlo ' : grant.expiresAt ? 'do ' : 'od '}${escapeHtml(formatEditDate(grant.expired || grant.expiresAt ? grant.expiresAt : grant.grantedAt))}</small>
+      ${canEdit ? `<button type="button" class="dp-revoke" data-dp-revoke="${escapeHtml(grant.permissionId)}" data-person="${escapeHtml(grant.discordId)}" aria-label="Odebrat oprávnění ${escapeHtml(grant.fullName)}" title="Odebrat">✕</button>` : ''}
+    </li>`;
+    if (!canEdit) {
+      const mine = new Map(grants.map((grant) => [grant.permissionId, grant]));
+      body.innerHTML = permissions.length ? `<div class="dp-list">${permissions.map((permission) => {
+        const grant = mine.get(permission.id);
+        return `<article class="dp-card${grant && !grant.expired ? ' held' : ''}">
+          <div class="dp-head"><b>${grant && !grant.expired ? '🎖 ' : ''}${escapeHtml(permission.name)}</b><span class="df-share${grant && !grant.expired ? ' on' : ''}">${grant ? (grant.expired ? 'Propadlo' : 'Máš') : 'Nemáš'}</span></div>
+          ${permission.description ? `<p class="dn-text">${escapeHtml(permission.description)}</p>` : ''}
+          <small class="df-meta">${grant ? `${grant.expired ? 'Propadlo' : grant.expiresAt ? 'Platí do' : 'Uděleno'} ${escapeHtml(formatEditDate(grant.expiresAt || grant.grantedAt))}${grant.grantedBy ? ` · udělil/a ${escapeHtml(grant.grantedBy)}` : ''}` : escapeHtml(validity(permission))}</small>
+        </article>`;
+      }).join('')}</div>` : '<div class="empty-card">Oddělení zatím nemá žádná oprávnění.</div>';
+      return;
+    }
+    const permissionForm = (permission = null) => `<form class="dn-form dp-form" data-dp-form="${escapeHtml(permission?.id || '')}" onsubmit="return false">
+      <b>${permission ? 'Upravit oprávnění' : 'Nové oprávnění'}</b>
+      <input type="text" class="dp-name" maxlength="100" placeholder="Název, např. Samostatná anestezie" value="${escapeHtml(permission?.name || '')}">
+      <textarea class="dp-desc" rows="2" maxlength="600" placeholder="Co přesně smí (nepovinné)">${escapeHtml(permission?.description || '')}</textarea>
+      <label class="dn-days">Platnost <select class="dp-days">${[['', 'bez omezení'], ['30', '30 dní'], ['60', '60 dní'], ['90', '90 dní'], ['180', '180 dní'], ['365', '1 rok']].map(([value, label]) => `<option value="${value}"${String(permission?.validDays || '') === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+      <div class="ct-actions"><button type="button" class="btn primary small" data-dp-save>${permission ? 'Uložit' : 'Vytvořit'}</button>${permission ? '<button type="button" class="btn ghost small" data-dp-cancel>Zrušit</button>' : ''}</div>
+    </form>`;
+    body.innerHTML = `
+      <div class="qa-toolbar"><button type="button" class="btn primary" id="dpNew">+ Nové oprávnění</button></div>
+      <div id="dpNewHost" hidden>${permissionForm()}</div>
+      <div class="dp-list">${permissions.map((permission) => {
+        const holders = grants.filter((grant) => grant.permissionId === permission.id);
+        const holderIds = new Set(holders.filter((grant) => !grant.expired).map((grant) => grant.discordId));
+        const candidates = members.filter((member) => !holderIds.has(member.discordId));
+        return `<article class="dp-card" data-dp-card="${escapeHtml(permission.id)}">
+          <div class="dp-head"><b>${escapeHtml(permission.name)}</b><span class="dp-tools">
+            <button type="button" class="btn ghost small" data-dp-edit="${escapeHtml(permission.id)}">Upravit</button>
+            <button type="button" class="btn ghost small danger" data-dp-delete="${escapeHtml(permission.id)}">Smazat</button>
+          </span></div>
+          ${permission.description ? `<p class="dn-text">${escapeHtml(permission.description)}</p>` : ''}
+          <small class="df-meta">${escapeHtml(validity(permission))} · má ${holderIds.size}</small>
+          ${holders.length ? `<ul class="dp-holders">${holders.map(holderHtml).join('')}</ul>` : ''}
+          ${candidates.length ? `<div class="dp-grant">
+            <select data-dp-person="${escapeHtml(permission.id)}" aria-label="Komu udělit"><option value="">— udělit členovi —</option>${candidates.map((member) => `<option value="${escapeHtml(member.discordId)}">${escapeHtml(member.fullName)} (${escapeHtml(member.callsign)})</option>`).join('')}</select>
+            <button type="button" class="btn primary small" data-dp-grant="${escapeHtml(permission.id)}">Udělit</button>
+          </div>` : ''}
+        </article>`;
+      }).join('') || '<div class="empty-card">Zatím žádné oprávnění. Vytvoř první nahoře.</div>'}</div>`;
+    const bindForm = (form) => {
+      $('[data-dp-save]', form).onclick = async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await postJson('/api/department/permissions', { departmentId: department.id, id: form.dataset.dpForm || undefined, name: $('.dp-name', form).value, description: $('.dp-desc', form).value, validDays: Number($('.dp-days', form).value) || null });
+          showToast('Oprávnění uloženo.');
+          reload();
+        } catch (error) { alert(error.message); button.disabled = false; }
+      };
+      $('[data-dp-cancel]', form)?.addEventListener('click', reload);
+    };
+    bindForm($('[data-dp-form]', body));
+    $('#dpNew').onclick = () => {
+      $('#dpNewHost').hidden = false;
+      $('#dpNew').hidden = true;
+      $('#dpNewHost .dp-name').focus();
+    };
+    // a new permission's form closes with Zrušit like the edit form
+    $('#dpNewHost .ct-actions').insertAdjacentHTML('beforeend', '<button type="button" class="btn ghost small" data-dp-new-cancel>Zrušit</button>');
+    $('[data-dp-new-cancel]', body).onclick = () => { $('#dpNewHost').hidden = true; $('#dpNew').hidden = false; };
+    $$('[data-dp-edit]', body).forEach((button) => button.onclick = () => {
+      const permission = permissions.find((item) => item.id === button.dataset.dpEdit);
+      const card = button.closest('[data-dp-card]');
+      card.outerHTML = permissionForm(permission);
+      bindForm($(`[data-dp-form="${CSS.escape(permission.id)}"]`, body));
+    });
+    $$('[data-dp-delete]', body).forEach((button) => button.onclick = async () => {
+      const permission = permissions.find((item) => item.id === button.dataset.dpDelete);
+      if (!confirm(`Smazat oprávnění „${permission.name}“? Všem, kdo ho mají, se odebere.`)) return;
+      try { await postJson('/api/department/permissions', { departmentId: department.id, id: permission.id }, 'DELETE'); showToast('Oprávnění smazáno.'); reload(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-dp-grant]', body).forEach((button) => button.onclick = async () => {
+      const select = $(`[data-dp-person="${CSS.escape(button.dataset.dpGrant)}"]`, body);
+      if (!select.value) { select.focus(); return; }
+      button.disabled = true;
+      try { await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpGrant, discordId: select.value }); showToast('Oprávnění uděleno.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+    });
+    $$('[data-dp-revoke]', body).forEach((button) => button.onclick = async () => {
+      if (!confirm('Odebrat oprávnění?')) return;
+      try { await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpRevoke, discordId: button.dataset.person }, 'DELETE'); showToast('Oprávnění odebráno.'); reload(); } catch (error) { alert(error.message); }
     });
   }
 
@@ -14124,6 +14358,11 @@
         <div class="ack-text"><b>Kontrola aktivity</b><span>Potvrď do ${escapeHtml(new Date(data.activityCheck.deadline).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }))}, že jsi v EMS aktivní.${data.activityCheck.message ? ` ${escapeHtml(data.activityCheck.message)}` : ''}</span></div>
         <button type="button" class="btn primary small" data-ack-activity>Jsem aktivní</button>
       </div>`] : []),
+      ...(data.departmentChecks || []).map((entry) => `<div class="ack-item activity">
+        <span class="ack-icon" aria-hidden="true">🟢</span>
+        <div class="ack-text"><b>Kontrola aktivity · ${escapeHtml(entry.departmentName)}</b><span>Potvrď do ${escapeHtml(new Date(entry.deadline).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }))}, že jsi v oddělení aktivní.${entry.message ? ` ${escapeHtml(entry.message)}` : ''}</span></div>
+        <button type="button" class="btn primary small" data-ack-dept-check="${escapeHtml(entry.id)}">Jsem aktivní</button>
+      </div>`),
       ...(data.departmentRules || []).map((entry) => `<div class="ack-item">
         <span class="ack-icon" aria-hidden="true">📜</span>
         <div class="ack-text"><b>Nové předpisy oddělení ${escapeHtml(entry.departmentName)}</b><span>${escapeHtml(entry.summary)}</span></div>
@@ -14147,6 +14386,14 @@
         alert(error.message);
         button.disabled = false;
       }
+    });
+    $$('[data-ack-dept-check]', bar).forEach((button) => button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await postJson('/api/activity-check/ack', { id: button.dataset.ackDeptCheck });
+        showToast('Díky, aktivita potvrzena.');
+        loadPendingAcks();
+      } catch (error) { alert(error.message); button.disabled = false; }
     });
     $('[data-ack-activity]', bar)?.addEventListener('click', async (event) => {
       event.currentTarget.disabled = true;

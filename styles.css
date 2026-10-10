@@ -3660,3 +3660,29 @@ a.dh-card:hover { border-color: var(--line-strong); background: var(--panel-soft
 .df-image { display: block; max-width: min(100%, 420px); max-height: 320px; border: 1px solid var(--line); border-radius: 10px; object-fit: contain; }
 .df-open { justify-self: start; }
 .df-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Oddělení — oprávnění, kontrola aktivity */
+.perm-tag { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); color: var(--amber); }
+.dp-list { display: grid; gap: 10px; }
+.dp-card { display: grid; gap: 8px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.dp-card.held { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.dp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.dp-head b { font-size: 15px; }
+.dp-tools { display: flex; gap: 6px; }
+.dp-holders { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.dp-holder { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border-radius: 10px; background: var(--panel-soft); font-size: 13px; }
+.dp-holder > span { flex: 1; min-width: 0; }
+.dp-holder small { color: var(--muted); font-size: 12px; }
+.dp-holder.expired { opacity: .6; }
+.dp-holder.expired small { color: var(--red); }
+.dp-revoke { padding: 2px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.dp-revoke:hover { background: var(--red-soft); color: var(--red); }
+.dp-grant { display: flex; flex-wrap: wrap; gap: 8px; }
+.dp-grant select, .dp-form input, .dp-form textarea { flex: 1 1 220px; min-width: 0; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 13.5px; }
+.dp-form textarea { padding: 8px 10px; resize: vertical; }
+.da-missing { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.da-missing li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 6px 10px; border-radius: 10px; background: var(--panel-soft); font-size: 13px; }
+.da-missing em { color: var(--muted); font-size: 12px; font-style: normal; }
+.da-missing select { min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 12.5px; }
+#dmForm input { min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; }
+a.dt-row { color: var(--text); text-decoration: none; }
