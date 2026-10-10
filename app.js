@@ -232,6 +232,7 @@
   ICON_PATHS.car = '<path d="M4 16.5V12l2-5h12l2 5v4.5"/><path d="M3.5 16.5h17"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/><path d="M6 12h12"/>';
   ICON_PATHS.receipt = '<path d="M6 3.5h12v17l-2.5-1.5-2 1.5-1.5-1.5-1.5 1.5-2-1.5L6 20.5z"/><path d="M9 8h6M9 11.5h6M9 15h3.5"/>';
   ICON_PATHS.shield = '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>';
+  ICON_PATHS.checklist = '<path d="M10.5 7H20M10.5 12H20M10.5 17H20"/><path d="m3.5 7 1.5 1.5L7.5 6M3.5 12l1.5 1.5 2.5-2.5M3.5 17l1.5 1.5 2.5-2.5"/>';
   ICON_PATHS.logout = '<path d="M10 5H6a1.5 1.5 0 0 0-1.5 1.5v11A1.5 1.5 0 0 0 6 19h4"/><path d="m14.5 8 4 4-4 4"/><path d="M18.5 12H9.5"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -9398,6 +9399,8 @@
     if (!nodeId) return renderDepartmentHome();
     if (nodeId === 'uniforms' && department.uniformsEnabled) return renderDepartmentUniforms();
     if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
+    if (nodeId === 'progress') return renderDepartmentProgress(departmentPageCache.subId);
+    if (nodeId === 'tests' && departmentPageCache.canEdit) return renderDepartmentTests(departmentPageCache.subId);
     const node = sections.find((item) => item.id === nodeId);
     if (!node) {
       document.title = `${department.name} · EMS Internal System`;
@@ -9485,6 +9488,14 @@
       ${widgets ? `<div class="dept-widgets">${widgets}</div>` : ''}
       <h2 class="dept-block-title">Sekce</h2>
       <div class="dept-section-tiles">
+        <a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('progress')}">
+          <b>${icon('checklist')}Postup</b>
+          <span>${canEdit ? 'Úkoly členů a jejich plnění' : 'Moje úkoly v oddělení'}</span>
+        </a>
+        ${canEdit ? `<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('tests')}">
+          <b>${icon('clipboard')}Testy oddělení</b>
+          <span>Vlastní otázky a testy pro členy</span>
+        </a>` : ''}
         ${department.coronerEnabled ? `<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('deaths')}">
           <b>${icon('clipboard')}Záznamy o úmrtí</b>
           <span>Soudnělékařské pitevní zprávy</span>
@@ -9496,7 +9507,7 @@
         ${tree.map((section) => `<a class="dept-section-tile tilt-card" data-tilt-strength="7" href="${departmentHref(section.id)}">
           <b>${escapeHtml(section.title)}</b>
           <span>${czechCount(section.pages.length, 'stránka', 'stránky', 'stránek')}</span>
-        </a>`).join('') || `<div class="empty-card">${canEdit ? 'Zatím tu není žádná sekce — přidej první přes „Nová sekce“.' : 'Zatím tu není žádná sekce.'}</div>`}
+        </a>`).join('')}
       </div>`;
     if (!canEdit) return;
     $('#deptSettingsBtn').onclick = openDepartmentSettings;
@@ -9564,11 +9575,403 @@
     });
   }
 
+  // ----- "Postup": the department's checklist of tasks per member -----
+  // The Chief keeps the task list (optionally in phases) and ticks tasks off
+  // for each member; a member sees only their own progress.
+  let deptChecklist = null;
+  let deptChecklistOpen = null; // discordId of the expanded member row
+
+  function deptNodeShell(activeId, title, intro) {
+    const { department } = departmentPageCache;
+    document.title = `${title} · ${department.name} · EMS Internal System`;
+    $('#specialView').innerHTML = `
+      <div class="dept-node-layout">
+        ${departmentTreeNavHtml(activeId)}
+        <article class="dept-node dept-extra">
+          <p class="dept-crumb"><a href="${departmentHref(null)}">${escapeHtml(department.name)}</a></p>
+          <div class="dept-node-head"><h1>${escapeHtml(title)}</h1></div>
+          <p class="dept-uniforms-intro">${intro}</p>
+          <div id="deptExtraBody"><div class="empty-card">${skeletonHtml()}</div></div>
+        </article>
+      </div>`;
+    return $('#deptExtraBody');
+  }
+
+  // Phases in the order the tasks first use them; tasks without a phase stay together.
+  function checklistStages(tasks) {
+    const stages = [];
+    tasks.forEach((task) => {
+      let stage = stages.find((item) => item.name === task.stage);
+      if (!stage) { stage = { name: task.stage, tasks: [] }; stages.push(stage); }
+      stage.tasks.push(task);
+    });
+    return stages;
+  }
+
+  function checklistSummary(tasks, done) {
+    const total = tasks.length;
+    const count = tasks.filter((task) => done[task.id]).length;
+    const current = checklistStages(tasks).find((stage) => stage.tasks.some((task) => !done[task.id]));
+    return { total, count, pct: total ? Math.round((count / total) * 100) : 0, stage: current ? current.name : '', complete: total > 0 && count === total };
+  }
+
+  function checklistProgressHtml(summary) {
+    return `<div class="dc-progress" role="img" aria-label="Splněno ${summary.count} z ${summary.total}">
+      <span class="dc-bar"><span style="width:${summary.pct}%"></span></span>
+      <b>${summary.count}/${summary.total}</b>
+    </div>`;
+  }
+
+  function checklistListHtml(tasks, done, editable) {
+    return checklistStages(tasks).map((stage) => {
+      const finished = stage.tasks.filter((task) => done[task.id]).length;
+      return `<section class="dc-stage">
+        ${stage.name ? `<h3>${escapeHtml(stage.name)}<small>${finished}/${stage.tasks.length}</small></h3>` : ''}
+        <ul class="dc-tasks">${stage.tasks.map((task) => {
+          const mark = done[task.id];
+          const body = `<span class="dc-check" aria-hidden="true">${mark ? '✓' : ''}</span>
+            <span class="dc-task-text"><b>${escapeHtml(task.title)}</b>${task.description ? `<small>${escapeHtml(task.description)}</small>` : ''}
+            ${mark ? `<em>Splněno ${escapeHtml(formatEditDate(mark.at))}${mark.by ? ` · potvrdil/a ${escapeHtml(mark.by)}` : ''}${mark.note ? ` · ${escapeHtml(mark.note)}` : ''}</em>` : ''}</span>`;
+          return `<li class="dc-task${mark ? ' done' : ''}">${editable
+            ? `<button type="button" class="dc-toggle" data-dc-task="${escapeHtml(task.id)}" aria-pressed="${mark ? 'true' : 'false'}">${body}</button>`
+            : `<div class="dc-toggle">${body}</div>`}</li>`;
+        }).join('')}</ul>
+      </section>`;
+    }).join('');
+  }
+
+  async function renderDepartmentProgress(subId) {
+    const { department, canEdit } = departmentPageCache;
+    const body = deptNodeShell('progress', 'Postup', canEdit
+      ? 'Úkoly, které členové oddělení postupně plní. Seznam úkolů upravuješ v záložce Úkoly, splnění potvrzuješ u každého člena.'
+      : 'Tvoje úkoly v oddělení. Splnění potvrzuje Chief.');
+    try {
+      const response = await fetch(`/api/department/checklist?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Postup se nepodařilo načíst.');
+      deptChecklist = result;
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    if (canEdit && subId === 'tasks') drawDepartmentTaskEditor(body);
+    else if (canEdit) drawDepartmentProgressMembers(body);
+    else drawDepartmentProgressMine(body);
+  }
+
+  function deptProgressTabs(active) {
+    return `<div class="admin-subtabs dc-tabs" role="tablist">
+      <a role="tab" class="admin-subtab${active === 'members' ? ' active' : ''}" href="${departmentHref('progress')}">Členové</a>
+      <a role="tab" class="admin-subtab${active === 'tasks' ? ' active' : ''}" href="${departmentHref('progress')}/tasks">Úkoly (${deptChecklist.tasks.length})</a>
+    </div>`;
+  }
+
+  function drawDepartmentProgressMine(body) {
+    const { tasks, members } = deptChecklist;
+    const me = members[0];
+    if (!tasks.length) { body.innerHTML = '<div class="empty-card">Chief zatím nezadal žádné úkoly.</div>'; return; }
+    if (!me) { body.innerHTML = '<div class="empty-card">V tomhle oddělení nejsi veden/a jako člen.</div>'; return; }
+    const summary = checklistSummary(tasks, me.done);
+    body.innerHTML = `
+      <div class="dc-summary">
+        ${checklistProgressHtml(summary)}
+        <p>${summary.complete ? '🎉 Máš splněné všechny úkoly.' : summary.stage ? `Teď jsi ve fázi <b>${escapeHtml(summary.stage)}</b>.` : `Zbývá ${czechCount(summary.total - summary.count, 'úkol', 'úkoly', 'úkolů')}.`}</p>
+      </div>
+      ${checklistListHtml(tasks, me.done, false)}`;
+  }
+
+  function drawDepartmentProgressMembers(body) {
+    const { tasks, members } = deptChecklist;
+    if (!tasks.length) {
+      body.innerHTML = `${deptProgressTabs('members')}<div class="empty-card">Zatím tu nejsou žádné úkoly. Přidej je v záložce <a href="${departmentHref('progress')}/tasks">Úkoly</a> — třeba rozdělené do fází „1. Nováček“, „2. Samostatný“…</div>`;
+      return;
+    }
+    const people = members.filter((member) => !member.isChief || members.length === 1);
+    body.innerHTML = `${deptProgressTabs('members')}
+      <div class="dc-members">${people.map((member) => {
+        const summary = checklistSummary(tasks, member.done);
+        const open = deptChecklistOpen === member.discordId;
+        return `<div class="dc-member${open ? ' open' : ''}" data-dc-member="${escapeHtml(member.discordId)}">
+          <button type="button" class="dc-member-head" aria-expanded="${open}">
+            <span class="dc-member-name"><b>${escapeHtml(member.fullName)}</b><small>${escapeHtml(member.callsign)}${summary.complete ? ' · ✔ vše splněno' : summary.stage ? ` · ${escapeHtml(summary.stage)}` : ''}</small></span>
+            ${checklistProgressHtml(summary)}
+          </button>
+          ${open ? `<div class="dc-member-body">${checklistListHtml(tasks, member.done, true)}</div>` : ''}
+        </div>`;
+      }).join('') || '<div class="empty-card">Oddělení zatím nemá žádné členy.</div>'}</div>`;
+    $$('.dc-member-head', body).forEach((button) => button.onclick = () => {
+      const id = button.closest('[data-dc-member]').dataset.dcMember;
+      deptChecklistOpen = deptChecklistOpen === id ? null : id;
+      drawDepartmentProgressMembers(body);
+    });
+    $$('[data-dc-task]', body).forEach((button) => button.onclick = async () => {
+      const member = members.find((item) => item.discordId === button.closest('[data-dc-member]').dataset.dcMember);
+      const taskId = button.dataset.dcTask;
+      const wasDone = Boolean(member.done[taskId]);
+      if (wasDone && !confirm('Zrušit splnění tohoto úkolu?')) return;
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/department/checklist/progress', { departmentId: departmentPageCache.department.id, discordId: member.discordId, taskId, done: !wasDone });
+        if (result.done) member.done[taskId] = result.done; else delete member.done[taskId];
+        if (result.allDone) showToast(`${member.fullName} má splněné všechny úkoly 🎉`);
+        drawDepartmentProgressMembers(body);
+      } catch (error) { alert(error.message); button.disabled = false; }
+    });
+  }
+
+  function drawDepartmentTaskEditor(body) {
+    const tasks = deptChecklist.tasks.map((task) => ({ ...task }));
+    const stages = () => [...new Set($$('.dc-edit-stage', body).map((input) => input.value.trim()).filter(Boolean))];
+    const cardHtml = (task, index) => `<li class="qa-card dc-edit-card" data-id="${escapeHtml(task.id || '')}">
+      <div class="qa-card-head">
+        <b class="qa-card-no">Úkol ${index + 1}</b>
+        <div class="qa-card-tools">
+          <button type="button" class="btn ghost small" data-dc-up aria-label="Posunout nahoru">↑</button>
+          <button type="button" class="btn ghost small" data-dc-down aria-label="Posunout dolů">↓</button>
+          <button type="button" class="btn ghost small danger" data-dc-remove>Odebrat</button>
+        </div>
+      </div>
+      <div class="dc-edit-row">
+        <label class="qa-field"><span>Fáze <em>(nepovinné)</em></span><input type="text" class="dc-edit-stage" list="dcStageList" maxlength="80" value="${escapeHtml(task.stage || '')}" placeholder="např. 1. Nováček"></label>
+        <label class="qa-field"><span>Úkol</span><input type="text" class="dc-edit-title" maxlength="200" value="${escapeHtml(task.title || '')}" placeholder="např. Asistence u 3 operací"></label>
+      </div>
+      <label class="qa-field"><span>Popis <em>(nepovinné — co přesně má člen předvést)</em></span><textarea class="dc-edit-desc" rows="2" maxlength="1000">${escapeHtml(task.description || '')}</textarea></label>
+    </li>`;
+    body.innerHTML = `${deptProgressTabs('tasks')}
+      <form class="qa-editor dc-editor" id="dcEditor" onsubmit="return false" data-dirty="0">
+        <p class="qa-summary">Úkoly platí pro všechny členy oddělení. Úkoly se stejnou <b>fází</b> (např. „1. Nováček“, „2. Samostatný“) se seskupí a člen vidí, ve které fázi je. Když úkol odebereš, zmizí i jeho splnění u lidí; přejmenování splnění zachová.</p>
+        <datalist id="dcStageList"></datalist>
+        <ol class="qa-cards" id="dcCards">${tasks.map(cardHtml).join('')}</ol>
+        <button type="button" class="qa-add" id="dcAdd">+ Přidat úkol</button>
+        <div class="qa-savebar">
+          <span class="qa-status" id="dcStatus" role="status"></span>
+          <button type="button" class="btn primary" id="dcSave">Uložit úkoly</button>
+        </div>
+      </form>`;
+    const form = $('#dcEditor');
+    const list = $('#dcCards');
+    const refresh = () => {
+      const cards = $$('.dc-edit-card', list);
+      cards.forEach((card, index) => {
+        $('.qa-card-no', card).textContent = `Úkol ${index + 1}`;
+        $('[data-dc-up]', card).disabled = index === 0;
+        $('[data-dc-down]', card).disabled = index === cards.length - 1;
+      });
+      $('#dcStageList').innerHTML = stages().map((stage) => `<option value="${escapeHtml(stage)}"></option>`).join('');
+      const dirty = form.dataset.dirty === '1';
+      $('#dcStatus').className = `qa-status${dirty ? ' dirty' : ''}`;
+      $('#dcStatus').textContent = dirty ? 'Neuložené změny' : `Uloženo · ${czechCount(cards.length, 'úkol', 'úkoly', 'úkolů')}`;
+      $('#dcSave').disabled = !dirty;
+    };
+    form.addEventListener('input', () => { form.dataset.dirty = '1'; refresh(); });
+    list.addEventListener('click', (event) => {
+      const card = event.target.closest('.dc-edit-card');
+      if (!card) return;
+      if (event.target.closest('[data-dc-up]') && card.previousElementSibling) list.insertBefore(card, card.previousElementSibling);
+      else if (event.target.closest('[data-dc-down]') && card.nextElementSibling) list.insertBefore(card.nextElementSibling, card);
+      else if (event.target.closest('[data-dc-remove]')) {
+        if ($('.dc-edit-title', card).value.trim() && !confirm('Odebrat úkol? Zmizí i jeho splnění u všech členů.')) return;
+        card.remove();
+      } else return;
+      form.dataset.dirty = '1';
+      refresh();
+    });
+    $('#dcAdd').onclick = () => {
+      const last = $$('.dc-edit-stage', list).at(-1)?.value || '';
+      list.insertAdjacentHTML('beforeend', cardHtml({ stage: last }, $$('.dc-edit-card', list).length));
+      form.dataset.dirty = '1';
+      refresh();
+      $('.dc-edit-title', list.lastElementChild).focus();
+    };
+    $('#dcSave').onclick = async () => {
+      const payload = $$('.dc-edit-card', list).map((card) => ({ id: card.dataset.id || undefined, stage: $('.dc-edit-stage', card).value, title: $('.dc-edit-title', card).value, description: $('.dc-edit-desc', card).value }));
+      if (payload.some((task) => !task.title.trim() && (task.stage.trim() || task.description.trim()))) {
+        $('#dcStatus').className = 'qa-status warn';
+        $('#dcStatus').textContent = 'Každý úkol potřebuje název.';
+        return;
+      }
+      $('#dcSave').disabled = true;
+      try {
+        const result = await postJson('/api/department/checklist/tasks', { departmentId: departmentPageCache.department.id, tasks: payload });
+        deptChecklist.tasks = result.tasks;
+        showToast('Úkoly uloženy.');
+        drawDepartmentTaskEditor(body);
+      } catch (error) {
+        $('#dcStatus').className = 'qa-status warn';
+        $('#dcStatus').textContent = error.message;
+        $('#dcSave').disabled = false;
+      }
+    };
+    if (!tasks.length) $('#dcAdd').click();
+    refresh();
+  }
+
+  // ----- "Testy": the department's own questions and tests (Chief only) -----
+  let deptTests = null;
+
+  async function renderDepartmentTests(subId) {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('tests', 'Testy oddělení', 'Vlastní otázky oddělení a testy, které zadáváš jeho členům. Člen test najde v „Moje testy“, ohodnotíš ho tady.');
+    try {
+      const [questions, tests] = await Promise.all([
+        fetch(`/api/department/questions?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()),
+        fetch(`/api/department/tests?departmentId=${encodeURIComponent(department.id)}`, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()),
+      ]);
+      if (!questions.ok) throw new Error(questions.error || 'Testy se nepodařilo načíst.');
+      deptTests = { sections: questions.sections, banks: questions.banks, tests: tests.tests || [] };
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const tab = ['questions', 'assign'].includes(subId) ? subId : 'list';
+    const tabs = `<div class="admin-subtabs dc-tabs" role="tablist">
+      <a role="tab" class="admin-subtab${tab === 'list' ? ' active' : ''}" href="${departmentHref('tests')}">Zadané testy (${deptTests.tests.length})</a>
+      <a role="tab" class="admin-subtab${tab === 'assign' ? ' active' : ''}" href="${departmentHref('tests')}/assign">Zadat test</a>
+      <a role="tab" class="admin-subtab${tab === 'questions' ? ' active' : ''}" href="${departmentHref('tests')}/questions">Otázky (${deptTests.sections.length})</a>
+    </div>`;
+    const host = document.createElement('div');
+    body.innerHTML = tabs;
+    body.append(host);
+    if (tab === 'questions') drawDepartmentQuestionSections(host);
+    else if (tab === 'assign') drawDepartmentTestAssign(host);
+    else drawDepartmentTestList(host);
+  }
+
+  function drawDepartmentTestList(host) {
+    const { tests } = deptTests;
+    const label = (test) => test.status === 'in_progress' ? ['Píše test', 'pending'] : test.status === 'cancelled' ? ['Zrušeno', 'rejected']
+      : test.grade === 'passed' ? ['Prošel/a', 'approved'] : test.grade === 'failed' ? ['Neprošel/a', 'rejected'] : ['Čeká na ohodnocení', 'pending'];
+    host.innerHTML = tests.length ? `<div class="dt-list">${tests.map((test) => {
+      const [text, cls] = label(test);
+      return `<button type="button" class="dt-row" data-dt-open="${escapeHtml(test.id)}" data-dt-user="${escapeHtml(test.discordId)}">
+        <span class="dt-main"><b>${escapeHtml(test.userName || test.discordId)}</b><small>${escapeHtml(formatEditDate(test.assignedAt))} · ${czechCount(test.questionCount, 'otázka', 'otázky', 'otázek')}${test.status === 'submitted' && test.correct ? ` · ${test.correct} správně` : ''}</small></span>
+        <span class="promo-status ${cls}">${text}</span>
+      </button>`;
+    }).join('')}</div>` : `<div class="empty-card">Zatím žádný test. Nejdřív přidej otázky a pak test zadej v záložce <a href="${departmentHref('tests')}/assign">Zadat test</a>.</div>`;
+    $$('[data-dt-open]', host).forEach((button) => button.onclick = () => {
+      testDetailOnChange = () => { testDetailOnChange = null; if (departmentPageCache?.nodeId === 'tests') renderDepartmentTests(departmentPageCache.subId); };
+      openTestDetail(button.dataset.dtUser, button.dataset.dtOpen);
+    });
+  }
+
+  function drawDepartmentQuestionSections(host) {
+    const { sections, banks } = deptTests;
+    const departmentId = departmentPageCache.department.id;
+    host.innerHTML = `
+      <div class="qa-toolbar"><button type="button" class="btn primary" id="dqNew">+ Nová sekce otázek</button></div>
+      ${sections.length ? `<div class="qa-rows dq-rows">${sections.map((section) => {
+        const count = (banks[section.id] || []).length;
+        return `<div class="qa-row${count < QUESTION_MIN ? ' short' : ''}">
+          <button type="button" class="qa-row-main" data-dq-edit="${escapeHtml(section.id)}"><b>${escapeHtml(section.title)}</b><small>${escapeHtml(questionCountLabel(count))}${count < QUESTION_MIN ? ` · do testu potřeba aspoň ${QUESTION_MIN}` : ''}</small></button>
+          <span class="qa-count${count < QUESTION_MIN ? ' warn' : ''}">${count}</span>
+          <span class="qa-go" aria-hidden="true">Upravit ›</span>
+          <details class="row-menu qa-menu"><summary class="btn ghost small" aria-label="Možnosti sekce">⋯</summary><div class="row-menu-list">
+            <button type="button" data-dq-rename="${escapeHtml(section.id)}">Přejmenovat</button>
+            <button type="button" class="danger" data-dq-delete="${escapeHtml(section.id)}">Smazat sekci</button>
+          </div></details>
+        </div>`;
+      }).join('')}</div>` : '<div class="empty-card">Oddělení zatím nemá žádné otázky. Začni novou sekcí — třeba „Sterilita a sál“ nebo „Anestezie“.</div>'}`;
+    const reload = () => renderDepartmentTests('questions');
+    $('#dqNew').onclick = async () => {
+      const title = prompt('Název nové sekce otázek:');
+      if (!title?.trim()) return;
+      try {
+        const result = await postJson('/api/department/question-sections', { departmentId, title });
+        deptTests.sections.push(result.section);
+        openDepartmentQuestionEditor(host, result.section, true);
+      } catch (error) { alert(error.message); }
+    };
+    $$('[data-dq-edit]', host).forEach((button) => button.onclick = () => openDepartmentQuestionEditor(host, sections.find((item) => item.id === button.dataset.dqEdit)));
+    $$('[data-dq-rename]', host).forEach((button) => button.onclick = async () => {
+      const section = sections.find((item) => item.id === button.dataset.dqRename);
+      const title = prompt('Nový název sekce:', section.title);
+      if (!title?.trim() || title === section.title) return;
+      try { await postJson('/api/department/question-sections', { departmentId, id: section.id, title }); reload(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-dq-delete]', host).forEach((button) => button.onclick = async () => {
+      const section = sections.find((item) => item.id === button.dataset.dqDelete);
+      if (!confirm(`Smazat sekci „${section.title}“ i s otázkami? Už napsané testy zůstanou.`)) return;
+      try { await postJson('/api/department/question-sections', { departmentId, id: section.id }, 'DELETE'); showToast('Sekce smazána.'); reload(); } catch (error) { alert(error.message); }
+    });
+  }
+
+  function openDepartmentQuestionEditor(host, section, fresh = false) {
+    const { department } = departmentPageCache;
+    drawQuestionEditor(host, {
+      backLabel: 'Otázky oddělení',
+      crumb: `${escapeHtml(department.name)} · test oddělení`,
+      title: section.title,
+      custom: false,
+      max: Infinity,
+      answerHint: 'uvidíš ji při hodnocení testu, člen v testu ne',
+      intro: `Otázky jen pro testy oddělení ${escapeHtml(department.name)}. Sekce potřebuje aspoň ${QUESTION_MIN} otázky, počet není omezený.`,
+      questions: deptTests.banks[section.id] || [],
+      fresh,
+      back: () => renderDepartmentTests('questions'),
+      save: async (questions) => {
+        const result = await postJson('/api/department/questions', { departmentId: department.id, topicId: section.id, questions });
+        deptTests.banks[section.id] = result.questions;
+        return result.questions;
+      },
+    });
+  }
+
+  function drawDepartmentTestAssign(host) {
+    const { sections, banks } = deptTests;
+    const { members, department } = departmentPageCache;
+    const usable = sections.filter((section) => (banks[section.id] || []).length >= QUESTION_MIN);
+    if (!usable.length) {
+      host.innerHTML = `<div class="empty-card">Nejdřív přidej otázky — aspoň jedna sekce potřebuje ${QUESTION_MIN} otázky. <a href="${departmentHref('tests')}/questions">Otázky oddělení</a></div>`;
+      return;
+    }
+    host.innerHTML = `<form class="dt-assign" id="dtAssign" onsubmit="return false">
+      <fieldset><legend>Komu</legend>
+        <label class="dt-check dt-all"><input type="checkbox" id="dtAllMembers"> Všichni členové</label>
+        <div class="dt-checks">${members.map((member) => `<label class="dt-check"><input type="checkbox" name="dtMember" value="${escapeHtml(member.discordId)}"> ${escapeHtml(member.fullName)} <small>${escapeHtml(member.callsign)}${member.isChief ? ' · Chief' : ''}</small></label>`).join('')}</div>
+      </fieldset>
+      <fieldset><legend>Z jakých otázek</legend>
+        <div class="dt-checks">${usable.map((section) => `<label class="dt-check"><input type="checkbox" name="dtSection" value="${escapeHtml(section.id)}" data-count="${(banks[section.id] || []).length}" checked> ${escapeHtml(section.title)} <small>${czechCount((banks[section.id] || []).length, 'otázka', 'otázky', 'otázek')}</small></label>`).join('')}</div>
+      </fieldset>
+      <label class="dt-count">Počet otázek v testu <input type="number" id="dtCount" min="1" max="50" value="10"> <small id="dtPool"></small></label>
+      <p class="content-editor-error" id="dtError" role="alert" hidden></p>
+      <div class="ct-actions"><button type="button" class="btn primary" id="dtSend">Zadat test</button></div>
+    </form>`;
+    const form = $('#dtAssign');
+    const pool = () => $$('[name="dtSection"]:checked', form).reduce((sum, input) => sum + Number(input.dataset.count), 0);
+    const refresh = () => {
+      const people = $$('[name="dtMember"]:checked', form).length;
+      $('#dtPool').textContent = `z ${czechCount(pool(), 'dostupné otázky', 'dostupných otázek', 'dostupných otázek')}`;
+      $('#dtSend').textContent = people ? `Zadat test (${czechCount(people, 'člověk', 'lidé', 'lidí')})` : 'Zadat test';
+      $('#dtAllMembers').checked = people === members.length && people > 0;
+    };
+    form.addEventListener('change', refresh);
+    $('#dtAllMembers').onchange = (event) => { $$('[name="dtMember"]', form).forEach((input) => { input.checked = event.target.checked; }); refresh(); };
+    $('#dtSend').onclick = async () => {
+      const error = $('#dtError');
+      error.hidden = true;
+      const discordIds = $$('[name="dtMember"]:checked', form).map((input) => input.value);
+      const sectionIds = $$('[name="dtSection"]:checked', form).map((input) => input.value);
+      const count = Number($('#dtCount').value) || 10;
+      if (!discordIds.length || !sectionIds.length) { error.textContent = 'Vyber lidi i aspoň jednu sekci otázek.'; error.hidden = false; return; }
+      if (!confirm(`Zadat test o ${czechCount(count, 'otázce', 'otázkách', 'otázkách')} ${czechCount(discordIds.length, 'člověku', 'lidem', 'lidem')}? Během psaní se jim zbytek webu zamkne.`)) return;
+      $('#dtSend').disabled = true;
+      try {
+        const result = await postJson('/api/department/tests', { departmentId: department.id, discordIds, sectionIds, count });
+        showToast(result.assigned.length ? `Test zadán: ${result.assigned.length}×` : 'Nikomu nezadáno.');
+        if (result.skipped.length) alert(`Tito lidé už mají rozepsaný jiný test, nový dostanou až po něm:\n${result.skipped.join('\n')}`);
+        location.hash = departmentHref('tests').slice(1);
+      } catch (err) { error.textContent = err.message; error.hidden = false; $('#dtSend').disabled = false; }
+    };
+    refresh();
+  }
+
   // ----- section / page view with the tree on the side -----
   function departmentTreeNavHtml(activeId) {
     const { department } = departmentPageCache;
     return `<nav class="dept-tree" aria-label="Obsah oddělení">
       <a class="dept-tree-home" href="${departmentHref(null)}">${icon('home')}${escapeHtml(department.name)}</a>
+      <div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'progress' ? ' active' : ''}" href="${departmentHref('progress')}">${icon('checklist')}Postup</a></div>
+      ${departmentPageCache.canEdit ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'tests' ? ' active' : ''}" href="${departmentHref('tests')}">${icon('clipboard')}Testy oddělení</a></div>` : ''}
       ${department.coronerEnabled ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'deaths' ? ' active' : ''}" href="${departmentHref('deaths')}">${icon('clipboard')}Záznamy o úmrtí</a></div>` : ''}
       ${department.uniformsEnabled ? `<div class="dept-tree-group"><a class="dept-tree-section dept-tree-uniforms${activeId === 'uniforms' ? ' active' : ''}" href="${departmentHref('uniforms')}">${icon('shirt')}Oblečení</a></div>` : ''}
       ${departmentTree().map((section) => `<div class="dept-tree-group">
@@ -11648,7 +12051,6 @@
   function closeQuestionEditor(force = false) {
     const form = $('#qaEditor');
     const topicIdBefore = questionEditorState?.topicId || '';
-    if (!force && form?.dataset.dirty === '1' && !confirm('Máš neuložené změny. Opravdu odejít bez uložení?')) return false;
     questionEditorState = null;
     window.removeEventListener('beforeunload', questionEditorUnload);
     const container = $('#adminList');
@@ -11662,6 +12064,7 @@
     if ($('#qaEditor')?.dataset.dirty === '1') { event.preventDefault(); event.returnValue = ''; }
   }
 
+  let questionAnswerHint = 'uvidí ji admin při hodnocení a člen na kartičkách při procvičování, v testu ne';
   function questionCardHtml(question, index) {
     return `<li class="qa-card">
       <div class="qa-card-head">
@@ -11674,26 +12077,48 @@
       </div>
       <label class="qa-field"><span>Znění otázky</span>
         <textarea class="qa-text" rows="2" maxlength="500" placeholder="Na co se ptáme…">${escapeHtml(question.text || '')}</textarea></label>
-      <label class="qa-field qa-field-answer"><span>Správná odpověď <em>(nepovinné — uvidí ji admin při hodnocení a člen na kartičkách při procvičování, v testu ne)</em></span>
+      <label class="qa-field qa-field-answer"><span>Správná odpověď <em>(nepovinné — ${questionAnswerHint})</em></span>
         <textarea class="qa-answer" rows="2" maxlength="1000" placeholder="Co má odpověď obsahovat…">${escapeHtml(question.answer || '')}</textarea></label>
     </li>`;
   }
 
-  function drawQuestionEditor(container) {
+  // Site-wide question editor context (Administrace → Otázky do testů).
+  function adminQuestionEditorCtx() {
     const { topicId, fresh } = questionEditorState;
     const info = questionTopicInfo(topicId);
-    // own question sections have no upper limit
-    const max = info.custom ? Infinity : QUESTION_MAX;
-    const saved = questionAdmin.banks[topicId] || [];
-    const start = saved.length ? saved : Array.from({ length: QUESTION_MIN }, () => ({ text: '', answer: '' }));
     const realm = info.category ? data.realms.find((item) => item.key === info.category.realm) : null;
+    return {
+      backLabel: 'Otázky do testů',
+      crumb: `${realm ? `${realm.icon} ${escapeHtml(realm.title)} · ` : ''}${escapeHtml(info.category?.title || '')}`,
+      title: info.title,
+      custom: info.custom,
+      // own question sections have no upper limit
+      max: info.custom ? Infinity : QUESTION_MAX,
+      questions: questionAdmin.banks[topicId] || [],
+      fresh,
+      back: () => closeQuestionEditor(),
+      save: async (questions) => {
+        const result = await postJson('/api/admin/questions', { topicId, questions });
+        questionAdmin.banks[topicId] = result.questions;
+        questionEditorState = { topicId };
+        return result.questions;
+      },
+    };
+  }
+
+  // The same card editor serves the department tests (Chief) with its own ctx.
+  function drawQuestionEditor(container, ctx = adminQuestionEditorCtx()) {
+    const { fresh, max } = ctx;
+    questionAnswerHint = ctx.answerHint || 'uvidí ji admin při hodnocení a člen na kartičkách při procvičování, v testu ne';
+    const saved = ctx.questions;
+    const start = saved.length ? saved : Array.from({ length: QUESTION_MIN }, () => ({ text: '', answer: '' }));
     container.innerHTML = `
-      <p><button type="button" class="back-link" data-qa-back>← Otázky do testů</button></p>
+      <p><button type="button" class="back-link" data-qa-back>← ${escapeHtml(ctx.backLabel)}</button></p>
       <form class="qa-editor" id="qaEditor" onsubmit="return false" data-dirty="0">
         <header class="qa-editor-head">
-          <small>${realm ? `${realm.icon} ${escapeHtml(realm.title)} · ` : ''}${escapeHtml(info.category?.title || '')}</small>
-          <h2>${escapeHtml(info.title)}${info.custom ? ' <span class="qa-chip">vlastní sekce</span>' : ''}</h2>
-          <p>Do testu se z vybraných témat losuje 10 otázek. Téma potřebuje aspoň ${QUESTION_MIN} otázky${info.custom ? ', počet není omezený' : `, nejvíc jich může mít ${QUESTION_MAX}`}. Prázdné karty se neuloží.${fresh ? ' <b>Nová sekce je vytvořená — přidej do ní otázky a ulož.</b>' : ''}</p>
+          <small>${ctx.crumb}</small>
+          <h2>${escapeHtml(ctx.title)}${ctx.custom ? ' <span class="qa-chip">vlastní sekce</span>' : ''}</h2>
+          <p>${ctx.intro || `Do testu se z vybraných témat losuje 10 otázek. Téma potřebuje aspoň ${QUESTION_MIN} otázky${max === Infinity ? ', počet není omezený' : `, nejvíc jich může mít ${max}`}.`} Prázdné karty se neuloží.${fresh ? ' <b>Nová sekce je vytvořená — přidej do ní otázky a ulož.</b>' : ''}</p>
         </header>
         <ol class="qa-cards" id="qaCards">${start.map(questionCardHtml).join('')}</ol>
         <button type="button" class="qa-add" id="qaAdd">+ Přidat otázku</button>
@@ -11744,10 +12169,14 @@
       refresh();
       $('.qa-text', list.lastElementChild).focus();
     };
-    $('[data-qa-back]', container).onclick = () => closeQuestionEditor();
+    $('[data-qa-back]', container).onclick = () => {
+      if (form.dataset.dirty === '1' && !confirm('Máš neuložené změny. Opravdu odejít bez uložení?')) return;
+      window.removeEventListener('beforeunload', questionEditorUnload);
+      ctx.back();
+    };
     $('[data-qa-cancel]', form).onclick = () => {
       if (!confirm('Zahodit neuložené změny?')) return;
-      drawQuestionEditor(container);
+      drawQuestionEditor(container, { ...ctx, fresh: false });
     };
     $('#qaSave').onclick = async () => {
       const questions = filled();
@@ -11755,11 +12184,9 @@
       $('#qaSave').disabled = true;
       $('#qaStatus').textContent = 'Ukládám…';
       try {
-        const result = await postJson('/api/admin/questions', { topicId, questions });
-        questionAdmin.banks[topicId] = result.questions;
-        questionEditorState = { topicId };
+        const savedQuestions = await ctx.save(questions);
         showToast('Otázky uloženy.');
-        drawQuestionEditor(container);
+        drawQuestionEditor(container, { ...ctx, questions: savedQuestions, fresh: false });
       } catch (error) {
         $('#qaStatus').className = 'qa-status warn';
         $('#qaStatus').textContent = error.message || 'Uložení selhalo.';
@@ -12050,7 +12477,7 @@
             <div class="admin-row-info">
               <b>${escapeHtml(test.userName || test.discordId)}</b>
               <small>Zadal ${escapeHtml(test.assignedByName || '?')}${test.assignedAt ? ' · ' + new Date(test.assignedAt).toLocaleString('cs') : ''}</small>
-              <small>${test.questionCount ?? '?'} otázek</small>
+              <small>${test.questionCount ?? '?'} otázek${test.departmentName ? ` · test oddělení ${escapeHtml(test.departmentName)}` : ''}</small>
             </div>
             <span class="status-pill status-${myTestDotClass(test)}">${myTestLabel(test)}</span>
           </button>
@@ -12116,6 +12543,8 @@
   }
 
   let currentTestDetail = null;
+  // set by the department Testy page so the list refreshes after grading
+  let testDetailOnChange = null;
 
   async function openTestDetail(discordId, testId) {
     const body = $('#testDetailBody');
@@ -12568,7 +12997,7 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Zrušení selhalo.');
       $('#testDetailDialog').close();
-      loadAdminTests();
+      if (!testDetailOnChange) loadAdminTests();
     } catch (error) {
       alert(error.message || 'Zrušení selhalo.');
     }
@@ -13136,6 +13565,7 @@
       if (event.target === $('#readListDialog')) $('#readListDialog').close();
     });
     $('#testDetailClose').onclick = () => $('#testDetailDialog').close();
+    $('#testDetailDialog').addEventListener('close', () => testDetailOnChange?.());
     $('#testDetailCancelBtn').onclick = () => cancelActiveTest($('#testDetailCancelBtn').dataset.discordId);
     $('#testDetailPassBtn').onclick = () => gradeCurrentTest('passed');
     $('#testDetailFailBtn').onclick = () => gradeCurrentTest('failed');

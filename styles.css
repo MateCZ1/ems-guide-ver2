@@ -3483,3 +3483,61 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .tc-error { color: var(--red); }
 .tc-foot { margin: 0; color: var(--subtle); font-size: 11.5px; }
 @media (max-width: 560px) { .tc-item { grid-template-columns: 1fr; } .tc-actions { justify-content: flex-start; } }
+
+/* Oddělení — Postup (checklist) a Testy oddělení */
+.dc-tabs { margin-bottom: 14px; }
+.dc-summary { display: grid; gap: 6px; margin-bottom: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.dc-summary p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.dc-summary p b { color: var(--text); }
+.dc-progress { display: flex; align-items: center; gap: 10px; min-width: 140px; }
+.dc-bar { flex: 1; height: 8px; overflow: hidden; border-radius: 999px; background: var(--bg-deep); }
+.dc-bar > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent-strong), var(--accent)); transition: width var(--dur-base) var(--ease-out); }
+.dc-progress b { min-width: 44px; font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.dc-stage { margin-bottom: 14px; }
+.dc-stage h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 0 8px; font-size: 14px; }
+.dc-stage h3 small { color: var(--muted); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dc-tasks { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.dc-toggle { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; text-align: left; }
+button.dc-toggle { cursor: pointer; }
+button.dc-toggle:hover { border-color: var(--line-strong); background: var(--panel-soft); }
+.dc-task.done .dc-toggle { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.dc-check { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border: 2px solid var(--line-strong); border-radius: 6px; color: #062a24; font-size: 13px; font-weight: 900; }
+.dc-task.done .dc-check { border-color: var(--accent); background: var(--accent); }
+.dc-task-text { display: grid; gap: 2px; min-width: 0; }
+.dc-task-text b { font-size: 13.5px; }
+.dc-task.done .dc-task-text b { color: var(--muted); }
+.dc-task-text small { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.dc-task-text em { color: var(--accent); font-size: 11.5px; font-style: normal; }
+.dc-members { display: grid; gap: 8px; }
+.dc-member { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.dc-member.open { border-color: var(--line-strong); }
+.dc-member-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; width: 100%; padding: 12px 16px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.dc-member-head .dc-progress { flex: 0 1 260px; }
+.dc-member-name { display: grid; gap: 2px; min-width: 0; }
+.dc-member-name b { font-size: 14px; }
+.dc-member-name small { color: var(--muted); font-size: 12px; }
+.dc-member-body { padding: 4px 16px 14px; border-top: 1px solid var(--line); }
+.dc-member-body .dc-stage:first-child { margin-top: 10px; }
+.dc-edit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px; align-items: end; }
+.dc-edit-card input { min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; font-size: 14px; }
+.dc-edit-card input:focus { outline: 0; border-color: var(--accent); }
+@media (max-width: 640px) { .dc-edit-row { grid-template-columns: 1fr; } }
+.dc-editor[data-dirty="0"] .qa-savebar { position: static; box-shadow: none; }
+
+.dt-list { display: grid; gap: 6px; }
+.dt-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; width: 100%; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.dt-row:hover { border-color: var(--line-strong); background: var(--panel-soft); }
+.dt-main { display: grid; gap: 2px; min-width: 0; }
+.dt-main small { color: var(--muted); font-size: 12px; }
+.dq-rows { padding: 0; }
+.dt-assign { display: grid; gap: 14px; max-width: 720px; }
+.dt-assign fieldset { display: grid; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.dt-assign legend { padding: 0 6px; color: var(--muted); font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.dt-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; }
+.dt-check { display: flex; align-items: center; gap: 8px; padding: 5px 2px; font-size: 13.5px; cursor: pointer; }
+.dt-check input { width: 17px; height: 17px; accent-color: var(--accent); }
+.dt-check small { color: var(--muted); font-size: 12px; }
+.dt-all { font-weight: 700; }
+.dt-count { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; }
+.dt-count input { width: 80px; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; }
+.dt-count small { color: var(--muted); font-weight: 400; }

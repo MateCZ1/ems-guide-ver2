@@ -283,6 +283,15 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/backups' && request.method === 'GET') return getBackups(env, session);
   if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
+  if (url.pathname === '/api/department/checklist' && request.method === 'GET') return getDepartmentChecklist(request, env, session);
+  if (url.pathname === '/api/department/checklist/tasks' && request.method === 'POST') return saveDepartmentTasks(request, env, session);
+  if (url.pathname === '/api/department/checklist/progress' && request.method === 'POST') return setDepartmentTaskProgress(request, env, session);
+  if (url.pathname === '/api/department/questions' && request.method === 'GET') return getDepartmentQuestions(request, env, session);
+  if (url.pathname === '/api/department/questions' && request.method === 'POST') return saveDepartmentQuestions(request, env, session);
+  if (url.pathname === '/api/department/question-sections' && request.method === 'POST') return saveDepartmentQuestionSection(request, env, session);
+  if (url.pathname === '/api/department/question-sections' && request.method === 'DELETE') return deleteDepartmentQuestionSection(request, env, session);
+  if (url.pathname === '/api/department/tests' && request.method === 'GET') return listDepartmentTests(request, env, session);
+  if (url.pathname === '/api/department/tests' && request.method === 'POST') return assignDepartmentTest(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'POST') return saveDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/sections' && request.method === 'DELETE') return deleteDepartmentSection(request, env, session);
   if (url.pathname === '/api/department/settings' && request.method === 'POST') return saveDepartmentSettings(request, env, session);
@@ -1896,6 +1905,7 @@ async function computeRawTestStats(env) {
             SUM(CASE WHEN q.marked_correct IS NOT NULL THEN 1 ELSE 0 END) AS marked,
             SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
      FROM test_questions q JOIN tests t ON t.id = q.test_id
+     WHERE t.department_id IS NULL
      GROUP BY t.discord_id`
   ).all();
   for (const row of results) {
@@ -2706,6 +2716,27 @@ async function listQuestionBanks(env, session) {
 
 const OWN_SECTION_QUESTION_CAP = 500;
 
+function cleanQuestionInput(input, cap) {
+  return (Array.isArray(input) ? input : [])
+    .map((item) => ({ text: String(item?.text || '').slice(0, 500).trim(), answer: String(item?.answer || '').slice(0, 1000).trim() }))
+    .filter((item) => item.text)
+    .slice(0, cap)
+    .map((item) => ({ id: crypto.randomUUID(), text: item.text, answer: item.answer }));
+}
+
+// 20 rows per INSERT (5 bound values each, D1 allows 100 per query) so a
+// big section stays well under the per-request query limit
+async function writeQuestionBank(env, topicId, questions) {
+  const inserts = [];
+  for (let start = 0; start < questions.length; start += 20) {
+    const chunk = questions.slice(start, start + 20);
+    inserts.push(env.DB.prepare(
+      `INSERT INTO question_bank_items (id, topic_id, position, text, answer) VALUES ${chunk.map((_, i) => `(?${i * 5 + 1}, ?${i * 5 + 2}, ?${i * 5 + 3}, ?${i * 5 + 4}, ?${i * 5 + 5})`).join(', ')}`
+    ).bind(...chunk.flatMap((q, i) => [q.id, topicId, start + i, q.text, q.answer])));
+  }
+  await env.DB.batch([env.DB.prepare('DELETE FROM question_bank_items WHERE topic_id = ?1').bind(topicId), ...inserts]);
+}
+
 // ---------- AI text check ----------
 // "✓ Zkontrolovat text" next to editors and member requests. Workers AI on the
 // free plan has a daily allocation (~80 checks of this size), so every person
@@ -2795,7 +2826,7 @@ async function checkText(request, env, session) {
 
 async function loadQuestionSections(env) {
   try {
-    const { results } = await env.DB.prepare('SELECT * FROM question_sections ORDER BY category_key ASC, title ASC').all();
+    const { results } = await env.DB.prepare('SELECT * FROM question_sections WHERE department_id IS NULL ORDER BY category_key ASC, title ASC').all();
     return (results || []).map((row) => ({ id: row.id, categoryKey: row.category_key, title: row.title, createdAt: row.created_at, createdBy: row.created_by_name || '' }));
   } catch (error) {
     console.error('question sections load failed:', error?.message || error);
@@ -2869,33 +2900,14 @@ async function saveQuestionBank(request, env, session) {
   if (!topicId) return json({ ok: false, error: 'Chybí téma.' }, 400);
   // material topics keep 2–10 questions; own question sections have no upper
   // limit (OWN_SECTION_QUESTION_CAP only guards the request size)
-  const ownSection = await env.DB.prepare('SELECT id FROM question_sections WHERE id = ?1').bind(topicId).first();
+  const ownSection = await env.DB.prepare('SELECT id, department_id FROM question_sections WHERE id = ?1').bind(topicId).first();
 
-  const questionsInput = Array.isArray(body?.questions) ? body.questions : [];
-  const questions = questionsInput
-    .map((item) => ({
-      text: String(item?.text || '').slice(0, 500).trim(),
-      answer: String(item?.answer || '').slice(0, 1000).trim(),
-    }))
-    .filter((item) => item.text)
-    .slice(0, ownSection ? OWN_SECTION_QUESTION_CAP : 10)
-    .map((item) => ({ id: crypto.randomUUID(), text: item.text, answer: item.answer }));
+  if (ownSection?.department_id) return json({ ok: false, error: 'Otázky oddělení upravuje jeho Chief v oddělení.' }, 400);
+  const questions = cleanQuestionInput(body?.questions, ownSection ? OWN_SECTION_QUESTION_CAP : 10);
 
   if (questions.length < 2) return json({ ok: false, error: 'Potřeba jsou minimálně 2 otázky.' }, 400);
 
-  // 20 rows per INSERT (5 bound values each, D1 allows 100 per query) so a
-  // big own section stays well under the per-request query limit
-  const inserts = [];
-  for (let start = 0; start < questions.length; start += 20) {
-    const chunk = questions.slice(start, start + 20);
-    inserts.push(env.DB.prepare(
-      `INSERT INTO question_bank_items (id, topic_id, position, text, answer) VALUES ${chunk.map((_, i) => `(?${i * 5 + 1}, ?${i * 5 + 2}, ?${i * 5 + 3}, ?${i * 5 + 4}, ?${i * 5 + 5})`).join(', ')}`
-    ).bind(...chunk.flatMap((q, i) => [q.id, topicId, start + i, q.text, q.answer])));
-  }
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM question_bank_items WHERE topic_id = ?1').bind(topicId),
-    ...inserts,
-  ]);
+  await writeQuestionBank(env, topicId, questions);
   await logActivity(env, session, 'questions.save', topicId, { count: questions.length });
   return json({ ok: true, questions });
 }
@@ -3059,7 +3071,6 @@ async function bulkAssignTest(request, env, session) {
 }
 
 async function cancelTest(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
@@ -3071,7 +3082,8 @@ async function cancelTest(request, env, session) {
   const discordId = String(body?.discordId || '').trim();
   if (!discordId) return json({ ok: false, error: 'Chybí uživatel.' }, 400);
 
-  const testRow = await env.DB.prepare('SELECT id FROM tests WHERE discord_id = ?1 AND status = ?2').bind(discordId, 'in_progress').first();
+  const testRow = await env.DB.prepare('SELECT id, department_id FROM tests WHERE discord_id = ?1 AND status = ?2').bind(discordId, 'in_progress').first();
+  if (!(await canManageTest(env, session, testRow))) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!testRow) return json({ ok: false, error: 'Uživatel nemá aktivní test.' }, 404);
 
   await env.DB.prepare('UPDATE tests SET status = ?1, submitted_at = ?2 WHERE id = ?3')
@@ -3087,8 +3099,9 @@ async function listTests(env, session) {
 
   const { results } = await env.DB.prepare(
     `SELECT t.id, t.discord_id, t.user_name, t.assigned_by_name, t.status, t.grade, t.assigned_at, t.submitted_at,
-            COUNT(q.id) AS question_count
+            COUNT(q.id) AS question_count, rd.name AS department_name
      FROM tests t LEFT JOIN test_questions q ON q.test_id = t.id
+     LEFT JOIN roster_departments rd ON rd.id = t.department_id
      GROUP BY t.id
      ORDER BY t.assigned_at DESC`
   ).all();
@@ -3103,15 +3116,16 @@ async function listTests(env, session) {
     questionCount: row.question_count,
     assignedAt: row.assigned_at,
     submittedAt: row.submitted_at,
+    departmentName: row.department_name || '',
   }));
 
   return json({ ok: true, tests });
 }
 
 async function getTestDetail(env, session, discordId, testId) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
   const testRow = await env.DB.prepare('SELECT * FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, discordId).first();
+  if (!(await canManageTest(env, session, testRow))) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
   const questionRows = await getTestQuestionRows(env, testId);
   return json({ ok: true, test: testRecordFromRows(testRow, questionRows) });
@@ -3176,7 +3190,6 @@ async function bulkDeleteTests(request, env, session) {
 }
 
 async function gradeTest(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
@@ -3191,6 +3204,7 @@ async function gradeTest(request, env, session) {
   if (!discordId || !testId) return json({ ok: false, error: 'Chybí identifikace testu.' }, 400);
 
   const testRow = await env.DB.prepare('SELECT * FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, discordId).first();
+  if (!(await canManageTest(env, session, testRow))) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
   if (testRow.status !== 'submitted') return json({ ok: false, error: 'Test ještě nebyl odevzdán.' }, 400);
 
@@ -3207,7 +3221,6 @@ async function gradeTest(request, env, session) {
 }
 
 async function markTestQuestion(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Testovací systém zatím není na serveru nastavený.' }, 503);
 
   let body;
@@ -3223,6 +3236,7 @@ async function markTestQuestion(request, env, session) {
   if (!discordId || !testId || !questionId) return json({ ok: false, error: 'Chybí identifikace otázky.' }, 400);
 
   const testRow = await env.DB.prepare('SELECT * FROM tests WHERE id = ?1 AND discord_id = ?2').bind(testId, discordId).first();
+  if (!(await canManageTest(env, session, testRow))) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!testRow) return json({ ok: false, error: 'Test nenalezen.' }, 404);
 
   const question = await env.DB.prepare('SELECT id FROM test_questions WHERE id = ?1 AND test_id = ?2').bind(questionId, testId).first();
@@ -4505,6 +4519,265 @@ async function saveDepartmentSettings(request, env, session) {
     .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0, coronerEnabled ? 1 : 0).run();
   await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets });
   return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled, coronerEnabled });
+}
+
+// ---------- department "Postup" checklist ----------
+// The Chief keeps one list of tasks (optionally grouped into phases) and
+// ticks them off per member; members see only their own progress.
+const DEPT_TASKS_MAX = 120;
+
+async function departmentMembers(env, departmentId) {
+  const { results } = await env.DB.prepare(
+    `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rmd.is_chief
+     FROM roster_member_departments rmd
+     JOIN roster_members rm ON rm.discord_id = rmd.discord_id AND rm.active = 1
+     WHERE rmd.department_id = ?1
+     ORDER BY rmd.is_chief DESC, rm.full_name ASC`
+  ).bind(departmentId).all();
+  return (results || []).map((row) => ({ discordId: row.discord_id, callsign: `${row.tag}-${row.number}`, fullName: row.full_name, isChief: Boolean(row.is_chief) }));
+}
+
+async function getDepartmentChecklist(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const canEdit = await canEditDepartment(env, session, departmentId);
+  const [{ results: taskRows }, { results: doneRows }, members] = await Promise.all([
+    env.DB.prepare('SELECT id, stage, title, description FROM department_tasks WHERE department_id = ?1 ORDER BY sort_order ASC').bind(departmentId).all(),
+    canEdit
+      ? env.DB.prepare('SELECT task_id, discord_id, done_at, done_by_name, note FROM department_task_progress WHERE department_id = ?1').bind(departmentId).all()
+      : env.DB.prepare('SELECT task_id, discord_id, done_at, done_by_name, note FROM department_task_progress WHERE department_id = ?1 AND discord_id = ?2').bind(departmentId, session.sub).all(),
+    departmentMembers(env, departmentId),
+  ]);
+  const done = new Map();
+  for (const row of (doneRows || [])) {
+    if (!done.has(row.discord_id)) done.set(row.discord_id, {});
+    done.get(row.discord_id)[row.task_id] = { at: row.done_at, by: row.done_by_name || '', note: row.note || '' };
+  }
+  const visible = canEdit ? members : members.filter((member) => member.discordId === session.sub);
+  return json({
+    ok: true,
+    canEdit,
+    tasks: (taskRows || []).map((row) => ({ id: row.id, stage: row.stage || '', title: row.title, description: row.description || '' })),
+    members: visible.map((member) => ({ ...member, done: done.get(member.discordId) || {} })),
+  });
+}
+
+// The whole list is saved at once (like the question editor); tasks that
+// disappear take their ticks with them.
+async function saveDepartmentTasks(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const input = Array.isArray(body?.tasks) ? body.tasks : [];
+  if (input.length > DEPT_TASKS_MAX) return json({ ok: false, error: `Nejvýš ${DEPT_TASKS_MAX} úkolů.` }, 400);
+  const { results: existingRows } = await env.DB.prepare('SELECT id FROM department_tasks WHERE department_id = ?1').bind(departmentId).all();
+  const existing = new Set((existingRows || []).map((row) => row.id));
+  const nowIso = new Date().toISOString();
+  const tasks = input.map((task) => ({
+    id: existing.has(String(task?.id || '')) ? String(task.id) : crypto.randomUUID(),
+    stage: String(task?.stage || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    title: String(task?.title || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    description: String(task?.description || '').trim().slice(0, 1000),
+  })).filter((task) => task.title);
+  const keep = new Set(tasks.map((task) => task.id));
+  const removed = [...existing].filter((id) => !keep.has(id));
+  const statements = [
+    ...removed.map((id) => env.DB.prepare('DELETE FROM department_task_progress WHERE task_id = ?1').bind(id)),
+    ...removed.map((id) => env.DB.prepare('DELETE FROM department_tasks WHERE id = ?1').bind(id)),
+    ...tasks.map((task, index) => env.DB.prepare(
+      `INSERT INTO department_tasks (id, department_id, stage, title, description, sort_order, created_at, created_by_name)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+       ON CONFLICT(id) DO UPDATE SET stage = ?3, title = ?4, description = ?5, sort_order = ?6`
+    ).bind(task.id, departmentId, task.stage, task.title, task.description || null, index, nowIso, session.displayName || null)),
+  ];
+  // D1 allows ~50 statements per request on the free plan: big lists go in chunks
+  for (let start = 0; start < statements.length; start += 40) await env.DB.batch(statements.slice(start, start + 40));
+  await logActivity(env, session, 'department.tasks_save', departmentId, { count: tasks.length, removed: removed.length });
+  return json({ ok: true, tasks });
+}
+
+async function setDepartmentTaskProgress(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Úkoly potvrzuje Chief oddělení.' }, 403);
+  const discordId = String(body?.discordId || '');
+  const taskId = String(body?.taskId || '');
+  const [task, member] = await Promise.all([
+    env.DB.prepare('SELECT id, title FROM department_tasks WHERE id = ?1 AND department_id = ?2').bind(taskId, departmentId).first(),
+    env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first(),
+  ]);
+  if (!task) return json({ ok: false, error: 'Úkol nenalezen.' }, 404);
+  if (!member) return json({ ok: false, error: 'Člověk není v tomhle oddělení.' }, 404);
+  if (body?.done === false) {
+    await env.DB.prepare('DELETE FROM department_task_progress WHERE task_id = ?1 AND discord_id = ?2').bind(taskId, discordId).run();
+    return json({ ok: true, done: null });
+  }
+  const done = { at: new Date().toISOString(), by: session.displayName || '', note: String(body?.note || '').trim().slice(0, 300) };
+  await env.DB.prepare(
+    `INSERT INTO department_task_progress (task_id, discord_id, department_id, done_at, done_by_name, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     ON CONFLICT(task_id, discord_id) DO UPDATE SET done_at = ?4, done_by_name = ?5, note = ?6`
+  ).bind(taskId, discordId, departmentId, done.at, done.by || null, done.note || null).run();
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const counts = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM department_tasks WHERE department_id = ?1) AS total,
+            (SELECT COUNT(*) FROM department_task_progress WHERE department_id = ?1 AND discord_id = ?2) AS done`
+  ).bind(departmentId, discordId).first();
+  const all = counts && counts.total && counts.done >= counts.total;
+  if (discordId !== session.sub) {
+    await notify(env, discordId, 'department_task', all
+      ? `🎉 Splnil/a jsi všechny úkoly v oddělení ${department?.name || ''}.`
+      : `✅ ${session.displayName || 'Chief'} ti potvrdil/a úkol „${task.title}“ (${department?.name || 'oddělení'}).`, `department/${departmentId}/progress`);
+  }
+  return json({ ok: true, done, allDone: Boolean(all) });
+}
+
+// ---------- department tests ----------
+// Own question sections of a department ("dept/<id>") and tests the Chief
+// assigns to the department's members and grades in the usual test dialog.
+async function getDepartmentQuestions(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const { results: sectionRows } = await env.DB.prepare('SELECT * FROM question_sections WHERE department_id = ?1 ORDER BY title ASC').bind(departmentId).all();
+  const ids = (sectionRows || []).map((row) => row.id);
+  const banks = {};
+  if (ids.length) {
+    const { results } = await env.DB.prepare(`SELECT id, topic_id, text, answer FROM question_bank_items WHERE topic_id IN (${ids.map((_, i) => `?${i + 1}`).join(', ')}) ORDER BY topic_id ASC, position ASC`).bind(...ids).all();
+    for (const row of (results || [])) (banks[row.topic_id] ||= []).push({ id: row.id, text: row.text, answer: row.answer });
+  }
+  return json({ ok: true, sections: (sectionRows || []).map((row) => ({ id: row.id, title: row.title, createdBy: row.created_by_name || '' })), banks });
+}
+
+async function saveDepartmentQuestionSection(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const title = String(body?.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (title.length < 2) return json({ ok: false, error: 'Napiš název sekce.' }, 400);
+  const nowIso = new Date().toISOString();
+  if (body?.id) {
+    const row = await env.DB.prepare('SELECT id FROM question_sections WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
+    if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+    await env.DB.prepare('UPDATE question_sections SET title = ?2, updated_at = ?3 WHERE id = ?1').bind(row.id, title, nowIso).run();
+    return json({ ok: true, section: { id: row.id, title } });
+  }
+  const id = `dept/${crypto.randomUUID().slice(0, 12)}`;
+  await env.DB.prepare('INSERT INTO question_sections (id, category_key, title, created_at, created_by_name, updated_at, department_id) VALUES (?1, ?2, ?3, ?4, ?5, ?4, ?6)')
+    .bind(id, 'dept', title, nowIso, session.displayName || null, departmentId).run();
+  await logActivity(env, session, 'department.question_section_create', title, { departmentId, id });
+  return json({ ok: true, section: { id, title } });
+}
+
+async function deleteDepartmentQuestionSection(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const row = await env.DB.prepare('SELECT id, title FROM question_sections WHERE id = ?1 AND department_id = ?2').bind(String(body?.id || ''), departmentId).first();
+  if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM question_bank_items WHERE topic_id = ?1').bind(row.id),
+    env.DB.prepare('DELETE FROM question_sections WHERE id = ?1').bind(row.id),
+  ]);
+  await logActivity(env, session, 'department.question_section_delete', row.title, { departmentId, id: row.id });
+  return json({ ok: true });
+}
+
+async function saveDepartmentQuestions(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const topicId = String(body?.topicId || '');
+  const row = await env.DB.prepare('SELECT id FROM question_sections WHERE id = ?1 AND department_id = ?2').bind(topicId, departmentId).first();
+  if (!row) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
+  const questions = cleanQuestionInput(body?.questions, OWN_SECTION_QUESTION_CAP);
+  if (questions.length < 2) return json({ ok: false, error: 'Potřeba jsou minimálně 2 otázky.' }, 400);
+  await writeQuestionBank(env, topicId, questions);
+  await logActivity(env, session, 'department.questions_save', topicId, { departmentId, count: questions.length });
+  return json({ ok: true, questions });
+}
+
+async function listDepartmentTests(request, env, session) {
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
+  const { results } = await env.DB.prepare(
+    `SELECT t.id, t.discord_id, t.user_name, t.assigned_by_name, t.status, t.grade, t.assigned_at, t.submitted_at,
+            COUNT(q.id) AS question_count, SUM(CASE WHEN q.marked_correct = 1 THEN 1 ELSE 0 END) AS correct
+     FROM tests t LEFT JOIN test_questions q ON q.test_id = t.id
+     WHERE t.department_id = ?1
+     GROUP BY t.id ORDER BY t.assigned_at DESC LIMIT 200`
+  ).bind(departmentId).all();
+  return json({ ok: true, tests: (results || []).map((row) => ({
+    id: row.id, discordId: row.discord_id, userName: row.user_name, assignedByName: row.assigned_by_name, status: row.status, grade: row.grade,
+    questionCount: row.question_count, correct: row.correct || 0, assignedAt: row.assigned_at, submittedAt: row.submitted_at,
+  })) });
+}
+
+async function assignDepartmentTest(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Testy oddělení zadává jeho Chief.' }, 403);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const memberIds = Array.isArray(body?.discordIds) ? [...new Set(body.discordIds.map(String))].slice(0, 50) : [];
+  const sectionIds = Array.isArray(body?.sectionIds) ? [...new Set(body.sectionIds.map(String))].slice(0, 50) : [];
+  if (!memberIds.length) return json({ ok: false, error: 'Vyber, komu test zadáváš.' }, 400);
+  if (!sectionIds.length) return json({ ok: false, error: 'Vyber aspoň jednu sekci otázek.' }, 400);
+  const marks = sectionIds.map((_, i) => `?${i + 2}`).join(', ');
+  const { results: sectionRows } = await env.DB.prepare(`SELECT id FROM question_sections WHERE department_id = ?1 AND id IN (${marks})`).bind(departmentId, ...sectionIds).all();
+  if ((sectionRows || []).length !== sectionIds.length) return json({ ok: false, error: 'Některá sekce nepatří tomuhle oddělení.' }, 400);
+  const { results: bankRows } = await env.DB.prepare(`SELECT text, answer, topic_id FROM question_bank_items WHERE topic_id IN (${sectionIds.map((_, i) => `?${i + 1}`).join(', ')})`).bind(...sectionIds).all();
+  const pool = bankRows || [];
+  const count = Math.max(1, Math.min(Number(body?.count) || 10, 50));
+  if (pool.length < count) return json({ ok: false, error: `Vybrané sekce mají dohromady ${pool.length} otázek, test jich má mít ${count}.` }, 400);
+  const marksMembers = memberIds.map((_, i) => `?${i + 2}`).join(', ');
+  const { results: memberRows } = await env.DB.prepare(
+    `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name FROM roster_member_departments rmd JOIN roster_members rm ON rm.discord_id = rmd.discord_id AND rm.active = 1
+     WHERE rmd.department_id = ?1 AND rmd.discord_id IN (${marksMembers})`
+  ).bind(departmentId, ...memberIds).all();
+  if ((memberRows || []).length !== memberIds.length) return json({ ok: false, error: 'Test jde zadat jen členům tohoto oddělení.' }, 400);
+  const { results: activeRows } = await env.DB.prepare(`SELECT discord_id FROM tests WHERE status = 'in_progress' AND discord_id IN (${memberIds.map((_, i) => `?${i + 1}`).join(', ')})`).bind(...memberIds).all();
+  const busy = new Set((activeRows || []).map((row) => row.discord_id));
+  const takers = memberRows.filter((member) => !busy.has(member.discord_id));
+  const skipped = memberRows.filter((member) => busy.has(member.discord_id)).map((member) => `${member.tag}-${member.number} ${member.full_name}`);
+  if (takers.length * count > 400) return json({ ok: false, error: 'Na jedno zadání je to moc otázek. Zadej test menší skupině nebo s menším počtem otázek.' }, 400);
+  const nowIso = new Date().toISOString();
+  const testRows = [];
+  const questionRows = [];
+  for (const member of takers) {
+    const picked = [...pool];
+    for (let i = picked.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); [picked[i], picked[j]] = [picked[j], picked[i]]; }
+    const testId = crypto.randomUUID();
+    testRows.push([testId, member.discord_id, `${member.tag}-${member.number} ${member.full_name}`, session.sub, session.displayName || null, JSON.stringify(sectionIds), 'in_progress', nowIso, departmentId]);
+    picked.slice(0, count).forEach((q, index) => questionRows.push([crypto.randomUUID(), testId, index, 'question', q.text, q.answer || null, q.topic_id]));
+  }
+  // Multi-row INSERTs (D1: 100 bound values per query, ~50 queries per request on the free plan)
+  const multiInsert = (table, columns, rows) => {
+    const perQuery = Math.floor(100 / columns.length);
+    const statements = [];
+    for (let start = 0; start < rows.length; start += perQuery) {
+      const chunk = rows.slice(start, start + perQuery);
+      statements.push(env.DB.prepare(
+        `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${chunk.map((_, i) => `(${columns.map((__, k) => `?${i * columns.length + k + 1}`).join(', ')})`).join(', ')}`
+      ).bind(...chunk.flat()));
+    }
+    return statements;
+  };
+  if (takers.length) {
+    const message = `${session.displayName || 'Chief'} ti zadal/a test oddělení ${department?.name || ''}.`;
+    await env.DB.batch([
+      ...multiInsert('tests', ['id', 'discord_id', 'user_name', 'assigned_by_id', 'assigned_by_name', 'source_topics', 'status', 'assigned_at', 'department_id'], testRows),
+      ...multiInsert('test_questions', ['id', 'test_id', 'position', 'type', 'text', 'answer', 'topic_id'], questionRows),
+      ...multiInsert('notifications', ['id', 'discord_id', 'kind', 'message', 'link', 'read', 'created_at'], takers.map((member) => [crypto.randomUUID(), member.discord_id, 'test_assigned', message, 'mytests', 0, nowIso])),
+    ]);
+    await botNotify(env, 'test_assigned', takers.map((member) => member.discord_id), `📝 ${session.displayName || 'Chief'} ti zadal/a test oddělení ${department?.name || ''}. Najdeš ho na webu: ${siteLink(env, 'mytests')}`);
+    await logActivity(env, session, 'department.test_assign', department?.name || departmentId, { departmentId, count: takers.length, questions: count });
+  }
+  return json({ ok: true, assigned: testRows.map((row) => row[2]), skipped });
+}
+
+// Who may open / grade / cancel a test: admins, and a department's Chief for its own tests.
+async function canManageTest(env, session, testRow) {
+  if (isAdmin(session)) return true;
+  if (!testRow?.department_id) return false;
+  return canEditDepartment(env, session, testRow.department_id);
 }
 
 // ---------- department section attachments (R2) ----------
