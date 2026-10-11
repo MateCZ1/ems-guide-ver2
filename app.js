@@ -9737,25 +9737,40 @@
 
   // Crop to the centre square and shrink to 256 px in the browser, so the
   // upload is a few KB whatever photo the Chief picks.
-  async function departmentLogoBlob(file) {
-    const url = URL.createObjectURL(file);
-    try {
-      const image = await new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error('Tenhle soubor se nedá otevřít jako obrázek.'));
-        img.src = url;
-      });
-      const side = Math.min(image.naturalWidth, image.naturalHeight);
-      const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 256;
-      canvas.getContext('2d').drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
-      const webp = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
-      return webp && webp.type === 'image/webp' ? webp : await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-    } finally {
-      URL.revokeObjectURL(url);
+  // The page's CSP allows data: images but not blob:, so the file is decoded
+  // with createImageBitmap (no URL at all) or, failing that, as a data: URL.
+  async function decodeImageFile(file) {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bitmap = await createImageBitmap(file);
+        return { source: bitmap, width: bitmap.width, height: bitmap.height };
+      } catch { /* fall back below */ }
     }
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Soubor se nepodařilo přečíst.'));
+      reader.readAsDataURL(file);
+    });
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Tenhle soubor se nedá otevřít jako obrázek. Použij PNG, JPEG, WEBP nebo GIF (fotky z iPhonu ve formátu HEIC nejdřív převeď).'));
+      image.src = dataUrl;
+    });
+    return { source: img, width: img.naturalWidth, height: img.naturalHeight };
+  }
+
+  async function departmentLogoBlob(file) {
+    const image = await decodeImageFile(file);
+    const side = Math.min(image.width, image.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    canvas.getContext('2d').drawImage(image.source, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 256, 256);
+    image.source.close?.();
+    const webp = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+    return webp && webp.type === 'image/webp' ? webp : await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
   }
 
   function renderDepartmentSidebar() {
