@@ -3724,3 +3724,13 @@ a.dt-row { color: var(--text); text-decoration: none; }
 .dz-rights { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 14px; }
 .dept-chip.deputy { background: var(--blue-soft); color: var(--blue); }
 #dzNew select { min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-deep); color: var(--text); font: inherit; }
+
+/* ---------- Scrolling inside a panel never scrolls the page behind it ----------
+   (menus, lists, dialogs, editors, the mobile menu…). overscroll-behavior only
+   matters on elements that really scroll, so this is safe for everything. */
+body * { overscroll-behavior: contain; }
+/* While something sits on top of the page (a dialog, the mobile menu, a lock
+   screen, a full-screen panel), the page itself doesn't move at all. */
+html:has(dialog[open]), html:has(.sidebar.open), html:has(.profile-gate:not([hidden])), html:has(.fg-backdrop:not([hidden])), html:has(.cr-dialog-backdrop:not([hidden])) { overflow: hidden; }
+/* keep the layout from jumping sideways when the page scrollbar disappears for a moment */
+html { scrollbar-gutter: stable; }
