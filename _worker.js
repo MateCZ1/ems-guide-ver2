@@ -5636,9 +5636,18 @@ async function createDepartmentAnnouncement(request, env, session) {
     'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack, department_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)'
   ).bind(id, message, session.sub, session.displayName || null, nowIso, expiresAt, JSON.stringify({ tags: [], departments: [departmentId], chiefs: [], people: [] }), department.name, requireAck ? 1 : 0, departmentId).run();
   await logActivity(env, session, 'department.announcement_create', message.slice(0, 80), { departmentId, requireAck });
-  const members = (await departmentMembers(env, departmentId)).map((member) => member.discordId).filter((memberId) => memberId !== session.sub);
-  await botNotify(env, 'department_notice', members, `📣 **${requireAck ? 'Povinné oznámení' : 'Oznámení'} oddělení ${department.name}**\n${message}\n— ${session.displayName || 'Chief'}${requireAck ? `\nPotvrď ho na webu tlačítkem „Beru na vědomí“: ${siteLink(env, `department/${departmentId}/news`)}` : ''}`);
+  await postToAnnouncementChannel(env, departmentId, `📣 **${requireAck ? 'Povinné oznámení' : 'Oznámení'} oddělení ${department.name}**\n${message}\n— ${session.displayName || 'Chief'}${requireAck ? `\nPotvrď ho na webu tlačítkem „Beru na vědomí“: ${siteLink(env, `department/${departmentId}/news`)}` : ''}`, session.sub);
   return json({ ok: true, id });
+}
+
+// Department announcements and new department rules go to the same Discord
+// channel as site-wide announcements and ping the department's role there
+// (members by name when the department has no role), not the whole EMS.
+async function postToAnnouncementChannel(env, departmentId, text, authorId = null) {
+  const row = await env.DB.prepare('SELECT discord_role_id FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const role = /^\d{5,25}$/.test(row?.discord_role_id || '') ? row.discord_role_id : null;
+  const users = role ? [] : (await departmentMembers(env, departmentId)).map((member) => member.discordId).filter((memberId) => memberId !== authorId).slice(0, 50);
+  await botNotify(env, 'announcement_created', [], text, null, { send: true, roles: role ? [role] : [], users, everyone: null });
 }
 
 async function closeDepartmentAnnouncement(request, env, session) {
@@ -6179,7 +6188,7 @@ const BOT_EVENTS = [
   { key: 'report_resolved', audience: 'person', label: 'Vyřešené nahlášení chyby', who: 'Autorovi hlášení.' },
   { key: 'department_message', audience: 'person', label: 'Zpráva chiefovi oddělení', who: 'Chiefům oddělení, když jim člen napíše nebo zprávu doplní.' },
   { key: 'department_digest', audience: 'person', label: 'Týdenní souhrn pro chiefa', who: 'Chiefům oddělení každou neděli ve 20:00 — zprávy, formuláře, kontroly, oprávnění a postup za týden.' },
-  { key: 'department_notice', audience: 'person', label: 'Oznámení a předpisy oddělení', who: 'Členům oddělení, když jejich Chief zveřejní oznámení nebo novou verzi předpisů oddělení.' },
+  { key: 'department_notice', audience: 'person', label: 'Oddělení — osobní upozornění', who: 'Členům oddělení: vyhlášená kontrola aktivity oddělení a končící oprávnění. (Oznámení a předpisy oddělení jdou do kanálu „Nové oznámení“.)' },
   { key: 'announcement_ack_reminder', audience: 'person', label: 'Připomínka povinného oznámení', who: 'Kdo ještě nepotvrdil povinné oznámení, když admin klikne „Připomenout“.' },
   { key: 'activity_check_reminder', audience: 'person', label: 'Připomínka kontroly aktivity', who: 'Den před koncem kontroly v 18:00 tomu, kdo ještě nepotvrdil.' },
   { key: 'msu_result', audience: 'person', label: 'Výsledek zkoušky MSU', who: 'Tomu, kdo jel zkoušku MSU (splněno / nesplněno).' },
@@ -6190,7 +6199,7 @@ const BOT_EVENTS = [
   { key: 'event_created', audience: 'channel', label: 'Nová akce v kalendáři', who: 'Když někdo vytvoří akci.' },
   { key: 'posting_created', audience: 'channel', label: 'Nový nábor na nástěnce', who: 'Když Chief vyvěsí nábor. Roli vybranou tady označí vždy — autor ji nejde odebrat, jen přidat další.' },
   { key: 'changelog_created', audience: 'channel', label: 'Nový příspěvek v „Co je nového“', who: 'Když admin přidá novinku.' },
-  { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku).' },
+  { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku). Sem jdou i oznámení a nové předpisy oddělení — s označením role oddělení.' },
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
   { key: 'msu_request', audience: 'channel', label: 'Žádost o zkoušku MSU', who: 'Když si někdo zažádá o zkoušku MSU.' },
   { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
@@ -8211,8 +8220,7 @@ async function publishRulesRevision(request, env, session) {
   await logActivity(env, session, 'rules.publish', summary.slice(0, 120), { id, departmentId });
   if (departmentId) {
     const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
-    const members = (await departmentMembers(env, departmentId)).map((member) => member.discordId).filter((memberId) => memberId !== session.sub);
-    await botNotify(env, 'department_notice', members, `📜 **Nové předpisy oddělení ${department?.name || ''}**\n${summary}\nPřečti si je a potvrď na webu: ${siteLink(env, `department/${departmentId}/rules`)}`);
+    await postToAnnouncementChannel(env, departmentId, `📜 **Nové předpisy oddělení ${department?.name || ''}**\n${summary}\nPřečti si je a potvrď na webu: ${siteLink(env, `department/${departmentId}/rules`)}`, session.sub);
   } else {
     await botNotify(env, 'rules_published', [], `📜 **Nové znění interních předpisů**\n${summary}\nPřed dalším použitím webu je každý musí přečíst a potvrdit: ${siteLink(env, 'rules')}`);
   }

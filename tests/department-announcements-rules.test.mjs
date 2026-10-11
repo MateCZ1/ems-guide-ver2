@@ -93,3 +93,27 @@ test('předpisy oddělení: oddělené od interních předpisů, nová verze = l
   assert.equal(status.acks.confirmed, 2);
   assert.equal((await call(ctx, other, 'POST', '/api/rules/ack', { departmentId: 'surg', revisionId: published.body.id })).status, 403);
 });
+
+test('oznámení i předpisy oddělení jdou do kanálu oznámení a označí roli oddělení (bez role členy)', async () => {
+  const ctx = makeEnv();
+  seed(ctx);
+  ctx.db.prepare("INSERT INTO bot_settings (event_key, enabled, target, mention_role) VALUES ('announcement_created', 1, '1500000000000000010', '1500000000000000070')").run();
+  ctx.db.prepare("UPDATE roster_departments SET discord_role_id = '1500000000000000002' WHERE id = 'surg'").run();
+  const chief = await login(ctx, CHIEF, READER);
+  await call(ctx, chief, 'POST', '/api/department/announcements', { departmentId: 'surg', message: 'Porada v neděli.' });
+  const post = ctx.sent.filter((m) => m.channel === '1500000000000000010').at(-1);
+  assert.match(post.content, /^<@&1500000000000000002>\n📣 \*\*Oznámení oddělení Chirurgie\*\*/);
+  assert.deepEqual(post.roles, ['1500000000000000002'], 'jen role oddělení, ne celé EMS');
+  assert.ok(!ctx.sent.some((m) => m.channel === `dm-${MEMBER}`), 'žádné soukromé zprávy');
+
+  await call(ctx, chief, 'POST', '/api/rules', { departmentId: 'surg', title: 'Sterilita', content: 'Text' });
+  await call(ctx, chief, 'POST', '/api/rules/publish', { departmentId: 'surg', summary: 'První verze.' });
+  assert.match(ctx.sent.filter((m) => m.channel === '1500000000000000010').at(-1).content, /Nové předpisy oddělení Chirurgie/);
+
+  // oddělení bez role na Discordu: bot označí členy
+  ctx.db.prepare("UPDATE roster_departments SET discord_role_id = NULL WHERE id = 'surg'").run();
+  await call(ctx, chief, 'POST', '/api/department/announcements', { departmentId: 'surg', message: 'Druhé.' });
+  const second = ctx.sent.filter((m) => m.channel === '1500000000000000010').at(-1);
+  assert.deepEqual(second.mentions, [MEMBER]);
+  assert.deepEqual(second.roles, []);
+});
