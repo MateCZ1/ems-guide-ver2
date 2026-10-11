@@ -5331,6 +5331,7 @@
       <div class="content-editor-head"><b>${section ? 'Upravit kapitolu' : 'Nová kapitola'}</b></div>
       <input type="text" class="content-editor-title" id="rulesTitle" maxlength="160" placeholder="Název kapitoly, např. Povinnosti zaměstnance" value="${escapeHtml(section?.title || '')}">
       <textarea class="content-editor-text" id="rulesText" spellcheck="true" lang="cs" aria-label="Text kapitoly">${escapeHtml(section?.content || '')}</textarea>
+      ${rulesScope.departmentId && departmentPageCache?.id === rulesScope.departmentId ? deptVisibilityHtml(section ? section.visibleRanks : null) : ''}
       <p class="content-editor-error" role="alert" hidden></p>
       <div class="content-editor-actions">
         <button class="btn primary small" type="button" data-rules-save>${section ? 'Uložit změny' : 'Přidat kapitolu'}</button>
@@ -5364,7 +5365,7 @@
         <div class="rules-list">${sections.map((section, index) => (rulesEditing === section.id ? rulesEditorHtml(section) : `
           <article class="rules-section" id="rules-${escapeHtml(section.id)}">
             <div class="rules-section-head">
-              <h2><span>${index + 1}.</span> ${escapeHtml(section.title)}</h2>
+              <h2><span>${index + 1}.</span> ${escapeHtml(section.title)}${dept && canEdit && departmentPageCache?.id === rulesScope.departmentId ? ` ${deptLimitedChip(section.visibleRanks)}` : ''}</h2>
               ${canEdit ? `<div class="rules-tools">
                 <button type="button" class="btn ghost small" data-rules-move="${escapeHtml(section.id)}" data-dir="-1"${index === 0 ? ' disabled' : ''} aria-label="Posunout výš">↑</button>
                 <button type="button" class="btn ghost small" data-rules-move="${escapeHtml(section.id)}" data-dir="1"${index === sections.length - 1 ? ' disabled' : ''} aria-label="Posunout níž">↓</button>
@@ -5380,6 +5381,7 @@
     const editor = $('[data-rules-editor]', body);
     if (editor) {
       enhanceMarkdownEditor(editor);
+      bindDeptVisibility(editor);
       $('#rulesTitle').focus();
       $('[data-rules-cancel]', editor).onclick = () => { rulesEditing = null; drawRules(); };
       $('[data-rules-save]', editor).onclick = async (event) => {
@@ -5389,7 +5391,8 @@
         button.disabled = true;
         try {
           const id = editor.dataset.rulesEditor === 'new' ? undefined : editor.dataset.rulesEditor;
-          await postJson('/api/rules', rulesPayload({ id, title: $('#rulesTitle').value, content: $('#rulesText').value }));
+          const visibleRanks = readDeptVisibility(editor);
+          await postJson('/api/rules', rulesPayload({ id, title: $('#rulesTitle').value, content: $('#rulesText').value, ...(visibleRanks ? { visibleRanks } : {}) }));
           showToast(id ? 'Kapitola uložena.' : 'Kapitola přidána.');
           rulesEditing = null;
           rulesScope.reload();
@@ -9415,6 +9418,59 @@
     return Boolean(departmentPageCache && (departmentPageCache.canEdit || (departmentPageCache.myRights || []).includes(right)));
   }
 
+  // ----- department ranks: labels only; leaders always see everything -----
+  function deptRanksOn() {
+    return Boolean(departmentPageCache?.department?.ranksEnabled);
+  }
+
+  function deptRankName(rankId) {
+    return (departmentPageCache?.ranks || []).find((rank) => rank.id === rankId)?.name || '';
+  }
+
+  function deptRankChip(rankId) {
+    const name = deptRanksOn() ? deptRankName(rankId) : '';
+    return name ? `<span class="dept-chip rank">${escapeHtml(name)}</span>` : '';
+  }
+
+  // "jen Učeň, Junior" on things limited to some ranks
+  function deptLimitedChip(list) {
+    if (!deptRanksOn() || !Array.isArray(list)) return '';
+    const names = list.map(deptRankName).filter(Boolean);
+    return `<span class="dept-chip limited" title="Vidí jen členové s touto hodností (a vedení oddělení)">🔒 ${names.length ? `jen ${escapeHtml(names.join(', '))}` : 'jen vedení'}</span>`;
+  }
+
+  // "Kdo to uvidí": everyone, or only the ticked ranks
+  let deptVisibilityCounter = 0;
+  function deptVisibilityHtml(list) {
+    if (!deptRanksOn() || !(departmentPageCache.ranks || []).length) return '';
+    deptVisibilityCounter += 1;
+    const name = `deptVis${deptVisibilityCounter}`;
+    const limited = Array.isArray(list);
+    const picked = new Set(list || []);
+    return `<fieldset class="dept-visibility" data-dept-visibility>
+      <legend>Kdo to uvidí</legend>
+      <label class="dt-check"><input type="radio" name="${name}" value="all"${limited ? '' : ' checked'}> Všichni v oddělení</label>
+      <label class="dt-check"><input type="radio" name="${name}" value="ranks"${limited ? ' checked' : ''}> Jen vybrané hodnosti</label>
+      <div class="dept-visibility-ranks"${limited ? '' : ' hidden'}>${departmentPageCache.ranks.map((rank) => `<label class="dt-check"><input type="checkbox" value="${escapeHtml(rank.id)}"${picked.has(rank.id) ? ' checked' : ''}> ${escapeHtml(rank.name)}</label>`).join('')}</div>
+      <small>Chief a zástupci vidí vždycky všechno. Kdo hodnost nemá, uvidí jen věci pro všechny.</small>
+    </fieldset>`;
+  }
+
+  function bindDeptVisibility(host) {
+    const box = $('[data-dept-visibility]', host);
+    if (!box) return;
+    box.addEventListener('change', () => { $('.dept-visibility-ranks', box).hidden = $('input[type="radio"]:checked', box)?.value !== 'ranks'; });
+  }
+
+  // null = everyone; throws when "only ranks" has nothing ticked
+  function readDeptVisibility(host) {
+    const box = $('[data-dept-visibility]', host);
+    if (!box || $('input[type="radio"]:checked', box)?.value !== 'ranks') return null;
+    const ids = $$('.dept-visibility-ranks input:checked', box).map((input) => input.value);
+    if (!ids.length) throw new Error('Zaškrtni aspoň jednu hodnost, nebo nech „Všichni v oddělení“.');
+    return ids;
+  }
+
   function departmentHref(nodeId) {
     const base = `#department/${encodeURIComponent(departmentPageCache.id)}`;
     return nodeId ? `${base}/${encodeURIComponent(nodeId)}` : base;
@@ -9479,6 +9535,7 @@
     if (nodeId === 'permissions') return renderDepartmentPermissions();
     if (nodeId === 'activity' && deptCan('activity')) return renderDepartmentActivity();
     if (nodeId === 'deputies' && departmentPageCache.canEdit) return renderDepartmentDeputies();
+    if (nodeId === 'ranks' && department.ranksEnabled && deptCan('ranks')) return renderDepartmentRanks();
     if (nodeId === 'rules') return renderDepartmentRules();
     if (nodeId === 'tests' && deptCan('tests')) return renderDepartmentTests(departmentPageCache.subId);
     const node = sections.find((item) => item.id === nodeId);
@@ -9501,7 +9558,7 @@
     if (key === 'members') {
       if (!members.length) return '<p class="dept-widget-empty">Zatím tu nikdo není.</p>';
       const shown = members.slice(0, 8);
-      return `<ul class="dept-widget-list">${shown.map((member) => `<li><span>${escapeHtml(member.fullName)}</span>${member.isChief ? '<span class="dept-chip">Chief</span>' : member.isDeputy ? '<span class="dept-chip deputy">Zástupce</span>' : `<small>${escapeHtml(member.callsign)}</small>`}</li>`).join('')}</ul>
+      return `<ul class="dept-widget-list">${shown.map((member) => `<li><span>${escapeHtml(member.fullName)}</span>${member.isChief ? '<span class="dept-chip">Chief</span>' : member.isDeputy ? '<span class="dept-chip deputy">Zástupce</span>' : deptRankChip(member.rankId) || `<small>${escapeHtml(member.callsign)}</small>`}</li>`).join('')}</ul>
         ${members.length > shown.length ? `<p class="dept-widget-more">a dalších ${members.length - shown.length}</p>` : ''}`;
     }
     if (key === 'recent') {
@@ -9711,11 +9768,12 @@
     const link = (key, iconName, label, badge = '') => `<a class="nav-link${(nodeId || null) === key ? ' active' : ''}" href="${departmentHref(key)}"><span>${icon(iconName)}</span>${label}${badge}</a>`;
     const badge = (count, title) => (count ? `<em class="nav-badge" title="${escapeHtml(title)}">${count}</em>` : '');
     const others = state.myDepartments.filter((item) => item.id !== department.id);
+    const myRank = deptRanksOn() ? deptRankName(members.find((member) => member.discordId === state.userId)?.rankId) : '';
     host.innerHTML = `
       <a class="dept-side-back" href="#home"><span aria-hidden="true">←</span> Zpět na hlavní stranu</a>
       <div class="dept-side-head">
         ${departmentMarkHtml(department, 'dept-side-mark')}
-        <span><b>${escapeHtml(department.name)}</b><small>${role} · ${czechCount(members.length, 'člen', 'členové', 'členů')}</small></span>
+        <span><b>${escapeHtml(department.name)}</b><small>${role}${myRank ? ` · ${escapeHtml(myRank)}` : ''} · ${czechCount(members.length, 'člen', 'členové', 'členů')}</small></span>
       </div>
       <nav class="main-nav dept-side-nav" aria-label="Menu oddělení">
         ${link(null, 'home', 'Přehled')}
@@ -9728,6 +9786,7 @@
         ${deptCan('activity') ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
         ${link('people', deptCan('people') ? 'users' : 'folder', deptCan('people') ? 'Zaměstnanci' : 'Moje složka')}
         ${deptCan('tests') ? link('tests', 'clipboard', 'Testy oddělení') : ''}
+        ${department.ranksEnabled && deptCan('ranks') ? link('ranks', 'award', 'Hodnosti') : ''}
         ${department.coronerEnabled ? link('deaths', 'clipboard', 'Záznamy o úmrtí') : ''}
         ${department.uniformsEnabled ? link('uniforms', 'shirt', 'Oblečení') : ''}
         ${departmentTree().length ? '<div class="nav-heading">Sekce</div>' : ''}
@@ -9821,7 +9880,7 @@
     }
     const card = (person, former = false) => `<a class="df-person${former ? ' former' : ''}" href="${departmentHref('people')}/${encodeURIComponent(person.discordId)}">
       <span class="df-avatar" aria-hidden="true">${escapeHtml(departmentInitials(person.fullName))}</span>
-      <span class="df-person-text"><b>${escapeHtml(person.fullName)}</b><small>${escapeHtml(person.callsign || '')}${person.isChief ? ' · Chief' : ''}</small></span>
+      <span class="df-person-text"><b>${escapeHtml(person.fullName)}</b><small>${escapeHtml(person.callsign || '')}${person.isChief ? ' · Chief' : ''}${!former && deptRanksOn() && deptRankName(departmentPageCache.members.find((member) => member.discordId === person.discordId)?.rankId) ? ` · ${escapeHtml(deptRankName(departmentPageCache.members.find((member) => member.discordId === person.discordId)?.rankId))}` : ''}</small></span>
       <span class="df-count">${person.items ? `${icon('folder')}${person.items}` : '<em>prázdná</em>'}</span>
     </a>`;
     body.innerHTML = `
@@ -10268,7 +10327,7 @@
     body.innerHTML = `
       ${canBuild ? `<div class="qa-toolbar"><a class="btn primary" href="${formsHref('new')}">+ Nový formulář</a></div>` : ''}
       <div class="dp-list">${forms.map((form) => `<article class="dp-card${form.active ? '' : ' df-inactive'}">
-        <div class="dp-head"><b>${escapeHtml(form.title)}</b><span class="dp-tools">
+        <div class="dp-head"><b>${escapeHtml(form.title)} ${canEdit ? deptLimitedChip(form.visibleRanks) : ''}</b><span class="dp-tools">
           ${form.active ? `<a class="btn primary small" href="${formsHref(`fill-${form.id}`)}">Vyplnit</a>` : '<span class="df-share">Skrytý — členové ho nevidí</span>'}
           ${canBuild ? `<a class="btn ghost small" href="${formsHref(`edit-${form.id}`)}">Upravit</a>` : ''}
         </span></div>
@@ -10306,6 +10365,7 @@
         <ol class="qa-cards" id="ffCards">${fields.map(fieldCard).join('')}</ol>
         <button type="button" class="qa-add" id="ffAdd">+ Přidat pole</button>
         <label class="dt-check"><input type="checkbox" id="ffActive"${!form || form.active ? ' checked' : ''}> Členové formulář vidí a můžou ho vyplňovat</label>
+        ${deptVisibilityHtml(form ? form.visibleRanks : null)}
         <div class="qa-savebar">
           <span class="qa-status">${form ? 'Úpravy se projeví u nových záznamů; vyplněné zůstanou, jak byly.' : 'Nový formulář'}</span>
           ${form ? '<button type="button" class="btn ghost danger" id="ffDelete">Smazat formulář</button>' : ''}
@@ -10337,14 +10397,17 @@
       refresh();
       $('.ff-label', list.lastElementChild).focus();
     };
+    bindDeptVisibility($('#ffEditor'));
     $('#ffSave').onclick = async () => {
+      let visibleRanks;
+      try { visibleRanks = readDeptVisibility($('#ffEditor')); } catch (error) { alert(error.message); return; }
       const payload = $$('.ff-card', list).map((card) => ({
         key: card.dataset.key || undefined, type: $('.ff-type', card).value, label: $('.ff-label', card).value,
         required: $('.ff-req', card).checked, options: $('.ff-opts', card).value.split('\n'),
       }));
       $('#ffSave').disabled = true;
       try {
-        await postJson('/api/department/forms', { departmentId: department.id, id: form?.id, title: $('#ffTitle').value, description: $('#ffDesc').value, fields: payload, active: $('#ffActive').checked });
+        await postJson('/api/department/forms', { departmentId: department.id, id: form?.id, title: $('#ffTitle').value, description: $('#ffDesc').value, fields: payload, active: $('#ffActive').checked, visibleRanks });
         showToast('Formulář uložen.');
         location.hash = formsHref().slice(1);
       } catch (error) { alert(error.message); $('#ffSave').disabled = false; }
@@ -10445,6 +10508,79 @@
   }
 
   // ----- "Zástupci" (optional): the Chief picks deputies and what each may do -----
+  // ----- "Hodnosti": the Chief names the ranks, hands them out (deputies with the right may hand out) -----
+  async function renderDepartmentRanks() {
+    const { department, members, canEdit } = departmentPageCache;
+    const body = deptNodeShell('ranks', 'Hodnosti', canEdit
+      ? 'Vlastní hodnosti oddělení (třeba Učeň, Junior, Senior). Nemají pořadí ani práva — slouží k tomu, aby šlo sekce, formuláře, oznámení a kapitoly předpisů ukázat jen někomu. Hodnosti vidí jen členové oddělení.'
+      : 'Přiděl členům oddělení hodnost. Seznam hodností spravuje Chief.');
+    let stages = [];
+    if (canEdit) {
+      try {
+        const checklist = await fetchJson(`/api/department/checklist?departmentId=${encodeURIComponent(department.id)}`);
+        stages = [...new Set(checklist.tasks.map((task) => task.stage).filter(Boolean))];
+      } catch { stages = []; }
+    }
+    const ranks = (departmentPageCache.ranks || []).map((rank) => ({ ...rank }));
+    const people = members.filter((member) => !member.isChief);
+    const rankRow = (rank) => `<li class="dr-row" data-id="${escapeHtml(rank.id || '')}">
+      <input type="text" class="dr-name" maxlength="40" value="${escapeHtml(rank.name || '')}" placeholder="např. Učeň" aria-label="Název hodnosti">
+      ${stages.length || rank.stage ? `<label class="dr-stage"><span>Po splnění fáze Postupu</span><select class="dr-stage-select"><option value="">— ručně —</option>${[...new Set([...stages, ...(rank.stage ? [rank.stage] : [])])].map((stage) => `<option value="${escapeHtml(stage)}"${stage === rank.stage ? ' selected' : ''}>${escapeHtml(stage)}</option>`).join('')}</select></label>` : ''}
+      <button type="button" class="btn ghost small danger" data-dr-remove aria-label="Odebrat hodnost">Odebrat</button>
+    </li>`;
+    body.innerHTML = `
+      ${canEdit ? `<section class="dr-manage">
+        <h2 class="df-subhead">Seznam hodností</h2>
+        <ol class="dr-list" id="drList">${ranks.map(rankRow).join('')}</ol>
+        <div class="dr-actions">
+          <button type="button" class="qa-add" id="drAdd">+ Přidat hodnost</button>
+          <button type="button" class="btn primary" id="drSave">Uložit hodnosti</button>
+        </div>
+        <small class="df-meta">${stages.length ? 'Když u hodnosti vybereš fázi Postupu, člen ji dostane sám, jakmile má celou fázi splněnou (zpátky na hodnost dřívější fáze ho to nevrátí).' : 'Až budeš mít v Postupu úkoly rozdělené do fází, půjde hodnost dávat automaticky po splnění fáze.'} Smazaná hodnost zmizí lidem i ze všech „Kdo to uvidí“; co pak nezůstane pro žádnou hodnost, uvidí jen vedení.</small>
+      </section>` : ''}
+      <h2 class="df-subhead">Členové</h2>
+      ${ranks.length ? `<div class="dr-members">${people.map((member) => `<label class="dr-member">
+        <span><b>${escapeHtml(member.fullName)}</b><small>${escapeHtml(member.callsign)}${member.isDeputy ? ' · Zástupce' : ''}</small></span>
+        <select data-dr-member="${escapeHtml(member.discordId)}"><option value="">— bez hodnosti —</option>${ranks.map((rank) => `<option value="${escapeHtml(rank.id)}"${rank.id === member.rankId ? ' selected' : ''}>${escapeHtml(rank.name)}</option>`).join('')}</select>
+      </label>`).join('') || '<div class="empty-card">Oddělení zatím nemá žádné členy.</div>'}</div>` : `<div class="empty-card">${canEdit ? 'Nejdřív vytvoř aspoň jednu hodnost nahoře.' : 'Chief zatím nevytvořil žádnou hodnost.'}</div>`}`;
+
+    if (canEdit) {
+      const list = $('#drList');
+      $('#drAdd').onclick = () => {
+        list.insertAdjacentHTML('beforeend', rankRow({ name: '', stage: '' }));
+        $('.dr-name', list.lastElementChild).focus();
+      };
+      list.addEventListener('click', (event) => {
+        const row = event.target.closest('[data-dr-remove]')?.closest('.dr-row');
+        if (!row) return;
+        const holders = row.dataset.id ? members.filter((member) => member.rankId === row.dataset.id).length : 0;
+        if (holders && !confirm(`Hodnost má ${czechCount(holders, 'člověk', 'lidé', 'lidí')}. Po uložení o ni přijdou. Pokračovat?`)) return;
+        row.remove();
+      });
+      $('#drSave').onclick = async (event) => {
+        const button = event.currentTarget;
+        const payload = $$('.dr-row', list).map((row) => ({ id: row.dataset.id || undefined, name: $('.dr-name', row).value, stage: $('.dr-stage-select', row)?.value || '' })).filter((rank) => rank.name.trim());
+        button.disabled = true;
+        try {
+          await postJson('/api/department/ranks', { departmentId: department.id, ranks: payload });
+          showToast('Hodnosti uloženy.');
+          rerenderDepartment();
+        } catch (error) { alert(error.message); button.disabled = false; }
+      };
+    }
+    $$('[data-dr-member]', body).forEach((select) => select.onchange = async () => {
+      const member = members.find((item) => item.discordId === select.dataset.drMember);
+      const previous = member.rankId || '';
+      select.disabled = true;
+      try {
+        const result = await postJson('/api/department/rank', { departmentId: department.id, discordId: member.discordId, rankId: select.value || null });
+        member.rankId = result.rankId;
+        showToast(result.rankId ? `${member.fullName}: ${deptRankName(result.rankId)}` : `${member.fullName}: bez hodnosti`);
+      } catch (error) { alert(error.message); select.value = previous; }
+      select.disabled = false;
+    });
+  }
+
   async function renderDepartmentDeputies() {
     const { department, members } = departmentPageCache;
     const body = deptNodeShell('deputies', 'Zástupci', 'Volitelné — když nechceš všechno dělat sám/sama, jmenuj zástupce a vyber, co smí. Nastavení oddělení, sekce, sestavování formulářů, seznam úkolů Postupu, vytváření oprávnění a jmenování zástupců zůstávají jen tobě.');
@@ -10526,7 +10662,7 @@
     const { canEdit, announcements } = data;
     const item = (entry) => `<article class="dn-item${entry.active ? '' : ' ended'}">
       <div class="dn-head">
-        <span>${entry.requiresAck ? '<span class="dn-chip">Povinné</span>' : ''}${escapeHtml(entry.author || '')} · ${escapeHtml(formatEditDate(entry.createdAt))}</span>
+        <span>${entry.requiresAck ? '<span class="dn-chip">Povinné</span>' : ''}${canEdit ? deptLimitedChip(entry.visibleRanks) : ''}${escapeHtml(entry.author || '')} · ${escapeHtml(formatEditDate(entry.createdAt))}</span>
         ${canEdit ? `<span class="dn-tools">
           ${entry.requiresAck && entry.active ? `<button type="button" class="btn ghost small" data-dn-remind="${escapeHtml(entry.id)}">Připomenout</button><button type="button" class="btn ghost small" data-dn-close="${escapeHtml(entry.id)}">Uzavřít</button>` : ''}
           <button type="button" class="btn ghost small danger" data-dn-delete="${escapeHtml(entry.id)}">Smazat</button>
@@ -10545,6 +10681,7 @@
           <label class="dt-check"><input type="checkbox" id="dnAck"> Povinné — členové musí potvrdit „Beru na vědomí“</label>
           <label class="dn-days" id="dnDaysWrap">Zobrazovat <select id="dnDays">${[3, 7, 14, 30].map((days) => `<option value="${days}"${days === 14 ? ' selected' : ''}>${days} dní</option>`).join('')}</select></label>
         </div>
+        ${deptVisibilityHtml(null)}
         <p class="content-editor-error" id="dnError" role="alert" hidden></p>
         <div class="ct-actions"><button type="button" class="btn primary" id="dnSend">Poslat členům oddělení</button></div>
       </form>` : ''}
@@ -10554,14 +10691,18 @@
       bindDraft($('#dnText'), `dept-news:${department.id}`);
       attachTextCheck($('#dnText'));
       $('#dnAck').onchange = () => { $('#dnDaysWrap').hidden = $('#dnAck').checked; };
+      bindDeptVisibility($('#dnForm'));
       $('#dnSend').onclick = async () => {
         const error = $('#dnError');
         error.hidden = true;
         const requireAck = $('#dnAck').checked;
-        if (!confirm(`Poslat ${requireAck ? 'povinné ' : ''}oznámení všem členům oddělení ${department.name}?`)) return;
+        let visibleRanks;
+        try { visibleRanks = readDeptVisibility($('#dnForm')); } catch (err) { error.textContent = err.message; error.hidden = false; return; }
+        const audience = visibleRanks ? `členům s hodností ${visibleRanks.map(deptRankName).join(', ')}` : `všem členům oddělení ${department.name}`;
+        if (!confirm(`Poslat ${requireAck ? 'povinné ' : ''}oznámení ${audience}?`)) return;
         $('#dnSend').disabled = true;
         try {
-          await postJson('/api/department/announcements', { departmentId: department.id, message: $('#dnText').value, requireAck, days: Number($('#dnDays').value) });
+          await postJson('/api/department/announcements', { departmentId: department.id, message: $('#dnText').value, requireAck, days: Number($('#dnDays').value), visibleRanks });
           $('#dnText').value = '';
           $('#dnText').dispatchEvent(new Event('input', { bubbles: true }));
           showToast('Oznámení odesláno.');
@@ -10684,7 +10825,7 @@
     body.innerHTML = `
       <div class="dc-summary">
         ${checklistProgressHtml(summary)}
-        <p>${summary.complete ? '🎉 Máš splněné všechny úkoly.' : summary.stage ? `Teď jsi ve fázi <b>${escapeHtml(summary.stage)}</b>.` : `Zbývá ${czechCount(summary.total - summary.count, 'úkol', 'úkoly', 'úkolů')}.`}</p>
+        <p>${summary.complete ? '🎉 Máš splněné všechny úkoly.' : summary.stage ? `Teď jsi ve fázi <b>${escapeHtml(summary.stage)}</b>.` : `Zbývá ${czechCount(summary.total - summary.count, 'úkol', 'úkoly', 'úkolů')}.`}${deptRanksOn() && deptRankName(departmentPageCache.members.find((member) => member.discordId === me.discordId)?.rankId) ? ` Tvoje hodnost: <b>${escapeHtml(deptRankName(departmentPageCache.members.find((member) => member.discordId === me.discordId)?.rankId))}</b>.` : ''}</p>
       </div>
       ${checklistListHtml(tasks, me.done, false)}`;
   }
@@ -10702,7 +10843,7 @@
         const open = deptChecklistOpen === member.discordId;
         return `<div class="dc-member${open ? ' open' : ''}" data-dc-member="${escapeHtml(member.discordId)}">
           <button type="button" class="dc-member-head" aria-expanded="${open}">
-            <span class="dc-member-name"><b>${escapeHtml(member.fullName)}</b><small>${escapeHtml(member.callsign)}${summary.complete ? ' · ✔ vše splněno' : summary.stage ? ` · ${escapeHtml(summary.stage)}` : ''}</small></span>
+            <span class="dc-member-name"><b>${escapeHtml(member.fullName)}</b><small>${escapeHtml(member.callsign)}${deptRanksOn() && deptRankName(departmentPageCache.members.find((item) => item.discordId === member.discordId)?.rankId) ? ` · ${escapeHtml(deptRankName(departmentPageCache.members.find((item) => item.discordId === member.discordId)?.rankId))}` : ''}${summary.complete ? ' · ✔ vše splněno' : summary.stage ? ` · ${escapeHtml(summary.stage)}` : ''}</small></span>
             ${checklistProgressHtml(summary)}
           </button>
           ${open ? `<div class="dc-member-body">${checklistListHtml(tasks, member.done, true)}</div>` : ''}
@@ -10722,8 +10863,14 @@
       try {
         const result = await postJson('/api/department/checklist/progress', { departmentId: departmentPageCache.department.id, discordId: member.discordId, taskId, done: !wasDone });
         if (result.done) member.done[taskId] = result.done; else delete member.done[taskId];
-        if (result.allDone) showToast(`${member.fullName} má splněné všechny úkoly 🎉`);
-        else if (result.granted?.length) showToast(`Fáze splněna — ${member.fullName} získal/a: ${result.granted.join(', ')}`);
+        const gained = [...(result.granted || []), ...(result.rankGranted ? [`hodnost ${result.rankGranted}`] : [])];
+        if (result.rankGranted) {
+          const cached = departmentPageCache.members.find((item) => item.discordId === member.discordId);
+          const rank = (departmentPageCache.ranks || []).find((item) => item.name === result.rankGranted);
+          if (cached && rank) cached.rankId = rank.id;
+        }
+        if (result.allDone) showToast(`${member.fullName} má splněné všechny úkoly 🎉${gained.length ? ` Získal/a: ${gained.join(', ')}` : ''}`);
+        else if (gained.length) showToast(`Fáze splněna — ${member.fullName} získal/a: ${gained.join(', ')}`);
         drawDepartmentProgressMembers(body);
       } catch (error) { alert(error.message); button.disabled = false; }
     });
@@ -10937,7 +11084,8 @@
     host.innerHTML = `<form class="dt-assign" id="dtAssign" onsubmit="return false">
       <fieldset><legend>Komu</legend>
         <label class="dt-check dt-all"><input type="checkbox" id="dtAllMembers"> Všichni členové</label>
-        <div class="dt-checks">${members.map((member) => `<label class="dt-check"><input type="checkbox" name="dtMember" value="${escapeHtml(member.discordId)}"> ${escapeHtml(member.fullName)} <small>${escapeHtml(member.callsign)}${member.isChief ? ' · Chief' : ''}</small></label>`).join('')}</div>
+        ${deptRanksOn() && (departmentPageCache.ranks || []).some((rank) => members.some((member) => member.rankId === rank.id)) ? `<div class="dt-rank-pick"><small>Vybrat podle hodnosti:</small>${departmentPageCache.ranks.filter((rank) => members.some((member) => member.rankId === rank.id)).map((rank) => `<button type="button" class="btn ghost small" data-dt-rank="${escapeHtml(rank.id)}">${escapeHtml(rank.name)}</button>`).join('')}</div>` : ''}
+        <div class="dt-checks">${members.map((member) => `<label class="dt-check"><input type="checkbox" name="dtMember" value="${escapeHtml(member.discordId)}" data-rank="${escapeHtml(member.rankId || '')}"> ${escapeHtml(member.fullName)} <small>${escapeHtml(member.callsign)}${member.isChief ? ' · Chief' : ''}${deptRankName(member.rankId) && deptRanksOn() ? ` · ${escapeHtml(deptRankName(member.rankId))}` : ''}</small></label>`).join('')}</div>
       </fieldset>
       <fieldset><legend>Z jakých otázek</legend>
         <div class="dt-checks">${usable.map((section) => `<label class="dt-check"><input type="checkbox" name="dtSection" value="${escapeHtml(section.id)}" data-count="${(banks[section.id] || []).length}" checked> ${escapeHtml(section.title)} <small>${czechCount((banks[section.id] || []).length, 'otázka', 'otázky', 'otázek')}</small></label>`).join('')}</div>
@@ -10956,6 +11104,10 @@
     };
     form.addEventListener('change', refresh);
     $('#dtAllMembers').onchange = (event) => { $$('[name="dtMember"]', form).forEach((input) => { input.checked = event.target.checked; }); refresh(); };
+    $$('[data-dt-rank]', form).forEach((button) => button.onclick = () => {
+      $$('[name="dtMember"]', form).forEach((input) => { if (input.dataset.rank === button.dataset.dtRank) input.checked = true; });
+      refresh();
+    });
     $('#dtSend').onclick = async () => {
       const error = $('#dtError');
       error.hidden = true;
@@ -10997,7 +11149,7 @@
     const bodyHtml = isSection
       ? `${node.content ? `<div class="dept-section-body">${markdownToHtml(node.content, `dept-${node.id}`)}</div>` : ''}
         <div class="dept-page-list">
-          ${pages.map((page) => `<a class="dept-page-link" href="${departmentHref(page.id)}"><b>${escapeHtml(page.title)}</b><small>${escapeHtml(stripMarkdown(page.content || '').slice(0, 140))}</small></a>`).join('')
+          ${pages.map((page) => `<a class="dept-page-link" href="${departmentHref(page.id)}"><b>${escapeHtml(page.title)} ${deptLimitedChip(page.visibleRanks)}</b><small>${escapeHtml(stripMarkdown(page.content || '').slice(0, 140))}</small></a>`).join('')
             || `<div class="empty-card">${canEdit ? 'Sekce zatím nemá žádnou stránku — přidej první přes „Stránka“.' : 'Zatím tu nic není.'}</div>`}
         </div>`
       : `<div class="dept-section-body">${markdownToHtml(node.content, `dept-${node.id}`)}</div>
@@ -11017,6 +11169,7 @@
           <p class="dept-crumb"><a href="${departmentHref(null)}">${escapeHtml(department.name)}</a>${section ? ` › <a href="${departmentHref(section.id)}">${escapeHtml(section.title)}</a>` : ''}</p>
           <div class="dept-node-head">
             <h1>${escapeHtml(node.title)}</h1>
+            ${deptLimitedChip(node.visibleRanks)}
             ${actions}
           </div>
           <div id="deptEditorPanel"></div>
@@ -11126,6 +11279,7 @@
       <input type="text" class="content-editor-title" placeholder="${isSection ? 'Název sekce, např. Protokoly' : 'Název stránky, např. STEMI'}" value="${node ? escapeHtml(node.title) : ''}" maxlength="100">
       <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="${isSection ? 'Úvodní text sekce' : 'Text stránky'}" placeholder="${isSection ? 'Úvodní text sekce (nepovinné) — zobrazí se nad seznamem stránek.' : ''}"></textarea>
       <div class="content-editor-preview" hidden></div>
+      ${deptVisibilityHtml(node ? node.visibleRanks : null)}
       <p class="content-editor-error" role="alert" hidden></p>
       <div class="content-editor-actions">
         <button class="btn primary small" type="button" data-ce="save">Uložit</button>
@@ -11143,6 +11297,7 @@
     const buttons = $$('[data-ce]', editor);
     textarea.value = node ? node.content : '';
     enhanceMarkdownEditor(editor);
+    bindDeptVisibility(editor);
     const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`; };
     autosize();
     textarea.addEventListener('input', autosize);
@@ -11157,13 +11312,15 @@
       const title = titleInput.value.trim();
       const content = textarea.value.trim();
       if (!title) { showError(isSection ? 'Vyplň název sekce.' : 'Vyplň název stránky.'); return; }
+      let visibleRanks;
+      try { visibleRanks = readDeptVisibility(editor); } catch (error) { showError(error.message); return; }
       setBusy(true);
       try {
         const response = await fetch('/api/department/sections', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ departmentId: departmentPageCache.id, id: node?.id, parentId: node ? undefined : (parentId || undefined), title, content }),
+          body: JSON.stringify({ departmentId: departmentPageCache.id, id: node?.id, parentId: node ? undefined : (parentId || undefined), title, content, visibleRanks }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
@@ -11244,6 +11401,10 @@
       <fieldset class="dept-settings-group">
         <legend>Oblečení</legend>
         <label class="dept-uniforms-toggle"><input type="checkbox" id="deptUniformsEnabled"${department.uniformsEnabled ? ' checked' : ''}> Zobrazit sekci „Oblečení“ s uniformami oddělení</label>
+      </fieldset>
+      <fieldset class="dept-settings-group">
+        <legend>Hodnosti</legend>
+        <label class="dept-uniforms-toggle"><input type="checkbox" id="deptRanksEnabled"${department.ranksEnabled ? ' checked' : ''}> Používat hodnosti v oddělení (např. Učeň, Junior…). U sekcí, formulářů, oznámení a předpisů pak jde vybrat, které hodnosti je uvidí. Hodnosti se ukazují jen uvnitř oddělení a nedávají žádná práva.</label>
       </fieldset>
       ${state.isAdmin ? `<fieldset class="dept-settings-group">
         <legend>Záznamy o úmrtí</legend>
@@ -11341,12 +11502,14 @@
             announcement: $('#deptAnnouncementInput', editor).value.trim(),
             pinned: pinnedIds,
             uniformsEnabled: $('#deptUniformsEnabled', editor).checked,
+            ranksEnabled: $('#deptRanksEnabled', editor).checked,
             ...($('#deptCoronerEnabled', editor) ? { coronerEnabled: $('#deptCoronerEnabled', editor).checked } : {}),
           }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
         editor.remove();
+        if (result.ranksEnabled && !department.ranksEnabled) showToast('Hodnosti zapnuté — vytvoříš je v menu „Hodnosti“.');
         await rerenderDepartment();
       } catch (error) {
         showError(error.message);

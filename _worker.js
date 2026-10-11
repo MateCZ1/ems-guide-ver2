@@ -286,6 +286,8 @@ async function route(request, env) {
   if (url.pathname === '/api/department/folders' && request.method === 'GET') return listDepartmentFolders(request, env, session);
   if (url.pathname === '/api/department/forms' && request.method === 'GET') return listDepartmentForms(request, env, session);
   if (url.pathname === '/api/department/deputies' && request.method === 'GET') return listDepartmentDeputies(request, env, session);
+  if (url.pathname === '/api/department/ranks' && request.method === 'POST') return saveDepartmentRanks(request, env, session);
+  if (url.pathname === '/api/department/rank' && request.method === 'POST') return assignDepartmentRank(request, env, session);
   if (url.pathname === '/api/department/deputies' && request.method === 'POST') return saveDepartmentDeputy(request, env, session);
   if (url.pathname === '/api/department/deputies' && request.method === 'DELETE') return removeDepartmentDeputy(request, env, session);
   if (url.pathname === '/api/department/forms' && request.method === 'POST') return saveDepartmentForm(request, env, session);
@@ -759,16 +761,17 @@ const ANNOUNCEMENT_ID_PREFIX = 'announcement:';
 async function activeMemberViewers(env) {
   const [{ results: members }, { results: memberships }] = await Promise.all([
     env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY full_name COLLATE NOCASE').all(),
-    env.DB.prepare('SELECT discord_id, department_id, is_chief FROM roster_member_departments').all(),
+    env.DB.prepare('SELECT discord_id, department_id, is_chief, rank_id FROM roster_member_departments').all(),
   ]);
   const viewers = new Map((members || []).map((row) => [row.discord_id, {
-    id: row.discord_id, tag: row.tag, name: row.full_name, label: `${row.tag}-${row.number} ${row.full_name}`, departments: new Set(), chiefOf: new Set(),
+    id: row.discord_id, tag: row.tag, name: row.full_name, label: `${row.tag}-${row.number} ${row.full_name}`, departments: new Set(), chiefOf: new Set(), ranks: new Set(),
   }]));
   for (const row of (memberships || [])) {
     const viewer = viewers.get(row.discord_id);
     if (!viewer) continue;
     viewer.departments.add(row.department_id);
     if (row.is_chief) viewer.chiefOf.add(row.department_id);
+    if (row.rank_id) viewer.ranks.add(row.rank_id);
   }
   return viewers;
 }
@@ -4100,6 +4103,7 @@ async function deleteRosterDepartment(request, env, session) {
     env.DB.prepare('DELETE FROM department_section_history WHERE department_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM department_section_attachments WHERE department_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM department_postings WHERE department_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM department_ranks WHERE department_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM department_accreditation_requests WHERE department_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM uniform_images WHERE uniform_id IN (SELECT id FROM uniforms WHERE department_id = ?1)').bind(id),
     env.DB.prepare('DELETE FROM uniforms WHERE department_id = ?1').bind(id),
@@ -4388,25 +4392,27 @@ async function getDepartmentPage(request, env, session) {
   const url = new URL(request.url);
   const departmentId = String(url.searchParams.get('id') || '').trim();
   if (!departmentId) return json({ ok: false, error: 'Chybí oddělení.' }, 400);
-  const department = await env.DB.prepare('SELECT id, name, widgets, announcement, pinned_pages, uniforms_enabled, coroner_enabled, logo_key, logo_updated_at FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const department = await env.DB.prepare('SELECT id, name, widgets, announcement, pinned_pages, uniforms_enabled, coroner_enabled, logo_key, logo_updated_at, ranks_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
   const canEdit = await canEditDepartment(env, session, departmentId);
-  const [myDeputy, { results: deputyRows }] = await Promise.all([
+  const [myDeputy, { results: deputyRows }, scope, ranks] = await Promise.all([
     canEdit ? null : deputyRights(env, session.sub, departmentId),
     env.DB.prepare('SELECT discord_id FROM department_deputies WHERE department_id = ?1').bind(departmentId).all(),
+    rankScope(env, session, departmentId),
+    department.ranks_enabled ? departmentRanks(env, departmentId) : [],
   ]);
   const deputyIds = new Set((deputyRows || []).map((row) => row.discord_id));
 
   const [{ results: memberRows }, { results: sectionRows }, { results: attachmentRows }, { results: postingRows }, pendingRow] = await Promise.all([
     env.DB.prepare(
-      `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rm.phone, rmd.is_chief
+      `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rm.phone, rmd.is_chief, rmd.rank_id
        FROM roster_member_departments rmd
        JOIN roster_members rm ON rm.discord_id = rmd.discord_id AND rm.active = 1
        WHERE rmd.department_id = ?1
        ORDER BY rmd.is_chief DESC, rm.full_name ASC`
     ).bind(departmentId).all(),
-    env.DB.prepare('SELECT id, parent_id, title, content, sort_order, created_by_name, updated_at FROM department_sections WHERE department_id = ?1 ORDER BY sort_order ASC, updated_at ASC').bind(departmentId).all(),
+    env.DB.prepare('SELECT id, parent_id, title, content, sort_order, created_by_name, updated_at, visible_ranks FROM department_sections WHERE department_id = ?1 ORDER BY sort_order ASC, updated_at ASC').bind(departmentId).all(),
     env.DB.prepare('SELECT id, section_id, filename, content_type, size, uploaded_by_name, uploaded_at FROM department_section_attachments WHERE department_id = ?1 ORDER BY uploaded_at ASC').bind(departmentId).all(),
     env.DB.prepare('SELECT id, title, created_at FROM department_postings WHERE department_id = ?1 ORDER BY created_at DESC LIMIT 5').bind(departmentId).all(),
     canEdit
@@ -4414,7 +4420,8 @@ async function getDepartmentPage(request, env, session) {
       : null,
   ]);
 
-  const pageIds = new Set((sectionRows || []).filter((row) => row.parent_id).map((row) => row.id));
+  const visibleSections = visibleDepartmentSections(sectionRows || [], scope);
+  const pageIds = new Set(visibleSections.filter((row) => row.parent_id).map((row) => row.id));
   const storedWidgets = parseJsonList(department.widgets);
   const widgets = storedWidgets
     ? [...new Set(storedWidgets.filter((key) => DEPARTMENT_WIDGET_KEYS.includes(key)))]
@@ -4433,7 +4440,8 @@ async function getDepartmentPage(request, env, session) {
 
   return json({
     ok: true,
-    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled), logoUrl: departmentLogoUrl(department) },
+    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled), logoUrl: departmentLogoUrl(department), ranksEnabled: Boolean(department.ranks_enabled) },
+    ranks,
     canEdit,
     // what this person may do here: everything for the Chief/admin, the picked rights for a deputy
     myRights: canEdit ? Object.keys(DEPUTY_RIGHTS) : [...(myDeputy || [])],
@@ -4445,15 +4453,17 @@ async function getDepartmentPage(request, env, session) {
       phone: row.phone || '',
       isChief: Boolean(row.is_chief),
       isDeputy: deputyIds.has(row.discord_id),
+      rankId: department.ranks_enabled ? row.rank_id || null : null,
     })),
     recruitment: {
       postings: (postingRows || []).map((row) => ({ id: row.id, title: row.title, createdAt: row.created_at })),
       pendingCount: pendingRow ? (pendingRow.n || 0) : null,
     },
-    sections: (sectionRows || []).map((row) => ({
+    sections: visibleSections.map((row) => ({
       id: row.id,
       parentId: row.parent_id || null,
       title: row.title,
+      visibleRanks: department.ranks_enabled ? parseRankList(row.visible_ranks) : null,
       content: row.content,
       order: row.sort_order,
       updatedBy: row.created_by_name || '',
@@ -4461,6 +4471,12 @@ async function getDepartmentPage(request, env, session) {
       attachments: attachmentsBySection.get(row.id) || [],
     })),
   });
+}
+
+// A page is hidden whenever its section is.
+function visibleDepartmentSections(rows, scope) {
+  const allowed = new Set(rows.filter((row) => !row.parent_id && rankAllows(scope, row.visible_ranks)).map((row) => row.id));
+  return rows.filter((row) => (row.parent_id ? allowed.has(row.parent_id) && rankAllows(scope, row.visible_ranks) : allowed.has(row.id)));
 }
 
 async function saveDepartmentSection(request, env, session) {
@@ -4482,12 +4498,13 @@ async function saveDepartmentSection(request, env, session) {
 
   const nowIso = new Date().toISOString();
   const id = body?.id ? String(body.id) : crypto.randomUUID();
+  const visibleRanks = await cleanVisibleRanks(env, departmentId, body?.visibleRanks);
   if (body?.id) {
     // Editing never moves a node in the tree — only its title/text change.
     const existing = await env.DB.prepare('SELECT department_id FROM department_sections WHERE id = ?1').bind(id).first();
     if (!existing || existing.department_id !== departmentId) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
-    await env.DB.prepare('UPDATE department_sections SET title = ?2, content = ?3, created_by_id = ?4, created_by_name = ?5, updated_at = ?6 WHERE id = ?1')
-      .bind(id, title, content, session.sub, session.displayName || null, nowIso).run();
+    await env.DB.prepare('UPDATE department_sections SET title = ?2, content = ?3, created_by_id = ?4, created_by_name = ?5, updated_at = ?6, visible_ranks = ?7 WHERE id = ?1')
+      .bind(id, title, content, session.sub, session.displayName || null, nowIso, visibleRanks).run();
   } else {
     if (parentId) {
       // Two levels only: a page's parent must be a top-level section of this department.
@@ -4498,8 +4515,8 @@ async function saveDepartmentSection(request, env, session) {
     const max = await env.DB.prepare('SELECT MAX(sort_order) AS m FROM department_sections WHERE department_id = ?1 AND parent_id IS ?2').bind(departmentId, parentId).first();
     const order = (max?.m || 0) + 10;
     await env.DB.prepare(
-      'INSERT INTO department_sections (id, department_id, parent_id, title, content, sort_order, created_by_id, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)'
-    ).bind(id, departmentId, parentId, title, content, order, session.sub, session.displayName || null, nowIso).run();
+      'INSERT INTO department_sections (id, department_id, parent_id, title, content, sort_order, created_by_id, created_by_name, updated_at, visible_ranks) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)'
+    ).bind(id, departmentId, parentId, title, content, order, session.sub, session.displayName || null, nowIso, visibleRanks).run();
   }
   await recordDepartmentSectionHistory(env, session, id, departmentId, title, content, nowIso);
   await logActivity(env, session, 'department.section_save', `${department.name} — ${title}`, { departmentId });
@@ -4590,14 +4607,15 @@ async function saveDepartmentSettings(request, env, session) {
   const pageIds = new Set((pageRows || []).map((row) => row.id));
   if (requestedPinned.some((id) => !pageIds.has(id))) return json({ ok: false, error: 'Připnout jde jen stránky tohoto oddělení.' }, 400);
 
-  const current = await env.DB.prepare('SELECT uniforms_enabled, coroner_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const current = await env.DB.prepare('SELECT uniforms_enabled, coroner_enabled, ranks_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   const uniformsEnabled = typeof body?.uniformsEnabled === 'boolean' ? body.uniformsEnabled : Boolean(current?.uniforms_enabled);
+  const ranksEnabled = typeof body?.ranksEnabled === 'boolean' ? body.ranksEnabled : Boolean(current?.ranks_enabled);
   // Death records are sensitive: only an admin decides which department keeps them.
   const coronerEnabled = typeof body?.coronerEnabled === 'boolean' && isAdmin(session) ? body.coronerEnabled : Boolean(current?.coroner_enabled);
-  await env.DB.prepare('UPDATE roster_departments SET widgets = ?2, announcement = ?3, pinned_pages = ?4, uniforms_enabled = ?5, coroner_enabled = ?6 WHERE id = ?1')
-    .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0, coronerEnabled ? 1 : 0).run();
-  await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets });
-  return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled, coronerEnabled });
+  await env.DB.prepare('UPDATE roster_departments SET widgets = ?2, announcement = ?3, pinned_pages = ?4, uniforms_enabled = ?5, coroner_enabled = ?6, ranks_enabled = ?7 WHERE id = ?1')
+    .bind(departmentId, JSON.stringify(widgets), announcement, JSON.stringify(requestedPinned), uniformsEnabled ? 1 : 0, coronerEnabled ? 1 : 0, ranksEnabled ? 1 : 0).run();
+  await logActivity(env, session, 'department.settings_save', department.name, { departmentId, widgets, ranksEnabled });
+  return json({ ok: true, widgets, announcement, pinned: requestedPinned, uniformsEnabled, coronerEnabled, ranksEnabled });
 }
 
 // ---------- deputies of a department's Chief (optional) ----------
@@ -4615,6 +4633,7 @@ const DEPUTY_RIGHTS = {
   activity: 'Vyhlašovat kontroly aktivity',
   rules: 'Upravovat a zveřejňovat předpisy oddělení',
   accreditations: 'Vyřizovat žádosti o akreditaci',
+  ranks: 'Přidělovat hodnosti členům',
 };
 
 function parseDeputyRights(raw) {
@@ -4648,6 +4667,151 @@ async function departmentLeaders(env, departmentId, right) {
     env.DB.prepare('SELECT d.discord_id, d.rights FROM department_deputies d JOIN roster_member_departments m ON m.department_id = d.department_id AND m.discord_id = d.discord_id WHERE d.department_id = ?1').bind(departmentId).all(),
   ]);
   return [...new Set([...chiefs, ...(results || []).filter((row) => parseDeputyRights(row.rights).has(right)).map((row) => row.discord_id)])];
+}
+
+// ---------- department ranks ("Hodnosti") ----------
+// Optional, per department. Plain labels with no order and no rights: the
+// Chief creates them, the Chief (or a deputy with the right) hands them out
+// and a Postup phase can hand one out on its own. Sections, forms,
+// announcements and rule chapters can be limited to some ranks; a member
+// without a rank sees only what is for everyone. The Chief, deputies and
+// admins always see everything. When ranks are off, nothing is limited.
+const DEPARTMENT_RANKS_MAX = 20;
+
+// visible_ranks: NULL = everyone; a JSON list of rank ids; '[]' (all its
+// ranks were deleted) = only the department's leaders.
+function parseRankList(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.map(String) : null;
+  } catch { return null; }
+}
+
+// visibleRanks from a request → what to store (null = everyone)
+async function cleanVisibleRanks(env, departmentId, input) {
+  if (!departmentId || !Array.isArray(input) || !input.length) return null;
+  const [department, { results }] = await Promise.all([
+    env.DB.prepare('SELECT ranks_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first(),
+    env.DB.prepare('SELECT id FROM department_ranks WHERE department_id = ?1').bind(departmentId).all(),
+  ]);
+  if (!department?.ranks_enabled) return null;
+  const known = new Set((results || []).map((row) => row.id));
+  const ids = [...new Set(input.map(String))].filter((id) => known.has(id));
+  return ids.length ? JSON.stringify(ids) : null;
+}
+
+// For one viewer: (departmentId) => { all: true } where they see everything,
+// otherwise { all: false, rankId } (rankId null = no rank).
+async function rankScopes(env, session) {
+  const [{ results: enabledRows }, { results: mine }, { results: deputies }] = await Promise.all([
+    env.DB.prepare('SELECT id, ranks_enabled FROM roster_departments WHERE ranks_enabled = 1').all(),
+    env.DB.prepare('SELECT department_id, rank_id, is_chief FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    env.DB.prepare('SELECT department_id FROM department_deputies WHERE discord_id = ?1').bind(session.sub).all(),
+  ]);
+  const enabled = new Set((enabledRows || []).filter((row) => row.ranks_enabled).map((row) => row.id));
+  const membership = new Map((mine || []).map((row) => [row.department_id, row]));
+  const deputyOf = new Set((deputies || []).map((row) => row.department_id));
+  const admin = isAdmin(session);
+  return (departmentId) => {
+    const row = membership.get(departmentId);
+    if (!departmentId || !enabled.has(departmentId) || admin || row?.is_chief || deputyOf.has(departmentId)) return { all: true };
+    return { all: false, rankId: row?.rank_id || null };
+  };
+}
+
+async function rankScope(env, session, departmentId) {
+  return (await rankScopes(env, session))(departmentId);
+}
+
+function rankAllows(scope, raw) {
+  if (scope.all) return true;
+  const list = parseRankList(raw);
+  return list === null || (Boolean(scope.rankId) && list.includes(scope.rankId));
+}
+
+async function departmentRanks(env, departmentId) {
+  const { results } = await env.DB.prepare('SELECT id, name, stage FROM department_ranks WHERE department_id = ?1 ORDER BY sort_order ASC, name ASC').bind(departmentId).all();
+  return (results || []).map((row) => ({ id: row.id, name: row.name, stage: row.stage || '' }));
+}
+
+// The Chief saves the whole list at once; a removed rank is taken off its
+// holders and out of every "visible to" list (an item left with no rank
+// becomes visible to the leaders only, never to everyone).
+async function saveDepartmentRanks(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Hodnosti spravuje Chief oddělení.' }, 403);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+  const input = Array.isArray(body?.ranks) ? body.ranks : [];
+  if (input.length > DEPARTMENT_RANKS_MAX) return json({ ok: false, error: `Nejvýš ${DEPARTMENT_RANKS_MAX} hodností.` }, 400);
+  const existing = new Set((await departmentRanks(env, departmentId)).map((rank) => rank.id));
+  const ranks = input.map((rank) => ({
+    id: existing.has(String(rank?.id || '')) ? String(rank.id) : crypto.randomUUID(),
+    name: String(rank?.name || '').replace(/\s+/g, ' ').trim().slice(0, 40),
+    stage: String(rank?.stage || '').replace(/\s+/g, ' ').trim().slice(0, 80) || null,
+  })).filter((rank) => rank.name);
+  const names = new Set(ranks.map((rank) => rank.name.toLowerCase()));
+  if (names.size !== ranks.length) return json({ ok: false, error: 'Dvě hodnosti nemůžou mít stejný název.' }, 400);
+  const keep = new Set(ranks.map((rank) => rank.id));
+  const removed = [...existing].filter((id) => !keep.has(id));
+  const nowIso = new Date().toISOString();
+  const statements = [
+    ...ranks.map((rank, index) => env.DB.prepare(
+      `INSERT INTO department_ranks (id, department_id, name, stage, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+       ON CONFLICT(id) DO UPDATE SET name = ?3, stage = ?4, sort_order = ?5`
+    ).bind(rank.id, departmentId, rank.name, rank.stage, index, nowIso)),
+    ...(await forgetRankStatements(env, departmentId, removed)),
+  ];
+  for (let start = 0; start < statements.length; start += 40) await env.DB.batch(statements.slice(start, start + 40));
+  await logActivity(env, session, 'department.ranks_save', department.name, { departmentId, count: ranks.length, removed: removed.length });
+  return json({ ok: true, ranks: await departmentRanks(env, departmentId) });
+}
+
+async function forgetRankStatements(env, departmentId, removedIds) {
+  if (!removedIds.length) return [];
+  const removed = new Set(removedIds);
+  const statements = [
+    ...removedIds.map((id) => env.DB.prepare('DELETE FROM department_ranks WHERE id = ?1 AND department_id = ?2').bind(id, departmentId)),
+    ...removedIds.map((id) => env.DB.prepare('UPDATE roster_member_departments SET rank_id = NULL WHERE department_id = ?1 AND rank_id = ?2').bind(departmentId, id)),
+  ];
+  for (const table of ['department_sections', 'department_forms', 'announcements', 'internal_rules']) {
+    const { results } = await env.DB.prepare(`SELECT id, visible_ranks FROM ${table} WHERE department_id = ?1 AND visible_ranks IS NOT NULL`).bind(departmentId).all();
+    for (const row of (results || [])) {
+      const list = parseRankList(row.visible_ranks) || [];
+      if (!list.some((id) => removed.has(id))) continue;
+      statements.push(env.DB.prepare(`UPDATE ${table} SET visible_ranks = ?2 WHERE id = ?1`).bind(row.id, JSON.stringify(list.filter((id) => !removed.has(id)))));
+    }
+  }
+  return statements;
+}
+
+async function setMemberRank(env, departmentId, discordId, rank, by) {
+  await env.DB.prepare('UPDATE roster_member_departments SET rank_id = ?3 WHERE department_id = ?1 AND discord_id = ?2').bind(departmentId, discordId, rank?.id || null).run();
+  if (!rank) return;
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  await notify(env, discordId, 'department_rank', `🏷 Tvoje hodnost v oddělení ${department?.name || ''} je teď „${rank.name}“${by ? ` (${by})` : ''}.`, `department/${departmentId}`);
+}
+
+async function assignDepartmentRank(request, env, session) {
+  const body = await readBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canDepartment(env, session, departmentId, 'ranks'))) return json({ ok: false, error: 'Hodnosti přiděluje Chief oddělení.' }, 403);
+  const discordId = String(body?.discordId || '');
+  const rankId = body?.rankId ? String(body.rankId) : null;
+  const [department, member, rank] = await Promise.all([
+    env.DB.prepare('SELECT name, ranks_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first(),
+    env.DB.prepare('SELECT rank_id FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first(),
+    rankId ? env.DB.prepare('SELECT id, name FROM department_ranks WHERE id = ?1 AND department_id = ?2').bind(rankId, departmentId).first() : null,
+  ]);
+  if (!department?.ranks_enabled) return json({ ok: false, error: 'Hodnosti má oddělení vypnuté.' }, 400);
+  if (!member) return json({ ok: false, error: 'Člověk není v tomhle oddělení.' }, 404);
+  if (rankId && !rank) return json({ ok: false, error: 'Hodnost nenalezena.' }, 404);
+  if ((member.rank_id || null) === (rank?.id || null)) return json({ ok: true, rankId: rank?.id || null });
+  await setMemberRank(env, departmentId, discordId, rank, discordId === session.sub ? null : session.displayName || null);
+  await logActivity(env, session, 'department.rank_assign', `${department.name} — ${rank?.name || 'bez hodnosti'}`, { departmentId, discordId });
+  return json({ ok: true, rankId: rank?.id || null });
 }
 
 async function listDepartmentDeputies(request, env, session) {
@@ -4906,15 +5070,20 @@ async function givePermission(env, permission, discordId, grantedBy, note, tell 
 
 // Postup → Oprávnění: when every task of a phase is ticked for a member, the
 // permissions tied to that phase are granted (unless they already hold a valid one).
-async function grantStagePermissions(env, departmentId, discordId, taskId) {
+async function completedStageOf(env, departmentId, discordId, taskId) {
   const task = await env.DB.prepare('SELECT stage FROM department_tasks WHERE id = ?1').bind(taskId).first();
-  if (!task?.stage) return [];
+  if (!task?.stage) return null;
   const counts = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM department_tasks WHERE department_id = ?1 AND stage = ?2) AS total,
             (SELECT COUNT(*) FROM department_task_progress p JOIN department_tasks t ON t.id = p.task_id
               WHERE p.department_id = ?1 AND p.discord_id = ?3 AND t.stage = ?2) AS done`
   ).bind(departmentId, task.stage, discordId).first();
-  if (!counts?.total || counts.done < counts.total) return [];
+  return counts?.total && counts.done >= counts.total ? task.stage : null;
+}
+
+async function grantStagePermissions(env, departmentId, discordId, taskId) {
+  const task = { stage: await completedStageOf(env, departmentId, discordId, taskId) };
+  if (!task.stage) return [];
   const nowIso = new Date().toISOString();
   const { results } = await env.DB.prepare(
     `SELECT p.* FROM department_permissions p WHERE p.department_id = ?1 AND p.stage = ?2
@@ -4922,6 +5091,26 @@ async function grantStagePermissions(env, departmentId, discordId, taskId) {
   ).bind(departmentId, task.stage, discordId, nowIso).all();
   for (const permission of (results || [])) await givePermission(env, permission, discordId, `automaticky (fáze ${task.stage})`, '', true);
   return (results || []).map((permission) => permission.name);
+}
+
+// Postup → Hodnost: completing a phase hands out the rank tied to it — but
+// never takes someone back to the rank of an earlier phase.
+async function grantStageRank(env, departmentId, discordId, taskId) {
+  const stage = await completedStageOf(env, departmentId, discordId, taskId);
+  if (!stage) return null;
+  const [department, { results: rankRows }, member, { results: taskRows }] = await Promise.all([
+    env.DB.prepare('SELECT ranks_enabled FROM roster_departments WHERE id = ?1').bind(departmentId).first(),
+    env.DB.prepare('SELECT id, name, stage FROM department_ranks WHERE department_id = ?1 AND stage IS NOT NULL ORDER BY sort_order ASC').bind(departmentId).all(),
+    env.DB.prepare('SELECT rank_id FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first(),
+    env.DB.prepare('SELECT stage FROM department_tasks WHERE department_id = ?1 ORDER BY sort_order ASC').bind(departmentId).all(),
+  ]);
+  const rank = (rankRows || []).find((row) => row.stage === stage);
+  if (!department?.ranks_enabled || !rank || !member || member.rank_id === rank.id) return null;
+  const stageOrder = [...new Set((taskRows || []).map((row) => row.stage).filter(Boolean))];
+  const current = (rankRows || []).find((row) => row.id === member.rank_id);
+  if (current && stageOrder.indexOf(current.stage) > stageOrder.indexOf(stage)) return null;
+  await setMemberRank(env, departmentId, discordId, rank, `automaticky, fáze ${stage}`);
+  return rank.name;
 }
 
 async function revokeDepartmentPermission(request, env, session) {
@@ -4961,7 +5150,7 @@ function cleanFormFields(input) {
 function formView(row, counts) {
   let fields = [];
   try { fields = JSON.parse(row.fields || '[]'); } catch { fields = []; }
-  return { id: row.id, title: row.title, description: row.description || '', fields, active: Boolean(row.active), updatedAt: row.updated_at, entries: counts?.n || 0, waiting: counts?.waiting || 0 };
+  return { id: row.id, title: row.title, description: row.description || '', fields, active: Boolean(row.active), updatedAt: row.updated_at, entries: counts?.n || 0, waiting: counts?.waiting || 0, visibleRanks: parseRankList(row.visible_ranks) };
 }
 
 function formEntryView(row) {
@@ -4987,7 +5176,8 @@ async function listDepartmentForms(request, env, session) {
       .bind(...(canEdit ? [departmentId] : [departmentId, session.sub])).all(),
   ]);
   const byForm = new Map((counts || []).map((row) => [row.form_id, row]));
-  return json({ ok: true, canEdit, canBuild, forms: (forms || []).map((row) => formView(row, byForm.get(row.id))) });
+  const scope = await rankScope(env, session, departmentId);
+  return json({ ok: true, canEdit, canBuild, forms: (forms || []).filter((row) => rankAllows(scope, row.visible_ranks)).map((row) => formView(row, byForm.get(row.id))) });
 }
 
 async function saveDepartmentForm(request, env, session) {
@@ -5001,18 +5191,19 @@ async function saveDepartmentForm(request, env, session) {
   if (!fields.some((field) => field.type !== 'heading')) return json({ ok: false, error: 'Formulář potřebuje aspoň jedno pole k vyplnění.' }, 400);
   const nowIso = new Date().toISOString();
   const active = body?.active === false ? 0 : 1;
+  const visibleRanks = await cleanVisibleRanks(env, departmentId, body?.visibleRanks);
   if (body?.id) {
     const row = await env.DB.prepare('SELECT id FROM department_forms WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
     if (!row) return json({ ok: false, error: 'Formulář nenalezen.' }, 404);
-    await env.DB.prepare('UPDATE department_forms SET title = ?2, description = ?3, fields = ?4, active = ?5, updated_at = ?6 WHERE id = ?1')
-      .bind(row.id, title, description || null, JSON.stringify(fields), active, nowIso).run();
+    await env.DB.prepare('UPDATE department_forms SET title = ?2, description = ?3, fields = ?4, active = ?5, updated_at = ?6, visible_ranks = ?7 WHERE id = ?1')
+      .bind(row.id, title, description || null, JSON.stringify(fields), active, nowIso, visibleRanks).run();
     await logActivity(env, session, 'department.form_update', title, { departmentId });
     return json({ ok: true, id: row.id });
   }
   const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM department_forms WHERE department_id = ?1').bind(departmentId).first();
   const id = crypto.randomUUID();
-  await env.DB.prepare('INSERT INTO department_forms (id, department_id, title, description, fields, active, sort_order, created_at, created_by_name, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8)')
-    .bind(id, departmentId, title, description || null, JSON.stringify(fields), active, (last?.n || 0) + 10, nowIso, session.displayName || null).run();
+  await env.DB.prepare('INSERT INTO department_forms (id, department_id, title, description, fields, active, sort_order, created_at, created_by_name, updated_at, visible_ranks) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?10)')
+    .bind(id, departmentId, title, description || null, JSON.stringify(fields), active, (last?.n || 0) + 10, nowIso, session.displayName || null, visibleRanks).run();
   await logActivity(env, session, 'department.form_create', title, { departmentId });
   return json({ ok: true, id });
 }
@@ -5078,7 +5269,7 @@ async function saveDepartmentFormEntry(request, env, session) {
     return json({ ok: true, id: entry.id });
   }
   const form = await env.DB.prepare('SELECT * FROM department_forms WHERE id = ?1 AND department_id = ?2 AND active = 1').bind(String(body?.formId || ''), departmentId).first();
-  if (!form) return json({ ok: false, error: 'Formulář nenalezen.' }, 404);
+  if (!form || !rankAllows(await rankScope(env, session, departmentId), form.visible_ranks)) return json({ ok: false, error: 'Formulář nenalezen.' }, 404);
   const fields = JSON.parse(form.fields || '[]');
   const { answers, missing } = cleanFormAnswers(fields, body?.answers);
   if (missing.length) return json({ ok: false, error: `Vyplň: ${missing.join(', ')}.` }, 400);
@@ -5567,6 +5758,7 @@ async function setDepartmentTaskProgress(request, env, session) {
      ON CONFLICT(task_id, discord_id) DO UPDATE SET done_at = ?4, done_by_name = ?5, note = ?6`
   ).bind(taskId, discordId, departmentId, done.at, done.by || null, done.note || null).run();
   const granted = await grantStagePermissions(env, departmentId, discordId, taskId);
+  const rankGranted = await grantStageRank(env, departmentId, discordId, taskId);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   const counts = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM department_tasks WHERE department_id = ?1) AS total,
@@ -5578,7 +5770,7 @@ async function setDepartmentTaskProgress(request, env, session) {
       ? `🎉 Splnil/a jsi všechny úkoly v oddělení ${department?.name || ''}.`
       : `✅ ${session.displayName || 'Chief'} ti potvrdil/a úkol „${task.title}“ (${department?.name || 'oddělení'}).`, `department/${departmentId}/progress`);
   }
-  return json({ ok: true, done, allDone: Boolean(all), granted });
+  return json({ ok: true, done, allDone: Boolean(all), granted, rankGranted });
 }
 
 // ---------- department announcements ----------
@@ -5605,7 +5797,8 @@ async function listDepartmentAnnouncements(request, env, session) {
      FROM announcements a WHERE a.department_id = ?1 ${canEdit ? '' : 'AND a.expires_at > ?3 AND a.closed_at IS NULL'}
      ORDER BY a.created_at DESC LIMIT 30`
   ).bind(departmentId, session.sub, ...(canEdit ? [] : [nowIso])).all();
-  const rows = results || [];
+  const scope = await rankScope(env, session, departmentId);
+  const rows = (results || []).filter((row) => rankAllows(scope, row.visible_ranks));
   const stats = canEdit ? await announcementAckStats(env, rows.filter((row) => !row.closed_at && row.expires_at > nowIso)) : new Map();
   return json({
     ok: true,
@@ -5614,6 +5807,7 @@ async function listDepartmentAnnouncements(request, env, session) {
       id: row.id, message: row.message, author: row.created_by_name || '', createdAt: row.created_at, expiresAt: row.expires_at,
       requiresAck: Boolean(row.requires_ack), closed: Boolean(row.closed_at), active: !row.closed_at && row.expires_at > nowIso,
       acked: Boolean(row.my_ack) || row.created_by_id === session.sub, acks: stats.get(row.id) || null,
+      visibleRanks: parseRankList(row.visible_ranks),
     })),
   });
 }
@@ -5632,21 +5826,31 @@ async function createDepartmentAnnouncement(request, env, session) {
   const expiresAt = new Date(Date.now() + (requireAck ? 365 : days) * 86400000).toISOString();
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
+  // limited to some ranks: the audience is the holders of those ranks (so the
+  // bell, ack bar and ack stats follow whoever holds the rank at the time)
+  const visibleRanks = await cleanVisibleRanks(env, departmentId, body?.visibleRanks);
+  const rankIds = parseRankList(visibleRanks);
+  const audience = rankIds ? { tags: [], departments: [], chiefs: [], people: [], ranks: rankIds } : { tags: [], departments: [departmentId], chiefs: [], people: [] };
   await env.DB.prepare(
-    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack, department_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)'
-  ).bind(id, message, session.sub, session.displayName || null, nowIso, expiresAt, JSON.stringify({ tags: [], departments: [departmentId], chiefs: [], people: [] }), department.name, requireAck ? 1 : 0, departmentId).run();
-  await logActivity(env, session, 'department.announcement_create', message.slice(0, 80), { departmentId, requireAck });
-  await postToAnnouncementChannel(env, departmentId, `📣 **${requireAck ? 'Povinné oznámení' : 'Oznámení'} oddělení ${department.name}**\n${message}\n— ${session.displayName || 'Chief'}${requireAck ? `\nPotvrď ho na webu tlačítkem „Beru na vědomí“: ${siteLink(env, `department/${departmentId}/news`)}` : ''}`, session.sub);
+    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack, department_id, visible_ranks) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)'
+  ).bind(id, message, session.sub, session.displayName || null, nowIso, expiresAt, JSON.stringify(audience), department.name, requireAck ? 1 : 0, departmentId, visibleRanks).run();
+  await logActivity(env, session, 'department.announcement_create', message.slice(0, 80), { departmentId, requireAck, ranks: rankIds?.length || 0 });
+  await postToAnnouncementChannel(env, departmentId, `📣 **${requireAck ? 'Povinné oznámení' : 'Oznámení'} oddělení ${department.name}**\n${message}\n— ${session.displayName || 'Chief'}${requireAck ? `\nPotvrď ho na webu tlačítkem „Beru na vědomí“: ${siteLink(env, `department/${departmentId}/news`)}` : ''}`, session.sub, rankIds);
   return json({ ok: true, id });
 }
 
 // Department announcements and new department rules go to the same Discord
 // channel as site-wide announcements and ping the department's role there
 // (members by name when the department has no role), not the whole EMS.
-async function postToAnnouncementChannel(env, departmentId, text, authorId = null) {
+// Limited to some ranks (ranks have no Discord roles): their holders by name.
+async function postToAnnouncementChannel(env, departmentId, text, authorId = null, rankIds = null) {
   const row = await env.DB.prepare('SELECT discord_role_id FROM roster_departments WHERE id = ?1').bind(departmentId).first();
-  const role = /^\d{5,25}$/.test(row?.discord_role_id || '') ? row.discord_role_id : null;
-  const users = role ? [] : (await departmentMembers(env, departmentId)).map((member) => member.discordId).filter((memberId) => memberId !== authorId).slice(0, 50);
+  const role = !rankIds && /^\d{5,25}$/.test(row?.discord_role_id || '') ? row.discord_role_id : null;
+  const members = role ? [] : rankIds
+    ? ((await env.DB.prepare(`SELECT rmd.discord_id AS discordId FROM roster_member_departments rmd JOIN roster_members rm ON rm.discord_id = rmd.discord_id AND rm.active = 1
+         WHERE rmd.department_id = ?1 AND rmd.rank_id IN (${rankIds.map((_, i) => `?${i + 2}`).join(', ')})`).bind(departmentId, ...rankIds).all()).results || [])
+    : await departmentMembers(env, departmentId);
+  const users = members.map((member) => member.discordId).filter((memberId) => memberId !== authorId).slice(0, 50);
   await botNotify(env, 'announcement_created', [], text, null, { send: true, roles: role ? [role] : [], users, everyone: null });
 }
 
@@ -5892,6 +6096,14 @@ async function getDepartmentSectionAttachment(request, env, session) {
   const row = await env.DB.prepare('SELECT department_id, filename, content_type, r2_key FROM department_section_attachments WHERE id = ?1').bind(id).first();
   if (!row) return json({ ok: false, error: 'Příloha nenalezena.' }, 404);
   if (!(await canViewDepartment(env, session, row.department_id))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+  const scope = await rankScope(env, session, row.department_id);
+  if (!scope.all) {
+    const [{ results: sectionRows }, owner] = await Promise.all([
+      env.DB.prepare('SELECT id, parent_id, visible_ranks FROM department_sections WHERE department_id = ?1').bind(row.department_id).all(),
+      env.DB.prepare('SELECT section_id FROM department_section_attachments WHERE id = ?1').bind(id).first(),
+    ]);
+    if (!visibleDepartmentSections(sectionRows || [], scope).some((section) => section.id === owner?.section_id)) return json({ ok: false, error: 'Příloha nenalezena.' }, 404);
+  }
   const object = await env.DEPT_FILES.get(row.r2_key);
   if (!object) return json({ ok: false, error: 'Soubor nenalezen v úložišti.' }, 404);
   return new Response(object.body, {
@@ -6829,13 +7041,14 @@ async function announcementAudience(env, ping) {
 async function announcementViewer(env, session) {
   const [member, { results }] = await Promise.all([
     env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
-    env.DB.prepare('SELECT department_id, is_chief FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    env.DB.prepare('SELECT department_id, is_chief, rank_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
   ]);
   return {
     id: session.sub,
     tag: member?.tag || null,
     departments: new Set((results || []).map((row) => row.department_id)),
     chiefOf: new Set((results || []).filter((row) => row.is_chief).map((row) => row.department_id)),
+    ranks: new Set((results || []).map((row) => row.rank_id).filter(Boolean)),
   };
 }
 
@@ -6846,7 +7059,8 @@ function announcementVisibleTo(row, viewer) {
   return (audience.people || []).includes(viewer.id)
     || (viewer.tag && (audience.tags || []).includes(viewer.tag))
     || (audience.departments || []).some((id) => viewer.departments.has(id))
-    || (audience.chiefs || []).some((id) => viewer.chiefOf.has(id));
+    || (audience.chiefs || []).some((id) => viewer.chiefOf.has(id))
+    || (audience.ranks || []).some((id) => viewer.ranks?.has(id));
 }
 
 async function getPingOptions(request, env, session) {
@@ -8149,10 +8363,13 @@ async function getInternalRules(env, session, request) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '') || null;
   if (!(await rulesAccess(env, session, departmentId, false))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
-  const { results } = await env.DB.prepare('SELECT id, title, content, updated_at, updated_by_name FROM internal_rules WHERE department_id IS ?1 ORDER BY sort_order ASC, created_at ASC').bind(departmentId).all();
+  const [{ results }, scope] = await Promise.all([
+    env.DB.prepare('SELECT id, title, content, updated_at, updated_by_name, visible_ranks FROM internal_rules WHERE department_id IS ?1 ORDER BY sort_order ASC, created_at ASC').bind(departmentId).all(),
+    rankScope(env, session, departmentId),
+  ]);
   return json({
     ok: true,
-    sections: (results || []).map((row) => ({ id: row.id, title: row.title, content: row.content, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '' })),
+    sections: (results || []).filter((row) => rankAllows(scope, row.visible_ranks)).map((row) => ({ id: row.id, title: row.title, content: row.content, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '', visibleRanks: departmentId ? parseRankList(row.visible_ranks) : null })),
     canEdit: await rulesAccess(env, session, departmentId, true),
     ...(await rulesRevisionStatus(env, session, departmentId)),
   });
@@ -8296,19 +8513,20 @@ async function saveInternalRule(request, env, session) {
   if (!title) return json({ ok: false, error: 'Kapitola musí mít název.' }, 400);
   const nowIso = new Date().toISOString();
   const id = String(body?.id || '').trim();
+  const visibleRanks = await cleanVisibleRanks(env, departmentId, body?.visibleRanks);
   if (id) {
     const existing = await env.DB.prepare('SELECT id FROM internal_rules WHERE id = ?1 AND department_id IS ?2').bind(id, departmentId).first();
     if (!existing) return json({ ok: false, error: 'Kapitola nenalezena.' }, 404);
-    await env.DB.prepare('UPDATE internal_rules SET title = ?2, content = ?3, updated_at = ?4, updated_by_name = ?5 WHERE id = ?1')
-      .bind(id, title, content, nowIso, session.displayName || null).run();
+    await env.DB.prepare('UPDATE internal_rules SET title = ?2, content = ?3, updated_at = ?4, updated_by_name = ?5, visible_ranks = ?6 WHERE id = ?1')
+      .bind(id, title, content, nowIso, session.displayName || null, visibleRanks).run();
     await logActivity(env, session, 'rules.update', title, { id, departmentId });
     await markRulesChanged(env, departmentId);
     return json({ ok: true, id });
   }
   const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM internal_rules WHERE department_id IS ?1').bind(departmentId).first();
   const newId = crypto.randomUUID();
-  await env.DB.prepare('INSERT INTO internal_rules (id, title, content, sort_order, created_at, updated_at, updated_by_name, department_id) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)')
-    .bind(newId, title, content, (last?.n || 0) + 10, nowIso, session.displayName || null, departmentId).run();
+  await env.DB.prepare('INSERT INTO internal_rules (id, title, content, sort_order, created_at, updated_at, updated_by_name, department_id, visible_ranks) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)')
+    .bind(newId, title, content, (last?.n || 0) + 10, nowIso, session.displayName || null, departmentId, visibleRanks).run();
   await logActivity(env, session, 'rules.create', title, { id: newId, departmentId });
   await markRulesChanged(env, departmentId);
   return json({ ok: true, id: newId });
@@ -9761,10 +9979,17 @@ async function searchEverything(request, env, session) {
     env.DB.prepare('SELECT id, callsign, model, plate, status, kind FROM vehicles').all(),
     env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
     env.DB.prepare('SELECT id, title, location, starts_at, department_id, audience, created_by_id FROM calendar_events WHERE starts_at >= ?1 ORDER BY starts_at ASC').bind(since).all(),
-    env.DB.prepare('SELECT id, department_id, parent_id, title FROM department_sections').all(),
+    env.DB.prepare('SELECT id, department_id, parent_id, title, visible_ranks FROM department_sections').all(),
     loadRosterDepartments(env),
     vehicleViewer(env, session),
   ]);
+  const scopeOf = await rankScopes(env, session);
+  const sectionsByDepartment = new Map();
+  for (const row of (sectionResult.results || [])) {
+    if (!sectionsByDepartment.has(row.department_id)) sectionsByDepartment.set(row.department_id, []);
+    sectionsByDepartment.get(row.department_id).push(row);
+  }
+  const searchableSections = [...sectionsByDepartment].flatMap(([departmentId, rows]) => visibleDepartmentSections(rows, scopeOf(departmentId)));
   const myDepartments = new Set((deptMembership.results || []).map((row) => row.department_id));
   const departmentName = new Map(departments.map((department) => [department.id, department.name]));
   const assignments = new Map();
@@ -9790,7 +10015,7 @@ async function searchEverything(request, env, session) {
   const pages = [
     ...departments.filter((department) => canSeeDepartment(department.id) && matches(department.name))
       .map((department) => ({ departmentId: department.id, nodeId: null, title: department.name, departmentName: department.name })),
-    ...(sectionResult.results || []).filter((row) => canSeeDepartment(row.department_id) && matches(row.title))
+    ...searchableSections.filter((row) => canSeeDepartment(row.department_id) && matches(row.title))
       .map((row) => ({ departmentId: row.department_id, nodeId: row.id, title: row.title, departmentName: departmentName.get(row.department_id) || '' })),
   ].slice(0, 6);
   return json({ ok: true, people, vehicles, events, pages });

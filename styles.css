@@ -3734,3 +3734,27 @@ body * { overscroll-behavior: contain; }
 html:has(dialog[open]), html:has(.sidebar.open), html:has(.profile-gate:not([hidden])), html:has(.fg-backdrop:not([hidden])), html:has(.cr-dialog-backdrop:not([hidden])) { overflow: hidden; }
 /* keep the layout from jumping sideways when the page scrollbar disappears for a moment */
 html { scrollbar-gutter: stable; }
+
+/* department ranks */
+.dept-chip.rank { background: var(--cyan-soft); color: var(--cyan); }
+.dept-chip.limited { background: var(--amber-soft); color: var(--amber); font-weight: 700; margin-left: 6px; vertical-align: middle; }
+.dept-node-head .dept-chip.limited { align-self: center; }
+.dept-visibility { display: grid; gap: 6px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.dept-visibility legend { padding: 0 4px; font-weight: 700; font-size: 13px; }
+.dept-visibility-ranks { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-left: 22px; }
+.dept-visibility small { color: var(--muted); }
+.dr-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.dr-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); }
+.dr-name { flex: 1 1 180px; min-width: 0; }
+.dr-stage { display: grid; gap: 2px; font-size: 12px; color: var(--muted); flex: 1 1 180px; min-width: 0; }
+.dr-stage select { width: 100%; }
+.dr-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.dr-actions .qa-add { flex: 1 1 auto; }
+.dr-manage { margin-bottom: 22px; }
+.dr-members { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.dr-member { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft); min-width: 0; }
+.dr-member span { display: grid; min-width: 0; }
+.dr-member small { color: var(--muted); }
+.dr-member select { max-width: 50%; }
+.dt-rank-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.dt-rank-pick small { color: var(--muted); }
