@@ -4479,6 +4479,8 @@ function visibleDepartmentSections(rows, scope) {
   return rows.filter((row) => (row.parent_id ? allowed.has(row.parent_id) && rankAllows(scope, row.visible_ranks) : allowed.has(row.id)));
 }
 
+const DEPARTMENT_SECTION_MAX_CHARS = 100000;
+
 async function saveDepartmentSection(request, env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   let body;
@@ -4489,9 +4491,11 @@ async function saveDepartmentSection(request, env, session) {
   }
   const departmentId = String(body?.departmentId || '').trim();
   const title = String(body?.title || '').slice(0, 100).trim();
-  const content = String(body?.content || '').slice(0, 20000).trim();
+  const content = String(body?.content || '').trim();
   const parentId = body?.parentId ? String(body.parentId).trim() : null;
   if (!departmentId || !title) return json({ ok: false, error: 'Vyplň název.' }, 400);
+  // too long is refused, never cut off (a cut-off page silently loses its end)
+  if (content.length > DEPARTMENT_SECTION_MAX_CHARS) return json({ ok: false, error: `Text je moc dlouhý (${content.length.toLocaleString('cs-CZ')} znaků, nejvýš ${DEPARTMENT_SECTION_MAX_CHARS.toLocaleString('cs-CZ')}). Rozděl ho na víc stránek.` }, 400);
   if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 400);

@@ -3758,3 +3758,5 @@ html { scrollbar-gutter: stable; }
 .dr-member select { max-width: 50%; }
 .dt-rank-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
 .dt-rank-pick small { color: var(--muted); }
+.dept-char-count { display: block; text-align: right; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dept-char-count.over { color: var(--red); font-weight: 700; }

@@ -168,3 +168,15 @@ test('Postup: splněná fáze dá hodnost sama, ale nevrátí na dřívější',
   const titles = (await call(ctx, apprentice, 'GET', '/api/department?id=surg')).body.sections.map((s) => s.title);
   assert.ok(!titles.includes('Junior only'));
 });
+
+test('sekce oddělení: 100 000 znaků se uloží celé, delší text se odmítne (ne ořízne)', async () => {
+  const { ctx, chief } = await setup();
+  const long = 'a'.repeat(30000);
+  const saved = await call(ctx, chief, 'POST', '/api/department/sections', { departmentId: 'surg', title: 'Dlouhá', content: long });
+  assert.equal(saved.status, 200);
+  assert.equal(ctx.db.prepare('SELECT length(content) AS n FROM department_sections WHERE id = ?').get(saved.body.id).n, 30000);
+  const tooLong = await call(ctx, chief, 'POST', '/api/department/sections', { departmentId: 'surg', id: saved.body.id, title: 'Dlouhá', content: 'b'.repeat(100001) });
+  assert.equal(tooLong.status, 400);
+  assert.match(tooLong.body.error, /moc dlouhý/);
+  assert.equal(ctx.db.prepare('SELECT length(content) AS n FROM department_sections WHERE id = ?').get(saved.body.id).n, 30000, 'původní text zůstal');
+});

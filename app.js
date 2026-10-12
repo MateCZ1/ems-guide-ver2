@@ -11278,6 +11278,8 @@
   }
 
   // One editor for both levels: a section (title + optional intro text) or a page (title + text).
+  const DEPARTMENT_SECTION_MAX_CHARS = 100000;
+
   function openDepartmentNodeEditor({ kind, node = null, parentId = null }) {
     if ($('.content-editor')) return;
     const anchor = $('#deptEditorPanel');
@@ -11293,6 +11295,7 @@
       </div>
       <input type="text" class="content-editor-title" placeholder="${isSection ? 'Název sekce, např. Protokoly' : 'Název stránky, např. STEMI'}" value="${node ? escapeHtml(node.title) : ''}" maxlength="100">
       <textarea class="content-editor-text" spellcheck="true" lang="cs" aria-label="${isSection ? 'Úvodní text sekce' : 'Text stránky'}" placeholder="${isSection ? 'Úvodní text sekce (nepovinné) — zobrazí se nad seznamem stránek.' : ''}"></textarea>
+      <small class="dept-char-count" aria-live="polite"></small>
       <div class="content-editor-preview" hidden></div>
       ${deptVisibilityHtml(node ? node.visibleRanks : null)}
       <p class="content-editor-error" role="alert" hidden></p>
@@ -11316,6 +11319,14 @@
     const autosize = () => { textarea.style.height = 'auto'; textarea.style.height = `${Math.min(textarea.scrollHeight + 4, Math.round(window.innerHeight * 0.7))}px`; };
     autosize();
     textarea.addEventListener('input', autosize);
+    const counter = $('.dept-char-count', editor);
+    const countChars = () => {
+      const length = textarea.value.trim().length;
+      counter.textContent = `${length.toLocaleString('cs-CZ')} / ${DEPARTMENT_SECTION_MAX_CHARS.toLocaleString('cs-CZ')} znaků`;
+      counter.classList.toggle('over', length > DEPARTMENT_SECTION_MAX_CHARS);
+    };
+    countChars();
+    textarea.addEventListener('input', countChars);
     titleInput.focus();
 
     const setBusy = (busy) => buttons.forEach((button) => { button.disabled = busy; });
@@ -11327,6 +11338,7 @@
       const title = titleInput.value.trim();
       const content = textarea.value.trim();
       if (!title) { showError(isSection ? 'Vyplň název sekce.' : 'Vyplň název stránky.'); return; }
+      if (content.length > DEPARTMENT_SECTION_MAX_CHARS) { showError(`Text je moc dlouhý (${content.length.toLocaleString('cs-CZ')} znaků, nejvýš ${DEPARTMENT_SECTION_MAX_CHARS.toLocaleString('cs-CZ')}). Rozděl ho na víc stránek.`); return; }
       let visibleRanks;
       try { visibleRanks = readDeptVisibility(editor); } catch (error) { showError(error.message); return; }
       setBusy(true);
