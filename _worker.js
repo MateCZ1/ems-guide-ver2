@@ -5074,15 +5074,13 @@ async function givePermission(env, permission, discordId, grantedBy, note, tell 
 
 // Postup → Oprávnění: when every task of a phase is ticked for a member, the
 // permissions tied to that phase are granted (unless they already hold a valid one).
+// A phase is complete for a member when every task of it that applies to them is done.
 async function completedStageOf(env, departmentId, discordId, taskId) {
-  const task = await env.DB.prepare('SELECT stage FROM department_tasks WHERE id = ?1').bind(taskId).first();
-  if (!task?.stage) return null;
-  const counts = await env.DB.prepare(
-    `SELECT (SELECT COUNT(*) FROM department_tasks WHERE department_id = ?1 AND stage = ?2) AS total,
-            (SELECT COUNT(*) FROM department_task_progress p JOIN department_tasks t ON t.id = p.task_id
-              WHERE p.department_id = ?1 AND p.discord_id = ?3 AND t.stage = ?2) AS done`
-  ).bind(departmentId, task.stage, discordId).first();
-  return counts?.total && counts.done >= counts.total ? task.stage : null;
+  const state = await memberTaskState(env, departmentId, discordId);
+  const stage = state.allTasks.find((task) => task.id === taskId)?.stage;
+  if (!stage) return null;
+  const tasks = state.tasks.filter((task) => task.stage === stage);
+  return tasks.length && tasks.every((task) => state.done.has(task.id)) ? stage : null;
 }
 
 async function grantStagePermissions(env, departmentId, discordId, taskId) {
@@ -5324,14 +5322,14 @@ async function deleteDepartmentFormEntry(request, env, session) {
 async function departmentsOverview(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   const nowIso = new Date().toISOString();
-  const [departments, { results: links }, { results: messages }, { results: checks }, { results: tasks }, { results: done }, { results: accreditations }, { results: forms }, { results: news }] = await Promise.all([
+  const [departments, { results: links }, { results: messages }, { results: checks }, completion, , { results: accreditations }, { results: forms }, { results: news }] = await Promise.all([
     loadRosterDepartments(env),
     env.DB.prepare('SELECT d.department_id, d.discord_id, d.is_chief, m.full_name, m.tag, m.number FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1').all(),
     env.DB.prepare("SELECT department_id, COUNT(*) AS n, MIN(updated_at) AS oldest FROM leadership_threads WHERE department_id IS NOT NULL AND status = 'open' GROUP BY department_id").all(),
     env.DB.prepare(`SELECT c.department_id, c.id, c.created_at, c.deadline, (SELECT COUNT(*) FROM activity_check_acks a WHERE a.check_id = c.id) AS acked
                     FROM activity_checks c WHERE c.department_id IS NOT NULL AND c.created_at = (SELECT MAX(x.created_at) FROM activity_checks x WHERE x.department_id = c.department_id)`).all(),
-    env.DB.prepare('SELECT department_id, COUNT(*) AS n FROM department_tasks GROUP BY department_id').all(),
-    env.DB.prepare('SELECT department_id, discord_id, COUNT(*) AS n FROM department_task_progress GROUP BY department_id, discord_id').all(),
+    departmentCompletion(env),
+    null,
     env.DB.prepare("SELECT department_id, COUNT(*) AS n FROM department_accreditation_requests WHERE status = 'pending' GROUP BY department_id").all(),
     env.DB.prepare("SELECT department_id, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS waiting FROM department_form_entries GROUP BY department_id").all(),
     env.DB.prepare('SELECT department_id, MAX(created_at) AS last FROM announcements WHERE department_id IS NOT NULL GROUP BY department_id').all(),
@@ -5339,7 +5337,6 @@ async function departmentsOverview(env, session) {
   const by = (rows, key = 'department_id') => new Map((rows || []).map((row) => [row[key], row]));
   const messageBy = by(messages);
   const checkBy = by(checks);
-  const taskBy = by(tasks);
   const accBy = by(accreditations);
   const formBy = by(forms);
   const newsBy = by(news);
@@ -5347,8 +5344,8 @@ async function departmentsOverview(env, session) {
     ok: true,
     departments: departments.map((department) => {
       const people = (links || []).filter((row) => row.department_id === department.id);
-      const taskTotal = taskBy.get(department.id)?.n || 0;
-      const finished = taskTotal ? (done || []).filter((row) => row.department_id === department.id && row.n >= taskTotal && people.some((p) => p.discord_id === row.discord_id)).length : 0;
+      const { tasks: taskTotal, finished: finishedPeople } = completion(department.id);
+      const finished = finishedPeople.length;
       const check = checkBy.get(department.id);
       return {
         id: department.id,
@@ -5612,19 +5609,14 @@ async function sendDepartmentDigests(env, now) {
   const nowIso = now.toISOString();
   const weekAgo = new Date(now.getTime() - 7 * 86400e3).toISOString();
   const soon = new Date(now.getTime() + 7 * 86400e3).toISOString();
-  const [departments, { results: chiefs }, { results: messages }, { results: forms }, { results: expiring }, { results: ticks }, { results: finished }, { results: rules }, { results: checks }] = await Promise.all([
+  const [departments, { results: chiefs }, { results: messages }, { results: forms }, { results: expiring }, { results: ticks }, completion, { results: rules }, { results: checks }] = await Promise.all([
     loadRosterDepartments(env),
     env.DB.prepare('SELECT department_id, discord_id FROM roster_member_departments WHERE is_chief = 1').all(),
     env.DB.prepare("SELECT department_id, COUNT(*) AS n FROM leadership_threads WHERE department_id IS NOT NULL AND status = 'open' GROUP BY department_id").all(),
     env.DB.prepare("SELECT department_id, COUNT(*) AS n FROM department_form_entries WHERE status = 'new' GROUP BY department_id").all(),
     env.DB.prepare('SELECT department_id, COUNT(*) AS n FROM department_permission_grants WHERE expires_at > ?1 AND expires_at <= ?2 GROUP BY department_id').bind(nowIso, soon).all(),
     env.DB.prepare('SELECT department_id, COUNT(*) AS n, COUNT(DISTINCT discord_id) AS people FROM department_task_progress WHERE done_at >= ?1 GROUP BY department_id').bind(weekAgo).all(),
-    env.DB.prepare(
-      `SELECT p.department_id, COUNT(*) AS n FROM (
-         SELECT department_id, discord_id, COUNT(*) AS done, MAX(done_at) AS last FROM department_task_progress GROUP BY department_id, discord_id
-       ) p JOIN (SELECT department_id, COUNT(*) AS total FROM department_tasks GROUP BY department_id) t ON t.department_id = p.department_id
-       WHERE p.done >= t.total AND p.last >= ?1 GROUP BY p.department_id`
-    ).bind(weekAgo).all(),
+    departmentCompletion(env),
     env.DB.prepare(
       `SELECT r.department_id, COUNT(m.discord_id) AS pending FROM rules_revisions r
        JOIN roster_member_departments m ON m.department_id = r.department_id
@@ -5639,6 +5631,7 @@ async function sendDepartmentDigests(env, now) {
     ).bind(weekAgo).all(),
   ]);
   const by = (rows) => new Map((rows || []).map((row) => [row.department_id, row]));
+  const finished = departments.map((department) => ({ department_id: department.id, n: completion(department.id).finished.filter((person) => person.last >= weekAgo).length }));
   const maps = { messages: by(messages), forms: by(forms), expiring: by(expiring), ticks: by(ticks), finished: by(finished), rules: by(rules), checks: by(checks) };
   for (const department of departments) {
     const recipients = (chiefs || []).filter((row) => row.department_id === department.id).map((row) => row.discord_id);
@@ -5670,13 +5663,60 @@ const DEPT_TASKS_MAX = 120;
 
 async function departmentMembers(env, departmentId) {
   const { results } = await env.DB.prepare(
-    `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rmd.is_chief
+    `SELECT rm.discord_id, rm.tag, rm.number, rm.full_name, rmd.is_chief, rmd.rank_id
      FROM roster_member_departments rmd
      JOIN roster_members rm ON rm.discord_id = rmd.discord_id AND rm.active = 1
      WHERE rmd.department_id = ?1
      ORDER BY rmd.is_chief DESC, rm.full_name ASC`
   ).bind(departmentId).all();
-  return (results || []).map((row) => ({ discordId: row.discord_id, callsign: `${row.tag}-${row.number}`, fullName: row.full_name, isChief: Boolean(row.is_chief) }));
+  return (results || []).map((row) => ({ discordId: row.discord_id, callsign: `${row.tag}-${row.number}`, fullName: row.full_name, isChief: Boolean(row.is_chief), rankId: row.rank_id || null }));
+}
+
+// A Postup task is for everyone, or only for some ranks and/or people.
+function parseTaskAssignment(raw) {
+  try {
+    const value = JSON.parse(raw || 'null');
+    if (!value) return null;
+    const ranks = Array.isArray(value.ranks) ? value.ranks.map(String) : [];
+    const people = Array.isArray(value.people) ? value.people.map(String) : [];
+    return ranks.length || people.length ? { ranks, people } : null;
+  } catch { return null; }
+}
+
+function taskAppliesTo(task, member) {
+  const assigned = parseTaskAssignment(task.assigned_to);
+  return !assigned || assigned.people.includes(member.discordId) || (Boolean(member.rankId) && assigned.ranks.includes(member.rankId));
+}
+
+// The tasks that apply to one member and which of them are done.
+async function memberTaskState(env, departmentId, discordId) {
+  const [{ results: taskRows }, member, { results: doneRows }] = await Promise.all([
+    env.DB.prepare('SELECT id, stage, assigned_to FROM department_tasks WHERE department_id = ?1 ORDER BY sort_order ASC').bind(departmentId).all(),
+    env.DB.prepare('SELECT rank_id FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first(),
+    env.DB.prepare('SELECT task_id FROM department_task_progress WHERE department_id = ?1 AND discord_id = ?2').bind(departmentId, discordId).all(),
+  ]);
+  const tasks = (taskRows || []).filter((task) => taskAppliesTo(task, { discordId, rankId: member?.rank_id || null }));
+  return { tasks, allTasks: taskRows || [], done: new Set((doneRows || []).map((row) => row.task_id)) };
+}
+
+// Who has every task that applies to them done (and when the last one was), per department.
+async function departmentCompletion(env) {
+  const [{ results: tasks }, { results: links }, { results: progress }] = await Promise.all([
+    env.DB.prepare('SELECT id, department_id, assigned_to FROM department_tasks').all(),
+    env.DB.prepare('SELECT d.department_id, d.discord_id, d.rank_id FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1').all(),
+    env.DB.prepare('SELECT task_id, discord_id, done_at FROM department_task_progress').all(),
+  ]);
+  const doneAt = new Map((progress || []).map((row) => [`${row.task_id}|${row.discord_id}`, row.done_at]));
+  return (departmentId) => {
+    const departmentTasks = (tasks || []).filter((task) => task.department_id === departmentId);
+    const finished = [];
+    for (const link of (links || []).filter((row) => row.department_id === departmentId)) {
+      const mine = departmentTasks.filter((task) => taskAppliesTo(task, { discordId: link.discord_id, rankId: link.rank_id }));
+      if (!mine.length || !mine.every((task) => doneAt.has(`${task.id}|${link.discord_id}`))) continue;
+      finished.push({ discordId: link.discord_id, last: mine.map((task) => doneAt.get(`${task.id}|${link.discord_id}`)).sort().at(-1) });
+    }
+    return { tasks: departmentTasks.length, finished };
+  };
 }
 
 async function getDepartmentChecklist(request, env, session) {
@@ -5685,7 +5725,7 @@ async function getDepartmentChecklist(request, env, session) {
   const canManage = await canEditDepartment(env, session, departmentId);
   const canEdit = canManage || (await canDepartment(env, session, departmentId, 'progress'));
   const [{ results: taskRows }, { results: doneRows }, members] = await Promise.all([
-    env.DB.prepare('SELECT id, stage, title, description FROM department_tasks WHERE department_id = ?1 ORDER BY sort_order ASC').bind(departmentId).all(),
+    env.DB.prepare('SELECT id, stage, title, description, assigned_to FROM department_tasks WHERE department_id = ?1 ORDER BY sort_order ASC').bind(departmentId).all(),
     canEdit
       ? env.DB.prepare('SELECT task_id, discord_id, done_at, done_by_name, note FROM department_task_progress WHERE department_id = ?1').bind(departmentId).all()
       : env.DB.prepare('SELECT task_id, discord_id, done_at, done_by_name, note FROM department_task_progress WHERE department_id = ?1 AND discord_id = ?2').bind(departmentId, session.sub).all(),
@@ -5697,12 +5737,14 @@ async function getDepartmentChecklist(request, env, session) {
     done.get(row.discord_id)[row.task_id] = { at: row.done_at, by: row.done_by_name || '', note: row.note || '' };
   }
   const visible = canEdit ? members : members.filter((member) => member.discordId === session.sub);
+  // a member only learns about the tasks that are theirs
+  const shown = canEdit ? (taskRows || []) : (taskRows || []).filter((row) => visible.some((member) => taskAppliesTo(row, member)));
   return json({
     ok: true,
     canEdit,
     canManage,
-    tasks: (taskRows || []).map((row) => ({ id: row.id, stage: row.stage || '', title: row.title, description: row.description || '' })),
-    members: visible.map((member) => ({ ...member, done: done.get(member.discordId) || {} })),
+    tasks: shown.map((row) => ({ id: row.id, stage: row.stage || '', title: row.title, description: row.description || '', ...(canEdit ? { assignedTo: parseTaskAssignment(row.assigned_to) } : {}) })),
+    members: visible.map((member) => ({ ...member, done: done.get(member.discordId) || {}, taskIds: (taskRows || []).filter((row) => taskAppliesTo(row, member)).map((row) => row.id) })),
   });
 }
 
@@ -5714,14 +5756,28 @@ async function saveDepartmentTasks(request, env, session) {
   if (!(await canEditDepartment(env, session, departmentId))) return json({ ok: false, error: 'Jen Chief tohoto oddělení nebo správce.' }, 403);
   const input = Array.isArray(body?.tasks) ? body.tasks : [];
   if (input.length > DEPT_TASKS_MAX) return json({ ok: false, error: `Nejvýš ${DEPT_TASKS_MAX} úkolů.` }, 400);
-  const { results: existingRows } = await env.DB.prepare('SELECT id FROM department_tasks WHERE department_id = ?1').bind(departmentId).all();
+  const [{ results: existingRows }, ranks, members] = await Promise.all([
+    env.DB.prepare('SELECT id FROM department_tasks WHERE department_id = ?1').bind(departmentId).all(),
+    departmentRanks(env, departmentId),
+    departmentMembers(env, departmentId),
+  ]);
   const existing = new Set((existingRows || []).map((row) => row.id));
+  const knownRanks = new Set(ranks.map((rank) => rank.id));
+  const knownPeople = new Set(members.map((member) => member.discordId));
+  const cleanAssignment = (input) => {
+    const assigned = {
+      ranks: [...new Set((Array.isArray(input?.ranks) ? input.ranks : []).map(String))].filter((id) => knownRanks.has(id)),
+      people: [...new Set((Array.isArray(input?.people) ? input.people : []).map(String))].filter((id) => knownPeople.has(id)),
+    };
+    return assigned.ranks.length || assigned.people.length ? assigned : null;
+  };
   const nowIso = new Date().toISOString();
   const tasks = input.map((task) => ({
     id: existing.has(String(task?.id || '')) ? String(task.id) : crypto.randomUUID(),
     stage: String(task?.stage || '').replace(/\s+/g, ' ').trim().slice(0, 80),
     title: String(task?.title || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     description: String(task?.description || '').trim().slice(0, 1000),
+    assignedTo: cleanAssignment(task?.assignedTo),
   })).filter((task) => task.title);
   const keep = new Set(tasks.map((task) => task.id));
   const removed = [...existing].filter((id) => !keep.has(id));
@@ -5729,10 +5785,10 @@ async function saveDepartmentTasks(request, env, session) {
     ...removed.map((id) => env.DB.prepare('DELETE FROM department_task_progress WHERE task_id = ?1').bind(id)),
     ...removed.map((id) => env.DB.prepare('DELETE FROM department_tasks WHERE id = ?1').bind(id)),
     ...tasks.map((task, index) => env.DB.prepare(
-      `INSERT INTO department_tasks (id, department_id, stage, title, description, sort_order, created_at, created_by_name)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-       ON CONFLICT(id) DO UPDATE SET stage = ?3, title = ?4, description = ?5, sort_order = ?6`
-    ).bind(task.id, departmentId, task.stage, task.title, task.description || null, index, nowIso, session.displayName || null)),
+      `INSERT INTO department_tasks (id, department_id, stage, title, description, sort_order, created_at, created_by_name, assigned_to)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+       ON CONFLICT(id) DO UPDATE SET stage = ?3, title = ?4, description = ?5, sort_order = ?6, assigned_to = ?9`
+    ).bind(task.id, departmentId, task.stage, task.title, task.description || null, index, nowIso, session.displayName || null, task.assignedTo ? JSON.stringify(task.assignedTo) : null)),
   ];
   // D1 allows ~50 statements per request on the free plan: big lists go in chunks
   for (let start = 0; start < statements.length; start += 40) await env.DB.batch(statements.slice(start, start + 40));
@@ -5747,11 +5803,12 @@ async function setDepartmentTaskProgress(request, env, session) {
   const discordId = String(body?.discordId || '');
   const taskId = String(body?.taskId || '');
   const [task, member] = await Promise.all([
-    env.DB.prepare('SELECT id, title FROM department_tasks WHERE id = ?1 AND department_id = ?2').bind(taskId, departmentId).first(),
-    env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first(),
+    env.DB.prepare('SELECT id, title, assigned_to FROM department_tasks WHERE id = ?1 AND department_id = ?2').bind(taskId, departmentId).first(),
+    env.DB.prepare('SELECT rank_id FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first(),
   ]);
   if (!task) return json({ ok: false, error: 'Úkol nenalezen.' }, 404);
   if (!member) return json({ ok: false, error: 'Člověk není v tomhle oddělení.' }, 404);
+  if (body?.done !== false && !taskAppliesTo(task, { discordId, rankId: member.rank_id || null })) return json({ ok: false, error: 'Tenhle úkol se tohoto člena netýká.' }, 400);
   if (body?.done === false) {
     await env.DB.prepare('DELETE FROM department_task_progress WHERE task_id = ?1 AND discord_id = ?2').bind(taskId, discordId).run();
     return json({ ok: true, done: null });
@@ -5764,11 +5821,8 @@ async function setDepartmentTaskProgress(request, env, session) {
   const granted = await grantStagePermissions(env, departmentId, discordId, taskId);
   const rankGranted = await grantStageRank(env, departmentId, discordId, taskId);
   const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
-  const counts = await env.DB.prepare(
-    `SELECT (SELECT COUNT(*) FROM department_tasks WHERE department_id = ?1) AS total,
-            (SELECT COUNT(*) FROM department_task_progress WHERE department_id = ?1 AND discord_id = ?2) AS done`
-  ).bind(departmentId, discordId).first();
-  const all = counts && counts.total && counts.done >= counts.total;
+  const state = await memberTaskState(env, departmentId, discordId);
+  const all = state.tasks.length > 0 && state.tasks.every((item) => state.done.has(item.id));
   if (discordId !== session.sub) {
     await notify(env, discordId, 'department_task', all
       ? `🎉 Splnil/a jsi všechny úkoly v oddělení ${department?.name || ''}.`

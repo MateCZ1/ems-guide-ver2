@@ -9850,10 +9850,10 @@
     if (checklist?.ok && checklist.tasks.length) {
       if (checklist.canEdit) {
         const people = checklist.members.filter((member) => !member.isChief);
-        const finished = people.filter((member) => checklistSummary(checklist.tasks, member.done).complete).length;
+        const finished = people.filter((member) => checklistSummary(memberTasks(checklist, member), member.done).complete).length;
         progressCard = `<a class="dh-card" href="${departmentHref('progress')}"><span class="dh-card-label">${icon('checklist')}Postup členů</span><b>${finished} z ${people.length}</b><small>má splněné všechny úkoly</small></a>`;
       } else if (checklist.members[0]) {
-        const summary = checklistSummary(checklist.tasks, checklist.members[0].done);
+        const summary = checklistSummary(memberTasks(checklist, checklist.members[0]), checklist.members[0].done);
         progressCard = `<a class="dh-card" href="${departmentHref('progress')}"><span class="dh-card-label">${icon('checklist')}Můj postup</span>${checklistProgressHtml(summary)}<small>${summary.complete ? 'Vše splněno 🎉' : summary.stage ? `Fáze ${escapeHtml(summary.stage)}` : `Zbývá ${summary.total - summary.count}`}</small></a>`;
       }
     }
@@ -9929,7 +9929,7 @@
       if (!folderResult?.ok) throw new Error(folderResult?.error || 'Složku se nepodařilo načíst.');
       folder = folderResult;
       const person = checklist?.ok ? checklist.members.find((member) => member.discordId === folder.person.discordId) : null;
-      if (person && checklist.tasks.length) progress = checklistSummary(checklist.tasks, person.done);
+      if (person && memberTasks(checklist, person).length) progress = checklistSummary(memberTasks(checklist, person), person.done);
       tests = (testList?.tests || []).filter((test) => test.discordId === folder.person.discordId).slice(0, 4);
     } catch (error) {
       body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
@@ -10772,6 +10772,23 @@
     return stages;
   }
 
+  // the tasks that are this member's (a task can be for some ranks / people only)
+  function memberTasks(checklist, member) {
+    if (!member?.taskIds) return checklist.tasks;
+    const mine = new Set(member.taskIds);
+    return checklist.tasks.filter((task) => mine.has(task.id));
+  }
+
+  // "jen Učeň, Jan Novák" for a task that isn't for everyone
+  function taskAssignmentLabel(assignedTo) {
+    if (!assignedTo) return '';
+    const names = [
+      ...(assignedTo.ranks || []).map(deptRankName).filter(Boolean),
+      ...(assignedTo.people || []).map((id) => departmentPageCache.members.find((member) => member.discordId === id)?.fullName).filter(Boolean),
+    ];
+    return `<span class="dept-chip limited">👤 ${names.length ? `jen ${escapeHtml(names.join(', '))}` : 'nikdo'}</span>`;
+  }
+
   function checklistSummary(tasks, done) {
     const total = tasks.length;
     const count = tasks.filter((task) => done[task.id]).length;
@@ -10794,7 +10811,7 @@
         <ul class="dc-tasks">${stage.tasks.map((task) => {
           const mark = done[task.id];
           const body = `<span class="dc-check" aria-hidden="true">${mark ? '✓' : ''}</span>
-            <span class="dc-task-text"><b>${escapeHtml(task.title)}</b>${task.description ? `<small>${escapeHtml(task.description)}</small>` : ''}
+            <span class="dc-task-text"><b>${escapeHtml(task.title)}${editable ? ` ${taskAssignmentLabel(task.assignedTo)}` : ''}</b>${task.description ? `<small>${escapeHtml(task.description)}</small>` : ''}
             ${mark ? `<em>Splněno ${escapeHtml(formatEditDate(mark.at))}${mark.by ? ` · potvrdil/a ${escapeHtml(mark.by)}` : ''}${mark.note ? ` · ${escapeHtml(mark.note)}` : ''}</em>` : ''}</span>`;
           return `<li class="dc-task${mark ? ' done' : ''}">${editable
             ? `<button type="button" class="dc-toggle" data-dc-task="${escapeHtml(task.id)}" aria-pressed="${mark ? 'true' : 'false'}">${body}</button>`
@@ -10832,9 +10849,10 @@
   }
 
   function drawDepartmentProgressMine(body) {
-    const { tasks, members } = deptChecklist;
+    const { members } = deptChecklist;
     const me = members[0];
-    if (!tasks.length) { body.innerHTML = '<div class="empty-card">Chief zatím nezadal žádné úkoly.</div>'; return; }
+    const tasks = me ? memberTasks(deptChecklist, me) : [];
+    if (!tasks.length) { body.innerHTML = '<div class="empty-card">Zatím pro tebe nejsou žádné úkoly.</div>'; return; }
     if (!me) { body.innerHTML = '<div class="empty-card">V tomhle oddělení nejsi veden/a jako člen.</div>'; return; }
     const summary = checklistSummary(tasks, me.done);
     body.innerHTML = `
@@ -10854,14 +10872,15 @@
     const people = members.filter((member) => !member.isChief || members.length === 1);
     body.innerHTML = `${deptProgressTabs('members')}
       <div class="dc-members">${people.map((member) => {
-        const summary = checklistSummary(tasks, member.done);
+        const mine = memberTasks(deptChecklist, member);
+        const summary = checklistSummary(mine, member.done);
         const open = deptChecklistOpen === member.discordId;
         return `<div class="dc-member${open ? ' open' : ''}" data-dc-member="${escapeHtml(member.discordId)}">
           <button type="button" class="dc-member-head" aria-expanded="${open}">
             <span class="dc-member-name"><b>${escapeHtml(member.fullName)}</b><small>${escapeHtml(member.callsign)}${deptRanksOn() && deptRankName(departmentPageCache.members.find((item) => item.discordId === member.discordId)?.rankId) ? ` · ${escapeHtml(deptRankName(departmentPageCache.members.find((item) => item.discordId === member.discordId)?.rankId))}` : ''}${summary.complete ? ' · ✔ vše splněno' : summary.stage ? ` · ${escapeHtml(summary.stage)}` : ''}</small></span>
             ${checklistProgressHtml(summary)}
           </button>
-          ${open ? `<div class="dc-member-body">${checklistListHtml(tasks, member.done, true)}</div>` : ''}
+          ${open ? `<div class="dc-member-body">${mine.length ? checklistListHtml(mine, member.done, true) : '<p class="dept-widget-empty">Pro tohoto člena teď nejsou žádné úkoly.</p>'}</div>` : ''}
         </div>`;
       }).join('') || '<div class="empty-card">Oddělení zatím nemá žádné členy.</div>'}</div>`;
     $$('.dc-member-head', body).forEach((button) => button.onclick = () => {
@@ -10891,8 +10910,31 @@
     });
   }
 
+  let taskAssignCounter = 0;
   function drawDepartmentTaskEditor(body) {
     const tasks = deptChecklist.tasks.map((task) => ({ ...task }));
+    const ranks = deptRanksOn() ? (departmentPageCache.ranks || []) : [];
+    const people = departmentPageCache.members.filter((member) => !member.isChief);
+    // "Pro koho": everyone, or only the ticked ranks and/or people
+    const assignHtml = (assignedTo) => {
+      taskAssignCounter += 1;
+      const name = `dcFor${taskAssignCounter}`;
+      const pickedRanks = new Set(assignedTo?.ranks || []);
+      const pickedPeople = new Set(assignedTo?.people || []);
+      return `<fieldset class="dept-visibility dc-assign">
+        <legend>Pro koho</legend>
+        <label class="dt-check"><input type="radio" name="${name}" value="all"${assignedTo ? '' : ' checked'}> Všichni členové</label>
+        <label class="dt-check"><input type="radio" name="${name}" value="some"${assignedTo ? ' checked' : ''}> Jen vybrané ${ranks.length ? 'hodnosti nebo lidé' : 'lidé'}</label>
+        <div class="dc-assign-pick"${assignedTo ? '' : ' hidden'}>
+          ${ranks.length ? `<small>Hodnosti</small><div class="dept-visibility-ranks">${ranks.map((rank) => `<label class="dt-check"><input type="checkbox" data-dc-rank value="${escapeHtml(rank.id)}"${pickedRanks.has(rank.id) ? ' checked' : ''}> ${escapeHtml(rank.name)}</label>`).join('')}</div>` : ''}
+          <small>Lidé</small><div class="dept-visibility-ranks">${people.map((member) => `<label class="dt-check"><input type="checkbox" data-dc-person value="${escapeHtml(member.discordId)}"${pickedPeople.has(member.discordId) ? ' checked' : ''}> ${escapeHtml(member.fullName)}</label>`).join('') || '<em>Oddělení nemá žádné členy.</em>'}</div>
+        </div>
+      </fieldset>`;
+    };
+    const readAssign = (card) => {
+      if ($('.dc-assign input[type="radio"]:checked', card)?.value !== 'some') return null;
+      return { ranks: $$('[data-dc-rank]:checked', card).map((input) => input.value), people: $$('[data-dc-person]:checked', card).map((input) => input.value) };
+    };
     const stages = () => [...new Set($$('.dc-edit-stage', body).map((input) => input.value.trim()).filter(Boolean))];
     const cardHtml = (task, index) => `<li class="qa-card dc-edit-card" data-id="${escapeHtml(task.id || '')}">
       <div class="qa-card-head">
@@ -10908,10 +10950,11 @@
         <label class="qa-field"><span>Úkol</span><input type="text" class="dc-edit-title" maxlength="200" value="${escapeHtml(task.title || '')}" placeholder="např. Asistence u 3 operací"></label>
       </div>
       <label class="qa-field"><span>Popis <em>(nepovinné — co přesně má člen předvést)</em></span><textarea class="dc-edit-desc" rows="2" maxlength="1000">${escapeHtml(task.description || '')}</textarea></label>
+      ${assignHtml(task.assignedTo)}
     </li>`;
     body.innerHTML = `${deptProgressTabs('tasks')}
       <form class="qa-editor dc-editor" id="dcEditor" onsubmit="return false" data-dirty="0">
-        <p class="qa-summary">Úkoly platí pro všechny členy oddělení. Úkoly se stejnou <b>fází</b> (např. „1. Nováček“, „2. Samostatný“) se seskupí a člen vidí, ve které fázi je. Když úkol odebereš, zmizí i jeho splnění u lidí; přejmenování splnění zachová.</p>
+        <p class="qa-summary">Úkol může platit pro všechny členy, nebo jen pro vybrané ${deptRanksOn() ? 'hodnosti nebo lidi' : 'lidi'} („Pro koho“). Úkoly se stejnou <b>fází</b> (např. „1. Nováček“, „2. Samostatný“) se seskupí a člen vidí, ve které fázi je. Když úkol odebereš, zmizí i jeho splnění u lidí; přejmenování splnění zachová.</p>
         <datalist id="dcStageList"></datalist>
         <ol class="qa-cards" id="dcCards">${tasks.map(cardHtml).join('')}</ol>
         <button type="button" class="qa-add" id="dcAdd">+ Přidat úkol</button>
@@ -10932,18 +10975,31 @@
       $('#dcStageList').innerHTML = stages().map((stage) => `<option value="${escapeHtml(stage)}"></option>`).join('');
       const dirty = form.dataset.dirty === '1';
       $('#dcStatus').className = `qa-status${dirty ? ' dirty' : ''}`;
-      $('#dcStatus').textContent = dirty ? 'Neuložené změny' : `Uloženo · ${czechCount(cards.length, 'úkol', 'úkoly', 'úkolů')}`;
+      const named = cards.filter((card) => $('.dc-edit-title', card).value.trim()).length;
+      $('#dcStatus').textContent = dirty ? 'Neuložené změny' : named ? `Uloženo · ${czechCount(named, 'úkol', 'úkoly', 'úkolů')}` : 'Zatím žádné úkoly';
       $('#dcSave').disabled = !dirty;
     };
     form.addEventListener('input', () => { form.dataset.dirty = '1'; refresh(); });
+    form.addEventListener('change', (event) => {
+      const box = event.target.closest('.dc-assign');
+      if (box) $('.dc-assign-pick', box).hidden = $('input[type="radio"]:checked', box)?.value !== 'some';
+      form.dataset.dirty = '1';
+      refresh();
+    });
     list.addEventListener('click', (event) => {
       const card = event.target.closest('.dc-edit-card');
       if (!card) return;
       if (event.target.closest('[data-dc-up]') && card.previousElementSibling) list.insertBefore(card, card.previousElementSibling);
       else if (event.target.closest('[data-dc-down]') && card.nextElementSibling) list.insertBefore(card.nextElementSibling, card);
       else if (event.target.closest('[data-dc-remove]')) {
-        if ($('.dc-edit-title', card).value.trim() && !confirm('Odebrat úkol? Zmizí i jeho splnění u všech členů.')) return;
+        const saved = Boolean(card.dataset.id);
+        if (saved && !confirm('Smazat úkol? Zmizí i jeho splnění u všech členů. Smaže se hned (spolu s ostatními úpravami v seznamu).')) return;
         card.remove();
+        form.dataset.dirty = '1';
+        refresh();
+        // a saved task is deleted right away — no extra "Uložit" needed
+        if (saved) save('Úkol smazán.');
+        return;
       } else return;
       form.dataset.dirty = '1';
       refresh();
@@ -10955,18 +11011,23 @@
       refresh();
       $('.dc-edit-title', list.lastElementChild).focus();
     };
-    $('#dcSave').onclick = async () => {
-      const payload = $$('.dc-edit-card', list).map((card) => ({ id: card.dataset.id || undefined, stage: $('.dc-edit-stage', card).value, title: $('.dc-edit-title', card).value, description: $('.dc-edit-desc', card).value }));
+    const save = async (message = 'Úkoly uloženy.') => {
+      const payload = $$('.dc-edit-card', list).map((card) => ({ id: card.dataset.id || undefined, stage: $('.dc-edit-stage', card).value, title: $('.dc-edit-title', card).value, description: $('.dc-edit-desc', card).value, assignedTo: readAssign(card) }));
       if (payload.some((task) => !task.title.trim() && (task.stage.trim() || task.description.trim()))) {
         $('#dcStatus').className = 'qa-status warn';
         $('#dcStatus').textContent = 'Každý úkol potřebuje název.';
         return;
       }
+      if (payload.some((task) => task.title.trim() && task.assignedTo && !task.assignedTo.ranks.length && !task.assignedTo.people.length)) {
+        $('#dcStatus').className = 'qa-status warn';
+        $('#dcStatus').textContent = 'U úkolu „jen vybraní“ zaškrtni aspoň jednu hodnost nebo člověka.';
+        return;
+      }
       $('#dcSave').disabled = true;
       try {
         const result = await postJson('/api/department/checklist/tasks', { departmentId: departmentPageCache.department.id, tasks: payload });
-        deptChecklist.tasks = result.tasks;
-        showToast('Úkoly uloženy.');
+        deptChecklist = await fetchJson(`/api/department/checklist?departmentId=${encodeURIComponent(departmentPageCache.department.id)}`).catch(() => ({ ...deptChecklist, tasks: result.tasks }));
+        showToast(message);
         drawDepartmentTaskEditor(body);
       } catch (error) {
         $('#dcStatus').className = 'qa-status warn';
@@ -10974,7 +11035,9 @@
         $('#dcSave').disabled = false;
       }
     };
-    if (!tasks.length) $('#dcAdd').click();
+    $('#dcSave').onclick = () => save();
+    // an empty list starts with one blank card — that alone isn't an unsaved change
+    if (!tasks.length) { $('#dcAdd').click(); form.dataset.dirty = '0'; }
     refresh();
   }
 

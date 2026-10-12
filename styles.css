@@ -3760,3 +3760,5 @@ html { scrollbar-gutter: stable; }
 .dt-rank-pick small { color: var(--muted); }
 .dept-char-count { display: block; text-align: right; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .dept-char-count.over { color: var(--red); font-weight: 700; }
+.dc-assign-pick { display: grid; gap: 4px; }
+.dc-assign-pick > small { color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; margin-top: 4px; }

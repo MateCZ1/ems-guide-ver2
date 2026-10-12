@@ -180,3 +180,34 @@ test('sekce oddělení: 100 000 znaků se uloží celé, delší text se odmítn
   assert.match(tooLong.body.error, /moc dlouhý/);
   assert.equal(ctx.db.prepare('SELECT length(content) AS n FROM department_sections WHERE id = ?').get(saved.body.id).n, 30000, 'původní text zůstal');
 });
+
+test('Postup: úkol jen pro hodnost nebo jednotlivce — ostatní ho nemají a nepočítá se jim', async () => {
+  const { ctx, chief, apprentice, junior } = await setup();
+  const { učeň } = await enableRanks(ctx, chief);
+  const tasks = (await call(ctx, chief, 'POST', '/api/department/checklist/tasks', { departmentId: 'surg', tasks: [
+    { stage: 'F1', title: 'Pro všechny' },
+    { stage: 'F1', title: 'Jen učeň', assignedTo: { ranks: [učeň.id], people: [] } },
+    { stage: 'F1', title: 'Jen Junior Two', assignedTo: { ranks: [], people: [JUNIOR, 'cizi-id'] } },
+  ] })).body.tasks;
+  assert.deepEqual(tasks[2].assignedTo, { ranks: [], people: [JUNIOR] }, 'cizí lidé se zahodí');
+
+  const mine = async (who) => (await call(ctx, who, 'GET', '/api/department/checklist?departmentId=surg')).body.tasks.map((task) => task.title);
+  assert.deepEqual(await mine(apprentice), ['Pro všechny', 'Jen učeň']);
+  assert.deepEqual(await mine(junior), ['Pro všechny', 'Jen Junior Two']);
+  const chiefView = (await call(ctx, chief, 'GET', '/api/department/checklist?departmentId=surg')).body;
+  assert.equal(chiefView.tasks.length, 3);
+  assert.deepEqual(chiefView.members.find((m) => m.discordId === NORANK).taskIds, [tasks[0].id]);
+
+  // úkol, který se člena netýká, nejde odškrtnout
+  assert.equal((await call(ctx, chief, 'POST', '/api/department/checklist/progress', { departmentId: 'surg', discordId: NORANK, taskId: tasks[1].id })).status, 400);
+  // splnit vše = jen úkoly, které člověk má
+  const done = await call(ctx, chief, 'POST', '/api/department/checklist/progress', { departmentId: 'surg', discordId: NORANK, taskId: tasks[0].id });
+  assert.equal(done.body.allDone, true);
+  await call(ctx, chief, 'POST', '/api/department/checklist/progress', { departmentId: 'surg', discordId: APPRENTICE, taskId: tasks[0].id });
+  assert.equal((await call(ctx, chief, 'POST', '/api/department/checklist/progress', { departmentId: 'surg', discordId: APPRENTICE, taskId: tasks[1].id })).body.allDone, true);
+
+  // smazání úkolu
+  await call(ctx, chief, 'POST', '/api/department/checklist/tasks', { departmentId: 'surg', tasks: [] });
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM department_tasks WHERE department_id = 'surg'").get().n, 0);
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM department_task_progress WHERE department_id = 'surg'").get().n, 0);
+});
