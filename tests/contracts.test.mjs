@@ -180,13 +180,18 @@ test('pracovní smlouva: po podpisu ukazuje aktuální funkci a zařazení podle
   ctx.db.prepare("INSERT OR IGNORE INTO roster_departments (id, name, sort_order, created_at) VALUES ('d-ls', 'Letecká služba', 1, ?)").run(now);
   ctx.db.prepare("INSERT OR REPLACE INTO roster_members (discord_id, tag, number, full_name, active, assigned_at, updated_at) VALUES ('777000111222333444', 'EMT', 12, 'Jane Carter', 1, ?, ?)").run(now, now);
   const made = (await call(ctx, admin, 'POST', '/api/contracts', {
-    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Jane Carter', partyAddress: 'Grove Street 12', signerOnlineId: '777000111222333444',
+    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Jane Carter', partyAddress: '1995-03-12', signerOnlineId: '777000111222333444',
     validFrom: pragueToday(), validTo: '', indefinite: true,
     values: { funkce: 'EMT', oddeleni: 'bez zařazení do oddělení', zkusebni: '30 dní', plat: 'podle platového řádu', vyplata: 'jednou týdně', sluzba: 'pravidelně', vypoved: '7 dní' },
   })).body;
   assert.ok(made.id, JSON.stringify(made));
   let detail = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body;
   assert.doesNotMatch(detail.html, /ct-current/, 'před podpisem se neukazuje');
+  assert.match(detail.html, /datum narození <span[^>]*>12\. 3\. 1995</, 'místo adresy datum narození');
+  assert.doesNotMatch(detail.html, /bytem/);
+  const noBirth = await call(ctx, admin, 'POST', '/api/contracts', { templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'X Y', partyAddress: 'Grove Street 12', validFrom: pragueToday(), indefinite: true, values: { funkce: 'EMT', oddeleni: 'x', zkusebni: '0', plat: 'x', vyplata: 'x', sluzba: 'x', vypoved: 'x' } });
+  assert.equal(noBirth.status, 400);
+  assert.match(noBirth.body.error, /datum narození/);
 
   ctx.db.prepare("UPDATE contracts SET signed_at = ?, signed_name = 'Jane Carter', signed_online_id = '777000111222333444' WHERE id = ?").run(new Date(Date.now() - 86400e3).toISOString(), made.id);
   ctx.db.prepare("DELETE FROM roster_members WHERE discord_id = '777000111222333444'").run();
@@ -215,7 +220,7 @@ test('ukončení pracovního poměru: způsob, poslední den, razítko po konci,
   const admin = await login(ctx, '101', SUPER);
   const today = pragueToday();
   const made = (await call(ctx, admin, 'POST', '/api/contracts', {
-    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'John Miller', partyAddress: 'Vespucci 3', validFrom: shift(today, -40), validTo: '', indefinite: true,
+    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'John Miller', partyAddress: '1990-01-01', validFrom: shift(today, -40), validTo: '', indefinite: true,
     values: { funkce: 'EMT', oddeleni: 'bez zařazení do oddělení', zkusebni: '30 dní', plat: 'podle řádu', vyplata: 'jednou týdně', sluzba: 'pravidelně', vypoved: '7 dní' },
   })).body;
   const end = (body) => call(ctx, admin, 'POST', '/api/contracts/end', { id: made.id, ...body });
@@ -260,7 +265,7 @@ test('admin vidí a spravuje jen pracovní smlouvy; ostatní smlouvy a předlohy
   const sup = await login(ctx, '101', SUPER);
   const other = (await issue(ctx, sup)).body;
   const job = (await call(ctx, plain, 'POST', '/api/contracts', {
-    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Ann Lee', partyAddress: 'Vinewood 1', validFrom: pragueToday(), validTo: '', indefinite: true,
+    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Ann Lee', partyAddress: '1988-07-20', validFrom: pragueToday(), validTo: '', indefinite: true,
     values: { funkce: 'EMT', oddeleni: 'bez zařazení do oddělení', zkusebni: '30 dní', plat: 'podle řádu', vyplata: 'jednou týdně', sluzba: 'pravidelně', vypoved: '7 dní' },
   }));
   assert.equal(job.status, 200, JSON.stringify(job.body));
@@ -281,7 +286,7 @@ test('pracovní smlouva: zkušební doba 0 dní pro lidi, kteří už v SAMS slo
   const zero = tpl.fields.find((f) => f.key === 'zkusebni').options[0];
   assert.match(zero, /^0 dní/);
   const preview = (await call(ctx, admin, 'POST', '/api/contracts/preview', {
-    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Old Timer', partyAddress: 'Paleto 1', validFrom: pragueToday(), indefinite: true,
+    templateId: 'tpl-pracovni', partyKind: 'person', partyName: 'Old Timer', partyAddress: '1970-05-05', validFrom: pragueToday(), indefinite: true,
     values: { funkce: 'Paramedic', oddeleni: 'bez zařazení do oddělení', zkusebni: zero, plat: 'podle řádu', vyplata: 'jednou týdně', sluzba: 'pravidelně', vypoved: '7 dní' },
   })).body;
   assert.match(preview.html, /Zkušební doba činí <span class="ct-fill">0 dní – zaměstnanec již v SAMS slouží/);

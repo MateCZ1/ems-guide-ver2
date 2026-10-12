@@ -10607,7 +10607,7 @@ const contractTemplateAllowed = (session, templateId) => canUseAllContracts(sess
 
 const CONTRACT_FIELD_TYPES = new Set(['text', 'textarea', 'number', 'money', 'date', 'select', 'list']);
 const CONTRACT_KEY_RE = /^[a-z][a-z0-9_]{0,29}$/;
-const CONTRACT_BUILTIN_KEYS = new Set(['cislo', 'sams_zastupce', 'sams_funkce', 'strana', 'strana_adresa', 'strana_zastupce', 'strana_funkce', 'od', 'do', 'doba', 'mesice', 'dnes']);
+const CONTRACT_BUILTIN_KEYS = new Set(['cislo', 'sams_zastupce', 'sams_funkce', 'strana', 'strana_adresa', 'strana_narozeni', 'strana_zastupce', 'strana_funkce', 'od', 'do', 'doba', 'mesice', 'dnes']);
 
 const czDateLong = (ymd) => {
   if (!isYmd(String(ymd || ''))) return '';
@@ -10655,6 +10655,20 @@ function evaluateContractExpression(expression, numbers) {
   }
 }
 
+// An employment contract names the employee by date of birth (kept in
+// party_address); other contracts by address / seat. Employment contracts
+// issued before the change keep their address.
+function contractBirthDate(contract) {
+  return isEmploymentContract(contract.partyKind, contract.fields) && isYmd(contract.partyAddress || '') ? contract.partyAddress : null;
+}
+
+function partyIdentityLine(contract, fillSpan, missingSpan) {
+  const birth = contractBirthDate(contract);
+  if (birth) return `datum narození ${fillSpan(czDateLong(birth))}`;
+  if (isEmploymentContract(contract.partyKind, contract.fields) && !contract.partyAddress) return `datum narození ${missingSpan('datum narození')}`;
+  return `${contract.partyKind === 'person' ? 'bytem' : 'se sídlem'} ${contract.partyAddress ? fillSpan(contract.partyAddress) : missingSpan('adresa')}`;
+}
+
 function contractContext(contract) {
   const fields = Array.isArray(contract.fields) ? contract.fields : [];
   const values = contract.values || {};
@@ -10666,7 +10680,8 @@ function contractContext(contract) {
     sams_zastupce: contract.issuedByName || '',
     sams_funkce: contract.issuedByRole || '',
     strana: contract.partyName || '',
-    strana_adresa: contract.partyAddress || '',
+    strana_adresa: contractBirthDate(contract) ? '' : contract.partyAddress || '',
+    strana_narozeni: contractBirthDate(contract) ? czDateLong(contractBirthDate(contract)) : '',
     strana_zastupce: contract.partyRep || '',
     strana_funkce: contract.partyRepRole || '',
     od: czDateLong(contract.validFrom),
@@ -10795,7 +10810,7 @@ function renderContractSheet(contract) {
     <div class="ct-parties">
       <div class="ct-party"><div class="ct-role">${escapeHtml(contract.samsLabel)}</div><b>San Andreas Medical Services</b><br>se sídlem Pillbox Hill Medical Center, Los Santos<br>zastoupená: ${contract.issuedByName ? fillSpan(contract.issuedByName) : missingSpan('kdo vystavuje')}${contract.issuedByRole ? `, ${fillSpan(contract.issuedByRole)}` : ''}<br><i>(dále jen „SAMS“)</i></div>
       <div class="ct-and">a</div>
-      <div class="ct-party"><div class="ct-role">${escapeHtml(contract.partyLabel)}</div><b>${contract.partyName ? fillSpan(contract.partyName) : missingSpan(party ? 'jméno a příjmení' : 'název')}</b><br>${party ? 'bytem' : 'se sídlem'} ${contract.partyAddress ? fillSpan(contract.partyAddress) : missingSpan('adresa')}${!party && (contract.partyRep || contract.partyRepRole) ? `<br>zastoupená: ${contract.partyRep ? fillSpan(contract.partyRep) : missingSpan('zástupce')}${contract.partyRepRole ? `, ${fillSpan(contract.partyRepRole)}` : ''}` : ''}<br><i>(dále jen „${escapeHtml(contract.partyShort)}“)</i></div>
+      <div class="ct-party"><div class="ct-role">${escapeHtml(contract.partyLabel)}</div><b>${contract.partyName ? fillSpan(contract.partyName) : missingSpan(party ? 'jméno a příjmení' : 'název')}</b><br>${partyIdentityLine(contract, fillSpan, missingSpan)}${!party && (contract.partyRep || contract.partyRepRole) ? `<br>zastoupená: ${contract.partyRep ? fillSpan(contract.partyRep) : missingSpan('zástupce')}${contract.partyRepRole ? `, ${fillSpan(contract.partyRepRole)}` : ''}` : ''}<br><i>(dále jen „${escapeHtml(contract.partyShort)}“)</i></div>
     </div>
     <div class="ct-body">${renderContractBody(contract.body, ctx)}</div>
     ${contractCurrentPositionHtml(contract.currentPosition)}
@@ -10950,7 +10965,9 @@ async function issueContract(request, env, session) {
   const draft = await contractDraft(env, session, body);
   if (!draft || !contractTemplateAllowed(session, draft.templateId)) return json({ ok: false, error: 'Předloha nenalezena.' }, 404);
   if (!draft.partyName) return json({ ok: false, error: 'Vyplň druhou smluvní stranu.' }, 400);
-  if (!draft.partyAddress) return json({ ok: false, error: 'Vyplň sídlo / adresu druhé strany.' }, 400);
+  if (isEmploymentContract(draft.partyKind, draft.fields)) {
+    if (!isYmd(draft.partyAddress) || draft.partyAddress >= pragueDate()) return json({ ok: false, error: 'Vyplň datum narození zaměstnance.' }, 400);
+  } else if (!draft.partyAddress) return json({ ok: false, error: 'Vyplň sídlo / adresu druhé strany.' }, 400);
   if (!body?.indefinite && !draft.validTo) return json({ ok: false, error: 'Vyplň, do kdy smlouva platí (nebo zaškrtni „na dobu neurčitou“).' }, 400);
   if (draft.validTo && draft.validTo < draft.validFrom) return json({ ok: false, error: 'Konec platnosti musí být po jejím začátku.' }, 400);
   const missing = draft.fields.filter((field) => !String(draft.values[field.key] || '').trim()).map((field) => field.label);

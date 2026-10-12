@@ -6227,7 +6227,7 @@
             <label class="ct-person-only"${d.partyKind === 'person' ? '' : ' hidden'}>Člen EMS <span class="optional">(nepovinné — doplní jméno, online ID a funkci)</span><select id="ctMember"><option value="">— vybrat ze seznamu zaměstnanců —</option></select></label>
             <label>Název / jméno<input id="ctPartyName" value="${escapeHtml(d.partyName || '')}" placeholder="např. San Andreas State Police"></label>
             <div class="ct-two ct-org-only"><label>Zastoupen(a)<input id="ctPartyRep" value="${escapeHtml(d.partyRep || '')}"></label><label>Funkce<input id="ctPartyRepRole" value="${escapeHtml(d.partyRepRole || '')}"></label></div>
-            <label>Sídlo / adresa<input id="ctPartyAddress" value="${escapeHtml(d.partyAddress || '')}" placeholder="např. Mission Row, Los Santos"></label>
+            <label><span id="ctPartyAddressLabel">Sídlo / adresa</span><input id="ctPartyAddress" value="${escapeHtml(d.partyAddress || '')}" placeholder="např. Mission Row, Los Santos"></label>
             <label>Online ID toho, kdo podepisuje <span class="optional">(nepovinné — Discord ID)</span><input id="ctSignerId" inputmode="numeric" value="${escapeHtml(d.signerOnlineId || '')}" placeholder="např. 123456789012345678"></label>
             <small class="ct-hint">Podepsat pak půjde jen tímto účtem. Bez vyplnění podepíše kdokoli s odkazem, ale vždy po ověření online ID. ID zjistíš na Discordu: Nastavení → Pokročilé → Režim vývojáře, pak pravým na člověka → Kopírovat ID uživatele.</small>
           </fieldset>
@@ -6250,6 +6250,17 @@
         signerOnlineId: $('#ctSignerId').value.trim(),
         values: Object.fromEntries($$('[data-ct-field]', form).map((input) => [input.dataset.ctField, input.value])),
       };
+      // an employment contract names the employee by date of birth instead of an address
+      const birth = contractDraft.partyKind === 'person' && tpl.fields.some((field) => field.key === 'funkce');
+      const addressInput = $('#ctPartyAddress');
+      if (birth !== (addressInput.type === 'date')) {
+        addressInput.type = birth ? 'date' : 'text';
+        addressInput.placeholder = birth ? '' : 'např. Mission Row, Los Santos';
+        if (birth && !/^\d{4}-\d{2}-\d{2}$/.test(addressInput.value)) addressInput.value = '';
+        addressInput.max = birth ? todayYmd() : '';
+        $('#ctPartyAddressLabel').textContent = birth ? 'Datum narození' : 'Sídlo / adresa';
+        contractDraft.partyAddress = addressInput.value;
+      }
       $$('.ct-org-only', form).forEach((row) => { row.hidden = contractDraft.partyKind === 'person'; });
       $$('.ct-person-only', form).forEach((row) => { row.hidden = contractDraft.partyKind !== 'person'; });
       return contractDraft;
