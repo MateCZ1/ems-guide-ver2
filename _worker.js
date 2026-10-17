@@ -140,6 +140,17 @@ async function route(request, env) {
     return json({ ok: false, error: 'Příliš mnoho požadavků za sebou, zkus to za chvíli.' }, 429);
   }
 
+  // suspended: only the page with the reason, the one appeal and logging out
+  // (plain static files — styles, scripts, images — skip the lookup)
+  const guarded = url.pathname.startsWith('/api/') || isPage(url) || url.pathname === '/data.js' || url.pathname === '/suspendace/odvolani';
+  const suspension = !guarded || isSuperAdmin(session) ? null : await activeSuspension(env, session.sub);
+  if (suspension) {
+    if (url.pathname === '/suspendace/odvolani' && request.method === 'POST') return appealSuspension(request, env, session, suspension);
+    if (url.pathname.startsWith('/api/')) return json({ ok: false, suspended: true, error: `Máš suspendaci ${suspensionEndText(suspension)}.` }, 403);
+    if (isPage(url)) return htmlPage(suspendedPageHtml(suspension), 403);
+    return new Response('Máš suspendaci.', { status: 403, headers: securityHeaders('text/plain; charset=utf-8') });
+  }
+
   if (session.needsProfile && url.pathname.startsWith('/api/') && !PROFILE_GATE_ALLOWED_PATHS.has(url.pathname)) {
     return json({ ok: false, needsProfile: true, error: 'Nejdřív si nastav IC jméno a volačku.' }, 403);
   }
@@ -425,6 +436,9 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/discipline' && request.method === 'GET') return getDisciplineRecords(request, env, session);
   if (url.pathname === '/api/admin/discipline' && request.method === 'POST') return createDisciplineRecord(request, env, session);
   if (url.pathname === '/api/admin/discipline/revoke' && request.method === 'POST') return revokeDisciplineRecord(request, env, session);
+  if (url.pathname === '/api/admin/suspensions' && request.method === 'GET') return listSuspensions(env, session);
+  if (url.pathname === '/api/admin/suspensions' && request.method === 'POST') return createSuspension(request, env, session);
+  if (url.pathname === '/api/admin/suspensions/lift' && request.method === 'POST') return liftSuspension(request, env, session);
   if (url.pathname === '/api/calendar' && request.method === 'GET') return getCalendar(request, env, session);
   if (url.pathname === '/api/calendar' && request.method === 'POST') return saveCalendarEvent(request, env, session);
   if (url.pathname === '/api/calendar' && request.method === 'DELETE') return deleteCalendarEvent(request, env, session);
@@ -777,9 +791,17 @@ async function activeMemberViewers(env) {
 }
 
 // who is on leave on any day of [fromYmd, toYmd]
+// people away on those days: a leave notice, or a suspension (they can't take
+// part either) — `.suspended` tells the two apart
 async function membersOnLeave(env, fromYmd, toYmd) {
-  const { results } = await env.DB.prepare('SELECT DISTINCT discord_id FROM leave_notices WHERE cancelled_at IS NULL AND starts_on <= ?2 AND ends_on >= ?1').bind(fromYmd, toYmd).all();
-  return new Set((results || []).map((row) => row.discord_id));
+  const [{ results }, suspended] = await Promise.all([
+    env.DB.prepare('SELECT DISTINCT discord_id FROM leave_notices WHERE cancelled_at IS NULL AND starts_on <= ?2 AND ends_on >= ?1').bind(fromYmd, toYmd).all(),
+    suspendedBetween(env, `${fromYmd}T00:00:00.000Z`, `${toYmd}T23:59:59.999Z`),
+  ]);
+  const away = new Set((results || []).map((row) => row.discord_id));
+  for (const id of suspended) if (!away.has(id)) away.add(id);
+  away.suspended = new Set([...suspended].filter((id) => !(results || []).some((row) => row.discord_id === id)));
+  return away;
 }
 
 const readBody = async (request) => {
@@ -913,7 +935,7 @@ async function getEventAttendance(url, env, session) {
     const saved = recordBy.get(viewer.id);
     return {
       id: viewer.id, label: viewer.label,
-      excuse: excuse ? { reason: excuse.reason, late: Boolean(excuse.late) } : leave ? { reason: 'Omluvenka (nepřítomnost)', late: false } : null,
+      excuse: excuse ? { reason: excuse.reason, late: Boolean(excuse.late) } : leave ? { reason: onLeave.suspended?.has(viewer.id) ? 'Suspendace' : 'Omluvenka (nepřítomnost)', late: false } : null,
       signedUp: signed.has(viewer.id),
       status: saved?.status || (excuse || leave ? 'excused' : 'present'),
       note: saved?.note || '',
@@ -3717,6 +3739,15 @@ async function getRoster(env, session) {
   const absentUntil = await activeLeaveMap(env);
   const msuCertified = await msuCertifiedIds(env);
   const discipline = isAdmin(session) ? await disciplineCounts(env) : null;
+  // admins see who is suspended right now and until when
+  const suspendedUntil = new Map();
+  if (isAdmin(session)) {
+    try {
+      const nowIso = new Date().toISOString();
+      const { results: suspRows } = await env.DB.prepare('SELECT discord_id, ends_at FROM suspensions WHERE lifted_at IS NULL AND starts_at <= ?1 AND (ends_at IS NULL OR ends_at > ?1)').bind(nowIso).all();
+      for (const row of (suspRows || [])) suspendedUntil.set(row.discord_id, row.ends_at || 'indefinite');
+    } catch { /* before the migration */ }
+  }
   // valid department permissions ("Oprávnění") shown next to people
   const permissionsByMember = new Map();
   try {
@@ -3750,7 +3781,7 @@ async function getRoster(env, session) {
     absentUntil: absentUntil.get(row.discord_id) || null,
     msu: msuCertified.has(row.discord_id),
     permissions: permissionsByMember.get(row.discord_id) || [],
-    ...(discipline ? { discipline: discipline.get(row.discord_id) || emptyDisciplineCounts() } : {}),
+    ...(discipline ? { discipline: discipline.get(row.discord_id) || emptyDisciplineCounts(), suspendedUntil: suspendedUntil.get(row.discord_id) || null } : {}),
   }));
   return json({
     ok: true,
@@ -6464,6 +6495,7 @@ const BOT_EVENTS = [
   { key: 'msu_result', audience: 'person', label: 'Výsledek zkoušky MSU', who: 'Tomu, kdo jel zkoušku MSU (splněno / nesplněno).' },
   { key: 'leadership_reply', audience: 'person', label: 'Odpověď vedení na zprávu', who: 'Tomu, kdo vedení napsal, když mu někdo z vedení odpoví.' },
   { key: 'vehicle_fixed', audience: 'person', label: 'Závada vozidla opravena', who: 'Kdo za vozidlo odpovídá a kdo závadu nahlásil.' },
+  { key: 'suspension', audience: 'person', label: 'Suspendace', who: 'Suspendovanému: když suspendaci dostane, když ji vedení zruší a když skončí.' },
   { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba ručně pošle zprávu. Nahlášené závady mají vlastní položku níž.' },
   { key: 'promotion_congrats', audience: 'channel', label: 'Gratulace k povýšení', who: 'Po provedení povýšení.' },
   { key: 'event_created', audience: 'channel', label: 'Nová akce v kalendáři', who: 'Když někdo vytvoří akci.' },
@@ -6606,7 +6638,7 @@ const AUTHOR_PING_EVENTS = new Set(['event_created', 'posting_created', 'changel
 const MAX_PING_ROLES = 10;
 
 async function loadBotConfig(env) {
-  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, nickSync: false, roleSyncError: null, dividerRole: '', chiefDividerRole: '', employeeRole: '' };
+  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, nickSync: false, roleSyncError: null, dividerRole: '', chiefDividerRole: '', employeeRole: '', suspendedRole: '' };
   if (!env.DB) return config;
   try {
     const { results } = await env.DB.prepare('SELECT key, value FROM bot_config').all();
@@ -6617,6 +6649,7 @@ async function loadBotConfig(env) {
       if (row.key === 'department_divider_role') config.dividerRole = String(row.value || '');
       if (row.key === 'chief_divider_role') config.chiefDividerRole = String(row.value || '');
       if (row.key === 'employee_role') config.employeeRole = String(row.value || '');
+      if (row.key === 'suspended_role') config.suspendedRole = String(row.value || '');
       if (row.key === 'role_sync_error') { try { config.roleSyncError = JSON.parse(row.value); } catch { /* ignore */ } }
       if (row.key === 'pingable_roles') config.pingableRoles = parseJsonList(row.value);
       if (row.key === 'rank_roles') {
@@ -7200,6 +7233,7 @@ async function getBotSettings(env, session) {
     departmentDividerRole: config.dividerRole || '',
     chiefDividerRole: config.chiefDividerRole || '',
     employeeRole: config.employeeRole || '',
+    suspendedRole: config.suspendedRole || '',
     roleSyncError: config.roleSyncError,
     accessGuildId: env.DISCORD_GUILD_ID.trim(),
     notifyGuildId: guildId,
@@ -7240,7 +7274,7 @@ async function saveBotSettings(request, env, session) {
     if (guildId === notifyGuildId(env, config)) return json({ ok: true, changed: false });
     await env.DB.batch([
       configUpsert('notify_guild_id', guildId),
-      env.DB.prepare("DELETE FROM bot_config WHERE key IN ('pingable_roles', 'rank_roles', 'role_sync_error', 'department_divider_role', 'chief_divider_role', 'employee_role')"),
+      env.DB.prepare("DELETE FROM bot_config WHERE key IN ('pingable_roles', 'rank_roles', 'role_sync_error', 'department_divider_role', 'chief_divider_role', 'employee_role', 'suspended_role')"),
       env.DB.prepare("UPDATE bot_settings SET enabled = CASE WHEN target = 'dm' THEN enabled ELSE 0 END, target = CASE WHEN target = 'dm' THEN 'dm' ELSE '' END, mention_role = ''"),
       env.DB.prepare('UPDATE roster_departments SET discord_role_id = NULL, discord_chief_role_id = NULL'),
     ]);
@@ -7265,7 +7299,7 @@ async function saveBotSettings(request, env, session) {
        ON CONFLICT(event_key) DO UPDATE SET enabled = ?2, target = ?3, mention_role = ?4, updated_at = ?5, updated_by_name = ?6`
     ).bind(event.key, enabled ? 1 : 0, validTarget ? target : '', storedRole, nowIso, session.displayName || null));
   }
-  for (const [field, key] of [['departmentDividerRole', 'department_divider_role'], ['chiefDividerRole', 'chief_divider_role'], ['employeeRole', 'employee_role']]) {
+  for (const [field, key] of [['departmentDividerRole', 'department_divider_role'], ['chiefDividerRole', 'chief_divider_role'], ['employeeRole', 'employee_role'], ['suspendedRole', 'suspended_role']]) {
     if (body?.[field] === undefined) continue;
     const roleId = String(body[field] || '');
     statements.push(/^\d{5,25}$/.test(roleId) ? configUpsert(key, roleId) : env.DB.prepare('DELETE FROM bot_config WHERE key = ?1').bind(key));
@@ -7487,7 +7521,7 @@ async function activeLeaveMap(env, today = pragueDate()) {
 
 // ---------- disciplinární záznamy (admin-only) ----------
 const DISCIPLINE_KINDS = { note: 'Poznámka', reprimand: 'Napomenutí', warning: 'Písemné varování', commendation: 'Pochvala' };
-const emptyDisciplineCounts = () => ({ note: 0, reprimand: 0, warning: 0, commendation: 0 });
+const emptyDisciplineCounts = () => ({ note: 0, reprimand: 0, warning: 0, commendation: 0, suspension: 0 });
 
 async function disciplineCounts(env, discordIds = null) {
   const { results } = await env.DB.prepare(
@@ -7507,12 +7541,17 @@ async function getDisciplineRecords(request, env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const discordId = String(new URL(request.url).searchParams.get('discordId') || '').trim();
   if (!discordId) return json({ ok: false, error: 'Chybí člověk.' }, 400);
-  const { results } = await env.DB.prepare('SELECT * FROM discipline_records WHERE discord_id = ?1 ORDER BY created_at DESC').bind(discordId).all();
+  const [{ results }, { results: suspensions }] = await Promise.all([
+    env.DB.prepare('SELECT * FROM discipline_records WHERE discord_id = ?1 ORDER BY created_at DESC').bind(discordId).all(),
+    env.DB.prepare('SELECT * FROM suspensions WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 20').bind(discordId).all().catch(() => ({ results: [] })),
+  ]);
   return json({
     ok: true,
     kinds: DISCIPLINE_KINDS,
+    suspensions: (suspensions || []).map(suspensionJson),
+    suspensionMaxDays: SUSPENSION_MAX_DAYS,
     records: (results || []).map((row) => ({
-      id: row.id, kind: row.kind, kindLabel: DISCIPLINE_KINDS[row.kind] || row.kind, reason: row.reason,
+      id: row.id, kind: row.kind, kindLabel: RECORD_KINDS[row.kind] || row.kind, reason: row.reason,
       createdByName: row.created_by_name || '', createdAt: row.created_at,
       revokedAt: row.revoked_at || null, revokedByName: row.revoked_by_name || null,
     })),
@@ -7558,8 +7597,233 @@ async function revokeDisciplineRecord(request, env, session) {
   const updated = await env.DB.prepare('UPDATE discipline_records SET revoked_at = ?2, revoked_by_id = ?3, revoked_by_name = ?4 WHERE id = ?1 AND revoked_at IS NULL')
     .bind(id, new Date().toISOString(), session.sub, session.displayName || null).run();
   if (!updated?.meta?.changes) return json({ ok: false, error: 'Tenhle záznam už neplatí.' }, 400);
-  await logActivity(env, session, 'discipline.revoke', `${row.member_name || ''}: ${DISCIPLINE_KINDS[row.kind] || row.kind}`, null);
+  await logActivity(env, session, 'discipline.revoke', `${row.member_name || ''}: ${RECORD_KINDS[row.kind] || row.kind}`, null);
   return json({ ok: true });
+}
+
+// ---------- suspendace ----------
+// An admin locks a member out of the web for a few days (or until lifted). While
+// suspended, the person still logs in through Discord but only gets a page with
+// the reason, the end and one appeal to the leadership. Suspensions also count
+// as absence (attendance, activity checks), take the person out of open
+// promotion votes, leave a "Suspendace" disciplinary record and, if set up,
+// give a Discord role and a DM from the bot.
+const SUSPENSION_MAX_DAYS = 90;
+const SUSPENSION_REASON_MAX = 1500;
+const RECORD_KINDS = { ...DISCIPLINE_KINDS, suspension: 'Suspendace' };
+
+// Checked on every request, so cached briefly per isolate (a lift or a new
+// suspension done here clears it at once; other isolates catch up in 20 s).
+const suspensionCaches = new WeakMap(); // per database: discordId → { at, row }
+const SUSPENSION_CACHE_MS = 20000;
+function suspensionCacheOf(env) {
+  if (!suspensionCaches.has(env.DB)) suspensionCaches.set(env.DB, new Map());
+  return suspensionCaches.get(env.DB);
+}
+const activeSuspensionSql = 'SELECT * FROM suspensions WHERE discord_id = ?1 AND lifted_at IS NULL AND starts_at <= ?2 AND (ends_at IS NULL OR ends_at > ?2) ORDER BY created_at DESC LIMIT 1';
+
+async function activeSuspension(env, discordId) {
+  if (!env.DB || !discordId) return null;
+  const suspensionCache = suspensionCacheOf(env);
+  const cached = suspensionCache.get(discordId);
+  const nowIso = new Date().toISOString();
+  if (cached && Date.now() - cached.at < SUSPENSION_CACHE_MS) {
+    const row = cached.row;
+    return row && (!row.ends_at || row.ends_at > nowIso) ? row : null;
+  }
+  let row = null;
+  try {
+    row = await env.DB.prepare(activeSuspensionSql).bind(discordId, nowIso).first();
+  } catch { /* table missing before the migration — nobody is suspended */ }
+  suspensionCache.set(discordId, { at: Date.now(), row: row || null });
+  if (suspensionCache.size > 2000) suspensionCache.clear();
+  return row || null;
+}
+
+// everyone suspended at some point between two moments (for leave-like checks)
+async function suspendedBetween(env, fromIso, toIso) {
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT DISTINCT discord_id FROM suspensions
+       WHERE starts_at <= ?2 AND (ends_at IS NULL OR ends_at >= ?1) AND (lifted_at IS NULL OR lifted_at >= ?1)`
+    ).bind(fromIso, toIso).all();
+    return new Set((results || []).map((row) => row.discord_id));
+  } catch {
+    return new Set();
+  }
+}
+
+const suspensionEndText = (row) => (row.ends_at ? `do ${czDateTime(row.ends_at)}` : 'dokud ji vedení nezruší');
+
+function suspensionJson(row) {
+  return {
+    id: row.id, discordId: row.discord_id, name: row.member_name || '', reason: row.reason,
+    startsAt: row.starts_at, endsAt: row.ends_at || null, createdByName: row.created_by_name || '', createdAt: row.created_at,
+    liftedAt: row.lifted_at || null, liftedByName: row.lifted_by_name || null, liftNote: row.lift_note || null,
+    appealed: Boolean(row.appeal_thread_id),
+    active: !row.lifted_at && row.starts_at <= new Date().toISOString() && (!row.ends_at || row.ends_at > new Date().toISOString()),
+  };
+}
+
+// the "Suspendován" role on the notification server, if one is set
+async function setSuspendedRole(env, discordId, add) {
+  if (!botToken(env)) return false;
+  const config = await loadBotConfig(env);
+  if (!/^\d{5,25}$/.test(config.suspendedRole || '')) return false;
+  const result = await changeMemberRole(env, notifyGuildId(env, config), discordId, config.suspendedRole, add);
+  if (!result.ok) console.error('suspended role change failed:', result.error);
+  return result.ok;
+}
+
+// an admin who is suspended stops counting in promotion votes that are still open
+async function dropSuspendedVoter(env, discordId) {
+  const { results } = await env.DB.prepare(
+    "SELECT v.request_id FROM promotion_votes v JOIN promotion_requests r ON r.id = v.request_id WHERE r.status = 'pending' AND v.voter_id = ?1 AND v.vote IS NULL"
+  ).bind(discordId).all();
+  for (const row of (results || [])) {
+    await env.DB.prepare('DELETE FROM promotion_votes WHERE request_id = ?1 AND voter_id = ?2 AND vote IS NULL').bind(row.request_id, discordId).run();
+    await closePromotionVoteIfComplete(env, row.request_id);
+  }
+}
+
+async function listSuspensions(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const { results } = await env.DB.prepare('SELECT * FROM suspensions ORDER BY created_at DESC LIMIT 100').all();
+  return json({ ok: true, maxDays: SUSPENSION_MAX_DAYS, suspensions: (results || []).map(suspensionJson) });
+}
+
+async function createSuspension(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readBody(request);
+  const discordId = String(body?.discordId || '').trim();
+  const reason = String(body?.reason || '').slice(0, SUSPENSION_REASON_MAX).trim();
+  const days = body?.days === null || body?.days === undefined || body?.days === '' ? null : Number(body.days);
+  if (!discordId) return json({ ok: false, error: 'Chybí člověk.' }, 400);
+  if (reason.length < 3) return json({ ok: false, error: 'Napiš důvod suspendace.' }, 400);
+  if (days !== null && (!Number.isInteger(days) || days < 1 || days > SUSPENSION_MAX_DAYS)) return json({ ok: false, error: `Délka musí být 1 až ${SUSPENSION_MAX_DAYS} dní, nebo „dokud ji vedení nezruší“.` }, 400);
+  if (discordId === session.sub) return json({ ok: false, error: 'Sám sebe suspendovat nemůžeš.' }, 400);
+  const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
+  if (!member) return json({ ok: false, error: 'Tenhle člověk není v seznamu zaměstnanců.' }, 404);
+  const live = await fetchLiveGuildMember(env, discordId);
+  if (live.status === 'ok' && (live.member.roles || []).map(String).includes(SUPER_ADMIN_ROLE)) return json({ ok: false, error: 'Super admina suspendovat nejde.' }, 400);
+  if (await env.DB.prepare(activeSuspensionSql).bind(discordId, new Date().toISOString()).first()) {
+    return json({ ok: false, error: 'Tenhle člověk už suspendaci má. Nejdřív ji zruš, pak dej novou.' }, 400);
+  }
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const endsAt = days === null ? null : new Date(now.getTime() + days * 86400e3).toISOString();
+  const id = crypto.randomUUID();
+  const disciplineId = crypto.randomUUID();
+  const lengthText = days === null ? 'do odvolání vedením' : `na ${czechCountWorker(days, 'den', 'dny', 'dní')}`;
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO suspensions (id, discord_id, member_name, reason, starts_at, ends_at, created_by_id, created_by_name, created_at, discipline_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?5, ?9)`
+    ).bind(id, discordId, member.full_name, reason, nowIso, endsAt, session.sub, session.displayName || null, disciplineId),
+    env.DB.prepare(
+      'INSERT INTO discipline_records (id, discord_id, member_name, kind, reason, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)'
+    ).bind(disciplineId, discordId, member.full_name, 'suspension', `Suspendace ${lengthText}: ${reason}`, session.sub, session.displayName || null, nowIso),
+  ]);
+  suspensionCacheOf(env).delete(discordId);
+  await dropSuspendedVoter(env, discordId);
+  const roleApplied = await setSuspendedRole(env, discordId, true);
+  if (roleApplied) await env.DB.prepare('UPDATE suspensions SET role_applied = 1 WHERE id = ?1').bind(id).run();
+  await botNotify(env, 'suspension', [discordId],
+    `⛔ Dostal/a jsi **suspendaci** ${endsAt ? `do ${czDateTime(endsAt)}` : 'do odvolání vedením'}. Do té doby se nedostaneš na web EMS.\n**Důvod:** ${reason}\nOdvolat se můžeš po přihlášení na webu: ${siteLink(env, 'home')}`);
+  await logActivity(env, session, 'suspension.create', `${member.full_name}: ${lengthText}`, { id });
+  return json({ ok: true, id, endsAt });
+}
+
+async function liftSuspension(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM suspensions WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Suspendace nenalezena.' }, 404);
+  const note = String(body?.note || '').slice(0, 500).trim();
+  const nowIso = new Date().toISOString();
+  const updated = await env.DB.prepare(
+    'UPDATE suspensions SET lifted_at = ?2, lifted_by_id = ?3, lifted_by_name = ?4, lift_note = ?5, ended_at = COALESCE(ended_at, ?2) WHERE id = ?1 AND lifted_at IS NULL AND (ends_at IS NULL OR ends_at > ?2)'
+  ).bind(row.id, nowIso, session.sub, session.displayName || null, note || null).run();
+  if (!updated?.meta?.changes) return json({ ok: false, error: 'Tahle suspendace už neplatí.' }, 400);
+  suspensionCacheOf(env).delete(row.discord_id);
+  if (row.role_applied) await setSuspendedRole(env, row.discord_id, false);
+  await botNotify(env, 'suspension', [row.discord_id], `✅ Tvoje **suspendace byla zrušena**. Na web EMS se zase dostaneš.${note ? `\n${note}` : ''}\n${siteLink(env, 'home')}`);
+  await logActivity(env, session, 'suspension.lift', row.member_name || row.discord_id, { id: row.id });
+  return json({ ok: true });
+}
+
+// hourly: suspensions whose time ran out — take the role back, tell the person
+async function endExpiredSuspensions(env, now = new Date()) {
+  const nowIso = now.toISOString();
+  let rows = [];
+  try {
+    ({ results: rows } = await env.DB.prepare('SELECT * FROM suspensions WHERE ended_at IS NULL AND lifted_at IS NULL AND ends_at IS NOT NULL AND ends_at <= ?1 LIMIT 20').bind(nowIso).all());
+  } catch { return; }
+  for (const row of (rows || [])) {
+    const claimed = await env.DB.prepare('UPDATE suspensions SET ended_at = ?2 WHERE id = ?1 AND ended_at IS NULL').bind(row.id, nowIso).run();
+    if (!claimed?.meta?.changes) continue;
+    suspensionCacheOf(env).delete(row.discord_id);
+    if (row.role_applied) await setSuspendedRole(env, row.discord_id, false);
+    await botNotify(env, 'suspension', [row.discord_id], `✅ Tvoje **suspendace skončila**. Na web EMS se zase dostaneš: ${siteLink(env, 'home')}`);
+  }
+}
+
+// What a suspended person sees instead of the web (any page they open).
+function suspendedPageHtml(row, { sent = false, error = '' } = {}) {
+  const appealed = Boolean(row.appeal_thread_id);
+  return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Suspendace</title><link rel="stylesheet" href="/contract.css"></head>
+<body class="ct-public"><main class="ct-shell">
+  <div class="ct-banner bad"><span aria-hidden="true">⛔</span><div><b>Máš suspendaci ${escapeHtml(suspensionEndText(row))}</b><p>Do té doby se na web EMS nedostaneš.</p></div></div>
+  <section class="ct-signform">
+    <p><b>Důvod:</b> ${escapeHtml(row.reason)}</p>
+    <p><b>Udělil/a:</b> ${escapeHtml(row.created_by_name || 'vedení')} · ${escapeHtml(czDateTime(row.created_at))}</p>
+  </section>
+  <section class="ct-signform">
+    ${sent ? '<p class="ct-verified">Odvolání jsme předali vedení. Odpověď ti přijde na Discord.</p>' : appealed
+      ? '<p>Odvolání už jsi poslal/a. Vedení ti odpoví na Discordu.</p>'
+      : `<form method="post" action="/suspendace/odvolani" class="ct-appeal">
+          <label for="appeal"><b>Odvolání</b><span>Napiš vedení, proč by suspendace měla skončit dřív. Poslat jde jen jednou, odpověď ti přijde na Discord.</span></label>
+          ${error ? `<p class="ct-error">${escapeHtml(error)}</p>` : ''}
+          <textarea id="appeal" name="text" rows="6" maxlength="3000" required minlength="10"></textarea>
+          <button type="submit">Poslat odvolání</button>
+        </form>`}
+  </section>
+  <form method="post" action="/auth/logout" class="ct-logout"><button type="submit">Odhlásit se</button></form>
+</main></body></html>`;
+}
+
+// The single appeal: a new thread in "Zpráva vedení" on the person's behalf.
+async function appealSuspension(request, env, session, row) {
+  const url = new URL(request.url);
+  const fetchSite = request.headers.get('Sec-Fetch-Site');
+  const origin = request.headers.get('Origin');
+  if (fetchSite ? !['same-origin', 'none'].includes(fetchSite) : Boolean(origin && origin !== 'null' && origin !== url.origin)) {
+    return new Response('Forbidden', { status: 403, headers: securityHeaders('text/plain; charset=utf-8') });
+  }
+  if (row.appeal_thread_id) return htmlPage(suspendedPageHtml(row), 403);
+  const form = await request.formData().catch(() => null);
+  const text = String(form?.get('text') || '').slice(0, 3000).trim();
+  if (text.length < 10) return htmlPage(suspendedPageHtml(row, { error: 'Napiš aspoň pár vět.' }), 400);
+  const threadId = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  const claimed = await env.DB.prepare('UPDATE suspensions SET appeal_thread_id = ?2 WHERE id = ?1 AND appeal_thread_id IS NULL').bind(row.id, threadId).run();
+  if (!claimed?.meta?.changes) return htmlPage(suspendedPageHtml({ ...row, appeal_thread_id: 'x' }), 403);
+  const name = row.member_name || session.displayName || 'Neznámý člen';
+  const subject = `Odvolání proti suspendaci — ${name}`.slice(0, 120);
+  const message = `${text}\n\n— Suspendace ${suspensionEndText(row)}, udělil/a ${row.created_by_name || 'vedení'}. Důvod: ${row.reason}`;
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO leadership_threads (id, author_id, author_name, subject, status, author_unread, created_at, updated_at, anonymous, author_key, department_id) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?6, 0, NULL, NULL)')
+      .bind(threadId, session.sub, name, subject, 'open', nowIso),
+    env.DB.prepare('INSERT INTO leadership_messages (id, thread_id, sender_id, sender_name, from_leadership, body, created_at) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)')
+      .bind(crypto.randomUUID(), threadId, session.sub, name, message, nowIso),
+  ]);
+  suspensionCacheOf(env).delete(row.discord_id);
+  await tellLeadership(env, session, threadId, `⛔ **${name}** se odvolává proti suspendaci.`, `${name} se odvolává proti suspendaci.`);
+  await logActivity(env, session, 'suspension.appeal', name, { id: row.id });
+  return htmlPage(suspendedPageHtml({ ...row, appeal_thread_id: threadId }, { sent: true }), 200);
 }
 
 // ---------- kalendář akcí ----------
@@ -8039,6 +8303,7 @@ async function hourlyJobs(env, now = new Date()) {
   if (pragueHour(now) >= 9 && pragueHour(now) <= 20) await run('permission expiry', () => remindExpiringPermissions(env, now));
   await run('department digest', () => sendDepartmentDigests(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
+  await run('suspensions', () => endExpiredSuspensions(env, now));
   await run('backup', () => backupSlot(env, now));
   if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));
 }
@@ -8247,9 +8512,10 @@ async function createPromotionRequest(request, env, session) {
   const guildMembers = await fetchAllGuildMembers(env);
   if (guildMembers === null) return json({ ok: false, error: 'Nepodařilo se načíst seznam správců z Discordu, zkus žádost odeslat za chvíli znovu.' }, 503);
   const voters = new Map();
+  const suspendedNow = await suspendedBetween(env, new Date().toISOString(), new Date().toISOString());
   for (const guildMember of guildMembers) {
     const voterId = String(guildMember?.user?.id || '');
-    if (!voterId || voterId === session.sub || !isPromotionVoterMember(guildMember)) continue;
+    if (!voterId || voterId === session.sub || !isPromotionVoterMember(guildMember) || suspendedNow.has(voterId)) continue;
     voters.set(voterId, guildMemberDisplayName(guildMember));
   }
   if (!voters.size) return json({ ok: false, error: 'Není nikdo, kdo by o žádosti mohl hlasovat — žádný jiný správce na Discordu.' }, 400);

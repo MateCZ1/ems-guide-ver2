@@ -5,9 +5,14 @@
   if (!data) throw new Error('Chybí data encyklopedie.');
 
   const nativeFetch = window.fetch.bind(window);
+  let suspendedReload = false;
   window.fetch = async (...args) => {
     const response = await nativeFetch(...args);
     if (response.status === 401 && typeof args[0] === 'string' && args[0].startsWith('/api/') && args[0] !== '/api/session') showSessionExpired();
+    // suspended while the page was open: reloading shows the suspension page
+    if (response.status === 403 && typeof args[0] === 'string' && args[0].startsWith('/api/') && !suspendedReload) {
+      response.clone().json().then((body) => { if (body?.suspended && !suspendedReload) { suspendedReload = true; location.reload(); } }).catch(() => {});
+    }
     if (response.ok) clearDraftsAfterSave(args[0], args[1]);
     return response;
   };
@@ -212,6 +217,7 @@
   }
 
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
+  ICON_PATHS.lock = '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>';
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
   ICON_PATHS.dollar = '<path d="M12 3.5v17"/><path d="M16.5 7.5c-.8-1.4-2.5-2.2-4.5-2.2-2.6 0-4.3 1.3-4.3 3.2 0 4.5 9 2.6 9 7 0 2-1.9 3.4-4.7 3.4-2.1 0-3.9-.9-4.7-2.4"/>';
   ICON_PATHS.scale = '<path d="M12 4v16M8 20h8M5 7h14"/><path d="m5 7-3 6a3 3 0 0 0 6 0z"/><path d="m19 7-3 6a3 3 0 0 0 6 0z"/>';
@@ -4388,7 +4394,7 @@
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '', botCanMentionAll = null } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '', suspendedRole = '', botCanMentionAll = null } = botSettingsCache;
     // A role the bot may not ping shows up in Discord as plain "@Role" text.
     const pingWarning = (roleId) => {
       const role = roles.find((item) => item.id === roleId);
@@ -4482,6 +4488,10 @@
             <span>Všichni zaměstnanci <small class="bot-rank-names">obecná role EMS — dostane každý s volačkou (při synchronizaci rolí)</small></span>
             <select class="bot-setting-target" id="employeeRole" aria-label="Role pro všechny zaměstnance">${roleOptions(employeeRole).replace('Bez pingu role', '— bez role —')}</select>
           </div>
+          <div class="bot-dept-row bot-divider-row bot-employee-row">
+            <span>Suspendovaní <small class="bot-rank-names">bot ji přidá při suspendaci a po jejím konci nebo zrušení zase odebere</small></span>
+            <select class="bot-setting-target" id="suspendedRole" aria-label="Role pro suspendované">${roleOptions(suspendedRole).replace('Bez pingu role', '— bez role —')}</select>
+          </div>
           ${ranks.map((rank) => `
             <div class="bot-dept-row" data-rank-role="${escapeHtml(rank.tag)}">
               <span>${escapeHtml(rank.tag)} <small class="bot-rank-names">${escapeHtml(rank.names)}</small></span>
@@ -4507,7 +4517,7 @@
         </div>
       </div>`;
     const status = $('#botSettingsStatus');
-    $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select, #roleSyncEnabled, #nickSyncEnabled, #deptDividerRole, #chiefDividerRole, #employeeRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
+    $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select, #roleSyncEnabled, #nickSyncEnabled, #deptDividerRole, #chiefDividerRole, #employeeRole, #suspendedRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
     $('#roleSyncCheck').onclick = () => checkRoleSync();
     $('#botNotifyGuild').onchange = async (changeEvent) => {
       const select = changeEvent.currentTarget;
@@ -4570,7 +4580,7 @@
         const departmentRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-member-role]', row).value]));
         const departmentChiefRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-chief-role]', row).value]));
         const rankRoles = Object.fromEntries($$('[data-rank-role]', list).map((row) => [row.dataset.rankRole, $('select', row).value]));
-        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked, nickSync: $('#nickSyncEnabled').checked, departmentDividerRole: $('#deptDividerRole').value, chiefDividerRole: $('#chiefDividerRole').value, employeeRole: $('#employeeRole').value });
+        await postJson('/api/admin/bot-settings', { settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked, nickSync: $('#nickSyncEnabled').checked, departmentDividerRole: $('#deptDividerRole').value, chiefDividerRole: $('#chiefDividerRole').value, employeeRole: $('#employeeRole').value, suspendedRole: $('#suspendedRole').value });
         status.textContent = 'Uloženo';
         showToast('Nastavení oznámení uloženo.');
       } catch (error) {
@@ -4638,6 +4648,10 @@
 
   // ---------- disciplinární záznamy (Zaměstnanci, jen správci) ----------
   const DISCIPLINE_LABELS = { commendation: 'Pochvala', note: 'Poznámka', reprimand: 'Napomenutí', warning: 'Písemné varování' };
+  const SUSPENSION_LENGTHS = [[1, '1 den'], [3, '3 dny'], [7, '7 dní'], [14, '14 dní'], [30, '30 dní'], ['', 'Dokud ji vedení nezruší']];
+  const suspensionUntilText = (endsAt, short = false) => (endsAt && endsAt !== 'indefinite'
+    ? `do ${short ? new Date(endsAt).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }) : formatEditDate(endsAt)}`
+    : 'do odvolání');
 
   function commendationSummary(counts) {
     return counts?.commendation ? czechCount(counts.commendation, 'pochvala', 'pochvaly', 'pochval') : '';
@@ -4646,6 +4660,7 @@
   function disciplineSummary(counts) {
     if (!counts) return '';
     return [
+      counts.suspension ? czechCount(counts.suspension, 'suspendace', 'suspendace', 'suspendací') : '',
       counts.warning ? czechCount(counts.warning, 'varování', 'varování', 'varování') : '',
       counts.reprimand ? czechCount(counts.reprimand, 'napomenutí', 'napomenutí', 'napomenutí') : '',
       counts.note ? czechCount(counts.note, 'poznámka', 'poznámky', 'poznámek') : '',
@@ -4660,7 +4675,28 @@
       const response = await fetch(`/api/admin/discipline?discordId=${encodeURIComponent(discordId)}`, { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst záznamy.');
+      const active = (result.suspensions || []).find((item) => item.active);
+      const past = (result.suspensions || []).filter((item) => !item.active);
       panel.innerHTML = `
+        <section class="suspension-box${active ? ' active' : ''}">
+          <h4>${icon('lock')}Suspendace</h4>
+          ${active ? `
+            <p class="suspension-state"><b>Suspendován/a ${escapeHtml(suspensionUntilText(active.endsAt))}</b> · udělil/a ${escapeHtml(active.createdByName || 'správce')} ${escapeHtml(formatEditDate(active.createdAt))}${active.appealed ? ' · <span class="suspension-appealed">poslal/a odvolání (Zprávy vedení)</span>' : ''}</p>
+            <p>${escapeHtml(active.reason)}</p>
+            <div class="suspension-lift">
+              <input type="text" maxlength="500" data-suspension-note placeholder="Poznámka pro něj/ni (nepovinné)" aria-label="Poznámka ke zrušení">
+              <button type="button" class="btn ghost small" data-suspension-lift="${escapeHtml(active.id)}">Zrušit suspendaci</button>
+            </div>` : `
+            <p class="edit-note">Suspendovaný se nedostane na web — po přihlášení uvidí jen důvod, konec suspendace a může jednou poslat odvolání do Zpráv vedení. Nepočítá se s ním v docházce, kontrolách aktivity ani v hlasování o povýšení. Do disciplinárky se zapíše záznam a bot mu pošle zprávu.</p>
+            <div class="suspension-form">
+              <textarea data-suspension-reason maxlength="1500" placeholder="Důvod suspendace — uvidí ho" aria-label="Důvod suspendace"></textarea>
+              <div class="suspension-row">
+                <select data-suspension-days aria-label="Délka suspendace">${SUSPENSION_LENGTHS.map(([value, label]) => `<option value="${value}"${value === 7 ? ' selected' : ''}>${label}</option>`).join('')}</select>
+                <button type="button" class="btn danger small" data-suspension-add>Suspendovat</button>
+              </div>
+            </div>`}
+          ${past.length ? `<details class="suspension-history"><summary>Dřívější suspendace (${past.length})</summary><ul>${past.map((item) => `<li><b>${escapeHtml(formatEditDate(item.createdAt))}</b> — ${escapeHtml(item.reason)} <small>${item.liftedAt ? `zrušil/a ${escapeHtml(item.liftedByName || 'správce')} ${escapeHtml(formatEditDate(item.liftedAt))}` : `skončila ${escapeHtml(item.endsAt ? formatEditDate(item.endsAt) : '')}`}</small></li>`).join('')}</ul></details>` : ''}
+        </section>
         <div class="discipline-list">
           ${result.records.length ? result.records.map((record) => `
             <div class="discipline-item ${record.kind}${record.revokedAt ? ' revoked' : ''}">
@@ -4676,6 +4712,36 @@
           <button type="button" class="btn-save" data-discipline-add>Přidat záznam</button>
         </div>
         <p class="edit-note">Záznamy i pochvaly vidí jen správci. Dotyčný je nevidí a nedostane o nich upozornění. Platí, dokud je správce ručně nezruší.</p>`;
+      const liftButton = $('[data-suspension-lift]', panel);
+      if (liftButton) liftButton.onclick = async () => {
+        if (!confirm('Zrušit suspendaci? Na web se dostane hned (nejpozději do půl minuty).')) return;
+        liftButton.disabled = true;
+        try {
+          await postJson('/api/admin/suspensions/lift', { id: liftButton.dataset.suspensionLift, note: $('[data-suspension-note]', panel).value.trim() });
+          showToast('Suspendace zrušena.');
+          await refreshDisciplineRow(row);
+        } catch (error) {
+          alert(error.message);
+          liftButton.disabled = false;
+        }
+      };
+      const addSuspension = $('[data-suspension-add]', panel);
+      if (addSuspension) addSuspension.onclick = async () => {
+        const reason = $('[data-suspension-reason]', panel).value.trim();
+        if (reason.length < 3) { $('[data-suspension-reason]', panel).focus(); return; }
+        const select = $('[data-suspension-days]', panel);
+        const name = rosterCache?.members?.find((member) => member.discordId === discordId)?.fullName || 'tohoto člověka';
+        if (!confirm(`Suspendovat ${name} — ${select.selectedOptions[0].textContent.toLowerCase()}? Okamžitě přijde o přístup na web.`)) return;
+        addSuspension.disabled = true;
+        try {
+          await postJson('/api/admin/suspensions', { discordId, reason, days: select.value ? Number(select.value) : null });
+          showToast('Suspendace udělena.');
+          await refreshDisciplineRow(row);
+        } catch (error) {
+          alert(error.message);
+          addSuspension.disabled = false;
+        }
+      };
       $$('[data-discipline-revoke]', panel).forEach((button) => button.onclick = async () => {
         if (!confirm('Zrušit platnost záznamu? V historii zůstane jako neplatný.')) return;
         button.disabled = true;
@@ -4713,7 +4779,7 @@
       const roster = await response.json();
       const fresh = roster.ok && roster.members.find((member) => member.discordId === discordId);
       const cached = rosterCache.members.find((member) => member.discordId === discordId);
-      if (fresh && cached) cached.discipline = fresh.discipline;
+      if (fresh && cached) { cached.discipline = fresh.discipline; cached.suspendedUntil = fresh.suspendedUntil; }
     } catch { /* keep the old badge */ }
     renderRosterGroups();
     const newRow = $(`#rosterGroups .roster-row[data-discord-id="${CSS.escape(discordId)}"]`);
@@ -9096,6 +9162,7 @@
             <b>${escapeHtml(member.fullName)}</b>
             ${member.isYou ? '<span class="you-pill">Ty</span>' : ''}
             ${member.absentUntil ? `<span class="absent-pill">Nepřítomen/á do ${escapeHtml(czDay(member.absentUntil))}</span>` : ''}
+            ${member.suspendedUntil ? `<span class="suspended-pill" title="Suspendován/a ${escapeHtml(suspensionUntilText(member.suspendedUntil))}">Suspendace ${escapeHtml(suspensionUntilText(member.suspendedUntil, true))}</span>` : ''}
           </div>
           ${member.departments.length || member.msu || member.permissions?.length ? `<div class="dept-tags">${member.msu ? '<span class="dept-tag msu-tag" title="Certifikace MSU — smí řídit QRV">🚙 MSU</span>' : ''}${member.departments.map((department) => `<span class="dept-tag${department.isChief ? ' is-chief' : ''}">${department.isChief ? `👑 Chief of ${escapeHtml(department.name)}` : escapeHtml(department.name)}</span>`).join('')}${(member.permissions || []).map((permission) => `<span class="dept-tag perm-tag" title="Oprávnění oddělení ${escapeHtml(permission.department)}${permission.expiresAt ? ` · platí do ${escapeHtml(formatEditDate(permission.expiresAt))}` : ''}">🎖 ${escapeHtml(permission.name)}</span>`).join('')}</div>` : ''}
         </div>
@@ -9109,7 +9176,7 @@
           ${member.isYou ? `<button type="button" class="edit-btn" data-roster-edit-self>${icon('note')}Upravit své údaje</button>` : ''}
           ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
           ${canManageDepts ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
-          ${state.isAdmin && !member.isYou ? (() => { const total = member.discipline ? member.discipline.note + member.discipline.reprimand + member.discipline.warning : 0; return `<button type="button" class="edit-btn${member.discipline?.warning ? ' has-warning' : ''}" data-roster-discipline title="${escapeHtml([commendationSummary(member.discipline), disciplineSummary(member.discipline)].filter(Boolean).join(' · ') || 'Záznamy a pochvaly')}">${icon('shield')}Záznamy${member.discipline?.commendation ? `<span class="count-badge good">+${member.discipline.commendation}</span>` : ''}${total ? `<span class="count-badge">${total}</span>` : ''}</button>`; })() : ''}
+          ${state.isAdmin && !member.isYou ? (() => { const total = member.discipline ? member.discipline.note + member.discipline.reprimand + member.discipline.warning + (member.discipline.suspension || 0) : 0; return `<button type="button" class="edit-btn${member.discipline?.warning ? ' has-warning' : ''}" data-roster-discipline title="${escapeHtml([commendationSummary(member.discipline), disciplineSummary(member.discipline)].filter(Boolean).join(' · ') || 'Záznamy a pochvaly')}">${icon('shield')}Záznamy${member.discipline?.commendation ? `<span class="count-badge good">+${member.discipline.commendation}</span>` : ''}${total ? `<span class="count-badge">${total}</span>` : ''}</button>`; })() : ''}
           ${state.isAdmin && !member.isYou ? `<button type="button" class="edit-btn danger" data-roster-offboard title="Odchod z EMS: odebrat přístup a role">${icon('logout')}Ukončit</button>` : ''}
         </div>
       </div>
