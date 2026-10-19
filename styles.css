@@ -3654,6 +3654,10 @@ a.dh-card:hover { border-color: var(--line-strong); background: var(--panel-soft
 .df-share { padding: 1px 8px; border-radius: 999px; background: var(--panel-soft); color: var(--muted); font-size: 11.5px; font-weight: 700; }
 .df-share.on { background: var(--accent-soft); color: var(--accent); }
 .df-meta { color: var(--muted); font-size: 12px; }
+.df-web { display: inline-block; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, #0fb5a6 16%, transparent); color: #0b8f84; font-size: 11.5px; font-weight: 700; text-decoration: none; vertical-align: middle; }
+a.df-web:hover { text-decoration: underline; }
+.ff-public { margin: 4px 0 0; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 12px; display: grid; gap: 8px; }
+.ff-public-hint { margin: 0; color: var(--muted); font-size: 13px; }
 .df-note { font-size: 14px; line-height: 1.55; }
 .df-note > :first-child { margin-top: 0; }
 .df-note > :last-child { margin-bottom: 0; }

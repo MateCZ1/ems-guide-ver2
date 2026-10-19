@@ -323,3 +323,37 @@ main { display: block; }
 }
 /* cards whose picture runs to the edge keep no padding at any width */
 .ph-card.ph-person, .ph-card.ph-news { padding: 0; }
+
+/* ---------- department page + public department forms ---------- */
+.ph-eyebrow a { color: inherit; text-decoration: none; }
+.ph-eyebrow a:hover { text-decoration: underline; }
+.ph-dept h3 a { color: inherit; text-decoration: none; }
+.ph-dept h3 a:hover { color: var(--brand); }
+.ph-dept-forms { margin-top: auto; padding-top: 6px; }
+.ph-btn.small { min-height: 40px; padding: 0 18px; font-size: 14.5px; box-shadow: none; }
+.ph-dept-side { margin-bottom: 18px; }
+.ph-forms { display: grid; gap: 16px; }
+.ph-form-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.ph-form-tile h3 { margin: 0; }
+.ph-form-tile p { margin: 0; color: var(--muted); }
+.ph-form-heading { margin: 10px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: 17px; }
+.ph-form-heading:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+.ph-req { color: #d12d55; font-weight: 800; }
+.ph-check { display: flex; align-items: flex-start; gap: 12px; font-weight: 600; cursor: pointer; }
+.ph-check input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--brand); flex: none; }
+.ph-login-gate { display: grid; gap: 12px; justify-items: start; }
+.ph-login-gate h2, .ph-login-gate p { margin: 0; }
+.ph-login-gate p { color: var(--muted); max-width: 52ch; }
+.ph-btn.discord { background: #5865f2; border-color: #5865f2; box-shadow: 0 10px 24px -10px rgba(88, 101, 242, .8); }
+.ph-btn.discord:hover { background: #4752c4; border-color: #4752c4; }
+.ph-visitor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 16px; font-size: 14.5px; color: var(--muted); }
+.ph-visitor b { color: var(--ink); }
+.ph-visitor-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(16, 163, 110, .15); margin-right: 4px; }
+.ph-my-entries { margin-bottom: 18px; }
+.ph-my-entries h3 { margin: 0 0 10px; }
+.ph-my-entries ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.ph-my-entries li + li { padding-top: 12px; border-top: 1px solid var(--line); }
+.ph-reply { margin: 8px 0 0; }
+.ph-pill.f-checked { background: #dcf7ec; color: var(--ok); }
+.ph-pill.f-returned { background: #fff3d6; color: var(--amber); }
+.ph-dept-side .ph-dept-chief { margin-top: 0; padding-top: 0; border-top: 0; }

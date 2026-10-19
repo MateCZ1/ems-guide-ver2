@@ -10670,7 +10670,7 @@
   function formEntryRow(entry, showAuthor) {
     const [label, cls] = FORM_ENTRY_STATES[entry.status] || FORM_ENTRY_STATES.new;
     return `<a class="dt-row" href="${formsHref(`entry-${entry.id}`)}">
-      <span class="dt-main"><b>${escapeHtml(entry.formTitle)}</b><small>${showAuthor ? `${escapeHtml(entry.authorName)} · ` : ''}${escapeHtml(formatEditDate(entry.createdAt))}</small></span>
+      <span class="dt-main"><b>${escapeHtml(entry.formTitle)}${entry.source === 'public' ? ' <span class="df-web">z webu</span>' : ''}</b><small>${showAuthor ? `${escapeHtml(entry.authorName)} · ` : ''}${escapeHtml(formatEditDate(entry.createdAt))}</small></span>
       <span class="promo-status ${cls}">${label}</span>
     </a>`;
   }
@@ -10680,7 +10680,7 @@
     body.innerHTML = `
       ${canBuild ? `<div class="qa-toolbar"><a class="btn primary" href="${formsHref('new')}">+ Nový formulář</a></div>` : ''}
       <div class="dp-list">${forms.map((form) => `<article class="dp-card${form.active ? '' : ' df-inactive'}">
-        <div class="dp-head"><b>${escapeHtml(form.title)} ${canEdit ? deptLimitedChip(form.visibleRanks) : ''}</b><span class="dp-tools">
+        <div class="dp-head"><b>${escapeHtml(form.title)} ${canEdit ? deptLimitedChip(form.visibleRanks) : ''}${canEdit && form.public ? ` <a class="df-web" href="/formular/${encodeURIComponent(form.id)}" target="_blank" rel="noopener" title="Otevřít na veřejném webu">na webu ↗</a>` : ''}</b><span class="dp-tools">
           ${form.active ? `<a class="btn primary small" href="${formsHref(`fill-${form.id}`)}">Vyplnit</a>` : '<span class="df-share">Skrytý — členové ho nevidí</span>'}
           ${canBuild ? `<a class="btn ghost small" href="${formsHref(`edit-${form.id}`)}">Upravit</a>` : ''}
         </span></div>
@@ -10717,14 +10717,20 @@
         <label class="qa-field"><span>Popis <em>(nepovinné — kdy a proč se vyplňuje)</em></span><textarea id="ffDesc" rows="2" maxlength="1000">${escapeHtml(form?.description || '')}</textarea></label>
         <ol class="qa-cards" id="ffCards">${fields.map(fieldCard).join('')}</ol>
         <button type="button" class="qa-add" id="ffAdd">+ Přidat pole</button>
-        <label class="dt-check"><input type="checkbox" id="ffActive"${!form || form.active ? ' checked' : ''}> Členové formulář vidí a můžou ho vyplňovat</label>
+        <label class="dt-check"><input type="checkbox" id="ffActive"${!form || form.active ? ' checked' : ''}> Členové formulář vidí a můžou ho vyplňovat v intranetu</label>
         ${deptVisibilityHtml(form ? form.visibleRanks : null)}
+        <fieldset class="ff-public">
+          <label class="dt-check"><input type="checkbox" id="ffPublic"${form?.public ? ' checked' : ''}> Zveřejnit na veřejném webu nemocnice</label>
+          <p class="ff-public-hint">Formulář se objeví na stránce oddělení na veřejném webu. Vyplnit ho může kdokoliv po přihlášení přes Discord; záznam přijde sem a do Discordu s označením role oddělení.${form?.public ? ` <a href="/formular/${encodeURIComponent(form.id)}" target="_blank" rel="noopener">Otevřít na webu ↗</a>` : ''}</p>
+          <label class="qa-field" id="ffPublicIntroWrap"${form?.public ? '' : ' hidden'}><span>Úvodní text na webu <em>(nepovinné — co žadatel potřebuje vědět předem; jinak se použije popis)</em></span><textarea id="ffPublicIntro" rows="3" maxlength="2000">${escapeHtml(form?.publicIntro || '')}</textarea></label>
+        </fieldset>
         <div class="qa-savebar">
           <span class="qa-status">${form ? 'Úpravy se projeví u nových záznamů; vyplněné zůstanou, jak byly.' : 'Nový formulář'}</span>
           ${form ? '<button type="button" class="btn ghost danger" id="ffDelete">Smazat formulář</button>' : ''}
           <button type="button" class="btn primary" id="ffSave">Uložit formulář</button>
         </div>
       </form>`;
+    $('#ffPublic').onchange = () => { $('#ffPublicIntroWrap').hidden = !$('#ffPublic').checked; };
     const list = $('#ffCards');
     const refresh = () => $$('.ff-card', list).forEach((card, index) => {
       $('.qa-card-no', card).textContent = `Pole ${index + 1}`;
@@ -10760,7 +10766,7 @@
       }));
       $('#ffSave').disabled = true;
       try {
-        await postJson('/api/department/forms', { departmentId: department.id, id: form?.id, title: $('#ffTitle').value, description: $('#ffDesc').value, fields: payload, active: $('#ffActive').checked, visibleRanks });
+        await postJson('/api/department/forms', { departmentId: department.id, id: form?.id, title: $('#ffTitle').value, description: $('#ffDesc').value, fields: payload, active: $('#ffActive').checked, visibleRanks, public: $('#ffPublic').checked, publicIntro: $('#ffPublicIntro').value });
         showToast('Formulář uložen.');
         location.hash = formsHref().slice(1);
       } catch (error) { alert(error.message); $('#ffSave').disabled = false; }
@@ -10830,14 +10836,14 @@
       <article class="ff-entry">
         <header class="qa-editor-head">
           <h2>${escapeHtml(entry.formTitle)}</h2>
-          <p><span class="promo-status ${cls}">${label}</span> ${escapeHtml(entry.authorName)} · ${escapeHtml(formatEditDate(entry.createdAt))}${entry.updatedAt !== entry.createdAt ? ` · upraveno ${escapeHtml(formatEditDate(entry.updatedAt))}` : ''}</p>
+          <p><span class="promo-status ${cls}">${label}</span>${entry.source === 'public' ? ' <span class="df-web">z veřejného webu</span>' : ''} ${escapeHtml(entry.authorName)}${entry.authorContact ? ` <span class="df-meta">(Discord @${escapeHtml(entry.authorContact)})</span>` : ''} · ${escapeHtml(formatEditDate(entry.createdAt))}${entry.updatedAt !== entry.createdAt ? ` · upraveno ${escapeHtml(formatEditDate(entry.updatedAt))}` : ''}</p>
           ${entry.reviewNote ? `<p class="ff-returned">${entry.status === 'returned' ? '↩️' : '💬'} ${escapeHtml(entry.reviewNote)}${entry.reviewedBy ? ` — ${escapeHtml(entry.reviewedBy)}` : ''}</p>` : ''}
         </header>
         <div class="ff-answers">${entry.fields.map((field) => formAnswerHtml(field, entry.answers[field.key])).join('')}</div>
       </article>
       ${canEdit ? `<div class="dn-form ff-review">
         <b>Kontrola záznamu</b>
-        <textarea id="ffNote" rows="2" maxlength="1000" placeholder="Poznámka pro autora (při vrácení povinná)">${escapeHtml(entry.reviewNote)}</textarea>
+        <textarea id="ffNote" rows="2" maxlength="1000" placeholder="${entry.source === 'public' ? 'Odpověď žadateli — uvidí ji na webu u své žádosti (např. termín psychotestu)' : 'Poznámka pro autora (při vrácení povinná)'}">${escapeHtml(entry.reviewNote)}</textarea>
         <div class="ct-actions">
           <button type="button" class="btn primary small" data-ff-review="checked">✅ Zkontrolováno</button>
           <button type="button" class="btn ghost small" data-ff-review="returned">↩️ Vrátit k opravě</button>

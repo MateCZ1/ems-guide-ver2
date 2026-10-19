@@ -32,6 +32,9 @@ const DEFAULT_SETTINGS = {
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS);
 const APPLICATION_STATUS = { new: 'Přijata', review: 'Posuzujeme', interview: 'Pozvánka na pohovor', accepted: 'Přijat/a', rejected: 'Zamítnuta' };
 const COMPLAINT_STATUS = { new: 'Přijata', investigating: 'Prošetřujeme', resolved: 'Vyřízena', rejected: 'Zamítnuta' };
+// department form entries as the applicant sees them
+const FORM_STATUS = { new: 'Přijata — čeká na vyřízení', checked: 'Vyřízena', returned: 'Vrácena' };
+const FORM_PENDING_MAX = 3; // unhandled requests per person and form
 
 export function createPublicSite(h) {
   const esc = h.escapeHtml;
@@ -195,6 +198,11 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
     const countOf = new Map((counts || []).map((row) => [row.department_id, row.n]));
     return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', members: countOf.get(d.id) || 0 }));
   }
+  async function publicForms(env, departmentId = null) {
+    const { results } = await env.DB.prepare(`SELECT f.id, f.department_id, f.title, f.description, f.public_intro FROM department_forms f WHERE f.public = 1 ${departmentId ? 'AND f.department_id = ?1' : ''} ORDER BY f.sort_order ASC, f.title ASC`)
+      .bind(...(departmentId ? [departmentId] : [])).all();
+    return results || [];
+  }
   async function leaders(env) {
     const { results } = await env.DB.prepare('SELECT * FROM public_leaders ORDER BY sort_order ASC, created_at ASC').all();
     return results || [];
@@ -221,10 +229,11 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
   };
   const deptCard = (d, full = false) => `<article class="ph-card ph-dept">
     <span class="ph-dept-ico">${deptIcon(d.name)}</span>
-    <h3>${esc(d.name)}</h3>
+    <h3>${full ? `<a href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a>` : esc(d.name)}</h3>
     ${d.description ? `<p>${esc(full ? d.description : plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
     ${full && d.chief ? `<p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(d.chief)}</p>` : ''}
     ${!full && d.members ? `<p class="ph-dept-meta">${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}
+    ${full && d.forms ? `<p class="ph-dept-forms"><a class="ph-btn small" href="/oddeleni/${esc(d.id)}#zadosti">Podat žádost online</a></p>` : ''}
   </article>`;
   const person = (l) => `<article class="ph-card ph-person">
     <div class="ph-avatar">${l.photo_key ? `<img src="${media(l.photo_key)}" alt="" loading="lazy">` : `<span>${esc(initials(l.name))}</span>`}</div>
@@ -319,10 +328,126 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
 
   async function departmentsPage(env) {
     const settings = await loadSettings(env);
-    const departments = (await publicDepartments(env)).filter((d) => d.visible);
+    const [all, forms] = await Promise.all([publicDepartments(env), publicForms(env)]);
+    const formCount = new Map(); for (const f of forms) formCount.set(f.department_id, (formCount.get(f.department_id) || 0) + 1);
+    const departments = all.filter((d) => d.visible).map((d) => ({ ...d, forms: formCount.get(d.id) || 0 }));
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Naše péče</p><h1>Oddělení</h1><p class="ph-lead">${esc(settings.about)}</p></div></section>
 <section class="ph-section"><div class="ph-wrap"><div class="ph-grid three">${departments.map((d) => deptCard(d, true)).join('') || '<p class="ph-muted">Oddělení připravujeme.</p>'}</div></div></section>`;
     return respond(page(env, settings, { title: 'Oddělení', path: '/oddeleni', body }));
+  }
+
+  // ---------- a department's own page + its public forms ----------
+  const privateRespond = (html, status = 200) => new Response(html, { status, headers: publicHeaders('text/html; charset=utf-8', 'private, no-store') });
+  async function departmentDetail(env, id) {
+    const department = (await publicDepartments(env)).find((d) => d.id === id && d.visible);
+    if (!department) return notFound(env);
+    const settings = await loadSettings(env);
+    const forms = await publicForms(env, id);
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><h1>${esc(department.name)}</h1>${department.description ? `<p class="ph-lead">${nl2br(department.description)}</p>` : ''}</div></section>
+<section class="ph-section"><div class="ph-wrap ph-split wide-right">
+  <div>
+    ${department.chief ? `<div class="ph-card ph-dept-side"><p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(department.chief)}</p>${department.members ? `<p class="ph-dept-meta">${department.members} ${department.members === 1 ? 'člen týmu' : department.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}</div>` : ''}
+    <p><a class="ph-link" href="/oddeleni">← Všechna oddělení</a></p>
+  </div>
+  <div id="zadosti">
+    <h2>Žádosti online</h2>
+    ${forms.length ? `<div class="ph-forms">${forms.map((f) => `<article class="ph-card ph-form-tile"><h3>${esc(f.title)}</h3>${f.public_intro || f.description ? `<p>${esc(plain(f.public_intro || f.description, 220))}</p>` : ''}<a class="ph-btn" href="/formular/${esc(f.id)}">Vyplnit žádost</a></article>`).join('')}</div>`
+      : '<p class="ph-muted">Toto oddělení zatím nepřijímá žádosti přes web. Obraťte se prosím na <a href="/kontakt">kontakt nemocnice</a>.</p>'}
+  </div>
+</div></section>`;
+    return respond(page(env, settings, { title: department.name, path: '/oddeleni', body }));
+  }
+
+  async function loadPublicForm(env, id) {
+    const form = await env.DB.prepare('SELECT f.*, d.name AS department_name, d.discord_role_id FROM department_forms f JOIN roster_departments d ON d.id = f.department_id WHERE f.id = ?1 AND f.public = 1').bind(id).first();
+    if (!form) return null;
+    let fields = [];
+    try { fields = JSON.parse(form.fields || '[]'); } catch { fields = []; }
+    return { ...form, fields };
+  }
+  function formControl(f, value) {
+    const name = `f_${f.key}`;
+    const req = f.required ? ' required' : '';
+    const label = `${esc(f.label)}${f.required ? ' <b class="ph-req" aria-hidden="true">*</b>' : ''}`;
+    if (f.type === 'heading') return `<h3 class="ph-form-heading">${esc(f.label)}</h3>`;
+    if (f.type === 'checkbox') return `<label class="ph-check"><input type="checkbox" name="${name}"${value === true ? ' checked' : ''}${req}><span>${label}</span></label>`;
+    const v = esc(value ?? '');
+    const control = f.type === 'textarea' ? `<textarea name="${name}" rows="4" maxlength="6000"${req}>${v}</textarea>`
+      : f.type === 'number' ? `<input type="number" name="${name}" step="any" value="${v}"${req}>`
+        : f.type === 'date' ? `<input type="date" name="${name}" value="${v}"${req}>`
+          : f.type === 'select' ? `<select name="${name}"${req}><option value="">Vyberte…</option>${(f.options || []).map((o) => `<option${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+            : `<input name="${name}" maxlength="300" value="${v}"${req}>`;
+    return field(label, control);
+  }
+  async function formPage(request, env, id, { error = '', values = {}, sent = false } = {}) {
+    const form = await loadPublicForm(env, id);
+    if (!form) return notFound(env);
+    const settings = await loadSettings(env);
+    const visitor = await h.readVisitor(request, env);
+    const here = `/formular/${form.id}`;
+    const { results: mine } = visitor ? await env.DB.prepare("SELECT status, review_note, created_at, updated_at FROM department_form_entries WHERE form_id = ?1 AND author_id = ?2 AND source = 'public' ORDER BY created_at DESC LIMIT 10").bind(form.id, visitor.id).all() : { results: [] };
+    const intro = form.public_intro || form.description || '';
+    const history = (mine || []).length ? `<div class="ph-card ph-my-entries"><h3>Vaše žádosti</h3><ul>${mine.map((e) => `<li><p class="ph-status-line"><span class="ph-pill f-${esc(e.status)}">${esc(FORM_STATUS[e.status] || e.status)}</span><span>podáno ${esc(czDate(e.created_at))}</span></p>${e.review_note ? `<p class="ph-reply"><b>Odpověď oddělení:</b> ${nl2br(e.review_note)}</p>` : ''}</li>`).join('')}</ul></div>` : '';
+    const signedIn = visitor ? `<p class="ph-visitor"><span class="ph-visitor-dot" aria-hidden="true"></span>Přihlášeni přes Discord jako <b>${esc(visitor.name || visitor.username)}</b>${visitor.username && visitor.name !== visitor.username ? ` <span class="ph-muted">(@${esc(visitor.username)})</span>` : ''}${visitor.employee ? '' : ` · <a href="/odhlaseni?next=${encodeURIComponent(here)}">Odhlásit</a>`}</p>` : '';
+    const formHtml = sent ? `<div class="ph-success" role="status"><h2>Žádost odeslána</h2><p>Oddělení ${esc(form.department_name)} ji dostalo a ozve se vám na Discordu. Stav žádosti uvidíte tady na stránce, když se znovu přihlásíte.</p><a class="ph-btn ghost" href="${here}">Zobrazit stav</a></div>`
+      : !visitor ? `<div class="ph-login-gate"><h2>Nejdřív se přihlaste</h2><p>Žádost podáváte pod svým Discord účtem — díky tomu se vám oddělení ozve na správnou adresu. Z účtu si bereme jen jméno a ID, nic dalšího.</p><a class="ph-btn discord" href="/prihlaseni?next=${encodeURIComponent(here)}"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M19.6 5.3A16.5 16.5 0 0 0 15.5 4l-.5 1a15.3 15.3 0 0 0-6 0l-.5-1a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.4 16.7A16.6 16.6 0 0 0 6.5 19.3l1-1.6a10.7 10.7 0 0 1-1.6-.8l.4-.3a11.8 11.8 0 0 0 11.4 0l.4.3-1.6.8 1 1.6a16.5 16.5 0 0 0 5.1-2.6c.4-4.3-.6-8-3-11.4zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>Přihlásit se přes Discord</a></div>`
+        : `<form method="post" action="${here}" class="ph-form">
+      ${errorBox(error)}
+      ${form.fields.map((f) => formControl(f, values[f.key])).join('')}
+      ${await protectFields(env, `dform:${form.id}`)}
+      <button class="ph-btn" type="submit">Odeslat žádost</button>
+    </form>`;
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni/${esc(form.department_id)}">${esc(form.department_name)}</a></p><h1>${esc(form.title)}</h1>${intro ? `<p class="ph-lead">${nl2br(intro)}</p>` : ''}</div></section>
+<section class="ph-section"><div class="ph-wrap ph-narrow">
+  ${signedIn}
+  ${history}
+  <div class="ph-card ph-form-card">${formHtml}</div>
+  <p><a class="ph-link" href="/oddeleni/${esc(form.department_id)}">← ${esc(form.department_name)}</a></p>
+</div></section>`;
+    return privateRespond(page(env, settings, { title: form.title, path: '/oddeleni', body }), error ? 400 : 200);
+  }
+
+  async function postDepartmentForm(request, env, id) {
+    const form = await loadPublicForm(env, id);
+    if (!form) return notFound(env);
+    const visitor = await h.readVisitor(request, env);
+    if (!visitor) return formPage(request, env, id);
+    const data = await readForm(request);
+    const input = {};
+    for (const f of form.fields) input[f.key] = f.type === 'checkbox' ? data.get(`f_${f.key}`) === 'on' : String(data.get(`f_${f.key}`) ?? '');
+    const guard = await guardForm(request, env, `dform:${form.id}`, data);
+    if (guard === 'spam') return formPage(request, env, id, { sent: true });
+    if (guard) return formPage(request, env, id, { error: guard, values: input });
+    const { answers, missing } = h.cleanFormAnswers(form.fields, input);
+    if (missing.length) return formPage(request, env, id, { error: `Vyplňte prosím: ${missing.join(', ')}.`, values: input });
+    const pending = await env.DB.prepare("SELECT COUNT(*) AS n FROM department_form_entries WHERE form_id = ?1 AND author_id = ?2 AND status = 'new'").bind(form.id, visitor.id).first();
+    if ((pending?.n || 0) >= FORM_PENDING_MAX) return formPage(request, env, id, { error: 'Máte u tohoto formuláře už několik nevyřízených žádostí. Počkejte prosím, až je oddělení vyřídí.', values: input });
+    const member = await env.DB.prepare('SELECT full_name, tag, number FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(visitor.id).first();
+    const authorName = member ? `${member.tag}-${member.number} ${member.full_name}` : (visitor.name || visitor.username).slice(0, 80);
+    const entryId = crypto.randomUUID();
+    const at = nowIso();
+    await env.DB.prepare(
+      `INSERT INTO department_form_entries (id, form_id, department_id, author_id, author_name, form_title, fields, answers, status, created_at, updated_at, source, author_contact)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'new', ?9, ?9, 'public', ?10)`
+    ).bind(entryId, form.id, form.department_id, visitor.id, authorName, form.title, JSON.stringify(form.fields), JSON.stringify(answers), at, visitor.username || null).run();
+    await tellDepartment(env, form, authorName, visitor, entryId);
+    return formPage(request, env, id, { sent: true });
+  }
+
+  // bell for the department's Chiefs (and deputies with the forms right) +
+  // the Discord channel, pinging the department's role (its Chiefs without one)
+  async function tellDepartment(env, form, authorName, visitor, entryId) {
+    try {
+      const link = `department/${form.department_id}/forms/entry-${entryId}`;
+      const leaders = await h.departmentLeaders(env, form.department_id, 'forms');
+      for (const discordId of leaders) await h.notify(env, discordId, 'department_form', `🌐 Nová žádost z veřejného webu: „${form.title}“ od ${authorName}.`, link);
+      const role = /^\d{5,25}$/.test(form.discord_role_id || '') ? String(form.discord_role_id) : null;
+      const who = visitor.username ? `${authorName} (Discord @${visitor.username})` : authorName;
+      await h.botNotify(env, 'public_form', [], `🌐 **Nová žádost z veřejného webu** — ${form.department_name}\n„${form.title}“ od **${who}**\n${h.siteLink(env, link)}`, null,
+        { send: true, roles: role ? [role] : [], users: role ? [] : leaders.slice(0, 20), everyone: null, withDefaultRole: true });
+    } catch (error) {
+      console.error('public form notify failed:', error?.message || error);
+    }
   }
 
   async function leadershipPage(env) {
@@ -526,7 +651,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // ---------- public router ----------
-  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt)\/?$/;
+  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64})?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt)\/?$/;
   function isPublic(url) {
     return url.pathname === '/' || PUBLIC_PAGES.test(url.pathname) || url.pathname.startsWith('/media/') || url.pathname === '/public.css' || url.pathname === '/public.js';
   }
@@ -547,7 +672,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (method === 'POST') {
         const origin = request.headers.get('Origin');
         if (origin && origin !== 'null' && origin !== url.origin) return new Response('Forbidden', { status: 403 });
-        const posted = path === '/kontakt' ? await postContact(request, env) : path === '/kariera' ? await postCareer(request, env) : path === '/stiznosti' ? await postComplaint(request, env) : null;
+        const posted = path === '/kontakt' ? await postContact(request, env) : path === '/kariera' ? await postCareer(request, env) : path === '/stiznosti' ? await postComplaint(request, env)
+          : path.startsWith('/formular/') ? await postDepartmentForm(request, env, path.slice('/formular/'.length)) : null;
         if (!posted) return new Response('Method Not Allowed', { status: 405 });
         posted.headers.set('Cache-Control', 'no-store');
         return posted;
@@ -557,6 +683,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (path === '/aktuality') return newsList(env, url);
       if (path.startsWith('/aktuality/')) return newsDetail(env, path.slice('/aktuality/'.length));
       if (path === '/oddeleni') return departmentsPage(env);
+      if (path.startsWith('/oddeleni/')) return departmentDetail(env, path.slice('/oddeleni/'.length));
+      if (path.startsWith('/formular/')) return formPage(request, env, path.slice('/formular/'.length));
       if (path === '/vedeni') return leadershipPage(env);
       if (path === '/kontakt') return contactPage(env);
       if (path === '/kariera') return careersPage(env);

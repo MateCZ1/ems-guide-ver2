@@ -114,7 +114,7 @@ test('aktuality: koncept na webu není, zveřejněný článek ano; vedení a od
   const departments = (await visit(ctx, '/oddeleni')).text;
   assert.match(departments, /Péče o srdce nonstop/);
   assert.match(departments, /Carla Chief/, 'vedoucí oddělení podle Chiefa');
-  assert.equal((departments.match(/<h3>Surgery<\/h3>/g) || []).length, (await (async () => ctx.db.prepare("SELECT COUNT(*) AS n FROM roster_departments WHERE name = 'Surgery'").get().n - 1)()), 'skryté oddělení na webu není');
+  assert.equal((departments.match(/>Surgery<\/a><\/h3>/g) || []).length, (await (async () => ctx.db.prepare("SELECT COUNT(*) AS n FROM roster_departments WHERE name = 'Surgery'").get().n - 1)()), 'skryté oddělení na webu není');
 });
 
 test('staré odkazy z Discordu vedou do intranetu', async () => {
