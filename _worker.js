@@ -83,14 +83,6 @@ const ACTIVE_TEST_PATHS = new Set([
 async function route(request, env) {
   const url = new URL(request.url);
 
-  // one address for the whole site: any other workers.dev name of this worker
-  // (e.g. ems-guide-ver2.<account>.workers.dev) sends people to SITE_URL
-  const canonical = String(env.SITE_URL || '').trim();
-  if (canonical && url.hostname.endsWith('.workers.dev')) {
-    const target = new URL(canonical);
-    if (url.host !== target.host) return Response.redirect(`${target.origin}${url.pathname}${url.search}`, 301);
-  }
-
   if (url.pathname === '/robots.txt') {
     // the public hospital site may be indexed; the intranet and everything behind it not
     return new Response('User-agent: *\nAllow: /$\nAllow: /aktuality\nAllow: /oddeleni\nAllow: /vedeni\nAllow: /kariera\nAllow: /stiznosti\nAllow: /kontakt\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
