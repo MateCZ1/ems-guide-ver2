@@ -4015,8 +4015,9 @@ html { scrollbar-gutter: stable; }
 .role-button-form select:focus, .role-button-form input:focus, .role-button-form textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .role-button-form .bot-role-check { align-self: center; }
 .role-button-live { margin: 12px 18px 0; padding: 10px 14px; border-radius: 12px; background: var(--accent-soft); font-size: 13.5px; }
-.gf-meeting { display: grid; gap: 12px; }
-.gf-meeting h3 { margin: 0; }
+.gf-meeting { display: grid; gap: 10px; margin: 0; padding: 14px 16px; border: 1px dashed var(--line-strong); border-radius: 12px; min-width: 0; }
+.gf-meeting legend { padding: 0 6px; font-size: 13px; font-weight: 800; }
+.gf-meeting legend em { font-style: normal; font-weight: 500; color: var(--muted); }
 .gf-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .gf-meeting input[type="datetime-local"], .gf-meeting input[name="place"] { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-solid); color: var(--text); font: 500 14px var(--font); }
 .gf-meeting-state { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--blue-soft); font-size: 13.5px; }

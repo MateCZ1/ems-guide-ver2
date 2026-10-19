@@ -528,32 +528,38 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   const MEETING_NONE = 'meeting:none:';
   const MEETING_NOTE = 'meeting:note:';
 
-  async function proposeMeeting(env, session, row, form, input) {
-    const slots = [...new Set((Array.isArray(input.slots) ? input.slots : []).map(String).filter((slot) => MEETING_RE.test(slot)))].slice(0, 3);
-    if (!slots.length) return h.json({ ok: false, error: 'Zadej aspoň jeden termín.' }, 400);
-    if (slots.some((slot) => pragueToIso(slot) <= new Date().toISOString())) return h.json({ ok: false, error: 'Termíny musí být v budoucnu.' }, 400);
-    const place = String(input.place || '').trim().slice(0, 200) || null;
+  // new slots from the handler (replace an earlier proposal / agreed meeting)
+  async function storeMeetingProposal(env, session, row, input) {
+    const slots = [...new Set((Array.isArray(input?.slots) ? input.slots : []).map(String).filter((slot) => MEETING_RE.test(slot)))].slice(0, 3);
+    if (!slots.length) return { error: 'Zadej aspoň jeden termín.' };
+    if (slots.some((slot) => pragueToIso(slot) <= new Date().toISOString())) return { error: 'Termíny musí být v budoucnu.' };
+    const place = String(input?.place || '').trim().slice(0, 200) || null;
     await removeMeetingEvent(env, row);
-    await env.DB.prepare("UPDATE public_form_responses SET meeting_slots = ?2, meeting_place = ?3, meeting_by_id = ?4, meeting_by_name = ?5, meeting_status = 'proposed', meeting_at = NULL, meeting_note = NULL, meeting_event_id = NULL, status = CASE WHEN status = 'new' THEN 'progress' ELSE status END, updated_at = ?6, updated_by_name = ?5 WHERE id = ?1")
-      .bind(row.id, JSON.stringify(slots), place, String(session.sub), session.displayName || null, nowIso()).run();
-    let dm = null;
-    if (input.sendDm) {
-      const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(row.department_id).first();
-      const numbers = ['1️⃣', '2️⃣', '3️⃣'];
-      dm = await h.sendDiscordDm(env, row.respondent_id, [
-        `🏥 **${SITE_NAME} — ${department?.name || 'oddělení'}**`,
-        `K vaší odpovědi na formulář „${row.form_title}“ vám navrhujeme osobní schůzku. Vyberte prosím termín:`,
-        ...slots.map((slot, i) => `${numbers[i]} **${interviewWhen(slot)}**`),
-        place ? `📍 ${place}` : '',
-        statusLine(env, row.code),
-      ].filter(Boolean).join('\n'), [{ type: 1, components: [
-        ...slots.map((slot, i) => ({ type: 2, style: 1, label: interviewWhen(slot).slice(0, 80), custom_id: `${MEETING_PICK}${row.id}:${i}` })),
-        { type: 2, style: 2, label: 'Nehodí se mi', custom_id: `${MEETING_NONE}${row.id}` },
-      ] }]);
-      await env.DB.prepare('UPDATE public_form_responses SET dm_status = ?2 WHERE id = ?1').bind(row.id, dm.ok ? 'sent' : String(dm.error || 'nedoručeno').slice(0, 200)).run();
-    }
+    await env.DB.prepare("UPDATE public_form_responses SET meeting_slots = ?2, meeting_place = ?3, meeting_by_id = ?4, meeting_by_name = ?5, meeting_status = 'proposed', meeting_at = NULL, meeting_note = NULL, meeting_event_id = NULL WHERE id = ?1")
+      .bind(row.id, JSON.stringify(slots), place, String(session.sub), session.displayName || null).run();
     await h.logActivity(env, session, 'department.public_form_meeting', `${row.form_title}: ${row.respondent_name} (${slots.length} termíny)`, { departmentId: row.department_id });
-    return h.json({ ok: true, dm: dm ? { ok: dm.ok, error: dm.error || '' } : null });
+    return { slots, place };
+  }
+  // one DM to the sender: the state, the reply and (if there are) the meeting slots with buttons
+  async function sendResponseDm(env, row, { status, reply, slots = [], place = null }) {
+    const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(row.department_id).first();
+    const numbers = ['1️⃣', '2️⃣', '3️⃣'];
+    const text = [
+      `🏥 **${SITE_NAME} — ${department?.name || 'oddělení'}**`,
+      `Vaše odpověď na formulář „${row.form_title}“: **${RESPONSE_STATUS_PUBLIC[status] || status}**`,
+      reply ? `\n${reply}` : '',
+      slots.length ? `\n📅 **Navrhujeme vám osobní schůzku.** Vyberte prosím termín:` : '',
+      ...slots.map((slot, i) => `${numbers[i]} **${interviewWhen(slot)}**`),
+      slots.length && place ? `📍 ${place}` : '',
+      statusLine(env, row.code),
+    ].filter(Boolean).join('\n');
+    const buttons = slots.length ? [{ type: 1, components: [
+      ...slots.map((slot, i) => ({ type: 2, style: 1, label: interviewWhen(slot).slice(0, 80), custom_id: `${MEETING_PICK}${row.id}:${i}` })),
+      { type: 2, style: 2, label: 'Nehodí se mi', custom_id: `${MEETING_NONE}${row.id}` },
+    ] }] : null;
+    const dm = await h.sendDiscordDm(env, row.respondent_id, text, buttons);
+    await env.DB.prepare('UPDATE public_form_responses SET dm_status = ?2 WHERE id = ?1').bind(row.id, dm.ok ? 'sent' : String(dm.error || 'nedoručeno').slice(0, 200)).run();
+    return dm;
   }
   async function removeMeetingEvent(env, row) {
     if (!row.meeting_event_id) return;
@@ -712,19 +718,15 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       return h.json({ ok: true });
     }
     if (path === '/meeting' && method === 'POST') {
-      const row = await env.DB.prepare('SELECT r.*, f.handlers, f.meeting_slots AS form_meetings FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.id = ?1 AND r.department_id = ?2').bind(String(input.id || ''), departmentId).first();
+      const row = await env.DB.prepare('SELECT r.*, f.handlers FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.id = ?1 AND r.department_id = ?2').bind(String(input.id || ''), departmentId).first();
       if (!row) return h.json({ ok: false, error: 'Odpověď nenalezena.' }, 404);
       if (!handles(row)) return notHandler();
-      if (input.cancel) {
-        await removeMeetingEvent(env, row);
-        await env.DB.prepare('UPDATE public_form_responses SET meeting_slots = NULL, meeting_place = NULL, meeting_by_id = NULL, meeting_by_name = NULL, meeting_status = NULL, meeting_at = NULL, meeting_note = NULL, meeting_event_id = NULL WHERE id = ?1').bind(row.id).run();
-        return h.json({ ok: true });
-      }
-      if (!row.form_meetings) return h.json({ ok: false, error: 'Tenhle formulář termíny schůzky nenabízí — zapne je Chief v Nastavení formuláře.' }, 400);
-      return proposeMeeting(env, session, row, null, input);
+      await removeMeetingEvent(env, row);
+      await env.DB.prepare('UPDATE public_form_responses SET meeting_slots = NULL, meeting_place = NULL, meeting_by_id = NULL, meeting_by_name = NULL, meeting_status = NULL, meeting_at = NULL, meeting_note = NULL, meeting_event_id = NULL WHERE id = ?1').bind(row.id).run();
+      return h.json({ ok: true });
     }
     if (path === '/response' && (method === 'POST' || method === 'DELETE')) {
-      const row = await env.DB.prepare('SELECT r.*, f.title AS current_title, f.handlers FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.id = ?1 AND r.department_id = ?2').bind(String(input.id || ''), departmentId).first();
+      const row = await env.DB.prepare('SELECT r.*, f.title AS current_title, f.handlers, f.meeting_slots AS form_meetings FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.id = ?1 AND r.department_id = ?2').bind(String(input.id || ''), departmentId).first();
       if (!row) return h.json({ ok: false, error: 'Odpověď nenalezena.' }, 404);
       if (!handles(row)) return notHandler();
       if (method === 'DELETE') {
@@ -735,21 +737,26 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         await h.logActivity(env, session, 'department.public_form_response_delete', `${row.form_title}: ${row.respondent_name}`, { departmentId });
         return h.json({ ok: true });
       }
-      const status = Object.hasOwn(RESPONSE_STATUS, input.status) ? input.status : row.status;
+      let status = Object.hasOwn(RESPONSE_STATUS, input.status) ? input.status : row.status;
       const reply = input.reply !== undefined ? String(input.reply || '').trim().slice(0, 2000) || null : row.reply;
       const note = input.note !== undefined ? String(input.note || '').trim().slice(0, 2000) || null : row.internal_note;
-      let dm = null;
-      if (input.sendDm) {
-        const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
-        dm = await h.sendDiscordDm(env, row.respondent_id, [
-          `🏥 **${SITE_NAME} — ${department?.name || 'oddělení'}**`,
-          `Vaše odpověď na formulář „${row.form_title}“: **${RESPONSE_STATUS_PUBLIC[status]}**`,
-          reply ? `\n${reply}` : '',
-          statusLine(env, row.code),
-        ].filter(Boolean).join('\n'));
+      // meeting slots in the same save: only when they differ from what's already offered
+      let meeting = row.meeting_status === 'proposed' ? { slots: meetingSlotsOf(row), place: row.meeting_place } : null;
+      const wanted = (Array.isArray(input.meeting?.slots) ? input.meeting.slots : []).map(String).filter(Boolean);
+      if (wanted.length) {
+        const place = String(input.meeting?.place || '').trim().slice(0, 200) || null;
+        const same = meeting && JSON.stringify(meeting.slots) === JSON.stringify([...new Set(wanted)].slice(0, 3)) && (meeting.place || null) === place;
+        if (!same) {
+          if (!row.form_meetings) return h.json({ ok: false, error: 'Tenhle formulář termíny schůzky nenabízí — zapne je Chief v Nastavení formuláře.' }, 400);
+          const stored = await storeMeetingProposal(env, session, row, { slots: wanted, place });
+          if (stored.error) return h.json({ ok: false, error: stored.error }, 400);
+          meeting = stored;
+          if (status === 'new') status = 'progress';
+        }
       }
-      await env.DB.prepare(`UPDATE public_form_responses SET status = ?2, reply = ?3, internal_note = ?4, updated_at = ?5, updated_by_name = ?6${dm ? ', dm_status = ?7' : ''} WHERE id = ?1`)
-        .bind(...[row.id, status, reply, note, nowIso(), session.displayName || null, ...(dm ? [dm.ok ? 'sent' : String(dm.error || 'nedoručeno').slice(0, 200)] : [])]).run();
+      await env.DB.prepare('UPDATE public_form_responses SET status = ?2, reply = ?3, internal_note = ?4, updated_at = ?5, updated_by_name = ?6 WHERE id = ?1')
+        .bind(row.id, status, reply, note, nowIso(), session.displayName || null).run();
+      const dm = input.sendDm ? await sendResponseDm(env, row, { status, reply, slots: meeting?.slots || [], place: meeting?.place || null }) : null;
       return h.json({ ok: true, dm: dm ? { ok: dm.ok, error: dm.error || '' } : null });
     }
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);

@@ -262,13 +262,22 @@ test('termíny schůzky: vyřizující nabídne až 3, odesílatel vybere na web
   const visitor = await visitorLogin(ctx, path, '777000111222333', 'jana.n');
   await submit(ctx, path, ANSWERS, visitor);
   const response = ctx.db.prepare('SELECT id, code FROM public_form_responses').get();
-  const propose = (body) => call(ctx, chief, 'POST', '/api/department/public-forms/meeting', { departmentId: 'kardiotest', id: response.id, ...body });
+  // slots go with the reply in one save ("Vyřízení"); /meeting only cancels them
+  const propose = ({ cancel, slots, place, sendDm, reply }) => (cancel
+    ? call(ctx, chief, 'POST', '/api/department/public-forms/meeting', { departmentId: 'kardiotest', id: response.id })
+    : call(ctx, chief, 'POST', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id, status: 'progress', reply, sendDm, meeting: { slots, place } }));
   assert.equal((await propose({ slots: ['2099-03-10T18:00'] })).status, 400, 'u formuláře vypnuté');
   await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Žádost o psychotesty', questions: QUESTIONS, accepting: true, meetingSlots: true });
   assert.equal((await propose({ slots: ['2020-01-01T10:00'] })).status, 400, 'jen budoucí');
-  const offered = await propose({ slots: ['2099-03-10T18:00', '2099-03-12T09:30', '2099-03-14T14:00', '2099-03-15T14:00'], place: 'Pillbox, 2. patro', sendDm: true });
+  const before = ctx.sent.length;
+  const offered = await propose({ slots: ['2099-03-10T18:00', '2099-03-12T09:30', '2099-03-14T14:00', '2099-03-15T14:00'], place: 'Pillbox, 2. patro', sendDm: true, reply: 'Vezměte si s sebou průkaz.' });
   assert.equal(offered.status, 200);
-  const dm = ctx.sent.find((m) => m.channel === 'dm-777000111222333' && /navrhujeme osobní schůzku/.test(m.content));
+  const dms = ctx.sent.slice(before).filter((m) => m.channel === 'dm-777000111222333');
+  assert.equal(dms.length, 1, 'stav, odpověď i termíny v jedné zprávě');
+  const dm = dms[0];
+  assert.match(dm.content, /Vyřizujeme/);
+  assert.match(dm.content, /Vezměte si s sebou průkaz/);
+  assert.match(dm.content, /osobní schůzku/);
   assert.deepEqual(dm.components[0].components.map((b) => b.custom_id), [`meeting:pick:${response.id}:0`, `meeting:pick:${response.id}:1`, `meeting:pick:${response.id}:2`, `meeting:none:${response.id}`], 'nejvýš 3 termíny + nehodí se');
 
   // the sender picks on /stav by the request ID

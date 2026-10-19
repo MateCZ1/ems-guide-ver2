@@ -11141,24 +11141,24 @@
       return `<div class="gf-card gf-sum"><b>${escapeHtml(item.title)}</b><small>${czechCount(item.answered, 'odpověď', 'odpovědi', 'odpovědí')}</small>${content}</div>`;
     }).join('') || '<div class="gf-card"><p class="gf-note">Formulář nemá žádné otázky.</p></div>';
   }
-  function gfMeetingCard(response) {
+  // the meeting part of "Vyřízení": the current state + up to 3 slots (sent together with the reply)
+  function gfMeetingFields(response) {
     const meeting = response.meeting;
     const when = (slot) => { const [d, t] = String(slot).split('T'); return d && t ? `${czDay(d)} v ${t}` : slot; };
     const state = !meeting ? ''
       : meeting.status === 'confirmed' ? `<p class="gf-meeting-state ok">✅ Domluveno: <b>${escapeHtml(when(meeting.at))}</b>${meeting.place ? `, ${escapeHtml(meeting.place)}` : ''} — zapsáno do kalendáře (${escapeHtml(meeting.byName)}). ${meeting.eventId ? `<a href="#calendar/${escapeHtml(meeting.eventId)}">Otevřít v kalendáři</a>` : ''}</p>`
         : meeting.status === 'declined' ? `<p class="gf-meeting-state warn">🔄 Odesílateli se žádný termín nehodí${meeting.note ? `: „${escapeHtml(meeting.note)}“` : ''}. Navrhni nové.</p>`
           : `<p class="gf-meeting-state">⏳ Čeká se na výběr: ${meeting.slots.map((slot) => escapeHtml(when(slot))).join(' · ')}${meeting.place ? ` (${escapeHtml(meeting.place)})` : ''} — navrhl/a ${escapeHtml(meeting.byName)}.</p>`;
-    const values = meeting && meeting.status !== 'confirmed' ? meeting.slots : [];
-    return `<form class="gf-card gf-meeting" id="gfMeeting">
-      <h3>Osobní schůzka</h3>
+    if (!gfState.form.meetingSlots) return state ? `<div class="gf-meeting">${state}</div>` : '';
+    const values = meeting && meeting.status === 'proposed' ? meeting.slots : [];
+    return `<fieldset class="gf-meeting">
+      <legend>Termíny osobní schůzky <em>(nepovinné)</em></legend>
       ${state}
-      ${!gfState.form.meetingSlots ? '<p class="gf-note">Nabízení termínů je u formuláře vypnuté.</p>' : `
-      <p class="gf-note">Navrhni až 3 termíny. Odesílatel si jeden vybere a schůzka se ti zapíše do kalendáře.${meeting?.status === 'confirmed' ? ' Nové termíny zruší ten domluvený.' : ''}</p>
-      <div class="gf-slots">${[0, 1, 2].map((i) => `<label class="qa-field"><span>Termín ${i + 1}${i ? ' <em>(nepovinný)</em>' : ''}</span><input type="datetime-local" name="slot" value="${escapeHtml(values[i] || '')}"></label>`).join('')}</div>
-      <label class="qa-field"><span>Místo <em>(nepovinné)</em></span><input name="place" maxlength="200" value="${escapeHtml(meeting?.place || '')}" placeholder="např. Pillbox Hill, 2. patro — psychologie"></label>
-      <label class="dt-check"><input type="checkbox" name="sendDm" checked> Poslat termíny i soukromou zprávou s tlačítky (dojde, když je odesílatel na serveru s oznámeními)</label>
-      <div class="ct-actions"><button type="submit" class="btn primary small">${meeting ? 'Nabídnout nové termíny' : 'Nabídnout termíny'}</button>${meeting ? '<button type="button" class="btn ghost small danger" id="gfMeetingCancel">Zrušit termíny</button>' : ''}</div>`}
-    </form>`;
+      <p class="gf-note">Navrhni až 3 termíny — odejdou spolu se stavem a odpovědí. Odesílatel si jeden vybere a schůzka se ti zapíše do kalendáře.${meeting?.status === 'confirmed' ? ' Nové termíny zruší ten domluvený.' : ''}</p>
+      <div class="gf-slots">${[0, 1, 2].map((i) => `<label class="qa-field"><span>Termín ${i + 1}</span><input type="datetime-local" name="slot" value="${escapeHtml(values[i] || '')}"></label>`).join('')}</div>
+      <label class="qa-field"><span>Místo</span><input name="place" maxlength="200" value="${escapeHtml(meeting?.place || '')}" placeholder="např. Pillbox Hill, 2. patro — psychologie"></label>
+      ${meeting ? '<div><button type="button" class="btn ghost small danger" id="gfMeetingCancel">Zrušit termíny</button></div>' : ''}
+    </fieldset>`;
   }
 
   function gfIndividual(host) {
@@ -11178,29 +11178,18 @@
             ? `<dt class="gf-ans-sec">${escapeHtml(q.title)}</dt>`
             : `<dt>${escapeHtml(q.title)}</dt><dd>${gfAnswerText(q, selected.answers[q.id]) || '<span class="gf-note">bez odpovědi</span>'}</dd>`)).join('')}</dl>
         </div>
-        ${gfState.form.meetingSlots || selected.meeting ? gfMeetingCard(selected) : ''}
         <form class="gf-card gf-handle" id="gfHandle">
           <h3>Vyřízení</h3>
           <label class="qa-field"><span>Stav</span><select name="status">${Object.entries(GF_STATUS).map(([key, [text]]) => `<option value="${key}"${selected.status === key ? ' selected' : ''}>${text}</option>`).join('')}</select></label>
           <label class="qa-field"><span>Odpověď pro odesílatele <em>(uvidí ji na stránce formuláře — např. termín psychotestu)</em></span><textarea name="reply" rows="3" maxlength="2000">${escapeHtml(selected.reply)}</textarea></label>
+          ${gfMeetingFields(selected)}
           <label class="qa-field"><span>Interní poznámka <em>(jen pro oddělení)</em></span><textarea name="note" rows="2" maxlength="2000">${escapeHtml(selected.note)}</textarea></label>
-          <label class="dt-check"><input type="checkbox" name="sendDm" checked> Poslat oznámení (soukromá zpráva od bota — dojde jen tomu, kdo se připojil na server s oznámeními)${selected.dmStatus ? ` <small class="gf-note">(poslední: ${selected.dmStatus === 'sent' ? 'doručeno' : 'nedoručeno'})</small>` : ''}</label>
+          <label class="dt-check"><input type="checkbox" name="sendDm" checked> Poslat odesílateli jednu zprávu se stavem, odpovědí${gfState.form.meetingSlots ? ' a termíny (s tlačítky pro výběr)' : ''} — dojde jen tomu, kdo se připojil na server s oznámeními${selected.dmStatus ? ` <small class="gf-note">(poslední: ${selected.dmStatus === 'sent' ? 'doručeno' : 'nedoručeno'})</small>` : ''}</label>
           <div class="ct-actions"><button type="submit" class="btn primary small">Uložit</button>${data.canBuild ? '<button type="button" class="btn ghost small danger" id="gfRespDelete">Smazat odpověď</button>' : ''}${selected.updatedBy ? `<small class="gf-note">Naposledy ${escapeHtml(selected.updatedBy)}, ${escapeHtml(formatEditDate(selected.updatedAt))}</small>` : ''}</div>
         </form>
       </div>
     </div>`;
     $$('[data-gf-resp]', host).forEach((button) => button.onclick = () => { gfState.responseId = button.dataset.gfResp; gfIndividual(host); });
-    const meetingForm = $('#gfMeeting', host);
-    if (meetingForm) meetingForm.onsubmit = async (event) => {
-      event.preventDefault();
-      const f = event.currentTarget.elements;
-      const slots = [...event.currentTarget.querySelectorAll('[name="slot"]')].map((input) => input.value).filter(Boolean);
-      try {
-        const result = await postJson('/api/department/public-forms/meeting', { departmentId: gfState.departmentId, id: selected.id, slots, place: f.place.value, sendDm: f.sendDm.checked });
-        showToast(!result.dm ? 'Termíny nabídnuty — odesílatel je uvidí na webu pod ID požadavku.' : result.dm.ok ? 'Termíny nabídnuty a poslány soukromou zprávou.' : 'Termíny nabídnuty. Zpráva nedošla (odesílatel asi není na serveru s oznámeními) — uvidí je na webu podle ID.');
-        await reload();
-      } catch (error) { showToast(error.message); }
-    };
     $('#gfMeetingCancel', host)?.addEventListener('click', async () => {
       if (!confirm('Zrušit nabídnuté termíny? Domluvená schůzka zmizí i z kalendáře.')) return;
       try { await postJson('/api/department/public-forms/meeting', { departmentId: gfState.departmentId, id: selected.id, cancel: true }); showToast('Termíny zrušeny.'); await reload(); } catch (error) { showToast(error.message); }
@@ -11213,7 +11202,8 @@
       event.preventDefault();
       const f = event.currentTarget.elements;
       try {
-        const result = await postJson('/api/department/public-forms/response', { departmentId: gfState.departmentId, id: selected.id, status: f.status.value, reply: f.reply.value, note: f.note.value, sendDm: f.sendDm.checked });
+        const slots = [...event.currentTarget.querySelectorAll('[name="slot"]')].map((input) => input.value).filter(Boolean);
+        const result = await postJson('/api/department/public-forms/response', { departmentId: gfState.departmentId, id: selected.id, status: f.status.value, reply: f.reply.value, note: f.note.value, sendDm: f.sendDm.checked, meeting: f.place ? { slots, place: f.place.value } : null });
         showToast(!result.dm ? 'Uloženo.' : result.dm.ok ? 'Uloženo a oznámení odesláno.' : 'Uloženo. Oznámení nedošlo (odesílatel asi není na serveru s oznámeními) — stav uvidí podle ID.');
         await reload();
       } catch (error) { showToast(error.message); }
