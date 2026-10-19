@@ -13,6 +13,8 @@ const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const NEWS_PER_PAGE = 9;
 const FORM_MIN_SECONDS = 4; // a person needs at least this long to fill a form
 const FORM_MAX_AGE = 6 * 3600;
+// changes with every deploy (worker start), so browsers fetch fresh styles after an update
+const ASSET_VERSION = Date.now().toString(36);
 
 const DEFAULT_SETTINGS = {
   hero_title: 'Péče, na kterou se můžete spolehnout. Ve dne i v noci.',
@@ -136,20 +138,25 @@ export function createPublicSite(h) {
 <title>${esc(fullTitle)}</title>
 <meta name="description" content="${esc(description || plain(settings.hero_text, 155))}">
 <link rel="icon" type="image/png" href="/assets/server-icon.png">
-<link rel="stylesheet" href="/public.css">
-<script src="/public.js" defer></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="/public.css?v=${ASSET_VERSION}">
+<script src="/public.js?v=${ASSET_VERSION}" defer></script>
 ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
 </head><body>
 <a class="ph-skip" href="#obsah">Přeskočit na obsah</a>
-<div class="ph-alert"><div class="ph-wrap"><span><b>Ohrožení života?</b> Volejte <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a>.<span class="ph-hide-sm"> Urgentní příjem je otevřený nonstop.</span></span><a class="ph-staff" href="/intranet">Pro zaměstnance</a></div></div>
-<header class="ph-header"><div class="ph-wrap">
-  <a class="ph-brand" href="/"><img src="/assets/server-icon.png" alt="" width="44" height="44"><span><b>Pillbox Hill</b><small>Medical Center</small></span></a>
+<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-dot" aria-hidden="true"></span><span><b>Ohrožení života?</b> Volejte <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><span class="ph-hide-sm"> — urgentní příjem je otevřený nonstop</span></span></div></div>
+<header class="ph-header"><div class="ph-wrap ph-header-bar">
+  <a class="ph-brand" href="/"><img src="/assets/server-icon.png" alt="" width="40" height="40"><span><b>Pillbox Hill</b><small>Medical Center</small></span></a>
   <input type="checkbox" id="ph-menu" class="ph-menu-toggle" aria-label="Menu"><label for="ph-menu" class="ph-menu-btn" aria-hidden="true"><span></span></label>
-  <nav class="ph-nav" aria-label="Hlavní menu">${NAV.map(([href, label]) => `<a href="${href}"${active(href) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+  <nav class="ph-nav" aria-label="Hlavní menu">${NAV.filter(([href]) => href !== '/').map(([href, label]) => `<a href="${href}"${active(href) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}<a class="ph-staff" href="/intranet">Pro zaměstnance</a></nav>
 </div></header>
 <main id="obsah">${body}</main>
-<footer class="ph-footer"><div class="ph-wrap">
-  <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="40" height="40"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
+<footer class="ph-footer"><div class="ph-wrap ph-foot-cta">
+  <div><p class="ph-eyebrow">Jsme tu pro vás</p><h2>Potřebujete pomoc nebo informace?</h2></div>
+  <div class="ph-actions"><a class="ph-btn light" href="/kontakt">Kontaktujte nás</a><a class="ph-btn ghost light" href="tel:${esc(settings.emergency)}">Tísňová linka ${esc(settings.emergency)}</a></div>
+</div><div class="ph-wrap ph-foot-grid">
+  <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="44" height="44"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
   <div><h3>Kontakt</h3><p>Tísňová linka <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><br>Recepce <a href="tel:${esc(settings.phone.replace(/[^\d+]/g, ''))}">${esc(settings.phone)}</a><br><a href="mailto:${esc(settings.email)}">${esc(settings.email)}</a></p></div>
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
   <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a></p></div>
@@ -162,7 +169,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
     const turnstile = 'https://challenges.cloudflare.com';
     return {
       'Content-Type': type, 'Cache-Control': cache,
-      'Content-Security-Policy': `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' ${turnstile}; frame-src ${turnstile}; connect-src 'self' ${turnstile}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+      'Content-Security-Policy': `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' ${turnstile}; frame-src ${turnstile}; connect-src 'self' ${turnstile}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
       'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     };
@@ -206,7 +213,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
       : /surg|chir/.test(n) ? '<path d="M4 20 15 9"/><path d="m14 4 6 6-3 3-6-6z"/>'
         : /psych/.test(n) ? '<path d="M12 4a6 6 0 0 0-6 6c0 2 1 3 2 4v4h6v-2h2a2 2 0 0 0 2-2v-2l1.5-.5L18 9a6 6 0 0 0-6-5z"/>'
           : /anest|resus|icu|jip/.test(n) ? '<path d="M3 12h4l3-7 4 14 3-7h4"/>'
-            : /fire|hasi|rescue|záchr|ems|field|terén/.test(n) ? '<path d="M3 16V8a1 1 0 0 1 1-1h10v9"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M8 9.5v3M6.5 11h3"/>'
+            : /fire|hasi|rescue|záchr|\bems\b|emergency|ambulance|field|terén/.test(n) ? '<path d="M3 16V8a1 1 0 0 1 1-1h10v9"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M8 9.5v3M6.5 11h3"/>'
               : '<path d="M12 5v14M5 12h14"/>';
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
   };
@@ -215,6 +222,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
     <h3>${esc(d.name)}</h3>
     ${d.description ? `<p>${esc(full ? d.description : plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
     ${full && d.chief ? `<p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(d.chief)}</p>` : ''}
+    ${!full && d.members ? `<p class="ph-dept-meta">${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}
   </article>`;
   const person = (l) => `<article class="ph-card ph-person">
     <div class="ph-avatar">${l.photo_key ? `<img src="${media(l.photo_key)}" alt="" loading="lazy">` : `<span>${esc(initials(l.name))}</span>`}</div>
@@ -233,45 +241,48 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
       env.DB.prepare('SELECT COUNT(*) AS n FROM roster_members WHERE active = 1').first(),
     ]);
     const visible = departments.filter((d) => d.visible);
+    const ecg = '<svg class="ph-ecg" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70 H380 l18 -6 l14 6 H470 l12 -52 l16 96 l14 -66 l10 22 H640 l18 -8 l16 8 H1200"/></svg>';
     const body = `
-<section class="ph-hero${settings.hero_key ? ' has-photo' : ''}"${settings.hero_key ? ` style="--hero: url('${media(settings.hero_key)}')"` : ''}>
-  <div class="ph-wrap ph-hero-inner">
+<section class="ph-hero-wrap"><div class="ph-hero${settings.hero_key ? ' has-photo' : ''}"${settings.hero_key ? ` style="--hero: url('${media(settings.hero_key)}')"` : ''}>
+  ${ecg}
+  <div class="ph-hero-inner">
     <div class="ph-hero-copy">
-      <p class="ph-eyebrow">Nemocnice a záchranná služba Los Santos</p>
+      <p class="ph-chip"><span></span>Nemocnice a záchranná služba Los Santos</p>
       <h1>${esc(settings.hero_title)}</h1>
       <p class="ph-lead">${esc(settings.hero_text)}</p>
-      <div class="ph-actions"><a class="ph-btn" href="/kariera">Volná místa</a><a class="ph-btn ghost" href="/kontakt">Kontaktujte nás</a></div>
+      <div class="ph-actions"><a class="ph-btn" href="/kariera">Volná místa <span aria-hidden="true">→</span></a><a class="ph-btn ghost light" href="/kontakt">Kontaktujte nás</a></div>
     </div>
     <aside class="ph-er-card" aria-label="Urgentní příjem">
-      <span class="ph-er-badge">Otevřeno nonstop</span>
+      <div class="ph-er-top"><span class="ph-er-badge">Otevřeno nonstop</span><span class="ph-er-pulse" aria-hidden="true"></span></div>
       <h2>Urgentní příjem</h2>
       <p>Při ohrožení života nečekejte a volejte tísňovou linku.</p>
-      <a class="ph-er-call" href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a>
+      <a class="ph-er-call" href="tel:${esc(settings.emergency)}"><small>Volejte</small>${esc(settings.emergency)}</a>
       <p class="ph-er-addr">${nl2br(settings.address)}</p>
     </aside>
   </div>
-</section>
-<section class="ph-stats"><div class="ph-wrap">
+</div>
+<div class="ph-wrap"><div class="ph-stats">
   <div><b>24/7</b><span>urgentní příjem a výjezdy</span></div>
   <div><b>${Number(staff) || 0}</b><span>lékařů, záchranářů a sester</span></div>
   <div><b>${visible.length}</b><span>specializovaných oddělení</span></div>
   <div><b>1</b><span>traumacentrum v Los Santos</span></div>
-</div></section>
+</div></div></section>
 ${news.length ? `<section class="ph-section"><div class="ph-wrap">
-  <div class="ph-section-head"><div><p class="ph-eyebrow">Aktuality</p><h2>Co je u nás nového</h2></div><a class="ph-link" href="/aktuality">Všechny aktuality →</a></div>
-  <div class="ph-grid three">${news.map(newsCard).join('')}</div>
+  <div class="ph-section-head"><div><p class="ph-eyebrow">Aktuality</p><h2>Co je u nás nového</h2></div><a class="ph-link" href="/aktuality">Všechny aktuality <span aria-hidden="true">→</span></a></div>
+  <div class="ph-grid ph-news-grid">${news.map(newsCard).join('')}</div>
 </div></section>` : ''}
 <section class="ph-section ph-soft"><div class="ph-wrap">
-  <div class="ph-section-head"><div><p class="ph-eyebrow">Naše péče</p><h2>Oddělení</h2></div><a class="ph-link" href="/oddeleni">Všechna oddělení →</a></div>
-  <p class="ph-intro">${esc(settings.about)}</p>
+  <div class="ph-section-head"><div><p class="ph-eyebrow">Naše péče</p><h2>Oddělení</h2><p class="ph-intro">${esc(settings.about)}</p></div><a class="ph-link" href="/oddeleni">Všechna oddělení <span aria-hidden="true">→</span></a></div>
   <div class="ph-grid four">${visible.slice(0, 8).map((d) => deptCard(d)).join('') || '<p class="ph-muted">Oddělení připravujeme.</p>'}</div>
 </div></section>
-<section class="ph-section"><div class="ph-wrap ph-split">
-  <div><p class="ph-eyebrow">Kariéra</p><h2>Přidejte se k našemu týmu</h2><p>${esc(settings.careers_text)}</p><a class="ph-btn" href="/kariera">Podat přihlášku</a></div>
-  <div class="ph-cta-cards">
-    <a class="ph-card ph-mini" href="/stiznosti"><b>Stížnosti a pochvaly</b><span>Dejte nám vědět, jak jsme se o vás postarali.</span></a>
-    <a class="ph-card ph-mini" href="/vedeni"><b>Vedení nemocnice</b><span>Kdo nemocnici řídí a jak ho kontaktovat.</span></a>
-    <a class="ph-card ph-mini" href="/kontakt"><b>Návštěvní hodiny</b><span>${esc(String(settings.visiting_hours).split('\n')[0])}</span></a>
+<section class="ph-section"><div class="ph-wrap">
+  <div class="ph-join">
+    <div class="ph-join-copy"><p class="ph-eyebrow">Kariéra</p><h2>Přidejte se k našemu týmu</h2><p>${esc(settings.careers_text)}</p><a class="ph-btn" href="/kariera">Podat přihlášku <span aria-hidden="true">→</span></a></div>
+    <div class="ph-cta-cards">
+      <a class="ph-mini" href="/stiznosti"><b>Stížnosti a pochvaly</b><span>Dejte nám vědět, jak jsme se o vás postarali.</span><i aria-hidden="true">→</i></a>
+      <a class="ph-mini" href="/vedeni"><b>Vedení nemocnice</b><span>Kdo nemocnici řídí a jak ho kontaktovat.</span><i aria-hidden="true">→</i></a>
+      <a class="ph-mini" href="/kontakt"><b>Návštěvní hodiny</b><span>${esc(String(settings.visiting_hours).split('\n')[0])}</span><i aria-hidden="true">→</i></a>
+    </div>
   </div>
 </div></section>`;
     return respond(page(env, settings, { title: '', path: '/', body }));
