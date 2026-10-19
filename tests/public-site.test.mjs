@@ -63,7 +63,8 @@ test('přihláška z Kariéry: kód, přehled pro správce, stav s odpovědí po
   const list = (await call(ctx, admin, 'GET', '/api/admin/public/applications')).body;
   assert.equal(list.items[0].name, 'Lucie Dvořáková');
   assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/applications', { id: list.items[0].id, status: 'interview', reply: 'Ozveme se vám na Discordu.' })).status, 200);
-  const status = await visit(ctx, `/kariera/stav?kod=${code}`);
+  assert.equal((await visit(ctx, `/kariera/stav?kod=${code}`)).status, 301, 'stará adresa přesměruje');
+  const status = await visit(ctx, `/stav?kod=${code}`);
   assert.match(status.text, /Pozvánka na pohovor/);
   assert.match(status.text, /Ozveme se vám na Discordu/);
   assert.equal((await call(ctx, await login(ctx, '4', READER), 'GET', '/api/admin/public/applications')).status, 403, 'běžný člen nic nevidí');
@@ -94,7 +95,7 @@ test('stížnost na zaměstnance: propojí se se seznamem, správce ji zapíše 
   const record = ctx.db.prepare("SELECT * FROM discipline_records WHERE discord_id = '2'").get();
   assert.equal(record.kind, 'reprimand');
   assert.match(record.reason, /Stížnost z veřejného webu/);
-  assert.match((await visit(ctx, `/stiznosti/stav?kod=${row.code}`)).text, /Vyřízena/);
+  assert.match((await visit(ctx, `/stav?kod=${row.code}`)).text, /Vyřízena/);
 });
 
 test('aktuality: koncept na webu není, zveřejněný článek ano; vedení a oddělení podle správy', async () => {
@@ -127,4 +128,38 @@ test('staré odkazy z Discordu vedou do intranetu', async () => {
   await call(ctx, await login(ctx, '2', READER), 'POST', '/api/leave', { startsOn: new Date().toISOString().slice(0, 10), endsOn: new Date().toISOString().slice(0, 10), reason: 'Nemoc' });
   assert.ok(ctx.sent.some((m) => m.content?.includes('https://ems.test/intranet#')), 'odkazy v DM míří na /intranet');
   void admin; void siteLinkExample;
+});
+
+test('zpráva vedení a stížnost: ID požadavku a stav na /stav; přihlášenému jde poslat oznámení, nepřihlášenému ne; veřejný web nezmiňuje Discord', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  for (const path of ['/', '/kariera', '/stiznosti', '/kontakt', '/stav', '/oddeleni']) assert.doesNotMatch((await visit(ctx, path)).text, /discord/i, path);
+  const contact = await visit(ctx, '/kontakt');
+  assert.match(contact.text, /Přihlásit se online ID/, 'nepovinné přihlášení');
+  assert.match(contact.text, /data-notify/);
+
+  // anonymous message: ID, no notification possible
+  const anon = await submit(ctx, '/kontakt', { name: 'Robert Hale', contact: '555-0101', subject: 'Zdravotní dozor', body: 'Chceme domluvit zdravotní dozor na závod.' });
+  const anonCode = anon.text.match(/class="ph-code">([A-Z0-9-]+)</)[1];
+  const messages = (await call(ctx, admin, 'GET', '/api/admin/public/messages')).body.items;
+  assert.equal(messages[0].code, anonCode);
+  assert.equal(messages[0].discordId, '');
+  const noDm = await call(ctx, admin, 'POST', '/api/admin/public/messages', { id: messages[0].id, status: 'done', reply: 'Ozveme se na telefon.', sendDm: true });
+  assert.equal(noDm.body.dm.ok, false);
+  const status = await visit(ctx, `/stav?kod=${anonCode}`);
+  assert.match(status.text, /Zpráva vedení/);
+  assert.match(status.text, /Vyřízena/);
+  assert.match(status.text, /Ozveme se na telefon/);
+
+  // signed in (an intranet login counts as the online ID): the sender gets notified
+  const olga = await login(ctx, '4', READER);
+  const signedIn = await visit(ctx, '/stiznosti', { cookie: olga });
+  assert.match(signedIn.text, /Přihlášeni online ID/);
+  await submit(ctx, '/stiznosti', { kind: 'praise', about: 'Carla Chief', body: 'Děkuji za skvělou péči o mého otce po infarktu.' }, olga);
+  const complaint = ctx.db.prepare("SELECT * FROM public_complaints WHERE kind = 'praise'").get();
+  assert.equal(complaint.discord_id, '4');
+  const dm = await call(ctx, admin, 'POST', '/api/admin/public/complaints', { id: complaint.id, status: 'resolved', reply: 'Poděkování jsme předali.', sendDm: true });
+  assert.equal(dm.body.dm.ok, true);
+  assert.ok(ctx.sent.some((m) => m.channel === 'dm-4' && /Vaše pochvala/.test(m.content) && m.content.includes(complaint.code)));
+  assert.equal((await visit(ctx, '/stav?kod=ZZZZ-ZZZZ')).text.includes('Pod tímto ID nic nemáme'), true);
 });

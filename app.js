@@ -8753,34 +8753,32 @@
     }
     const statuses = data.statuses || { new: 'Nová', done: 'Vyřízená' };
     const intro = {
-      applications: 'Přihlášky ze stránky <b>Kariéra</b>. Uchazeč se přihlašuje přes Discord, takže víš, komu psát. Stav a odpověď uvidí na webu; pozvánku na pohovor mu pošle bot do soukromé zprávy a uchazeč termín potvrdí nebo si řekne o jiný. Interní poznámka zůstává jen tady.',
-      complaints: 'Stížnosti a pochvaly z veřejného webu. Stav a odpověď uvidí autor pod svým kódem. Stížnost na konkrétního zaměstnance jde jedním klikem zapsat do disciplinárky.',
-      messages: 'Zprávy pro vedení z kontaktního formuláře. Odpovídá se mimo web — na kontakt, který autor uvedl.',
+      applications: 'Přihlášky ze stránky <b>Kariéra</b> (uchazeč je přihlášený svým online ID). Stav, termín pohovoru a odpověď uvidí na webu pod ID požadavku. Kdo se dobrovolně připojil na server s oznámeními, dostane od bota i soukromou zprávu — u pozvánky s tlačítky pro potvrzení termínu. Interní poznámka zůstává jen tady.',
+      complaints: 'Stížnosti a pochvaly z veřejného webu. Stav a odpověď uvidí autor pod ID požadavku; přihlášenému autorovi jde poslat i oznámení. Stížnost na konkrétního zaměstnance jde jedním klikem zapsat do disciplinárky.',
+      messages: 'Zprávy pro vedení z kontaktního formuláře. Odpověď uvidí autor na webu pod ID požadavku; přihlášenému autorovi jde poslat i oznámení. Jinak odpovídej na kontakt, který uvedl.',
     }[kind];
     const item = (row) => {
       const head = kind === 'applications'
-        ? `<b>${escapeHtml(row.name)}</b><span>${escapeHtml(row.position || 'Obecná přihláška')} · ${row.age} let · Discord ${row.discordId ? `@${escapeHtml(row.discord)} <em class="pw-verified">ověřeno</em>` : escapeHtml(row.discord)}${row.interviewResponse === 'confirmed' ? ' · ✅ pohovor potvrzen' : row.interviewResponse === 'reschedule' ? ' · 🔄 chce jiný termín' : ''}</span>`
+        ? `<b>${escapeHtml(row.name)}</b><span>${escapeHtml(row.position || 'Obecná přihláška')} · ${row.age} let · online ID ${row.discordId ? `@${escapeHtml(row.discord)} <em class="pw-verified">ověřeno</em>` : escapeHtml(row.discord)}${row.interviewResponse === 'confirmed' ? ' · ✅ pohovor potvrzen' : row.interviewResponse === 'reschedule' ? ' · 🔄 chce jiný termín' : ''}</span>`
         : kind === 'complaints'
-          ? `<b>${row.kind === 'praise' ? 'Pochvala' : 'Stížnost'}${row.about ? ` — ${escapeHtml(row.about)}` : ''}</b><span>${escapeHtml(row.author || 'anonymně')}${row.contact ? ` · ${escapeHtml(row.contact)}` : ''}${row.happenedOn ? ` · stalo se ${escapeHtml(czDay(row.happenedOn))}` : ''}</span>`
-          : `<b>${escapeHtml(row.subject)}</b><span>${escapeHtml(row.name)} · ${escapeHtml(row.contact)}</span>`;
+          ? `<b>${row.kind === 'praise' ? 'Pochvala' : 'Stížnost'}${row.about ? ` — ${escapeHtml(row.about)}` : ''}</b><span>${escapeHtml(row.author || 'anonymně')}${row.contact ? ` · ${escapeHtml(row.contact)}` : ''}${row.happenedOn ? ` · stalo se ${escapeHtml(czDay(row.happenedOn))}` : ''}${row.discordId ? ' · <em class="pw-verified">přihlášený</em>' : ''}</span>`
+          : `<b>${escapeHtml(row.subject)}</b><span>${escapeHtml(row.name)} · ${escapeHtml(row.contact)}${row.discordId ? ' · <em class="pw-verified">přihlášený</em>' : ''}</span>`;
       const text = kind === 'applications'
         ? `${row.experience ? `<h4>Zkušenosti</h4><p>${escapeHtml(row.experience)}</p>` : ''}<h4>Motivace</h4><p>${escapeHtml(row.motivation)}</p>${row.availability ? `<h4>Čas na službu</h4><p>${escapeHtml(row.availability)}</p>` : ''}${row.phone ? `<h4>Telefon</h4><p>${escapeHtml(row.phone)}</p>` : ''}`
         : `<p>${escapeHtml(row.body)}</p>`;
-      const controls = kind === 'messages'
-        ? `<div class="pw-controls"><button type="button" class="btn ${row.status === 'done' ? 'ghost' : 'primary'} small" data-pw-done="${escapeHtml(row.id)}" data-status="${row.status === 'done' ? 'new' : 'done'}">${row.status === 'done' ? 'Vrátit mezi nevyřízené' : 'Označit jako vyřízené'}</button>${row.handledBy ? `<small>Vyřídil/a ${escapeHtml(row.handledBy)} ${escapeHtml(pwDate(row.handledAt))}</small>` : ''}</div>`
-        : `<form class="pw-controls pw-form" data-pw-item="${escapeHtml(row.id)}">
+      const controls = `<form class="pw-controls pw-form" data-pw-item="${escapeHtml(row.id)}">
             <label>Stav<select name="status">${Object.entries(statuses).map(([key, label]) => `<option value="${key}"${row.status === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
             ${kind === 'applications' ? `<label>Termín pohovoru<input type="datetime-local" name="interviewAt" value="${escapeHtml(row.interviewAt)}"></label>
             <label>Místo <small>nepovinné</small><input name="interviewPlace" maxlength="200" value="${escapeHtml(row.interviewPlace)}" placeholder="např. recepce Pillbox Hill"></label>
             ${row.interviewResponse ? `<p class="wide pw-linked">${row.interviewResponse === 'confirmed' ? '✅ Uchazeč termín potvrdil' : `🔄 Uchazeč potřebuje jiný termín: „${escapeHtml(row.interviewResponseNote)}“`} (${escapeHtml(pwDate(row.interviewResponseAt))})</p>` : ''}` : ''}
-            <label class="wide">${kind === 'applications' ? 'Zpráva uchazeči' : 'Odpověď na webu'} <small>${kind === 'applications' ? `uvidí ji na webu (kód ${escapeHtml(row.code)}) a v soukromé zprávě, pokud ji pošleš` : `uvidí ji autor pod kódem ${escapeHtml(row.code)}`}</small><textarea name="reply" maxlength="2000" rows="3">${escapeHtml(row.reply)}</textarea></label>
-            <label class="wide">Interní poznámka <small>jen pro vedení</small><textarea name="note" maxlength="2000" rows="2">${escapeHtml(row.note)}</textarea></label>
+            <label class="wide">${kind === 'applications' ? 'Zpráva uchazeči' : 'Odpověď'} <small>uvidí ji na webu pod ID ${escapeHtml(row.code)}, s oznámením i v soukromé zprávě</small><textarea name="reply" maxlength="2000" rows="3">${escapeHtml(row.reply)}</textarea></label>
+            ${kind === 'messages' ? '' : `<label class="wide">Interní poznámka <small>jen pro vedení</small><textarea name="note" maxlength="2000" rows="2">${escapeHtml(row.note)}</textarea></label>`}
             ${kind === 'complaints' && row.kind === 'complaint' ? (row.disciplineId
               ? `<p class="wide pw-linked">Zapsáno do disciplinárky${row.aboutMember ? ` u ${escapeHtml(row.aboutMember)}` : ''}.</p>`
               : `<div class="wide pw-discipline"><span>Zapsat do disciplinárky:</span>
                   <select name="discordId" aria-label="Zaměstnanec"><option value="">— vyber zaměstnance —</option>${roster.map((m) => `<option value="${escapeHtml(m.discordId)}"${m.discordId === row.aboutDiscordId ? ' selected' : ''}>${escapeHtml(m.callsign)} ${escapeHtml(m.fullName)}</option>`).join('')}</select>
                   <select name="toDiscipline" aria-label="Typ záznamu"><option value="">nezapisovat</option><option value="note">jako poznámku</option><option value="reprimand">jako napomenutí</option><option value="warning">jako písemné varování</option></select></div>`) : ''}
-            ${kind === 'applications' ? `<label class="wide pw-check"><input type="checkbox" name="sendDm"${row.discordId ? '' : ' disabled'}> Poslat uchazeči soukromou zprávu na Discord <small>${row.discordId ? 'u stavu „Pozvánka na pohovor“ s termínem a tlačítky pro potvrzení, jinak se stavem a zprávou' : 'přihláška nemá ověřený Discord'}${row.dmStatus ? ` · poslední zpráva: ${row.dmStatus === 'sent' ? 'doručena' : `<b class="pw-dm-fail">nedoručena — ${escapeHtml(row.dmStatus)}</b>`}` : ''}</small></label>` : ''}
+            <label class="wide pw-check"><input type="checkbox" name="sendDm"${row.discordId ? ' checked' : ' disabled'}> Poslat oznámení <small>${row.discordId ? `soukromá zpráva od bota — dojde jen tomu, kdo se připojil na server s oznámeními${kind === 'applications' ? '; u stavu „Pozvánka na pohovor“ s termínem a tlačítky pro potvrzení' : ''}` : 'odesílatel nebyl přihlášený online ID — stav uvidí jen podle ID'}${row.dmStatus ? ` · poslední: ${row.dmStatus === 'sent' ? 'doručeno' : `<b class="pw-dm-fail">nedoručeno</b>`}` : ''}</small></label>
             <div class="wide pw-save"><button type="submit" class="btn primary small">Uložit</button>${row.updatedBy ? `<small>Naposledy upravil/a ${escapeHtml(row.updatedBy)} ${escapeHtml(pwDate(row.updatedAt))}</small>` : ''}</div>
           </form>`;
       return `<details class="pw-item"${row.status === 'new' ? ' open' : ''}>
@@ -8788,17 +8786,12 @@
         <div class="pw-body">${text}${controls}</div>
       </details>`;
     };
-    const recruit = kind === 'applications' ? `<form class="pw-card pw-form pw-recruit" id="pwRecruit">
-        <label class="wide">Náborový Discord server <small>Při přihlášení na Kariéře bot uchazeče na tenhle server přidá, aby mu mohl poslat soukromou zprávu. Bot tam potřebuje oprávnění „Vytvořit pozvánku“. Bez serveru zprávy dojdou jen lidem, kteří už s botem nějaký server sdílí.</small>
-          <select name="recruit_guild_id"><option value="">— nepřidávat na žádný server —</option>${(data.guilds || []).map((g) => `<option value="${escapeHtml(g.id)}"${g.id === data.recruitGuildId ? ' selected' : ''}>${escapeHtml(g.name)}</option>`).join('')}</select></label>
-        <div class="wide pw-save"><button type="submit" class="btn ghost small">Uložit server</button></div>
-      </form>` : '';
-    list.innerHTML = `<p class="edit-note">${intro}</p>${recruit}${data.items.length ? `<div class="pw-list">${data.items.map(item).join('')}</div>` : '<div class="empty-card">Zatím tu nic není.</div>'}`;
+    list.innerHTML = `<p class="edit-note">${intro}</p>${data.items.length ? `<div class="pw-list">${data.items.map(item).join('')}</div>` : '<div class="empty-card">Zatím tu nic není.</div>'}`;
     $$('[data-pw-item]', list).forEach((form) => form.onsubmit = async (event) => {
       event.preventDefault();
       const f = event.currentTarget.elements;
-      const payload = { id: form.dataset.pwItem, status: f.status.value, reply: f.reply.value, note: f.note.value };
-      if (kind === 'applications') Object.assign(payload, { interviewAt: f.interviewAt.value, interviewPlace: f.interviewPlace.value, sendDm: f.sendDm.checked });
+      const payload = { id: form.dataset.pwItem, status: f.status.value, reply: f.reply.value, note: f.note?.value, sendDm: f.sendDm.checked };
+      if (kind === 'applications') Object.assign(payload, { interviewAt: f.interviewAt.value, interviewPlace: f.interviewPlace.value });
       if (f.toDiscipline?.value) {
         if (!f.discordId.value) { alert('Vyber zaměstnance, kterého se stížnost týká.'); return; }
         if (!confirm('Zapsat stížnost do disciplinárky vybraného zaměstnance?')) return;
@@ -8806,16 +8799,10 @@
       }
       try {
         const result = await postJson(`/api/admin/public/${kind}`, payload);
-        if (result?.dm && !result.dm.ok) alert(`Uloženo, ale zprávu na Discord se nepodařilo doručit: ${result.dm.error}`);
-        else showToast(result?.dm ? 'Uloženo a zpráva odeslána na Discord.' : 'Uloženo.');
+        showToast(!result?.dm ? 'Uloženo.' : result.dm.ok ? 'Uloženo a oznámení odesláno.' : 'Uloženo. Oznámení nedošlo (odesílatel asi není na serveru s oznámeními) — stav uvidí podle ID.');
         pwReload();
       } catch (error) { pwFail(error); }
     });
-    if ($('#pwRecruit')) $('#pwRecruit').onsubmit = (event) => {
-      event.preventDefault();
-      postJson('/api/admin/public/settings', { recruit_guild_id: event.currentTarget.elements.recruit_guild_id.value }).then(() => showToast('Náborový server uložen.')).catch(pwFail);
-    };
-    $$('[data-pw-done]', list).forEach((button) => button.onclick = () => postJson('/api/admin/public/messages', { id: button.dataset.pwDone, status: button.dataset.status }).then(pwReload).catch(pwFail));
   }
 
   // --- aktuality ---
@@ -8966,6 +8953,8 @@
         ${field('email', 'E-mail')}
         ${field('address', 'Adresa', 2)}
         ${field('visiting_hours', 'Návštěvní hodiny', 2)}
+        <h3 class="wide">Oznámení pro odesílatele</h3>
+        <label class="wide">Pozvánka na server s oznámeními <small>např. https://discord.gg/abc123 — server, kde je bot. Před odesláním formuláře ji web nabídne; připojení je dobrovolné, kdo se nepřipojí, najde stav podle ID požadavku.</small><input name="notify_invite" maxlength="200" value="${escapeHtml(s.notify_invite || '')}" placeholder="https://discord.gg/…"></label>
         <div class="wide pw-save"><button type="submit" class="btn primary small">Uložit texty</button>${data.turnstile ? '<small>Formuláře chrání Cloudflare Turnstile.</small>' : '<small>Formuláře chrání skryté pole, časová kontrola a limit odeslání. Cloudflare Turnstile zatím není nastavený.</small>'}</div>
       </form>`;
     $('#pwTexts').onsubmit = (event) => {
@@ -11103,11 +11092,11 @@
     host.innerHTML = `<div class="gf-resp">
       <div class="gf-card gf-resp-list">${data.responses.map((r) => {
         const [l, c] = GF_STATUS[r.status] || GF_STATUS.new;
-        return `<button type="button" class="gf-resp-row${r.id === selected.id ? ' active' : ''}" data-gf-resp="${escapeHtml(r.id)}"><span class="gf-status ${c}">${l}</span><span><b>${escapeHtml(r.name)}</b><small>${r.username ? `@${escapeHtml(r.username)} · ` : ''}${escapeHtml(formatEditDate(r.createdAt))}</small></span></button>`;
+        return `<button type="button" class="gf-resp-row${r.id === selected.id ? ' active' : ''}" data-gf-resp="${escapeHtml(r.id)}"><span class="gf-status ${c}">${l}</span><span><b>${escapeHtml(r.name)}</b><small>${r.code ? `${escapeHtml(r.code)} · ` : ''}${escapeHtml(formatEditDate(r.createdAt))}</small></span></button>`;
       }).join('')}</div>
       <div class="gf-resp-detail">
         <div class="gf-card">
-          <div class="gf-resp-who"><span class="gf-status ${cls}">${label}</span><b>${escapeHtml(selected.name)}</b>${selected.username ? `<span class="gf-note">Discord @${escapeHtml(selected.username)}</span>` : ''}<span class="gf-note">${escapeHtml(formatEditDate(selected.createdAt))}</span></div>
+          <div class="gf-resp-who"><span class="gf-status ${cls}">${label}</span><b>${escapeHtml(selected.name)}</b>${selected.username ? `<span class="gf-note">@${escapeHtml(selected.username)}</span>` : ''}${selected.code ? `<span class="gf-note">ID ${escapeHtml(selected.code)}</span>` : ''}<span class="gf-note">${escapeHtml(formatEditDate(selected.createdAt))}</span></div>
           <dl class="gf-answers">${selected.questions.map((q) => (q.type === 'section'
             ? `<dt class="gf-ans-sec">${escapeHtml(q.title)}</dt>`
             : `<dt>${escapeHtml(q.title)}</dt><dd>${gfAnswerText(q, selected.answers[q.id]) || '<span class="gf-note">bez odpovědi</span>'}</dd>`)).join('')}</dl>
@@ -11117,7 +11106,7 @@
           <label class="qa-field"><span>Stav</span><select name="status">${Object.entries(GF_STATUS).map(([key, [text]]) => `<option value="${key}"${selected.status === key ? ' selected' : ''}>${text}</option>`).join('')}</select></label>
           <label class="qa-field"><span>Odpověď pro odesílatele <em>(uvidí ji na stránce formuláře — např. termín psychotestu)</em></span><textarea name="reply" rows="3" maxlength="2000">${escapeHtml(selected.reply)}</textarea></label>
           <label class="qa-field"><span>Interní poznámka <em>(jen pro oddělení)</em></span><textarea name="note" rows="2" maxlength="2000">${escapeHtml(selected.note)}</textarea></label>
-          <label class="dt-check"><input type="checkbox" name="sendDm"> Poslat stav a odpověď i do soukromé zprávy na Discord${selected.dmStatus ? ` <small class="gf-note">(poslední zpráva: ${selected.dmStatus === 'sent' ? 'doručena' : `nedoručena — ${escapeHtml(selected.dmStatus)}`})</small>` : ''}</label>
+          <label class="dt-check"><input type="checkbox" name="sendDm" checked> Poslat oznámení (soukromá zpráva od bota — dojde jen tomu, kdo se připojil na server s oznámeními)${selected.dmStatus ? ` <small class="gf-note">(poslední: ${selected.dmStatus === 'sent' ? 'doručeno' : 'nedoručeno'})</small>` : ''}</label>
           <div class="ct-actions"><button type="submit" class="btn primary small">Uložit</button><button type="button" class="btn ghost small danger" id="gfRespDelete">Smazat odpověď</button>${selected.updatedBy ? `<small class="gf-note">Naposledy ${escapeHtml(selected.updatedBy)}, ${escapeHtml(formatEditDate(selected.updatedAt))}</small>` : ''}</div>
         </form>
       </div>
@@ -11132,8 +11121,7 @@
       const f = event.currentTarget.elements;
       try {
         const result = await postJson('/api/department/public-forms/response', { departmentId: gfState.departmentId, id: selected.id, status: f.status.value, reply: f.reply.value, note: f.note.value, sendDm: f.sendDm.checked });
-        if (result.dm && !result.dm.ok) alert(`Uloženo, ale zprávu na Discord se nepodařilo doručit: ${result.dm.error}`);
-        else showToast(result.dm ? 'Uloženo a odesláno na Discord.' : 'Uloženo.');
+        showToast(!result.dm ? 'Uloženo.' : result.dm.ok ? 'Uloženo a oznámení odesláno.' : 'Uloženo. Oznámení nedošlo (odesílatel asi není na serveru s oznámeními) — stav uvidí podle ID.');
         await reload();
       } catch (error) { showToast(error.message); }
     };

@@ -10486,25 +10486,18 @@ const VISITOR_COOKIE = 'ems_visitor';
 const VISITOR_SECONDS = 2 * 3600;
 function visitorReturnPath(value) {
   const path = String(value || '');
-  return /^\/(formular|oddeleni)\/[a-z0-9-]{1,64}$/.test(path) || path === '/kariera' ? path : '/';
-}
-// The Kariéra login also adds the applicant to the recruitment server (if one is
-// picked in Veřejný web → Přihlášky), so the bot can send them interview invites.
-async function recruitGuildId(env) {
-  const row = env.DB ? await env.DB.prepare("SELECT value FROM public_settings WHERE key = 'recruit_guild_id'").first().catch(() => null) : null;
-  return /^\d{5,25}$/.test(String(row?.value || '')) ? String(row.value) : '';
+  return /^\/(formular|oddeleni)\/[a-z0-9-]{1,64}$/.test(path) || ['/kariera', '/stiznosti', '/kontakt'].includes(path) ? path : '/';
 }
 async function beginVisitorLogin(request, env) {
   const missing = missingConfig(env);
   if (missing.length) return configPage(missing);
   const next = visitorReturnPath(new URL(request.url).searchParams.get('next'));
-  const join = next === '/kariera' ? await recruitGuildId(env) : '';
-  const state = await sign({ kind: 'oauth', purpose: 'visitor', returnTo: next, join, nonce: randomValue(), exp: now() + 600 }, env.SESSION_SECRET);
+  const state = await sign({ kind: 'oauth', purpose: 'visitor', returnTo: next, nonce: randomValue(), exp: now() + 600 }, env.SESSION_SECRET);
   const target = new URL(AUTHORIZE_URL);
   target.searchParams.set('client_id', env.DISCORD_CLIENT_ID.trim());
   target.searchParams.set('response_type', 'code');
   target.searchParams.set('redirect_uri', callbackUrl(request, env));
-  target.searchParams.set('scope', join ? 'identify guilds.join' : 'identify');
+  target.searchParams.set('scope', 'identify');
   target.searchParams.set('state', state);
   return new Response(null, { status: 302, headers: { Location: target.toString(), 'Set-Cookie': cookie(STATE_COOKIE, state, 600, request), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
 }
@@ -10512,9 +10505,9 @@ async function beginVisitorLogin(request, env) {
 async function readVisitor(request, env) {
   if (!env.SESSION_SECRET) return null;
   const visitor = await verify(cookies(request)[VISITOR_COOKIE], env.SESSION_SECRET, 'visitor');
-  if (visitor && /^\d{5,25}$/.test(String(visitor.id))) return { id: String(visitor.id), name: String(visitor.name || visitor.username || ''), username: String(visitor.username || ''), employee: false, joined: String(visitor.joined || '') };
+  if (visitor && /^\d{5,25}$/.test(String(visitor.id))) return { id: String(visitor.id), name: String(visitor.name || visitor.username || ''), username: String(visitor.username || ''), employee: false };
   const session = await readSession(request, env).catch(() => null);
-  if (session?.sub) return { id: String(session.sub), name: String(session.displayName || ''), username: String(session.username || ''), employee: true, joined: '' };
+  if (session?.sub) return { id: String(session.sub), name: String(session.displayName || ''), username: String(session.username || ''), employee: true };
   return null;
 }
 
@@ -10553,6 +10546,8 @@ async function finishLogin(request, env) {
 
   const url = new URL(request.url);
   if (url.searchParams.get('error')) {
+    const cancelled = await verify(url.searchParams.get('state'), env.SESSION_SECRET, 'oauth');
+    if (cancelled?.purpose === 'visitor') return new Response(null, { status: 302, headers: { Location: visitorReturnPath(cancelled.returnTo), 'Cache-Control': 'no-store' } });
     return messagePage('Přihlášení bylo zrušeno', 'Discord ověření nebylo dokončeno.', 401);
   }
   const code = url.searchParams.get('code');
@@ -10595,18 +10590,9 @@ async function finishLogin(request, env) {
   if (state.purpose === 'visitor') {
     // public website form: who the person is, nothing about their servers
     const userResponse = await fetch(`${API}/users/@me`, { headers: auth });
-    if (!userResponse.ok) return messagePage('Discord účet nelze ověřit', 'Nepodařilo se načíst údaje účtu. Zkuste to znovu.', 502);
+    if (!userResponse.ok) return messagePage('Online ID nelze ověřit', 'Nepodařilo se načíst údaje účtu. Zkuste to znovu.', 502);
     const user = await userResponse.json();
-    let joined = '';
-    if (/^\d{5,25}$/.test(String(state.join || '')) && botToken(env)) {
-      // 201 = added, 204 = already there; needs the bot's "Create Invite" permission
-      const added = await fetch(`${API}/guilds/${encodeURIComponent(state.join)}/members/${encodeURIComponent(user.id)}`, {
-        method: 'PUT', headers: { Authorization: `Bot ${botToken(env)}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ access_token: token.access_token }),
-      }).catch(() => null);
-      if (added && (added.status === 201 || added.status === 204)) joined = String(state.join);
-      else console.error('recruit guild join failed:', added?.status);
-    }
-    const visitor = await sign({ kind: 'visitor', id: String(user.id), username: String(user.username || '').slice(0, 40), name: String(user.global_name || user.username || '').slice(0, 60), joined, exp: now() + VISITOR_SECONDS }, env.SESSION_SECRET);
+    const visitor = await sign({ kind: 'visitor', id: String(user.id), username: String(user.username || '').slice(0, 40), name: String(user.global_name || user.username || '').slice(0, 60), exp: now() + VISITOR_SECONDS }, env.SESSION_SECRET);
     const headers = new Headers({ Location: visitorReturnPath(state.returnTo), 'Cache-Control': 'no-store' });
     headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, request));
     headers.append('Set-Cookie', cookie(VISITOR_COOKIE, visitor, VISITOR_SECONDS, request));

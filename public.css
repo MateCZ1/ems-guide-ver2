@@ -339,8 +339,6 @@ main { display: block; }
 .ph-login-gate { display: grid; gap: 12px; justify-items: start; }
 .ph-login-gate h2, .ph-login-gate p { margin: 0; }
 .ph-login-gate p { color: var(--muted); max-width: 52ch; }
-.ph-btn.discord { background: #5865f2; border-color: #5865f2; box-shadow: 0 10px 24px -10px rgba(88, 101, 242, .8); }
-.ph-btn.discord:hover { background: #4752c4; border-color: #4752c4; }
 .ph-visitor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 16px; font-size: 14.5px; color: var(--muted); }
 .ph-visitor b { color: var(--ink); }
 .ph-visitor-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(16, 163, 110, .15); margin-right: 4px; }
@@ -413,4 +411,31 @@ textarea.pf-line { resize: vertical; min-height: 44px; line-height: 1.55; }
   .pf-card { padding: 20px 18px; }
   .pf-section h2, .pf-section p { padding-inline: 18px; }
   .pf-scale { justify-content: flex-start; }
+}
+
+/* ---------- before sending: notification dialog + optional online ID ---------- */
+.ph-dialog { width: min(520px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 30px 30px 26px; border: 0; border-radius: 22px; background: #fff; color: var(--ink); box-shadow: 0 30px 80px -20px rgba(7, 26, 47, .45); }
+.ph-dialog::backdrop { background: rgba(7, 26, 47, .55); backdrop-filter: blur(3px); }
+.ph-dialog[open] { animation: ph-pop .22s ease-out; }
+@keyframes ph-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+.ph-dialog-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 14px; border-radius: 16px; background: var(--brand-soft); color: var(--brand); }
+.ph-dialog h2 { margin: 0 0 10px; font-size: 22px; letter-spacing: -.01em; }
+.ph-dialog p { margin: 0 0 12px; line-height: 1.6; }
+.ph-dialog .ph-muted { font-size: 14.5px; }
+.ph-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.ph-dialog-actions .ph-btn { min-height: 46px; }
+.ph-btn.id { background: var(--ink); border-color: var(--ink); box-shadow: 0 10px 24px -12px rgba(7, 26, 47, .7); }
+.ph-btn.id:hover { background: var(--brand-2); border-color: var(--brand-2); }
+.ph-btn.ghost.small svg, .ph-btn.id svg { flex: none; }
+.ph-optin { display: grid; gap: 10px; justify-items: start; margin-bottom: 18px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 14px; background: var(--soft); font-size: 14.5px; }
+.ph-optin p { margin: 0; }
+.ph-optin.on { border-style: solid; }
+.ph-optin .ph-visitor { margin: 0; }
+.ph-status-kind { margin: 0 0 10px; font-weight: 800; font-size: 17px; }
+.ph-status-kind span { color: var(--muted); font-weight: 600; }
+.pf-id { margin: 14px 0; padding: 14px 16px; border-radius: 12px; background: var(--soft); }
+.pf-id p { margin: 0 0 6px; }
+@media (max-width: 520px) {
+  .ph-dialog { padding: 24px 20px 20px; }
+  .ph-dialog-actions .ph-btn { flex: 1 1 100%; }
 }

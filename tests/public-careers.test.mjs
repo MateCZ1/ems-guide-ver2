@@ -1,12 +1,12 @@
-// Kariéra po přihlášení Discordem: uchazeče přidáme na náborový server, správce
-// pošle pozvánku na pohovor do soukromé zprávy a uchazeč termín potvrdí nebo si
-// tlačítkem řekne o jiný. Against real SQLite (see tests/support/real-worker.mjs).
+// Kariéra po přihlášení online ID (nikam se nikdo automaticky nepřidává): ID
+// požadavku, správce pošle pozvánku na pohovor do soukromé zprávy (dojde, když
+// se uchazeč sám připojil na server s oznámeními) a uchazeč termín potvrdí nebo
+// si tlačítkem řekne o jiný. Against real SQLite (see tests/support/real-worker.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
 import { READER, ADMIN, makeEnv, login, call, discordFetch } from './support/real-worker.mjs';
 
-const RECRUIT = '1700000000000000555';
 const APPLICANT = '777000111222333';
 
 async function visit(ctx, path, { method = 'GET', form = null, cookie = '' } = {}) {
@@ -44,7 +44,7 @@ async function applicantLogin(ctx) {
   globalThis.fetch = discordFetch(ctx.sent, async (url, init) => {
     if (url.endsWith('/api/oauth2/token')) return Response.json({ access_token: 'user-token' });
     if (url.endsWith('/users/@me')) return Response.json({ id: APPLICANT, username: 'lucie.d', global_name: 'Lucie' });
-    if (url.includes(`/guilds/${RECRUIT}/members/`) && init?.method === 'PUT') { joins.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization }); return new Response(null, { status: 201 }); }
+    if (url.includes('/members/') && init?.method === 'PUT') { joins.push(url); return new Response(null, { status: 201 }); }
     return null;
   });
   try {
@@ -74,24 +74,31 @@ async function interactions(ctx) {
 }
 const APPLY = { name: 'Lucie Dvořáková', age: '27', motivation: 'Pracovala jsem jako sestra a chci k záchranné službě.' };
 
-test('Kariéra: bez přihlášení jen výzva k přihlášení; přihlášení přidá na náborový server a přihláška nese ověřený Discord', async () => {
+test('Kariéra: bez přihlášení jen výzva k přihlášení online ID; přihlášení nikam nepřidává, přihláška má ID požadavku', async () => {
   const ctx = makeEnv();
   const gate = await visit(ctx, '/kariera');
-  assert.match(gate.text, /Přihlásit se přes Discord/);
+  assert.match(gate.text, /Přihlásit se online ID/);
+  assert.doesNotMatch(gate.text, /Discord/, 'veřejná stránka Discord nezmiňuje');
   assert.doesNotMatch(gate.text, /name="motivation"/);
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM public_applications').get().n, 0);
 
   const admin = await login(ctx, '100', ADMIN);
-  assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/settings', { recruit_guild_id: RECRUIT })).status, 200);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/settings', { notify_invite: 'https://evil.example/x' })).status, 400, 'jen pozvánka');
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/settings', { notify_invite: 'https://discord.gg/pillbox' })).status, 200);
   const { scope, joins, cookie } = await applicantLogin(ctx);
-  assert.equal(scope, 'identify guilds.join');
-  assert.equal(joins.length, 1);
-  assert.equal(joins[0].body.access_token, 'user-token');
-  assert.match(joins[0].auth, /^Bot /);
+  assert.equal(scope, 'identify');
+  assert.equal(joins.length, 0, 'nikoho nikam nepřidáváme');
 
+  const form = await visit(ctx, '/kariera', { cookie });
+  assert.match(form.text, /data-notify/);
+  assert.match(form.text, /id="ph-notify"/);
+  assert.match(form.text, /https:\/\/discord\.gg\/pillbox/, 'okno nabízí připojení');
+  assert.match(form.text, /ID požadavku/);
   const sent = await submit(ctx, '/kariera', APPLY, cookie);
   assert.match(sent.text, /Přihláška odeslána/);
   const row = ctx.db.prepare('SELECT * FROM public_applications').get();
+  assert.match(sent.text, new RegExp(row.code));
+  assert.match((await visit(ctx, `/stav?kod=${row.code}`)).text, /Přihláška/);
   assert.equal(row.discord_id, APPLICANT);
   assert.equal(row.discord, 'lucie.d');
   // one open application at a time
@@ -105,7 +112,6 @@ test('Kariéra: bez přihlášení jen výzva k přihlášení; přihlášení p
 test('pozvánka na pohovor: bot pošle DM s tlačítky, uchazeč potvrdí nebo si řekne o jiný termín, správci se to dozví', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
-  await call(ctx, admin, 'POST', '/api/admin/public/settings', { recruit_guild_id: RECRUIT });
   const { cookie } = await applicantLogin(ctx);
   await submit(ctx, '/kariera', APPLY, cookie);
   const { id } = ctx.db.prepare('SELECT id FROM public_applications').get();
@@ -118,6 +124,7 @@ test('pozvánka na pohovor: bot pošle DM s tlačítky, uchazeč potvrdí nebo s
   assert.match(dm.content, /pozvánka na pohovor/);
   assert.match(dm.content, /pátek 23\. října v 18:00/);
   assert.match(dm.content, /Vezměte si občanku/);
+  assert.match(dm.content, /ID požadavku \*\*[A-Z0-9]{4}-[A-Z0-9]{4}\*\*/);
   const buttons = dm.components[0].components.map((b) => b.custom_id);
   assert.deepEqual(buttons, [`interview:ok:${id}`, `interview:other:${id}`]);
   assert.match((await visit(ctx, '/kariera', { cookie })).text, /Pohovor:<\/b> pátek 23\. října v 18:00, recepce Pillbox Hill/);

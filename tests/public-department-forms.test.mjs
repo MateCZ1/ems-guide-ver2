@@ -1,7 +1,7 @@
 // Veřejné formuláře oddělení (např. žádost o psychotesty), stavěné jako formulář
 // Google a oddělené od interních Formulářů: Chief ho zveřejní, návštěvník se
-// přihlásí Discordem (jen identita), vyplní ho a odpověď přijde oddělení do
-// intranetu + do Discordu s označením role oddělení.
+// přihlásí online ID (jen identita), vyplní ho a odpověď přijde oddělení do
+// intranetu + do Discordu s označením role oddělení; odesílatel dostane ID požadavku.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
@@ -96,7 +96,7 @@ test('veřejné formuláře jsou oddělené od interních; jen Chief je staví, 
   assert.equal((await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Prázdný', questions: [{ id: 'x', type: 'short', title: '' }] })).status, 200, 'rozepsaný jde uložit');
 });
 
-test('stránka oddělení ukáže zveřejněné formuláře, vyplnit jde až po přihlášení Discordem', async () => {
+test('stránka oddělení ukáže zveřejněné formuláře, vyplnit jde až po přihlášení online ID', async () => {
   const ctx = makeEnv();
   const { chief, formId } = await publicForm(ctx);
   assert.match((await visit(ctx, '/oddeleni')).text, /Podat žádost online/);
@@ -104,7 +104,8 @@ test('stránka oddělení ukáže zveřejněné formuláře, vyplnit jde až po 
   assert.match(detail.text, /Žádost o psychotesty/);
   assert.match(detail.text, new RegExp(`/formular/${formId}`));
   const gate = await visit(ctx, `/formular/${formId}`);
-  assert.match(gate.text, /Přihlásit se přes Discord/);
+  assert.match(gate.text, /Přihlásit se online ID/);
+  assert.doesNotMatch(gate.text, /Discord/);
   assert.doesNotMatch(gate.text, /name="q_/);
   assert.match(gate.headers.get('cache-control'), /no-store/);
   await visit(ctx, `/formular/${formId}`, { method: 'POST', form: ANSWERS });
@@ -137,6 +138,8 @@ test('odpověď: povinné otázky, „Jiné“, škála, sekce; přijde oddělen
   assert.equal(sent.status, 200);
   assert.match(sent.text, /Vaše odpověď byla zaznamenána/);
   const row = ctx.db.prepare('SELECT * FROM public_form_responses').get();
+  assert.match(sent.text, new RegExp(row.code), 'ID požadavku');
+  assert.match((await visit(ctx, `/stav?kod=${row.code}`)).text, /Žádost o psychotesty/);
   const answers = JSON.parse(row.answers);
   assert.equal(answers.druh, 'Řidičský průkaz C');
   assert.deepEqual(answers.leky, ['Sedativa', 'Melatonin']);
@@ -156,7 +159,8 @@ test('odpověď: povinné otázky, „Jiné“, škála, sekce; přijde oddělen
 
   const handled = await call(ctx, chief, 'POST', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: row.id, status: 'done', reply: 'Termín: pátek 18:00 v Pillboxu.', sendDm: true });
   assert.equal(handled.body.dm.ok, true);
-  assert.ok(ctx.sent.some((m) => m.channel === 'dm-777000111222333' && /Termín: pátek 18:00/.test(m.content)));
+  assert.ok(ctx.sent.some((m) => m.channel === 'dm-777000111222333' && /Termín: pátek 18:00/.test(m.content) && m.content.includes(row.code)));
+  assert.match((await visit(ctx, `/stav?kod=${row.code}`)).text, /Termín: pátek 18:00/);
   const status = await visit(ctx, path, { cookie: visitor });
   assert.match(status.text, /Vyřízena/);
   assert.match(status.text, /Termín: pátek 18:00/);
