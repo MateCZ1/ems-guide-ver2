@@ -74,8 +74,16 @@ CREATE TABLE public_applications (
   internal_note TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  updated_by_name TEXT
+  updated_by_name TEXT,
+  discord_id TEXT,                 -- from the Discord login on the Kariéra page
+  interview_at TEXT,               -- 'YYYY-MM-DDTHH:MM', Prague time
+  interview_place TEXT,
+  interview_response TEXT,         -- confirmed | reschedule (buttons in the bot's DM)
+  interview_response_note TEXT,
+  interview_response_at TEXT,
+  dm_status TEXT                   -- 'sent' or why the DM didn't arrive
 );
+CREATE INDEX idx_public_applications_discord ON public_applications(discord_id, status);
 CREATE INDEX idx_public_applications_status ON public_applications(status, created_at);
 
 CREATE TABLE public_complaints (

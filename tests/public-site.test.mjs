@@ -21,13 +21,13 @@ async function visit(ctx, path, { method = 'GET', form = null, cookie = '' } = {
   }
 }
 // a form needs its signed timestamp and a few seconds of "typing"
-async function submit(ctx, path, fields) {
-  const page = await visit(ctx, path);
+async function submit(ctx, path, fields, cookie = '') {
+  const page = await visit(ctx, path, { cookie });
   const token = page.text.match(/name="t" value="([^"]+)"/)[1];
   const realNow = Date.now;
   Date.now = () => realNow() + 10000;
   try {
-    return await visit(ctx, path, { method: 'POST', form: { ...fields, t: token, website: '' } });
+    return await visit(ctx, path, { method: 'POST', form: { ...fields, t: token, website: '' }, cookie });
   } finally {
     Date.now = realNow;
   }
@@ -53,7 +53,8 @@ test('veřejný web jde bez přihlášení; intranet je na /intranet a chce při
 
 test('přihláška z Kariéry: kód, přehled pro správce, stav s odpovědí pod kódem', async () => {
   const ctx = makeEnv();
-  const sent = await submit(ctx, '/kariera', { name: 'Lucie Dvořáková', age: '27', discord: 'lucie.d', motivation: 'Pracovala jsem jako sestra a chci k záchranné službě.' });
+  // an intranet login counts as the Discord login the Kariéra page asks for
+  const sent = await submit(ctx, '/kariera', { name: 'Lucie Dvořáková', age: '27', motivation: 'Pracovala jsem jako sestra a chci k záchranné službě.' }, await login(ctx, '4', READER));
   assert.equal(sent.status, 200);
   const code = sent.text.match(/class="ph-code">([A-Z0-9-]+)</)[1];
   assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '100' AND kind = 'public_application'").get(), 'správce dostal upozornění');
@@ -70,7 +71,7 @@ test('přihláška z Kariéry: kód, přehled pro správce, stav s odpovědí po
 
 test('formulář: chybějící údaje, vyplněné skryté pole a odeslání bez podpisu neprojdou', async () => {
   const ctx = makeEnv();
-  const short = await submit(ctx, '/kariera', { name: 'X', age: '12', discord: '', motivation: 'krátké' });
+  const short = await submit(ctx, '/kariera', { name: 'X', age: '12', motivation: 'krátké' }, await login(ctx, '4', READER));
   assert.equal(short.status, 400);
   assert.match(short.text, /Vyplňte jméno/);
   const noToken = await visit(ctx, '/kontakt', { method: 'POST', form: { name: 'Jan', contact: 'jan', subject: 'Ahoj', body: 'Dlouhá zpráva pro vedení nemocnice.' } });

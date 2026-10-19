@@ -17,7 +17,7 @@ const SUPER_ADMIN_ROLE = '1539518101597462669';
 // The public hospital website (no login) lives in public-site.js; it gets the
 // worker's helpers on first use.
 let publicSiteInstance = null;
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, cleanFormAnswers, departmentLeaders }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, cleanFormAnswers, departmentLeaders, sendDiscordDm, fetchBotGuilds }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -6607,13 +6607,13 @@ async function sendDiscordChannelMessage(env, channelId, content, mentionUserIds
 // the same person cost a single request — twice as many people per action.
 const DM_CHANNEL_KEY = (discordId) => `dm-channel:${discordId}`;
 
-async function sendDiscordDm(env, discordId, content) {
+async function sendDiscordDm(env, discordId, content, components = null) {
   const token = botToken(env);
   if (!token) return { ok: false, error: 'Discord bot není na serveru nastavený.' };
   try {
     const cached = env.USER_DATA ? await env.USER_DATA.get(DM_CHANNEL_KEY(discordId)).catch(() => null) : null;
     if (cached) {
-      const sent = await sendDiscordChannelMessage(env, cached, content, [discordId]);
+      const sent = await sendDiscordChannelMessage(env, cached, content, [discordId], [], false, components);
       if (sent.ok) return sent;
       // the channel is gone or blocked: forget it and open a fresh one
       await env.USER_DATA.delete(DM_CHANNEL_KEY(discordId)).catch(() => {});
@@ -6626,7 +6626,7 @@ async function sendDiscordDm(env, discordId, content) {
     if (!response.ok) return { ok: false, error: discordErrorText(response.status) };
     const channel = await response.json();
     if (env.USER_DATA && channel?.id) await env.USER_DATA.put(DM_CHANNEL_KEY(discordId), String(channel.id)).catch(() => {});
-    return sendDiscordChannelMessage(env, channel.id, content, [discordId]);
+    return sendDiscordChannelMessage(env, channel.id, content, [discordId], [], false, components);
   } catch (error) {
     console.error('discord dm failed:', error?.message || error);
     return { ok: false, error: 'Discord teď neodpovídá.' };
@@ -10226,6 +10226,11 @@ async function handleDiscordInteraction(request, env) {
   const whisper = (content) => reply({ type: 4, data: { content, flags: 64 } });
   if (interaction.type === 1) return reply({ type: 1 }); // Discord's endpoint check
   const customId = String(interaction.data?.custom_id || '');
+  // interview invitations from the public website (buttons + a modal in a DM)
+  if ((interaction.type === 3 || interaction.type === 5) && customId.startsWith('interview:')) {
+    if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
+    return reply(await publicSite().interviewInteraction(env, interaction));
+  }
   if (interaction.type !== 3 || !customId.startsWith(DEFECT_FIX_PREFIX)) return whisper('Tohle tlačítko už nefunguje.');
   if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
 
@@ -10480,18 +10485,26 @@ async function beginContractVerification(request, env, contractToken) {
 const VISITOR_COOKIE = 'ems_visitor';
 const VISITOR_SECONDS = 2 * 3600;
 function visitorReturnPath(value) {
-  return /^\/(formular|oddeleni)\/[a-z0-9-]{1,64}$/.test(String(value || '')) ? String(value) : '/';
+  const path = String(value || '');
+  return /^\/(formular|oddeleni)\/[a-z0-9-]{1,64}$/.test(path) || path === '/kariera' ? path : '/';
+}
+// The Kariéra login also adds the applicant to the recruitment server (if one is
+// picked in Veřejný web → Přihlášky), so the bot can send them interview invites.
+async function recruitGuildId(env) {
+  const row = env.DB ? await env.DB.prepare("SELECT value FROM public_settings WHERE key = 'recruit_guild_id'").first().catch(() => null) : null;
+  return /^\d{5,25}$/.test(String(row?.value || '')) ? String(row.value) : '';
 }
 async function beginVisitorLogin(request, env) {
   const missing = missingConfig(env);
   if (missing.length) return configPage(missing);
   const next = visitorReturnPath(new URL(request.url).searchParams.get('next'));
-  const state = await sign({ kind: 'oauth', purpose: 'visitor', returnTo: next, nonce: randomValue(), exp: now() + 600 }, env.SESSION_SECRET);
+  const join = next === '/kariera' ? await recruitGuildId(env) : '';
+  const state = await sign({ kind: 'oauth', purpose: 'visitor', returnTo: next, join, nonce: randomValue(), exp: now() + 600 }, env.SESSION_SECRET);
   const target = new URL(AUTHORIZE_URL);
   target.searchParams.set('client_id', env.DISCORD_CLIENT_ID.trim());
   target.searchParams.set('response_type', 'code');
   target.searchParams.set('redirect_uri', callbackUrl(request, env));
-  target.searchParams.set('scope', 'identify');
+  target.searchParams.set('scope', join ? 'identify guilds.join' : 'identify');
   target.searchParams.set('state', state);
   return new Response(null, { status: 302, headers: { Location: target.toString(), 'Set-Cookie': cookie(STATE_COOKIE, state, 600, request), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
 }
@@ -10499,9 +10512,9 @@ async function beginVisitorLogin(request, env) {
 async function readVisitor(request, env) {
   if (!env.SESSION_SECRET) return null;
   const visitor = await verify(cookies(request)[VISITOR_COOKIE], env.SESSION_SECRET, 'visitor');
-  if (visitor && /^\d{5,25}$/.test(String(visitor.id))) return { id: String(visitor.id), name: String(visitor.name || visitor.username || ''), username: String(visitor.username || ''), employee: false };
+  if (visitor && /^\d{5,25}$/.test(String(visitor.id))) return { id: String(visitor.id), name: String(visitor.name || visitor.username || ''), username: String(visitor.username || ''), employee: false, joined: String(visitor.joined || '') };
   const session = await readSession(request, env).catch(() => null);
-  if (session?.sub) return { id: String(session.sub), name: String(session.displayName || ''), username: String(session.username || ''), employee: true };
+  if (session?.sub) return { id: String(session.sub), name: String(session.displayName || ''), username: String(session.username || ''), employee: true, joined: '' };
   return null;
 }
 
@@ -10584,7 +10597,16 @@ async function finishLogin(request, env) {
     const userResponse = await fetch(`${API}/users/@me`, { headers: auth });
     if (!userResponse.ok) return messagePage('Discord účet nelze ověřit', 'Nepodařilo se načíst údaje účtu. Zkuste to znovu.', 502);
     const user = await userResponse.json();
-    const visitor = await sign({ kind: 'visitor', id: String(user.id), username: String(user.username || '').slice(0, 40), name: String(user.global_name || user.username || '').slice(0, 60), exp: now() + VISITOR_SECONDS }, env.SESSION_SECRET);
+    let joined = '';
+    if (/^\d{5,25}$/.test(String(state.join || '')) && botToken(env)) {
+      // 201 = added, 204 = already there; needs the bot's "Create Invite" permission
+      const added = await fetch(`${API}/guilds/${encodeURIComponent(state.join)}/members/${encodeURIComponent(user.id)}`, {
+        method: 'PUT', headers: { Authorization: `Bot ${botToken(env)}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ access_token: token.access_token }),
+      }).catch(() => null);
+      if (added && (added.status === 201 || added.status === 204)) joined = String(state.join);
+      else console.error('recruit guild join failed:', added?.status);
+    }
+    const visitor = await sign({ kind: 'visitor', id: String(user.id), username: String(user.username || '').slice(0, 40), name: String(user.global_name || user.username || '').slice(0, 60), joined, exp: now() + VISITOR_SECONDS }, env.SESSION_SECRET);
     const headers = new Headers({ Location: visitorReturnPath(state.returnTo), 'Cache-Control': 'no-store' });
     headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, request));
     headers.append('Set-Cookie', cookie(VISITOR_COOKIE, visitor, VISITOR_SECONDS, request));

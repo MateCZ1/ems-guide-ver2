@@ -28,6 +28,7 @@ const DEFAULT_SETTINGS = {
   about: 'Poskytujeme akutní i plánovanou péči: urgentní příjem, traumacentrum, chirurgii, kardiologii, psychiatrickou krizovou intervenci a přednemocniční neodkladnou péči. Za každým zásahem stojí tým lidí, kteří svou práci dělají s nasazením a respektem k pacientům.',
   careers_text: 'Hledáme lidi, kteří se nebojí odpovědnosti a chtějí pomáhat druhým. Zaškolíme vás od základů — od prvního výjezdu až po specializaci v oddělení.',
   hero_key: '',
+  recruit_guild_id: '', // Discord server applicants are added to (Kariéra login)
 };
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS);
 const APPLICATION_STATUS = { new: 'Přijata', review: 'Posuzujeme', interview: 'Pozvánka na pohovor', accepted: 'Přijat/a', rejected: 'Zamítnuta' };
@@ -169,6 +170,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
 </body></html>`;
     return html;
   }
+  const privateRespond = (html, status = 200) => new Response(html, { status, headers: publicHeaders('text/html; charset=utf-8', 'private, no-store') });
   const respond = (html, status = 200) => new Response(html, { status, headers: publicHeaders('text/html; charset=utf-8', status === 200 ? 'public, max-age=60' : 'no-store') });
   function publicHeaders(type, cache = 'no-store') {
     const turnstile = 'https://challenges.cloudflare.com';
@@ -337,7 +339,6 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // ---------- a department's own page + its public forms ----------
-  const privateRespond = (html, status = 200) => new Response(html, { status, headers: publicHeaders('text/html; charset=utf-8', 'private, no-store') });
   async function departmentDetail(env, id) {
     const department = (await publicDepartments(env)).find((d) => d.id === id && d.visible);
     if (!department) return notFound(env);
@@ -379,6 +380,9 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
             : `<input name="${name}" maxlength="300" value="${v}"${req}>`;
     return field(label, control);
   }
+  const DISCORD_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M19.6 5.3A16.5 16.5 0 0 0 15.5 4l-.5 1a15.3 15.3 0 0 0-6 0l-.5-1a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.4 16.7A16.6 16.6 0 0 0 6.5 19.3l1-1.6a10.7 10.7 0 0 1-1.6-.8l.4-.3a11.8 11.8 0 0 0 11.4 0l.4.3-1.6.8 1 1.6a16.5 16.5 0 0 0 5.1-2.6c.4-4.3-.6-8-3-11.4zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>';
+  const loginGate = (here, text, title = 'Nejdřív se přihlaste') => `<div class="ph-login-gate"><h2>${esc(title)}</h2><p>${esc(text)}</p><a class="ph-btn discord" href="/prihlaseni?next=${encodeURIComponent(here)}">${DISCORD_ICON}Přihlásit se přes Discord</a></div>`;
+  const visitorLine = (visitor, here) => `<p class="ph-visitor"><span class="ph-visitor-dot" aria-hidden="true"></span>Přihlášeni přes Discord jako <b>${esc(visitor.name || visitor.username)}</b>${visitor.username && visitor.name !== visitor.username ? ` <span class="ph-muted">(@${esc(visitor.username)})</span>` : ''}${visitor.employee ? '' : ` · <a href="/odhlaseni?next=${encodeURIComponent(here)}">Odhlásit</a>`}</p>`;
   async function formPage(request, env, id, { error = '', values = {}, sent = false } = {}) {
     const form = await loadPublicForm(env, id);
     if (!form) return notFound(env);
@@ -388,9 +392,9 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const { results: mine } = visitor ? await env.DB.prepare("SELECT status, review_note, created_at, updated_at FROM department_form_entries WHERE form_id = ?1 AND author_id = ?2 AND source = 'public' ORDER BY created_at DESC LIMIT 10").bind(form.id, visitor.id).all() : { results: [] };
     const intro = form.public_intro || form.description || '';
     const history = (mine || []).length ? `<div class="ph-card ph-my-entries"><h3>Vaše žádosti</h3><ul>${mine.map((e) => `<li><p class="ph-status-line"><span class="ph-pill f-${esc(e.status)}">${esc(FORM_STATUS[e.status] || e.status)}</span><span>podáno ${esc(czDate(e.created_at))}</span></p>${e.review_note ? `<p class="ph-reply"><b>Odpověď oddělení:</b> ${nl2br(e.review_note)}</p>` : ''}</li>`).join('')}</ul></div>` : '';
-    const signedIn = visitor ? `<p class="ph-visitor"><span class="ph-visitor-dot" aria-hidden="true"></span>Přihlášeni přes Discord jako <b>${esc(visitor.name || visitor.username)}</b>${visitor.username && visitor.name !== visitor.username ? ` <span class="ph-muted">(@${esc(visitor.username)})</span>` : ''}${visitor.employee ? '' : ` · <a href="/odhlaseni?next=${encodeURIComponent(here)}">Odhlásit</a>`}</p>` : '';
+    const signedIn = visitor ? visitorLine(visitor, here) : '';
     const formHtml = sent ? `<div class="ph-success" role="status"><h2>Žádost odeslána</h2><p>Oddělení ${esc(form.department_name)} ji dostalo a ozve se vám na Discordu. Stav žádosti uvidíte tady na stránce, když se znovu přihlásíte.</p><a class="ph-btn ghost" href="${here}">Zobrazit stav</a></div>`
-      : !visitor ? `<div class="ph-login-gate"><h2>Nejdřív se přihlaste</h2><p>Žádost podáváte pod svým Discord účtem — díky tomu se vám oddělení ozve na správnou adresu. Z účtu si bereme jen jméno a ID, nic dalšího.</p><a class="ph-btn discord" href="/prihlaseni?next=${encodeURIComponent(here)}"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M19.6 5.3A16.5 16.5 0 0 0 15.5 4l-.5 1a15.3 15.3 0 0 0-6 0l-.5-1a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.4 16.7A16.6 16.6 0 0 0 6.5 19.3l1-1.6a10.7 10.7 0 0 1-1.6-.8l.4-.3a11.8 11.8 0 0 0 11.4 0l.4.3-1.6.8 1 1.6a16.5 16.5 0 0 0 5.1-2.6c.4-4.3-.6-8-3-11.4zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>Přihlásit se přes Discord</a></div>`
+      : !visitor ? loginGate(here, 'Žádost podáváte pod svým Discord účtem — díky tomu se vám oddělení ozve na správnou adresu. Z účtu si bereme jen jméno a ID, nic dalšího.')
         : `<form method="post" action="${here}" class="ph-form">
       ${errorBox(error)}
       ${form.fields.map((f) => formControl(f, values[f.key])).join('')}
@@ -488,35 +492,62 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return respond(page(env, settings, { title: 'Kontakt', path: '/kontakt', body }), error ? 400 : 200);
   }
 
-  async function careersPage(env, { error = '', sent = null, values = {} } = {}) {
+  // 'YYYY-MM-DDTHH:MM' (Prague time, as typed) → "pátek 24. října v 18:00"
+  const interviewWhen = (value) => {
+    const m = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+    if (!m) return '';
+    const day = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12));
+    return `${day.toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })} v ${+m[4]}:${m[5]}`;
+  };
+  const OPEN_APPLICATION = "status IN ('new', 'review', 'interview')";
+  async function careersPage(request, env, { error = '', sent = null, values = {} } = {}) {
     const settings = await loadSettings(env);
+    const visitor = await h.readVisitor(request, env);
+    const recruitGuild = /^\d{5,25}$/.test(settings.recruit_guild_id) ? settings.recruit_guild_id : '';
+    // with a recruitment server, the applicant must have come through the login that adds them there
+    const ready = visitor && (!recruitGuild || visitor.employee || visitor.joined === recruitGuild);
     const { results: positions } = await env.DB.prepare('SELECT * FROM public_positions WHERE open = 1 ORDER BY sort_order ASC, created_at ASC').all();
+    const { results: mine } = visitor ? await env.DB.prepare('SELECT * FROM public_applications WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 5').bind(visitor.id).all() : { results: [] };
+    const open = (mine || []).find((a) => ['new', 'review', 'interview'].includes(a.status));
     const v = (k) => esc(values[k] || '');
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Kariéra</p><h1>Pracujte s námi</h1><p class="ph-lead">${esc(settings.careers_text)}</p></div></section>
-<section class="ph-section"><div class="ph-wrap ph-split wide-right">
-  <div>
-    <h2>Volná místa</h2>
-    ${(positions || []).length ? `<div class="ph-positions">${positions.map((p) => `<article class="ph-card ph-position"><h3>${esc(p.title)}</h3>${p.description ? `<p>${nl2br(p.description)}</p>` : ''}</article>`).join('')}</div>` : '<p>Momentálně nevypisujeme konkrétní pozice, ale přihlášky přijímáme průběžně.</p>'}
-    <div class="ph-card ph-steps"><h3>Jak výběr probíhá</h3><ol><li>Vyplníte přihlášku.</li><li>Ozveme se vám na Discord a pozveme vás na pohovor.</li><li>Po přijetí projdete zaškolením a prvními výjezdy s mentorem.</li></ol><p>Stav přihlášky si můžete kdykoliv ověřit podle kódu, který dostanete po odeslání.</p></div>
-  </div>
-  <div class="ph-card ph-form-card">
-    ${sent ? `<div class="ph-success" role="status"><h2>Přihláška odeslána</h2><p>Děkujeme za zájem. Váš kód přihlášky je</p><p class="ph-code">${esc(sent)}</p><p>Uložte si ho — podle něj si ověříte, jak je přihláška vyřízená.</p><a class="ph-btn ghost" href="/kariera/stav?kod=${encodeURIComponent(sent)}">Stav přihlášky</a></div>` : `
+    const history = (mine || []).length ? `<div class="ph-card ph-my-entries"><h3>Vaše přihlášky</h3><ul>${mine.map((a) => `<li><p class="ph-status-line"><span class="ph-pill s-${esc(a.status)}">${esc(APPLICATION_STATUS[a.status] || a.status)}</span><span>${esc(a.position_title || 'Obecná přihláška')} · podáno ${esc(czDate(a.created_at))}</span></p>
+      ${a.status === 'interview' && a.interview_at ? `<p class="ph-reply"><b>Pohovor:</b> ${esc(interviewWhen(a.interview_at))}${a.interview_place ? `, ${esc(a.interview_place)}` : ''}${a.interview_response === 'confirmed' ? ' — potvrzeno' : a.interview_response === 'reschedule' ? ' — požádali jste o jiný termín' : ''}</p>` : ''}
+      ${a.reply ? `<p class="ph-reply"><b>Odpověď nemocnice:</b> ${nl2br(a.reply)}</p>` : ''}</li>`).join('')}</ul></div>` : '';
+    const loginText = recruitGuild
+      ? 'Přihlášku podáváte pod svým Discord účtem. Po přihlášení vás přidáme na náš náborový Discord server — tam vám přijde pozvánka na pohovor. Z účtu si bereme jen jméno a ID.'
+      : 'Přihlášku podáváte pod svým Discord účtem — díky tomu se vám ozveme na správnou adresu. Z účtu si bereme jen jméno a ID.';
+    const formHtml = sent ? `<div class="ph-success" role="status"><h2>Přihláška odeslána</h2><p>Děkujeme za zájem. Pozvánku na pohovor vám pošleme do soukromé zprávy na Discordu. Váš kód přihlášky je</p><p class="ph-code">${esc(sent)}</p><p>Stav přihlášky uvidíte tady, když se přihlásíte, nebo podle kódu.</p><a class="ph-btn ghost" href="/kariera">Zobrazit stav</a></div>`
+      : !visitor ? loginGate('/kariera', loginText)
+        : !ready ? loginGate('/kariera', 'Přihlaste se prosím ještě jednou — při přihlášení vás přidáme na náš náborový Discord server, kam vám pošleme pozvánku na pohovor.', 'Ještě jeden krok')
+          : open ? `<div class="ph-success" role="status"><h2>Přihlášku už máte podanou</h2><p>Jakmile ji vyřídíme, ozveme se vám na Discordu. Stav vidíte výš.</p></div>`
+            : `
     <h2>Přihláška</h2>
     <form method="post" action="/kariera" class="ph-form">
       ${errorBox(error)}
       ${(positions || []).length ? field('Pozice', `<select name="position"><option value="">Obecná přihláška</option>${positions.map((p) => `<option value="${esc(p.id)}"${values.position === p.id ? ' selected' : ''}>${esc(p.title)}</option>`).join('')}</select>`) : ''}
       <div class="ph-row">${field('Jméno a příjmení', `<input name="name" required maxlength="80" value="${v('name')}">`)}${field('Věk', `<input name="age" type="number" min="16" max="99" required value="${v('age')}">`)}</div>
-      <div class="ph-row">${field('Discord', `<input name="discord" required maxlength="60" value="${v('discord')}" placeholder="např. jan.novak">`, 'Na Discordu se vám ozveme.')}${field('Telefon (nepovinné)', `<input name="phone" maxlength="30" value="${v('phone')}">`)}</div>
+      ${field('Telefon (nepovinné)', `<input name="phone" maxlength="30" value="${v('phone')}">`)}
       ${field('Zkušenosti', `<textarea name="experience" maxlength="2000" rows="4" placeholder="Zdravotnictví, záchranka, jiné služby…">${v('experience')}</textarea>`)}
       ${field('Proč chcete pracovat u nás?', `<textarea name="motivation" required minlength="30" maxlength="3000" rows="5">${v('motivation')}</textarea>`)}
       ${field('Kdy máte čas na službu?', `<input name="availability" maxlength="200" value="${v('availability')}" placeholder="např. všední dny večer, víkendy">`)}
       ${await protectFields(env, 'career')}
       <button class="ph-btn" type="submit">Odeslat přihlášku</button>
-    </form>`}
-    <p class="ph-small"><a href="/kariera/stav">Už jste přihlášku poslali? Zkontrolujte její stav.</a></p>
+    </form>`;
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Kariéra</p><h1>Pracujte s námi</h1><p class="ph-lead">${esc(settings.careers_text)}</p></div></section>
+<section class="ph-section"><div class="ph-wrap ph-split wide-right">
+  <div>
+    <h2>Volná místa</h2>
+    ${(positions || []).length ? `<div class="ph-positions">${positions.map((p) => `<article class="ph-card ph-position"><h3>${esc(p.title)}</h3>${p.description ? `<p>${nl2br(p.description)}</p>` : ''}</article>`).join('')}</div>` : '<p>Momentálně nevypisujeme konkrétní pozice, ale přihlášky přijímáme průběžně.</p>'}
+    <div class="ph-card ph-steps"><h3>Jak výběr probíhá</h3><ol><li>Přihlásíte se přes Discord a vyplníte přihlášku.</li><li>Bot vám do soukromé zprávy pošle pozvánku na pohovor — termín potvrdíte jedním kliknutím, nebo navrhnete jiný.</li><li>Po přijetí projdete zaškolením a prvními výjezdy s mentorem.</li></ol></div>
+  </div>
+  <div>
+    ${visitor ? visitorLine(visitor, '/kariera') : ''}
+    ${history}
+    <div class="ph-card ph-form-card">${formHtml}</div>
+    <p class="ph-small"><a href="/kariera/stav">Máte kód přihlášky? Zkontrolujte její stav.</a></p>
   </div>
 </div></section>`;
-    return respond(page(env, settings, { title: 'Kariéra', path: '/kariera', body }), error ? 400 : 200);
+    return privateRespond(page(env, settings, { title: 'Kariéra', path: '/kariera', body }), error ? 400 : 200);
   }
 
   async function statusPage(env, url, kind) {
@@ -532,6 +563,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   <form method="get" class="ph-card ph-form ph-inline-form">${field('Kód', `<input name="kod" required maxlength="12" value="${esc(code)}" placeholder="ABCD-1234" autocapitalize="characters">`)}<button class="ph-btn" type="submit">Zobrazit</button></form>
   ${code && !row ? '<div class="ph-error" role="alert">Pod tímto kódem nic nemáme. Zkontrolujte, že ho píšete správně.</div>' : ''}
   ${row ? `<div class="ph-card ph-status"><p class="ph-status-line"><span class="ph-pill s-${esc(row.status)}">${esc(labels[row.status] || row.status)}</span><span>podáno ${esc(czDate(row.created_at))}${row.updated_at !== row.created_at ? ` · aktualizováno ${esc(czDate(row.updated_at))}` : ''}</span></p>
+    ${kind === 'career' && row.status === 'interview' && row.interview_at ? `<p><b>Pohovor:</b> ${esc(interviewWhen(row.interview_at))}${row.interview_place ? `, ${esc(row.interview_place)}` : ''}</p>` : ''}
     ${row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : '<p class="ph-muted">Zatím bez odpovědi. Jakmile ji vedení napíše, objeví se tady.</p>'}</div>` : ''}
   <p><a class="ph-link" href="${back}">← Zpět</a></p>
 </div></section>`;
@@ -589,25 +621,29 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   async function postCareer(request, env) {
+    const visitor = await h.readVisitor(request, env);
+    if (!visitor) return careersPage(request, env);
     const data = await readForm(request);
-    const values = formValues(data, ['position', 'name', 'age', 'discord', 'phone', 'experience', 'motivation', 'availability']);
+    const values = formValues(data, ['position', 'name', 'age', 'phone', 'experience', 'motivation', 'availability']);
     const guard = await guardForm(request, env, 'career', data);
-    if (guard === 'spam') return careersPage(env, { sent: randomCode() });
-    if (guard) return careersPage(env, { error: guard, values });
+    if (guard === 'spam') return careersPage(request, env, { sent: randomCode() });
+    if (guard) return careersPage(request, env, { error: guard, values });
     const age = Number(values.age);
-    if (values.name.length < 3 || values.discord.length < 2 || values.motivation.length < 30 || !Number.isInteger(age) || age < 16 || age > 99) {
-      return careersPage(env, { error: 'Vyplňte jméno, věk (16–99), Discord a napište, proč chcete pracovat u nás (aspoň 30 znaků).', values });
+    if (values.name.length < 3 || values.motivation.length < 30 || !Number.isInteger(age) || age < 16 || age > 99) {
+      return careersPage(request, env, { error: 'Vyplňte jméno, věk (16–99) a napište, proč chcete pracovat u nás (aspoň 30 znaků).', values });
     }
+    if (await env.DB.prepare(`SELECT 1 FROM public_applications WHERE discord_id = ?1 AND ${OPEN_APPLICATION}`).bind(visitor.id).first()) return careersPage(request, env);
     const position = values.position ? await env.DB.prepare('SELECT id, title FROM public_positions WHERE id = ?1 AND open = 1').bind(values.position).first() : null;
     const code = randomCode();
     const at = nowIso();
+    const discord = (visitor.username || visitor.name).slice(0, 60);
     await env.DB.prepare(
-      `INSERT INTO public_applications (id, code, position_id, position_title, name, age, discord, phone, experience, motivation, availability, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)`
-    ).bind(crypto.randomUUID(), code, position?.id || null, position?.title || null, values.name.slice(0, 80), age, values.discord.slice(0, 60), values.phone.slice(0, 30) || null,
-      values.experience.slice(0, 2000) || null, values.motivation.slice(0, 3000), values.availability.slice(0, 200) || null, at).run();
-    await tellAdmins(env, 'public_application', `Nová přihláška z webu: ${values.name}${position ? ` (${position.title})` : ''}`, 'admin/web/applications', `🧑‍⚕️ Nová přihláška z webu: **${values.name}**${position ? ` — ${position.title}` : ''}`);
-    return careersPage(env, { sent: code });
+      `INSERT INTO public_applications (id, code, position_id, position_title, name, age, discord, phone, experience, motivation, availability, created_at, updated_at, discord_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)`
+    ).bind(crypto.randomUUID(), code, position?.id || null, position?.title || null, values.name.slice(0, 80), age, discord, values.phone.slice(0, 30) || null,
+      values.experience.slice(0, 2000) || null, values.motivation.slice(0, 3000), values.availability.slice(0, 200) || null, at, visitor.id).run();
+    await tellAdmins(env, 'public_application', `Nová přihláška z webu: ${values.name}${position ? ` (${position.title})` : ''}`, 'admin/web/applications', `🧑‍⚕️ Nová přihláška z webu: **${values.name}** (Discord @${discord})${position ? ` — ${position.title}` : ''}`);
+    return careersPage(request, env, { sent: code });
   }
 
   async function postComplaint(request, env) {
@@ -687,7 +723,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (path.startsWith('/formular/')) return formPage(request, env, path.slice('/formular/'.length));
       if (path === '/vedeni') return leadershipPage(env);
       if (path === '/kontakt') return contactPage(env);
-      if (path === '/kariera') return careersPage(env);
+      if (path === '/kariera') return careersPage(request, env);
       if (path === '/kariera/stav') return statusPage(env, url, 'career');
       if (path === '/stiznosti') return complaintsPage(env);
       if (path === '/stiznosti/stav') return statusPage(env, url, 'complaint');
@@ -732,6 +768,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     for (const key of SETTING_KEYS) {
       if (key === 'hero_key' || input[key] === undefined) continue;
       const value = String(input[key] ?? '').slice(0, 2000).trim();
+      if (key === 'recruit_guild_id' && value && !/^\d{5,25}$/.test(value)) continue;
       statements.push(env.DB.prepare(`INSERT INTO public_settings (key, value, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4)
         ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3, updated_by_name = ?4`).bind(key, value || DEFAULT_SETTINGS[key], at, session.displayName || null));
     }
@@ -878,8 +915,16 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
 
   async function listInbox(env, kind) {
     if (kind === 'applications') {
-      const { results } = await env.DB.prepare("SELECT * FROM public_applications ORDER BY CASE WHEN status IN ('new', 'review', 'interview') THEN 0 ELSE 1 END, created_at DESC LIMIT 200").all();
-      return h.json({ ok: true, statuses: APPLICATION_STATUS, items: (results || []).map((r) => ({ id: r.id, code: r.code, position: r.position_title || '', name: r.name, age: r.age, discord: r.discord, phone: r.phone || '', experience: r.experience || '', motivation: r.motivation, availability: r.availability || '', status: r.status, reply: r.reply || '', note: r.internal_note || '', createdAt: r.created_at, updatedAt: r.updated_at, updatedBy: r.updated_by_name || '' })) });
+      const [{ results }, settings, guilds] = await Promise.all([
+        env.DB.prepare("SELECT * FROM public_applications ORDER BY CASE WHEN status IN ('new', 'review', 'interview') THEN 0 ELSE 1 END, created_at DESC LIMIT 200").all(),
+        loadSettings(env),
+        h.fetchBotGuilds(env),
+      ]);
+      return h.json({
+        ok: true, statuses: APPLICATION_STATUS, recruitGuildId: settings.recruit_guild_id || '', guilds: guilds || [],
+        items: (results || []).map((r) => ({ id: r.id, code: r.code, position: r.position_title || '', name: r.name, age: r.age, discord: r.discord, discordId: r.discord_id || '', phone: r.phone || '', experience: r.experience || '', motivation: r.motivation, availability: r.availability || '', status: r.status, reply: r.reply || '', note: r.internal_note || '', createdAt: r.created_at, updatedAt: r.updated_at, updatedBy: r.updated_by_name || '',
+          interviewAt: r.interview_at || '', interviewPlace: r.interview_place || '', interviewResponse: r.interview_response || '', interviewResponseNote: r.interview_response_note || '', interviewResponseAt: r.interview_response_at || '', dmStatus: r.dm_status || '' })),
+      });
     }
     if (kind === 'complaints') {
       const { results } = await env.DB.prepare("SELECT c.*, m.full_name AS member_name FROM public_complaints c LEFT JOIN roster_members m ON m.discord_id = c.about_discord_id ORDER BY CASE WHEN c.status IN ('new', 'investigating') THEN 0 ELSE 1 END, c.created_at DESC LIMIT 200").all();
@@ -918,10 +963,81 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         .bind(disciplineId, discordId, member.full_name, kindOf, `Stížnost z veřejného webu (${row.code}): ${String(row.body).slice(0, 1200)}`, session.sub, who, at).run();
       await env.DB.prepare('UPDATE public_complaints SET about_discord_id = ?2 WHERE id = ?1').bind(row.id, discordId).run();
     }
+    let dm = null;
+    if (kind === 'applications') {
+      const interviewAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(input.interviewAt || '')) ? String(input.interviewAt) : null;
+      const interviewPlace = String(input.interviewPlace || '').trim().slice(0, 200) || null;
+      if (status === 'interview' && input.sendDm && !interviewAt) return h.json({ ok: false, error: 'Vyplň datum a čas pohovoru.' }, 400);
+      const moved = interviewAt !== (row.interview_at || null) || interviewPlace !== (row.interview_place || null);
+      await env.DB.prepare(`UPDATE public_applications SET interview_at = ?2, interview_place = ?3${moved ? ', interview_response = NULL, interview_response_note = NULL, interview_response_at = NULL' : ''} WHERE id = ?1`).bind(row.id, interviewAt, interviewPlace).run();
+      if (input.sendDm) {
+        if (!row.discord_id) return h.json({ ok: false, error: 'Přihláška nemá ověřený Discord účet — ozvi se uchazeči ručně.' }, 400);
+        dm = await sendApplicationDm(env, { ...row, status, reply, interview_at: interviewAt, interview_place: interviewPlace });
+        await env.DB.prepare('UPDATE public_applications SET dm_status = ?2 WHERE id = ?1').bind(row.id, dm.ok ? 'sent' : String(dm.error || 'nedoručeno').slice(0, 200)).run();
+      }
+    }
     await env.DB.prepare(`UPDATE ${table} SET status = ?2, reply = ?3, internal_note = ?4, updated_at = ?5, updated_by_name = ?6${kind === 'complaints' ? ', discipline_id = ?7' : ''} WHERE id = ?1`)
       .bind(...[row.id, status, reply, note, at, who, ...(kind === 'complaints' ? [disciplineId] : [])]).run();
-    await h.logActivity(env, session, `public.${kind}`, `${row.code}: ${statuses[status]}`, null);
-    return h.json({ ok: true });
+    await h.logActivity(env, session, `public.${kind}`, `${row.code}: ${statuses[status]}${dm ? (dm.ok ? ' · zpráva na Discord odeslána' : ' · zpráva na Discord nedoručena') : ''}`, null);
+    return h.json({ ok: true, dm: dm ? { ok: dm.ok, error: dm.error || '' } : null });
+  }
+
+  // ---------- the bot's DM to an applicant ----------
+  const INTERVIEW_OK = 'interview:ok:';
+  const INTERVIEW_OTHER = 'interview:other:';
+  const INTERVIEW_NOTE = 'interview:note:';
+  async function sendApplicationDm(env, app) {
+    const greeting = `Dobrý den, ${app.name},`;
+    const job = app.position_title ? ` na pozici **${app.position_title}**` : '';
+    if (app.status === 'interview') {
+      const text = [
+        `🏥 **${SITE_NAME} — pozvánka na pohovor**`,
+        `${greeting} děkujeme za vaši přihlášku${job}. Rádi bychom vás pozvali na osobní pohovor:`,
+        `📅 **${interviewWhen(app.interview_at)}**${app.interview_place ? `\n📍 ${app.interview_place}` : ''}`,
+        app.reply ? `\n${app.reply}` : '',
+        '\nPotvrďte nám prosím termín tlačítkem níž, nebo si řekněte o jiný.',
+      ].filter(Boolean).join('\n');
+      const buttons = [{ type: 1, components: [
+        { type: 2, style: 3, label: 'Termín mi vyhovuje', emoji: { name: '✅' }, custom_id: `${INTERVIEW_OK}${app.id}` },
+        { type: 2, style: 2, label: 'Potřebuji jiný termín', emoji: { name: '🔄' }, custom_id: `${INTERVIEW_OTHER}${app.id}` },
+      ] }];
+      return h.sendDiscordDm(env, app.discord_id, text, buttons);
+    }
+    const text = [
+      `🏥 **${SITE_NAME} — vaše přihláška${job}**`,
+      `${greeting} stav vaší přihlášky: **${APPLICATION_STATUS[app.status] || app.status}**.`,
+      app.reply ? `\n${app.reply}` : '',
+    ].filter(Boolean).join('\n');
+    return h.sendDiscordDm(env, app.discord_id, text);
+  }
+
+  // a click in that DM (Discord sends it to /discord/interactions)
+  async function interviewInteraction(env, interaction) {
+    const customId = String(interaction.data?.custom_id || '');
+    const whisper = (content) => ({ type: 4, data: { content, flags: 64 } });
+    const id = customId.replace(/^interview:(ok|other|note):/, '');
+    const user = interaction.user || interaction.member?.user || {};
+    const app = await env.DB.prepare('SELECT * FROM public_applications WHERE id = ?1').bind(id).first();
+    if (!app || String(app.discord_id) !== String(user.id || '')) return whisper('Tahle pozvánka už neplatí.');
+    if (app.status !== 'interview' || !app.interview_at) return { type: 7, data: { components: [] } };
+    const when = interviewWhen(app.interview_at);
+    const base = String(interaction.message?.content || '');
+    if (customId.startsWith(INTERVIEW_OTHER)) {
+      return { type: 9, data: { custom_id: `${INTERVIEW_NOTE}${app.id}`, title: 'Jiný termín pohovoru', components: [{ type: 1, components: [
+        { type: 4, custom_id: 'times', style: 2, label: 'Kdy byste mohli?', placeholder: 'např. čtvrtek po 19:00 nebo víkend odpoledne', min_length: 3, max_length: 300, required: true },
+      ] }] } };
+    }
+    const at = nowIso();
+    if (customId.startsWith(INTERVIEW_OK)) {
+      await env.DB.prepare("UPDATE public_applications SET interview_response = 'confirmed', interview_response_note = NULL, interview_response_at = ?2 WHERE id = ?1").bind(app.id, at).run();
+      await tellAdmins(env, 'public_application', `${app.name} potvrdil/a pohovor (${when}).`, 'admin/web/applications', `✅ **${app.name}** potvrdil/a termín pohovoru: ${when}`);
+      return { type: 7, data: { content: `${base}\n\n✅ **Termín jste potvrdili.** Těšíme se na vás.`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } } };
+    }
+    const times = String(interaction.data?.components?.[0]?.components?.[0]?.value || '').trim().slice(0, 300);
+    if (!times) return whisper('Napište prosím, kdy byste mohli.');
+    await env.DB.prepare("UPDATE public_applications SET interview_response = 'reschedule', interview_response_note = ?2, interview_response_at = ?3 WHERE id = ?1").bind(app.id, times, at).run();
+    await tellAdmins(env, 'public_application', `${app.name} žádá o jiný termín pohovoru: ${times}`, 'admin/web/applications', `🔄 **${app.name}** potřebuje jiný termín pohovoru (místo ${when}): „${times}“`);
+    return { type: 7, data: { content: `${base}\n\n🔄 **Požádali jste o jiný termín:** ${times}\nOzveme se vám s novým návrhem.`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } } };
   }
 
   async function adminRoute(request, env, session, url) {
@@ -952,5 +1068,5 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     } catch { return null; }
   }
 
-  return { route, isPublic, adminRoute, waitingCounts, markdown };
+  return { route, isPublic, adminRoute, waitingCounts, markdown, interviewInteraction };
 }
