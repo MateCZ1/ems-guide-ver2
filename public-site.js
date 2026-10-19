@@ -171,7 +171,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
     return html;
   }
   const privateRespond = (html, status = 200) => new Response(html, { status, headers: publicHeaders('text/html; charset=utf-8', 'private, no-store') });
-  const respond = (html, status = 200) => new Response(html, { status, headers: publicHeaders('text/html; charset=utf-8', status === 200 ? 'public, max-age=60' : 'no-store') });
+  const respond = (html, status = 200) => new Response(html, { status, headers: publicHeaders('text/html; charset=utf-8', status === 200 ? 'no-cache' : 'no-store') });
   function publicHeaders(type, cache = 'no-store') {
     const turnstile = 'https://challenges.cloudflare.com';
     return {
@@ -198,7 +198,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
     const bySetting = new Map((settings || []).map((row) => [row.department_id, row]));
     const chiefOf = new Map(); for (const row of (chiefs || [])) if (!chiefOf.has(row.department_id)) chiefOf.set(row.department_id, row.full_name);
     const countOf = new Map((counts || []).map((row) => [row.department_id, row.n]));
-    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', members: countOf.get(d.id) || 0,
+    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', members: countOf.get(d.id) || 0,
       // the logo the Chief set in the intranet; the version in the URL lets browsers keep it for good
       logoUrl: d.logo_key ? `/oddeleni/${encodeURIComponent(d.id)}/logo?v=${encodeURIComponent(d.logo_updated_at || '')}` : '' }));
   }
@@ -235,7 +235,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
   const deptCard = (d, full = false) => `<article class="ph-card ph-dept">
     ${deptMark(d)}
     <h3><a class="ph-dept-link" href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a></h3>
-    ${d.description ? `<p>${esc(full ? d.description : plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
+    ${d.summary || d.description ? `<p>${esc(d.summary || plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
     ${full && d.chief ? `<p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(d.chief)}</p>` : ''}
     ${!full ? `<p class="ph-dept-meta"><span>${d.members ? `${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}` : ''}</span><span class="ph-dept-more" aria-hidden="true">Více →</span></p>` : ''}
     ${full && d.forms ? `<p class="ph-dept-forms"><a class="ph-btn small" href="/oddeleni/${esc(d.id)}#zadosti">Podat žádost online</a></p>` : ''}
@@ -347,17 +347,20 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (!department) return notFound(env);
     const settings = await loadSettings(env);
     const forms = await publicForms(env, id);
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><div class="ph-dept-title">${department.logoUrl ? `<img class="ph-dept-logo" src="${esc(department.logoUrl)}" alt="" width="72" height="72">` : ''}<h1>${esc(department.name)}</h1></div>${department.description ? `<p class="ph-lead">${nl2br(department.description)}</p>` : ''}</div></section>
-<section class="ph-section"><div class="ph-wrap ph-split wide-right">
-  <div>
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><div class="ph-dept-title">${department.logoUrl ? `<img class="ph-dept-logo" src="${esc(department.logoUrl)}" alt="" width="72" height="72">` : ''}<h1>${esc(department.name)}</h1></div>${department.summary ? `<p class="ph-lead">${esc(department.summary)}</p>` : ''}</div></section>
+<section class="ph-section"><div class="ph-wrap ph-split wide-left">
+  <div class="ph-dept-main">
+    ${department.description ? `<div class="ph-prose">${markdown(department.description)}</div>` : '<p class="ph-muted">Podrobný popis oddělení připravujeme.</p>'}
+    <div id="zadosti" class="ph-dept-requests">
+      <h2>Žádosti online</h2>
+      ${forms.length ? `<div class="ph-forms">${forms.map((f) => `<article class="ph-card ph-form-tile"><h3>${esc(f.title)}</h3>${f.description ? `<p>${esc(plain(f.description, 220))}</p>` : ''}<a class="ph-btn" href="/formular/${esc(f.id)}">Vyplnit formulář</a></article>`).join('')}</div>`
+        : '<p class="ph-muted">Toto oddělení zatím nepřijímá žádosti přes web. Obraťte se prosím na <a href="/kontakt">kontakt nemocnice</a>.</p>'}
+    </div>
+  </div>
+  <aside>
     ${department.chief ? `<div class="ph-card ph-dept-side"><p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(department.chief)}</p>${department.members ? `<p class="ph-dept-meta">${department.members} ${department.members === 1 ? 'člen týmu' : department.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}</div>` : ''}
     <p><a class="ph-link" href="/oddeleni">← Všechna oddělení</a></p>
-  </div>
-  <div id="zadosti">
-    <h2>Žádosti online</h2>
-    ${forms.length ? `<div class="ph-forms">${forms.map((f) => `<article class="ph-card ph-form-tile"><h3>${esc(f.title)}</h3>${f.description ? `<p>${esc(plain(f.description, 220))}</p>` : ''}<a class="ph-btn" href="/formular/${esc(f.id)}">Vyplnit formulář</a></article>`).join('')}</div>`
-      : '<p class="ph-muted">Toto oddělení zatím nepřijímá žádosti přes web. Obraťte se prosím na <a href="/kontakt">kontakt nemocnice</a>.</p>'}
-  </div>
+  </aside>
 </div></section>`;
     return respond(page(env, settings, { title: department.name, path: '/oddeleni', body }));
   }
@@ -635,7 +638,27 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return { id: row.id, code: row.code || '', formId: row.form_id, questions, answers, respondentId: row.respondent_id, name: row.respondent_name || '', username: row.respondent_username || '', status: row.status, reply: row.reply || '', note: row.internal_note || '', dmStatus: row.dm_status || '', createdAt: row.created_at, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '',
       meeting: row.meeting_status ? { status: row.meeting_status, slots: meetingSlotsOf(row), place: row.meeting_place || '', byName: row.meeting_by_name || '', at: row.meeting_at || '', note: row.meeting_note || '', eventId: row.meeting_event_id || '' } : null };
   };
+  const SUMMARY_MAX = 240;
+  const DESCRIPTION_MAX = 20000;
+  const cleanSummary = (value) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX) || null;
+  // the department's page on the public website, edited by its Chief (and admins)
+  async function departmentPublicPage(request, env, session, url) {
+    const input = request.method === 'GET' ? Object.fromEntries(url.searchParams) : await body(request);
+    const departmentId = String(input.departmentId || '');
+    if (!departmentId || !(await h.canEditDepartment(env, session, departmentId))) return h.json({ ok: false, error: 'Stránku oddělení na webu upravuje Chief oddělení.' }, 403);
+    const department = (await publicDepartments(env)).find((d) => d.id === departmentId);
+    if (!department) return h.json({ ok: false, error: 'Oddělení nenalezeno.' }, 404);
+    if (request.method === 'GET') return h.json({ ok: true, summary: department.summary, description: department.description, visible: department.visible, url: `/oddeleni/${departmentId}`, summaryMax: SUMMARY_MAX });
+    if (request.method !== 'POST') return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
+    const description = String(input.description || '').replace(/\r/g, '').trim().slice(0, DESCRIPTION_MAX) || null;
+    await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, summary, description, updated_at) VALUES (?1, 1, ?2, ?3, ?4)
+      ON CONFLICT(department_id) DO UPDATE SET summary = ?2, description = ?3, updated_at = ?4`).bind(departmentId, cleanSummary(input.summary), description, nowIso()).run();
+    await h.logActivity(env, session, 'department.public_page', department.name, { departmentId });
+    return h.json({ ok: true });
+  }
+
   async function departmentRoute(request, env, session, url) {
+    if (url.pathname === '/api/department/public-page') return departmentPublicPage(request, env, session, url);
     if (!url.pathname.startsWith('/api/department/public-forms')) return null;
     const method = request.method;
     const input = method === 'GET' ? Object.fromEntries(url.searchParams) : await body(request);
@@ -1162,7 +1185,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       heroUrl: media(settings.hero_key),
       news: (news || []).map((n) => ({ id: n.id, slug: n.slug, title: n.title, perex: n.perex || '', body: n.body, category: n.category || '', published: Boolean(n.published), publishedAt: n.published_at, coverUrl: media(n.cover_key), createdByName: n.created_by_name || '', updatedAt: n.updated_at })),
       leaders: (leadersRows || []).map((l) => ({ id: l.id, discordId: l.discord_id || '', name: l.name, title: l.title, bio: l.bio || '', photoUrl: media(l.photo_key) })),
-      departments: departments.map((d) => ({ id: d.id, name: d.name, visible: d.visible, description: d.description, chief: d.chief })),
+      departments: departments.map((d) => ({ id: d.id, name: d.name, visible: d.visible, summary: d.summary, hasDescription: Boolean(d.description), chief: d.chief })),
       positions: (positions || []).map((p) => ({ id: p.id, title: p.title, description: p.description || '', open: Boolean(p.open) })),
       waiting: counts || { applications: 0, complaints: 0, messages: 0 },
     });
@@ -1295,9 +1318,9 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const input = await body(request);
     const id = String(input.id || '');
     if (!(await env.DB.prepare('SELECT 1 AS x FROM roster_departments WHERE id = ?1').bind(id).first())) return h.json({ ok: false, error: 'Oddělení nenalezeno.' }, 404);
-    await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, description, updated_at) VALUES (?1, ?2, ?3, ?4)
-      ON CONFLICT(department_id) DO UPDATE SET visible = ?2, description = ?3, updated_at = ?4`)
-      .bind(id, input.visible === false ? 0 : 1, String(input.description || '').slice(0, 1500).trim() || null, nowIso()).run();
+    await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, summary, updated_at) VALUES (?1, ?2, ?3, ?4)
+      ON CONFLICT(department_id) DO UPDATE SET visible = ?2, summary = ?3, updated_at = ?4`)
+      .bind(id, input.visible === false ? 0 : 1, cleanSummary(input.summary), nowIso()).run();
     return h.json({ ok: true });
   }
 

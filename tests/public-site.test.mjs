@@ -111,8 +111,8 @@ test('aktuality: koncept na webu není, zveřejněný článek ano; vedení a od
 
   await call(ctx, admin, 'POST', '/api/admin/public/leaders', { name: 'Ben Super', title: 'Ředitel nemocnice' });
   assert.match((await visit(ctx, '/vedeni')).text, /Ředitel nemocnice/);
-  await call(ctx, admin, 'POST', '/api/admin/public/departments', { id: 'chirurgtest', visible: false, description: '' });
-  await call(ctx, admin, 'POST', '/api/admin/public/departments', { id: 'kardiotest', visible: true, description: 'Péče o srdce nonstop.' });
+  await call(ctx, admin, 'POST', '/api/admin/public/departments', { id: 'chirurgtest', visible: false, summary: '' });
+  await call(ctx, admin, 'POST', '/api/admin/public/departments', { id: 'kardiotest', visible: true, summary: 'Péče o srdce nonstop.' });
   const departments = (await visit(ctx, '/oddeleni')).text;
   assert.match(departments, /Péče o srdce nonstop/);
   assert.match(departments, /Carla Chief/, 'vedoucí oddělení podle Chiefa');
@@ -212,4 +212,29 @@ test('logo oddělení z intranetu je i na veřejném webu; skryté oddělení ho
   ctx.db.prepare("INSERT INTO public_departments (department_id, visible, updated_at) VALUES ('kardiotest', 0, 'x')").run();
   assert.equal((await visit(ctx, src)).status, 404, 'skryté oddělení');
   assert.equal((await visit(ctx, '/oddeleni/chirurgtest/logo')).status, 404, 'bez loga');
+});
+
+test('stránka oddělení na webu: Chief napíše krátký popisek a dlouhý popis v editoru; ostatní ne; správce popisek nepřepíše dlouhý text', async () => {
+  const ctx = makeEnv();
+  const chief = await login(ctx, '3', READER);
+  const member = await login(ctx, '2', READER);
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, member, 'POST', '/api/department/public-page', { departmentId: 'kardiotest', summary: 'x' })).status, 403);
+  assert.equal((await call(ctx, chief, 'POST', '/api/department/public-page', { departmentId: 'chirurgtest', summary: 'x' })).status, 403, 'jen svoje oddělení');
+  const saved = await call(ctx, chief, 'POST', '/api/department/public-page', { departmentId: 'kardiotest', summary: 'Péče o srdce a cévy nonstop.', description: '## Co děláme\nKatetrizační sál je připravený **24 hodin denně**.\n\n- infarkty\n- arytmie\n\n<script>alert(1)</script>' });
+  assert.equal(saved.status, 200);
+  const page = (await call(ctx, chief, 'GET', '/api/department/public-page?departmentId=kardiotest')).body;
+  assert.equal(page.summary, 'Péče o srdce a cévy nonstop.');
+  const list = await visit(ctx, '/oddeleni');
+  assert.match(list.text, /Péče o srdce a cévy nonstop\./, 'krátký popisek na kartě');
+  assert.doesNotMatch(list.text, /Katetrizační sál/, 'dlouhý text na kartě není');
+  const detail = await visit(ctx, '/oddeleni/kardiotest');
+  assert.match(detail.text, /<h3>Co děláme<\/h3>/);
+  assert.match(detail.text, /<strong>24 hodin denně<\/strong>/);
+  assert.match(detail.text, /<li>arytmie<\/li>/);
+  assert.doesNotMatch(detail.text, /<script>alert/, 'HTML z textu se nevykoná');
+  // the admin's list saves the summary + visibility only
+  await call(ctx, admin, 'POST', '/api/admin/public/departments', { id: 'kardiotest', visible: true, summary: 'Nový popisek.' });
+  assert.match((await visit(ctx, '/oddeleni/kardiotest')).text, /24 hodin denně/);
+  assert.match((await visit(ctx, '/oddeleni')).text, /Nový popisek\./);
 });

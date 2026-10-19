@@ -8921,12 +8921,12 @@
       </section>
       <section class="pw-card">
         <div class="pw-card-head"><h3>Oddělení na webu</h3>${pwOpenLink('/oddeleni')}</div>
-        <p class="edit-note">Oddělení se berou z intranetu. Tady nastavíš, která se na webu ukážou a jaký popis u nich bude. Vedoucí oddělení se doplní sám podle Chiefa.</p>
+        <p class="edit-note">Oddělení se berou z intranetu. Tady nastavíš, která se na webu ukážou, a krátký popisek na kartu. Dlouhý popis (s editorem textu) upravuje Chief — nebo ty — v oddělení v sekci <b>Stránka na webu</b>. Vedoucí oddělení se doplní sám podle Chiefa.</p>
         <div class="pw-list">${data.departments.map((d) => `
           <form class="pw-dept" data-pw-dept="${escapeHtml(d.id)}">
             <div class="pw-dept-head"><b>${escapeHtml(d.name)}</b><small>${d.chief ? `Chief: ${escapeHtml(d.chief)}` : 'bez Chiefa'}</small><label class="pw-check"><input type="checkbox" name="visible"${d.visible ? ' checked' : ''}> Ukázat na webu</label></div>
-            <textarea name="description" maxlength="1500" rows="2" placeholder="Popis pro veřejnost — čím se oddělení zabývá">${escapeHtml(d.description)}</textarea>
-            <div class="pw-save"><button type="submit" class="btn ghost small">Uložit</button></div>
+            <textarea name="summary" maxlength="240" rows="2" placeholder="Krátký popisek na kartu — čím se oddělení zabývá">${escapeHtml(d.summary || '')}</textarea>
+            <div class="pw-save"><button type="submit" class="btn ghost small">Uložit</button><a class="btn ghost small" href="#department/${escapeHtml(d.id)}/public-page">${d.hasDescription ? 'Upravit dlouhý popis' : 'Napsat dlouhý popis'}</a></div>
           </form>`).join('')}</div>
       </section>`;
     const add = $('#pwLeaderAdd');
@@ -8940,7 +8940,7 @@
     });
     $$('[data-pw-dept]', list).forEach((form) => form.onsubmit = (event) => {
       event.preventDefault();
-      postJson('/api/admin/public/departments', { id: form.dataset.pwDept, visible: form.elements.visible.checked, description: form.elements.description.value }).then(() => showToast('Uloženo.')).catch(pwFail);
+      postJson('/api/admin/public/departments', { id: form.dataset.pwDept, visible: form.elements.visible.checked, summary: form.elements.summary.value }).then(() => showToast('Uloženo.')).catch(pwFail);
     });
     pwBindUploads(list);
   }
@@ -9923,6 +9923,7 @@
     if (nodeId === 'permissions') return renderDepartmentPermissions();
     if (nodeId === 'activity' && deptCan('activity')) return renderDepartmentActivity();
     if (nodeId === 'deputies' && departmentPageCache.canEdit) return renderDepartmentDeputies();
+    if (nodeId === 'public-page' && departmentPageCache.canEdit) return renderDepartmentPublicPage();
     if (nodeId === 'ranks' && department.ranksEnabled && deptCan('ranks')) return renderDepartmentRanks();
     if (nodeId === 'rules') return renderDepartmentRules();
     if (nodeId === 'tests' && deptCan('tests')) return renderDepartmentTests(departmentPageCache.subId);
@@ -10204,6 +10205,7 @@
         <button type="button" class="nav-link" data-dept-tool="section"><span>${icon('plus')}</span>Nová sekce</button>
         <button type="button" class="nav-link" data-dept-tool="logs"><span>${icon('clock')}</span>Logy</button>
         <a class="nav-link${nodeId === 'deputies' ? ' active' : ''}" href="${departmentHref('deputies')}"><span>${icon('star')}</span>Zástupci</a>
+        <a class="nav-link${nodeId === 'public-page' ? ' active' : ''}" href="${departmentHref('public-page')}"><span>${icon('globe')}</span>Stránka na webu</a>
       </div>` : ''}
       ${others.length ? `<label class="dept-side-switch">Přepnout oddělení<select id="deptSwitch"><option value="">${escapeHtml(department.name)}</option>${others.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('')}</select></label>` : ''}`;
     $('#deptSwitch', host)?.addEventListener('change', (event) => { if (event.target.value) location.hash = `department/${encodeURIComponent(event.target.value)}`; });
@@ -10720,6 +10722,46 @@
   const gfId = () => Math.random().toString(36).slice(2, 10);
   let gfState = null;
   let gfTimer = null;
+
+  // ---------- department: its page on the public website (short summary + long text) ----------
+  async function renderDepartmentPublicPage() {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('public-page', 'Stránka na webu', 'Jak oddělení vypadá na veřejném webu nemocnice. Krátký popisek je na kartě v přehledu oddělení, dlouhý popis na vlastní stránce oddělení.');
+    try {
+      const data = await fetchJson(`/api/department/public-page?departmentId=${encodeURIComponent(department.id)}`);
+      body.innerHTML = `
+        ${data.visible ? '' : '<div class="leave-banner warn"><b>Oddělení je teď na veřejném webu skryté.</b><span>Texty můžeš připravit, na webu se ukážou, až ho správce webu zobrazí (Administrace → Veřejný web → Vedení a oddělení).</span></div>'}
+        <form class="qa-editor dp-public" id="dpForm" onsubmit="return false">
+          <label class="qa-field"><span>Krátký popisek <em>(karta v přehledu oddělení a úvod stránky oddělení)</em></span>
+            <textarea id="dpSummary" rows="2" maxlength="${data.summaryMax}" placeholder="např. Krizová intervence, psychologická vyšetření a psychotesty pro letecký a zbrojní průkaz.">${escapeHtml(data.summary)}</textarea>
+            <small class="dp-count" id="dpCount"></small></label>
+          <label class="qa-field"><span>Dlouhý popis <em>(stránka oddělení — čím se zabýváte, pro koho jste, jak se k vám dostat…)</em></span>
+            <textarea id="dpDescription" class="dp-description" rows="14" maxlength="20000">${escapeHtml(data.description)}</textarea></label>
+          <div class="qa-savebar">
+            <span class="qa-status" id="dpStatus">${data.description || data.summary ? '' : 'Zatím bez textů — na webu je „Popis oddělení připravujeme“.'}</span>
+            <a class="btn ghost" href="${escapeHtml(data.url)}" target="_blank" rel="noopener">Zobrazit na webu ↗</a>
+            <button type="button" class="btn primary" id="dpSave">Uložit</button>
+          </div>
+        </form>`;
+      const summary = $('#dpSummary');
+      const count = () => { $('#dpCount').textContent = `${summary.value.length} / ${data.summaryMax} znaků`; };
+      summary.addEventListener('input', count);
+      count();
+      enhanceMarkdownEditor($('#dpForm'), 'textarea.dp-description');
+      $('#dpSave').onclick = async () => {
+        const button = $('#dpSave');
+        button.disabled = true;
+        try {
+          await postJson('/api/department/public-page', { departmentId: department.id, summary: summary.value, description: $('#dpDescription').value });
+          showToast('Uloženo — na webu je to hned.');
+          $('#dpStatus').textContent = '';
+        } catch (error) { showToast(error.message); }
+        button.disabled = false;
+      };
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
 
   async function renderDepartmentPublicForms(subId) {
     const { department } = departmentPageCache;

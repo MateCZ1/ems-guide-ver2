@@ -4023,3 +4023,4 @@ html { scrollbar-gutter: stable; }
 .gf-meeting-state { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--blue-soft); font-size: 13.5px; }
 .gf-meeting-state.ok { background: var(--accent-soft); }
 .gf-meeting-state.warn { background: var(--amber-soft); }
+.dp-count { justify-self: end; color: var(--muted); font-size: 12px; font-weight: 500; }

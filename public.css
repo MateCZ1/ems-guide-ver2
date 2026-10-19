@@ -472,3 +472,8 @@ textarea.pf-line { resize: vertical; min-height: 44px; line-height: 1.55; }
 @media (max-width: 520px) { .ph-dept-logo { width: 54px; height: 54px; border-radius: 16px; } }
 .ph-dept-title h1 { margin: 0; }
 .ph-dept-title + .ph-lead { margin-top: 16px; }
+/* a department's own page: the long description, then its online requests */
+.ph-dept-main { display: grid; gap: 40px; min-width: 0; }
+.ph-dept-main .ph-prose > :first-child { margin-top: 0; }
+.ph-dept-requests h2 { margin-top: 0; }
+.ph-dept-main .ph-prose h3 { font-size: 22px; } .ph-dept-main .ph-prose h4 { font-size: 18px; }
