@@ -113,7 +113,7 @@ test('stránka oddělení ukáže zveřejněné formuláře, vyplnit jde až po 
   // switched off: not listed and not fillable
   await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Žádost o psychotesty', questions: QUESTIONS, accepting: false });
   assert.doesNotMatch((await visit(ctx, '/oddeleni/kardiotest')).text, /Žádost o psychotesty/);
-  assert.match((await visit(ctx, `/formular/${formId}`)).text, /nepřijímá odpovědi/);
+  assert.equal((await visit(ctx, `/formular/${formId}`)).status, 404, 'vypnutý formulář cizím lidem neukazuje ani název');
   assert.equal((await visit(ctx, '/formular/neexistuje')).status, 404);
 });
 

@@ -183,3 +183,15 @@ test('vyplněné přihlášky, stížnosti i zprávy maže jen super admin; form
   ctx.db.prepare("INSERT INTO public_form_responses (id, form_id, department_id, form_title, questions, answers, respondent_id, status, created_at, updated_at, code) VALUES ('r1', 'f1', 'kardiotest', 'Žádost', '[]', '{}', '9', 'new', 'x', 'x', 'AAAA-BBBB')").run();
   assert.equal((await call(ctx, superAdmin, 'DELETE', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: 'r1' })).status, 200);
 });
+
+test('veřejný web neprozradí seznam zaměstnanců ani Discord ID; nezveřejněný formulář je 404', async () => {
+  const ctx = makeEnv();
+  for (const path of ['/', '/oddeleni', '/vedeni', '/kariera', '/stiznosti', '/kontakt', '/stav']) {
+    const page = await visit(ctx, path);
+    assert.doesNotMatch(page.text, /Olga Outsider|Diego Ramirez/, `${path}: řadoví zaměstnanci`);
+    assert.doesNotMatch(page.text, /\b\d{17,20}\b/, `${path}: Discord ID`);
+    assert.doesNotMatch(page.text, /<datalist/, `${path}: našeptávač`);
+  }
+  ctx.db.prepare("INSERT INTO public_forms (id, department_id, title, questions, accepting, created_at, updated_at) VALUES ('draft1', 'kardiotest', 'Rozpracovaný', '[]', 0, 'x', 'x')").run();
+  assert.equal((await visit(ctx, '/formular/draft1')).status, 404);
+});

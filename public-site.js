@@ -416,6 +416,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const here = `/formular/${form.id}`;
     const { results: mine } = visitor ? await env.DB.prepare('SELECT code, status, reply, created_at, meeting_status, meeting_at FROM public_form_responses WHERE form_id = ?1 AND respondent_id = ?2 ORDER BY created_at DESC LIMIT 10').bind(form.id, visitor.id).all() : { results: [] };
     const history = (mine || []).length ? `<div class="pf-card pf-mine"><h3>Vaše odpovědi</h3><ul>${mine.map((e) => `<li><p class="ph-status-line"><span class="ph-pill f-${esc(e.status)}">${esc(RESPONSE_STATUS_PUBLIC[e.status] || e.status)}</span><span>odesláno ${esc(czDate(e.created_at))}${e.code ? ` · ID ${esc(e.code)}` : ''}</span></p>${e.reply ? `<p class="ph-reply"><b>Odpověď oddělení:</b> ${nl2br(e.reply)}</p>` : ''}${e.meeting_status === 'proposed' && e.code ? `<p class="ph-reply"><a class="ph-link" href="/stav?kod=${encodeURIComponent(e.code)}">📅 Oddělení vám navrhlo termíny schůzky — vyberte jeden →</a></p>` : e.meeting_status === 'confirmed' ? `<p class="ph-reply"><b>Schůzka:</b> ${esc(interviewWhen(e.meeting_at))}</p>` : ''}</li>`).join('')}</ul></div>` : '';
+    if (!form.accepting && !(mine || []).length && !sent) return notFound(env);
     const head = `<div class="pf-card pf-head"><p class="pf-dept"><a href="/oddeleni/${esc(form.department_id)}">${esc(form.department_name)}</a></p><h1>${esc(form.title)}</h1>${form.description && !sent ? `<div class="pf-desc">${nl2br(form.description)}</div>` : ''}
       ${visitor ? `<div class="pf-who">${visitorLine(visitor, here)}</div>` : ''}${visitor && !sent && form.accepting ? '<p class="pf-legend"><b class="pf-req">*</b> Označuje povinnou otázku</p>' : ''}</div>`;
     let main;
@@ -932,17 +933,20 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return new Response(null, { status: 303, headers: { Location: `${url.pathname}${url.search}`, 'Cache-Control': 'no-store' } });
   }
 
-  async function statusPage(env, url) {
+  async function statusPage(request, env, url) {
     const settings = await loadSettings(env);
     const code = String(url.searchParams.get('kod') || '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 12);
-    const found = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code) ? await findRequest(env, code) : null;
+    // looking up an ID is rate limited, so IDs can't be guessed one after another
+    const limited = code && await h.rateLimited(env, 'LOGIN_LIMITER', `public-status:${request.headers.get('CF-Connecting-IP') || 'unknown'}`);
+    const found = !limited && /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code) ? await findRequest(env, code) : null;
     const row = found?.row;
     const updated = found ? (found.updatedAt || row.updated_at) : null;
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro veřejnost</p><h1>Stav požadavku</h1><p class="ph-lead">Zadejte ID požadavku, které jste dostali po odeslání přihlášky, žádosti, stížnosti, pochvaly nebo zprávy.</p></div></section>
 <section class="ph-section"><div class="ph-wrap ph-narrow">
   <form method="get" action="/stav" class="ph-card ph-form ph-inline-form">${field('ID požadavku', `<input name="kod" required maxlength="12" value="${esc(code)}" placeholder="ABCD-1234" autocapitalize="characters" autocomplete="off">`)}<button class="ph-btn" type="submit">Zobrazit</button></form>
   ${url.searchParams.get('chyba') ? `<div class="ph-error" role="alert">${esc(url.searchParams.get('chyba').slice(0, 200))}</div>` : ''}
-  ${code && !found ? '<div class="ph-error" role="alert">Pod tímto ID nic nemáme. Zkontrolujte, že ho píšete správně (např. ABCD-1234).</div>' : ''}
+  ${limited ? '<div class="ph-error" role="alert">Zkoušíte to příliš často. Počkejte prosím chvíli a zkuste to znovu.</div>' : ''}
+  ${code && !found && !limited ? '<div class="ph-error" role="alert">Pod tímto ID nic nemáme. Zkontrolujte, že ho píšete správně (např. ABCD-1234).</div>' : ''}
   ${found ? `<div class="ph-card ph-status">
     <p class="ph-status-kind">${esc(found.what)}${found.detail ? ` <span>· ${esc(found.detail)}</span>` : ''}</p>
     <p class="ph-status-line"><span class="ph-pill s-${esc(STATUS_PILL[found.status] || found.status)}">${esc(found.label || found.status)}</span><span>podáno ${esc(czDate(row.created_at))}${updated && updated !== row.created_at ? ` · aktualizováno ${esc(czDate(updated))}` : ''}</span></p>
@@ -956,7 +960,6 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   async function complaintsPage(request, env, { error = '', sent = null, values = {} } = {}) {
     const settings = await loadSettings(env);
     const visitor = await h.readVisitor(request, env);
-    const { results: staff } = await env.DB.prepare('SELECT full_name FROM roster_members WHERE active = 1 ORDER BY full_name COLLATE NOCASE').all();
     const v = (k) => esc(values[k] || '');
     const kind = values.kind === 'praise' ? 'praise' : 'complaint';
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro pacienty</p><h1>Stížnosti a pochvaly</h1><p class="ph-lead">Každé podání čte vedení nemocnice. Pomáhá nám zlepšovat péči — a těm, kdo si to zaslouží, poděkovat.</p></div></section>
@@ -974,8 +977,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         <label><input type="radio" name="kind" value="complaint"${kind === 'complaint' ? ' checked' : ''}><span><b>Stížnost</b><small>Něco nebylo v pořádku.</small></span></label>
         <label><input type="radio" name="kind" value="praise"${kind === 'praise' ? ' checked' : ''}><span><b>Pochvala</b><small>Chcete někomu poděkovat.</small></span></label>
       </fieldset>
-      <div class="ph-row">${field('Kterého zaměstnance se to týká? (nepovinné)', `<input name="about" maxlength="100" list="ph-staff" value="${v('about')}" placeholder="jméno, volačka nebo popis">`)}${field('Kdy se to stalo?', `<input name="happened" type="date" value="${v('happened')}">`)}</div>
-      <datalist id="ph-staff">${(staff || []).map((s) => `<option value="${esc(s.full_name)}">`).join('')}</datalist>
+      <div class="ph-row">${field('Kterého zaměstnance se to týká? (nepovinné)', `<input name="about" maxlength="100" value="${v('about')}" placeholder="jméno, volačka nebo popis">`)}${field('Kdy se to stalo?', `<input name="happened" type="date" value="${v('happened')}">`)}</div>
       ${field('Popis', `<textarea name="body" required minlength="20" maxlength="4000" rows="7" placeholder="Co se stalo, kde a kdo u toho byl…">${v('body')}</textarea>`)}
       <div class="ph-row">${field('Vaše jméno (nepovinné)', `<input name="author" maxlength="80" value="${v('author')}">`)}${field('Kontakt (nepovinné)', `<input name="contact" maxlength="100" value="${v('contact')}" placeholder="online ID nebo telefon">`)}</div>
       ${await protectFields(env, 'complaint')}
@@ -1113,7 +1115,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (path === '/vedeni') return leadershipPage(env);
       if (path === '/kontakt') return contactPage(request, env);
       if (path === '/kariera') return careersPage(request, env);
-      if (path === '/stav') return statusPage(env, url);
+      if (path === '/stav') return statusPage(request, env, url);
       if (path === '/stav/termin') return new Response(null, { status: 303, headers: { Location: '/stav' } });
       // the old per-kind status pages
       if (path === '/kariera/stav' || path === '/stiznosti/stav') return new Response(null, { status: 301, headers: { Location: `/stav${url.search}` } });
