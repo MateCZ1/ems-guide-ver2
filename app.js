@@ -15583,9 +15583,13 @@
     });
     document.addEventListener('click', () => { if ($('#userMenu')) $('#userMenu').hidden = true; });
     $('#userMenuTheme').onclick = () => {
-      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = next;
-      localStorage.setItem('ems-theme', next);
+      // without a choice the look follows the system (dark when it says nothing);
+      // switching back to what the system wants forgets the choice again
+      const system = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      const current = document.documentElement.dataset.theme || system;
+      const next = current === 'dark' ? 'light' : 'dark';
+      if (next === system) { delete document.documentElement.dataset.theme; localStorage.removeItem('ems-theme'); }
+      else { document.documentElement.dataset.theme = next; localStorage.setItem('ems-theme', next); }
     };
     $('#userMenuLogout').onclick = async (event) => {
       event.currentTarget.disabled = true;

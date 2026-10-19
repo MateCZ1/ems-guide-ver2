@@ -4,7 +4,44 @@
    Načítá se až po styles.css a přepisuje hlavně barevné tokeny. */
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
-:root, [data-theme="light"] {
+:root {
+  --radius: 20px;
+  --font: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --u-navy: #071a2f;
+  --u-navy-2: #0c2a4a;
+  --u-teal: #0fb5a6;
+}
+/* dark: the default, also when the system has no preference */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #061426;
+  --bg-deep: #04101f;
+  --panel: #0b2038;
+  --panel-solid: #0b2038;
+  --panel-soft: #0f2846;
+  --line: rgba(160, 190, 225, .12);
+  --line-strong: rgba(160, 190, 225, .22);
+  --text: #eef4fb;
+  --muted: #9bb0c7;
+  --subtle: #6f88a3;
+  --accent: #5b93ff;
+  --accent-strong: #3f7bff;
+  --accent-soft: rgba(91, 147, 255, .14);
+  --blue: #5b93ff;
+  --blue-soft: rgba(91, 147, 255, .14);
+  --red: #ff6b85;
+  --red-soft: rgba(255, 107, 133, .13);
+  --amber: #ffc163;
+  --amber-soft: rgba(255, 193, 99, .13);
+  --cyan: #45d6c8;
+  --cyan-soft: rgba(69, 214, 200, .13);
+  --body-text: #c7d5e5;
+  --shadow: 0 28px 70px rgba(0, 0, 0, .35);
+  --u-card-shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 16px 34px -20px rgba(0, 0, 0, .6);
+}
+/* light: chosen in the menu, or the system asks for light and nothing was chosen */
+[data-theme="light"] {
   color-scheme: light;
   --bg: #f3f6fa;
   --bg-deep: #eaf0f6;
@@ -34,40 +71,41 @@
   --sheen: rgba(20, 99, 255, .1);
   --toast-shadow: rgba(11, 23, 38, .22);
   --body-text: #33475b;
-  --radius: 20px;
-  --font: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --u-navy: #071a2f;
-  --u-navy-2: #0c2a4a;
-  --u-teal: #0fb5a6;
   --u-card-shadow: 0 1px 2px rgba(11, 23, 38, .04), 0 10px 28px -16px rgba(11, 23, 38, .22);
 }
-[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #061426;
-  --bg-deep: #04101f;
-  --panel: #0b2038;
-  --panel-solid: #0b2038;
-  --panel-soft: #0f2846;
-  --line: rgba(160, 190, 225, .12);
-  --line-strong: rgba(160, 190, 225, .22);
-  --text: #eef4fb;
-  --muted: #9bb0c7;
-  --subtle: #6f88a3;
-  --accent: #5b93ff;
-  --accent-strong: #3f7bff;
-  --accent-soft: rgba(91, 147, 255, .14);
-  --blue: #5b93ff;
-  --blue-soft: rgba(91, 147, 255, .14);
-  --red: #ff6b85;
-  --red-soft: rgba(255, 107, 133, .13);
-  --amber: #ffc163;
-  --amber-soft: rgba(255, 193, 99, .13);
-  --cyan: #45d6c8;
-  --cyan-soft: rgba(69, 214, 200, .13);
-  --body-text: #c7d5e5;
-  --shadow: 0 28px 70px rgba(0, 0, 0, .35);
-  --u-card-shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 16px 34px -20px rgba(0, 0, 0, .6);
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+  color-scheme: light;
+    --bg: #f3f6fa;
+    --bg-deep: #eaf0f6;
+    --panel: #ffffff;
+    --panel-solid: #ffffff;
+    --panel-soft: #f3f6fa;
+    --line: #e3e9f0;
+    --line-strong: #d0dae5;
+    --text: #0b1726;
+    --muted: #5d6f83;
+    --subtle: #8496aa;
+    --accent: #1463ff;
+    --accent-strong: #0b4fd8;
+    --accent-soft: #e9f0ff;
+    --blue: #1463ff;
+    --blue-soft: #e9f0ff;
+    --red: #e11d48;
+    --red-soft: #ffe8ee;
+    --amber: #b7791f;
+    --amber-soft: #fff3d6;
+    --purple: #6d4fd8;
+    --pink: #c2337f;
+    --pink-soft: #fde7f2;
+    --cyan: #0b9e92;
+    --cyan-soft: #e3f7f5;
+    --shadow: 0 1px 2px rgba(11, 23, 38, .05), 0 12px 32px -14px rgba(11, 23, 38, .2);
+    --sheen: rgba(20, 99, 255, .1);
+    --toast-shadow: rgba(11, 23, 38, .22);
+    --body-text: #33475b;
+    --u-card-shadow: 0 1px 2px rgba(11, 23, 38, .04), 0 10px 28px -16px rgba(11, 23, 38, .22);
+  }
 }
 
 body { font-family: var(--font); background: var(--bg); }
@@ -170,7 +208,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
    „Wow“ vrstva: banner na úvodu, bannerové hlavičky stránek, živé pozadí,
    výraznější panel, přechodová tlačítka a plynulé animace.
    ===================================================================== */
-:root, [data-theme="light"] {
+:root {
   --u-hero: radial-gradient(900px 420px at 92% -10%, rgba(15, 181, 166, .42), transparent 62%),
             radial-gradient(760px 520px at -5% 115%, rgba(20, 99, 255, .5), transparent 60%),
             linear-gradient(155deg, #06182b 0%, #0a2a4c 58%, #0d3561 100%);
@@ -185,7 +223,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
   radial-gradient(800px 520px at 100% 0%, rgba(15, 181, 166, .1), transparent 60%),
   radial-gradient(900px 600px at 0% 0%, rgba(20, 99, 255, .1), transparent 60%),
   radial-gradient(rgba(11, 23, 38, .06) 1px, transparent 1px) 0 0 / 24px 24px; -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 45%, transparent 85%); mask-image: linear-gradient(180deg, #000 0%, #000 45%, transparent 85%); }
-[data-theme="dark"] .shell::before { background:
+:root:not([data-theme="light"]) .shell::before { background:
   radial-gradient(800px 520px at 100% 0%, rgba(15, 181, 166, .14), transparent 60%),
   radial-gradient(900px 600px at 0% 0%, rgba(20, 99, 255, .2), transparent 60%),
   radial-gradient(rgba(255, 255, 255, .05) 1px, transparent 1px) 0 0 / 24px 24px; }
@@ -265,4 +303,11 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
 @media (prefers-reduced-motion: reduce) {
   #homeView > *, #specialView > *, #libraryView > *, #categoryView > *, #topicView > * { animation: none !important; }
   .btn.primary::after, .btn-save::after { display: none; }
+}
+/* the system asks for light and nothing was chosen: light background mesh */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .shell::before { background:
+    radial-gradient(800px 520px at 100% 0%, rgba(15, 181, 166, .1), transparent 60%),
+    radial-gradient(900px 600px at 0% 0%, rgba(20, 99, 255, .1), transparent 60%),
+    radial-gradient(rgba(11, 23, 38, .06) 1px, transparent 1px) 0 0 / 24px 24px; }
 }
