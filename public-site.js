@@ -13,8 +13,9 @@ const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const NEWS_PER_PAGE = 9;
 const FORM_MIN_SECONDS = 4; // a person needs at least this long to fill a form
 const FORM_MAX_AGE = 6 * 3600;
-// changes with every deploy (worker start), so browsers fetch fresh styles after an update
-const ASSET_VERSION = Date.now().toString(36);
+// set on the first request of a fresh worker (the clock is frozen at load time on
+// Cloudflare), so browsers fetch fresh styles after an update
+let ASSET_VERSION = '';
 
 const DEFAULT_SETTINGS = {
   hero_title: 'Péče, na kterou se můžete spolehnout. Ve dne i v noci.',
@@ -131,6 +132,7 @@ export function createPublicSite(h) {
   // ---------- page shell ----------
   const NAV = [['/', 'Domů'], ['/aktuality', 'Aktuality'], ['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení'], ['/kariera', 'Kariéra'], ['/stiznosti', 'Stížnosti a pochvaly'], ['/kontakt', 'Kontakt']];
   function page(env, settings, { title, path, body, description }) {
+    ASSET_VERSION ||= Date.now().toString(36);
     const fullTitle = title ? `${title} | ${SITE_NAME}` : `${SITE_NAME} — nemocnice a záchranná služba Los Santos`;
     const active = (href) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
     const html = `<!doctype html><html lang="cs"><head>
