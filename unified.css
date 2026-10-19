@@ -311,3 +311,20 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
     radial-gradient(900px 600px at 0% 0%, rgba(20, 99, 255, .1), transparent 60%),
     radial-gradient(rgba(11, 23, 38, .06) 1px, transparent 1px) 0 0 / 24px 24px; }
 }
+
+/* --- home hero: champions as a row of glass badges inside the banner, more air --- */
+.home-today { padding: 40px 44px 40px; gap: 0; }
+.home-today .home-champions { position: static; order: -1; justify-content: flex-end; margin: -14px -16px 6px 0; }
+.home-today .champion-banner { height: 38px; }
+.home-today .champion-banner-inner { border-color: rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .08); color: #fff; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.home-today .champion-banner:hover .champion-banner-inner, .home-today .champion-banner:focus-visible .champion-banner-inner { border-color: rgba(255, 255, 255, .3); background: rgba(9, 28, 52, .96); box-shadow: 0 14px 30px -12px rgba(0, 0, 0, .6); }
+.home-today .champion-banner-label { color: rgba(255, 255, 255, .78); }
+.today-hello h1 { line-height: 1.08; letter-spacing: -.02em; }
+.today-hello p { margin-top: 12px; }
+.home-today .today-grid { margin-top: 34px; gap: 22px; }
+.home-today .today-card:not(.today-monitor) { padding: 24px 26px; }
+@media (max-width: 720px) {
+  .home-today { padding: 26px 20px; }
+  .home-today .home-champions { justify-content: flex-start; margin: 0 0 14px; }
+  .home-today .today-grid { margin-top: 24px; }
+}
