@@ -17,7 +17,7 @@ const SUPER_ADMIN_ROLE = '1539518101597462669';
 // The public hospital website (no login) lives in public-site.js; it gets the
 // worker's helpers on first use.
 let publicSiteInstance = null;
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, cleanFormAnswers, departmentLeaders, sendDiscordDm, fetchBotGuilds }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -323,6 +323,9 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/bot-test' && request.method === 'POST') return testDiscordBot(request, env, session);
   if (url.pathname === '/api/admin/backups' && request.method === 'GET') return getBackups(env, session);
   if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
+  // a department's public forms (Google-form style, filled on the public website)
+  const publicForms = await publicSite().departmentRoute(request, env, session, url);
+  if (publicForms) return publicForms;
   if (url.pathname === '/api/department' && request.method === 'GET') return getDepartmentPage(request, env, session);
   if (url.pathname === '/api/department/folders' && request.method === 'GET') return listDepartmentFolders(request, env, session);
   if (url.pathname === '/api/department/forms' && request.method === 'GET') return listDepartmentForms(request, env, session);
@@ -5213,7 +5216,7 @@ function cleanFormFields(input) {
 function formView(row, counts) {
   let fields = [];
   try { fields = JSON.parse(row.fields || '[]'); } catch { fields = []; }
-  return { id: row.id, title: row.title, description: row.description || '', fields, active: Boolean(row.active), updatedAt: row.updated_at, entries: counts?.n || 0, waiting: counts?.waiting || 0, visibleRanks: parseRankList(row.visible_ranks), public: Boolean(row.public), publicIntro: row.public_intro || '' };
+  return { id: row.id, title: row.title, description: row.description || '', fields, active: Boolean(row.active), updatedAt: row.updated_at, entries: counts?.n || 0, waiting: counts?.waiting || 0, visibleRanks: parseRankList(row.visible_ranks) };
 }
 
 function formEntryView(row) {
@@ -5224,7 +5227,7 @@ function formEntryView(row) {
   return {
     id: row.id, formId: row.form_id, formTitle: row.form_title, authorId: row.author_id, authorName: row.author_name || '', fields, answers,
     status: row.status, reviewNote: row.review_note || '', reviewedBy: row.reviewed_by_name || '', reviewedAt: row.reviewed_at || null,
-    createdAt: row.created_at, updatedAt: row.updated_at, source: row.source || 'intranet', authorContact: row.author_contact || '',
+    createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 
@@ -5255,21 +5258,18 @@ async function saveDepartmentForm(request, env, session) {
   const nowIso = new Date().toISOString();
   const active = body?.active === false ? 0 : 1;
   const visibleRanks = await cleanVisibleRanks(env, departmentId, body?.visibleRanks);
-  // public = also on the hospital's public website (filled after a Discord login)
-  const isPublic = body?.public === true ? 1 : 0;
-  const publicIntro = String(body?.publicIntro || '').trim().slice(0, 2000) || null;
   if (body?.id) {
     const row = await env.DB.prepare('SELECT id FROM department_forms WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
     if (!row) return json({ ok: false, error: 'Formulář nenalezen.' }, 404);
-    await env.DB.prepare('UPDATE department_forms SET title = ?2, description = ?3, fields = ?4, active = ?5, updated_at = ?6, visible_ranks = ?7, public = ?8, public_intro = ?9 WHERE id = ?1')
-      .bind(row.id, title, description || null, JSON.stringify(fields), active, nowIso, visibleRanks, isPublic, publicIntro).run();
+    await env.DB.prepare('UPDATE department_forms SET title = ?2, description = ?3, fields = ?4, active = ?5, updated_at = ?6, visible_ranks = ?7 WHERE id = ?1')
+      .bind(row.id, title, description || null, JSON.stringify(fields), active, nowIso, visibleRanks).run();
     await logActivity(env, session, 'department.form_update', title, { departmentId });
     return json({ ok: true, id: row.id });
   }
   const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM department_forms WHERE department_id = ?1').bind(departmentId).first();
   const id = crypto.randomUUID();
-  await env.DB.prepare('INSERT INTO department_forms (id, department_id, title, description, fields, active, sort_order, created_at, created_by_name, updated_at, visible_ranks, public, public_intro) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?10, ?11, ?12)')
-    .bind(id, departmentId, title, description || null, JSON.stringify(fields), active, (last?.n || 0) + 10, nowIso, session.displayName || null, visibleRanks, isPublic, publicIntro).run();
+  await env.DB.prepare('INSERT INTO department_forms (id, department_id, title, description, fields, active, sort_order, created_at, created_by_name, updated_at, visible_ranks) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?10)')
+    .bind(id, departmentId, title, description || null, JSON.stringify(fields), active, (last?.n || 0) + 10, nowIso, session.displayName || null, visibleRanks).run();
   await logActivity(env, session, 'department.form_create', title, { departmentId });
   return json({ ok: true, id });
 }
@@ -5327,7 +5327,7 @@ async function saveDepartmentFormEntry(request, env, session) {
   const nowIso = new Date().toISOString();
   if (body?.id) {
     const entry = await env.DB.prepare('SELECT * FROM department_form_entries WHERE id = ?1 AND department_id = ?2').bind(String(body.id), departmentId).first();
-    if (!entry || entry.author_id !== session.sub || entry.source === 'public') return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
+    if (!entry || entry.author_id !== session.sub) return json({ ok: false, error: 'Záznam nenalezen.' }, 404);
     if (entry.status === 'checked') return json({ ok: false, error: 'Zkontrolovaný záznam už upravit nejde.' }, 400);
     const { answers, missing } = cleanFormAnswers(JSON.parse(entry.fields || '[]'), body?.answers);
     if (missing.length) return json({ ok: false, error: `Vyplň: ${missing.join(', ')}.` }, 400);
@@ -5364,7 +5364,7 @@ async function reviewDepartmentFormEntry(request, env, session) {
   const nowIso = new Date().toISOString();
   await env.DB.prepare('UPDATE department_form_entries SET status = ?2, review_note = ?3, reviewed_by_name = ?4, reviewed_at = ?5, updated_at = ?5 WHERE id = ?1')
     .bind(entry.id, status, note || null, status === 'new' ? null : session.displayName || null, nowIso).run();
-  if (status !== 'new' && entry.author_id !== session.sub && entry.source !== 'public') {
+  if (status !== 'new' && entry.author_id !== session.sub) {
     await notify(env, entry.author_id, 'department_form', status === 'checked' ? `✅ Tvůj záznam „${entry.form_title}“ byl zkontrolován.` : `↩️ Tvůj záznam „${entry.form_title}“ je vrácený k opravě: ${note}`, `department/${departmentId}/forms/entry-${entry.id}`);
   }
   return json({ ok: true });
@@ -6545,7 +6545,7 @@ const BOT_EVENTS = [
   { key: 'cash_reminder', audience: 'channel', label: 'Chybí stav kasy', who: 'V neděli v 18:00 a v pondělí ve 12:00, jen když ještě nikdo nezapsal stav kasy k té neděli. Vyber kanál a roli adminů.' },
   { key: 'public_application', audience: 'channel', label: 'Veřejný web — nová přihláška', who: 'Když někdo pošle přihlášku přes stránku Kariéra. Vyber kanál vedení / náboru.' },
   { key: 'public_complaint', audience: 'channel', label: 'Veřejný web — stížnost nebo pochvala', who: 'Když někdo na veřejném webu podá stížnost nebo pochvalu. Text zůstává na webu.' },
-  { key: 'public_form', audience: 'channel', label: 'Veřejný web — vyplněný formulář oddělení', who: 'Když někdo na veřejném webu vyplní formulář oddělení (např. žádost o psychotesty). Označí roli daného oddělení; bez role jeho Chiefy.' },
+  { key: 'public_form', audience: 'channel', label: 'Veřejný web — vyplněný formulář oddělení', who: 'Když někdo na veřejném webu vyplní veřejný formulář oddělení (např. žádost o psychotesty). Označí roli daného oddělení; bez role jeho Chiefy.' },
   { key: 'public_message', audience: 'channel', label: 'Veřejný web — zpráva pro vedení', who: 'Když někdo napíše vedení přes kontaktní formulář.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];

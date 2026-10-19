@@ -218,6 +218,7 @@
 
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
   ICON_PATHS.lock = '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>';
+  ICON_PATHS.globe = '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5z"/>';
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
   ICON_PATHS.dollar = '<path d="M12 3.5v17"/><path d="M16.5 7.5c-.8-1.4-2.5-2.2-4.5-2.2-2.6 0-4.3 1.3-4.3 3.2 0 4.5 9 2.6 9 7 0 2-1.9 3.4-4.7 3.4-2.1 0-3.9-.9-4.7-2.4"/>';
   ICON_PATHS.scale = '<path d="M12 4v16M8 20h8M5 7h14"/><path d="m5 7-3 6a3 3 0 0 0 6 0z"/><path d="m19 7-3 6a3 3 0 0 0 6 0z"/>';
@@ -9889,6 +9890,7 @@
     if (nodeId === 'people') return renderDepartmentPeople(departmentPageCache.subId);
     if (nodeId === 'messages') return renderDepartmentMessages(departmentPageCache.subId);
     if (nodeId === 'forms') return renderDepartmentForms(departmentPageCache.subId);
+    if (nodeId === 'public-forms' && deptCan('forms')) return renderDepartmentPublicForms(departmentPageCache.subId);
     if (nodeId === 'permissions') return renderDepartmentPermissions();
     if (nodeId === 'activity' && deptCan('activity')) return renderDepartmentActivity();
     if (nodeId === 'deputies' && departmentPageCache.canEdit) return renderDepartmentDeputies();
@@ -10153,6 +10155,7 @@
         ${link('rules', 'scale', 'Předpisy', badge(pending.rules ? 1 : 0, 'Nová verze k potvrzení'))}
         ${link('messages', 'mail', deptCan('messages') ? 'Zprávy od členů' : 'Zpráva chiefovi')}
         ${link('forms', 'note', 'Formuláře')}
+        ${deptCan('forms') ? link('public-forms', 'globe', 'Veřejné formuláře') : ''}
         ${link('progress', 'checklist', 'Postup')}
         ${link('permissions', 'award', 'Oprávnění')}
         ${deptCan('activity') ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
@@ -10677,6 +10680,469 @@
     }
   }
 
+  // ---------- department: public forms (built like a Google form) ----------
+  // Separate from the internal Formuláře: these live on the public website,
+  // anyone fills them after a Discord login. The Chief builds them here (saved
+  // automatically), the Chief and deputies with the forms right handle answers.
+  const GF_TYPES = [['short', 'Krátká odpověď'], ['paragraph', 'Odstavec'], ['radio', 'Výběr z možností'], ['checkbox', 'Zaškrtávací políčka'], ['dropdown', 'Rozbalovací seznam'], ['scale', 'Lineární škála'], ['date', 'Datum'], ['time', 'Čas']];
+  const GF_CHOICE = new Set(['radio', 'checkbox', 'dropdown']);
+  const GF_STATUS = { new: ['Nová', 'gf-s-new'], progress: ['Řeší se', 'gf-s-progress'], done: ['Vyřízená', 'gf-s-done'], rejected: ['Zamítnutá', 'gf-s-rejected'] };
+  const gfHref = (sub = '') => `${departmentHref('public-forms')}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
+  const gfId = () => Math.random().toString(36).slice(2, 10);
+  let gfState = null;
+  let gfTimer = null;
+
+  async function renderDepartmentPublicForms(subId) {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('public-forms', 'Veřejné formuláře', 'Formuláře na veřejném webu nemocnice — třeba žádost o psychotesty. Vyplní je kdokoliv po přihlášení přes Discord; odpovědi přijdou sem a do Discordu s označením role oddělení. Interní formuláře (protokoly, hlášení) jsou zvlášť ve Formulářích.');
+    const sub = subId || '';
+    try {
+      if (sub === 'new') return await gfCreate();
+      if (sub) {
+        const [formId, view = ''] = sub.split('~');
+        const data = await fetchJson(`/api/department/public-forms/one?departmentId=${encodeURIComponent(department.id)}&id=${encodeURIComponent(formId)}`);
+        const responseId = view.startsWith('r-') ? view.slice(2) : '';
+        gfState = { departmentId: department.id, data, form: structuredClone(data.form), view: responseId || view === 'odpovedi' || !data.canBuild ? 'responses' : view === 'nastaveni' ? 'settings' : 'questions', active: null, dirty: false, responsesMode: responseId ? 'one' : 'summary', responseId };
+        return gfDraw(body);
+      }
+      gfState = null;
+      gfList(body, await fetchJson(`/api/department/public-forms?departmentId=${encodeURIComponent(department.id)}`));
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  async function gfCreate() {
+    if (!departmentPageCache.canEdit) throw new Error('Formuláře vytváří Chief oddělení.');
+    const result = await postJson('/api/department/public-forms', { departmentId: departmentPageCache.department.id, title: 'Formulář bez názvu', questions: [{ id: gfId(), type: 'radio', title: 'Otázka bez názvu', options: ['Možnost 1'], required: false }] });
+    location.replace(gfHref(result.id));
+  }
+
+  function gfList(body, data) {
+    body.innerHTML = `
+      ${data.canBuild ? `<div class="qa-toolbar"><a class="btn primary" href="${gfHref('new')}">+ Nový formulář</a></div>` : ''}
+      ${data.forms.length ? `<div class="gf-grid">${data.forms.map((form) => `
+        <a class="gf-tile" href="${gfHref(form.id)}">
+          <span class="gf-tile-band"></span>
+          <b>${escapeHtml(form.title)}</b>
+          <span class="gf-chip ${form.accepting ? 'on' : ''}">${form.accepting ? 'Na webu · přijímá odpovědi' : 'Nezveřejněný'}</span>
+          <small>${czechCount(form.questions, 'otázka', 'otázky', 'otázek')} · ${czechCount(form.responses, 'odpověď', 'odpovědi', 'odpovědí')}${form.waiting ? ` · <em>${form.waiting} ${form.waiting === 1 ? 'nová' : 'nové'}</em>` : ''}</small>
+          <small class="gf-tile-meta">Upraveno ${escapeHtml(formatEditDate(form.updatedAt))}${form.updatedBy ? ` · ${escapeHtml(form.updatedBy)}` : ''}</small>
+        </a>`).join('')}</div>`
+        : `<div class="empty-card">${data.canBuild ? 'Zatím žádný veřejný formulář. Vytvoř první tlačítkem nahoře — postavíš ho podobně jako formulář Google.' : 'Oddělení zatím nemá žádný veřejný formulář.'}</div>`}`;
+  }
+
+  function gfDraw(body = $('#deptExtraBody')) {
+    const { data, form, view } = gfState;
+    const waiting = data.responses.filter((r) => r.status === 'new').length;
+    const tab = (key, label) => `<button type="button" class="gf-tab${view === key ? ' active' : ''}" data-gf-view="${key}">${label}</button>`;
+    body.innerHTML = `
+      <p><a class="back-link" href="${gfHref()}">← Veřejné formuláře</a></p>
+      <div class="gf-bar">
+        <nav class="gf-tabs" aria-label="Části formuláře">
+          ${data.canBuild ? tab('questions', 'Otázky') : ''}
+          ${tab('responses', `Odpovědi${data.responses.length ? ` <em>${data.responses.length}</em>` : ''}${waiting ? `<i class="gf-dot" title="${waiting} nových"></i>` : ''}`)}
+          ${data.canBuild ? tab('settings', 'Nastavení') : ''}
+        </nav>
+        <div class="gf-bar-tools">
+          ${data.canBuild ? `<label class="gf-switch gf-publish" title="Formulář je na veřejném webu a jde vyplnit"><input type="checkbox" id="gfAccepting"${form.accepting ? ' checked' : ''}><span></span>${form.accepting ? 'Na webu' : 'Nezveřejněný'}</label>` : ''}
+          <a class="btn ghost small" href="${escapeHtml(data.url)}" target="_blank" rel="noopener">Zobrazit na webu ↗</a>
+          ${data.canBuild ? '<span class="gf-save" id="gfSave" aria-live="polite">Všechny změny uloženy</span>' : ''}
+        </div>
+      </div>
+      <div id="gfView"></div>`;
+    $$('[data-gf-view]', body).forEach((button) => button.onclick = async () => {
+      const st = gfState;
+      await gfFlush();
+      // answers are counted against the current questions: fetch them fresh
+      if (button.dataset.gfView === 'responses') {
+        try { st.data = await fetchJson(`/api/department/public-forms/one?departmentId=${encodeURIComponent(st.departmentId)}&id=${encodeURIComponent(st.form.id)}`); } catch { /* keep what we have */ }
+      }
+      if (gfState !== st) return;
+      st.view = button.dataset.gfView;
+      gfDraw();
+    });
+    const accepting = $('#gfAccepting', body);
+    if (accepting) accepting.onchange = () => { form.accepting = accepting.checked; accepting.parentElement.lastChild.textContent = accepting.checked ? 'Na webu' : 'Nezveřejněný'; gfTouch(true); };
+    if (view === 'questions') gfEditor($('#gfView'));
+    else if (view === 'settings') gfSettings($('#gfView'));
+    else gfResponses($('#gfView'));
+  }
+
+  // ----- saving: like Google, every change saves itself a moment later -----
+  function gfStatus(text, bad = false) {
+    const el = $('#gfSave');
+    if (el) { el.textContent = text; el.classList.toggle('bad', bad); }
+  }
+  function gfTouch(now = false) {
+    gfState.dirty = true;
+    gfStatus('Ukládám…');
+    clearTimeout(gfTimer);
+    gfTimer = setTimeout(gfFlush, now ? 0 : 900);
+  }
+  async function gfFlush() {
+    clearTimeout(gfTimer);
+    const st = gfState;
+    if (!st?.dirty) return;
+    if (st.saving) { st.again = true; return; }
+    st.dirty = false;
+    st.saving = true;
+    const { form } = st;
+    try {
+      const response = await fetch('/api/department/public-forms', {
+        method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ departmentId: st.departmentId, id: form.id, title: form.title, description: form.description, questions: form.questions, accepting: form.accepting, confirmation: form.confirmation, onePerPerson: form.onePerPerson }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
+      if (gfState === st) gfStatus('Všechny změny uloženy');
+    } catch (error) {
+      if (gfState !== st) return;
+      if (form.accepting && /zveřejníš/.test(error.message)) {
+        form.accepting = false;
+        const box = $('#gfAccepting');
+        if (box) { box.checked = false; box.parentElement.lastChild.textContent = 'Nezveřejněný'; }
+        st.dirty = true;
+        showToast(error.message);
+      }
+      gfStatus(`Neuloženo — ${error.message}`, true);
+    } finally {
+      st.saving = false;
+      if (st.again) { st.again = false; st.dirty = true; gfFlush(); }
+      else if (st.dirty && gfState === st) gfTouch();
+    }
+  }
+  window.addEventListener('hashchange', () => { if (gfState?.dirty) gfFlush(); });
+  window.addEventListener('pagehide', () => { if (gfState?.dirty) gfFlush(); });
+
+  // ----- Otázky -----
+  function gfMark(type, index) {
+    if (type === 'dropdown') return `<span class="gf-mark num">${index + 1}.</span>`;
+    return `<span class="gf-mark ${type === 'checkbox' ? 'box' : 'round'}" aria-hidden="true"></span>`;
+  }
+  function gfPreview(q) {
+    if (q.type === 'section') return q.help ? `<p class="gf-prev-help">${escapeHtml(q.help)}</p>` : '';
+    const help = q.help ? `<p class="gf-prev-help">${escapeHtml(q.help)}</p>` : '';
+    let control;
+    if (GF_CHOICE.has(q.type)) control = `<ul class="gf-prev-opts">${q.options.map((option, index) => `<li>${gfMark(q.type, index)}${escapeHtml(option || `Možnost ${index + 1}`)}</li>`).join('')}${q.other ? `<li>${gfMark(q.type, q.options.length)}Jiné…</li>` : ''}</ul>`;
+    else if (q.type === 'scale') control = `<div class="gf-prev-scale"><span>${escapeHtml(q.scale.minLabel || '')}</span>${Array.from({ length: q.scale.max - q.scale.min + 1 }, (_, i) => `<i>${q.scale.min + i}</i>`).join('')}<span>${escapeHtml(q.scale.maxLabel || '')}</span></div>`;
+    else control = `<div class="gf-prev-line">${{ short: 'Krátká odpověď', paragraph: 'Dlouhá odpověď', date: 'den, měsíc, rok', time: 'čas' }[q.type]}</div>`;
+    return help + control;
+  }
+  function gfQuestionCard(q, index) {
+    const active = gfState.active === q.id;
+    const count = gfState.form.questions.length;
+    if (!active) {
+      return `<div class="gf-card gf-q${q.type === 'section' ? ' gf-sec' : ''}" data-qid="${q.id}" tabindex="0" role="button" aria-label="Upravit: ${escapeHtml(q.title || 'otázka bez názvu')}">
+        ${q.type === 'section' ? `<div class="gf-sec-band">Sekce</div>` : ''}
+        <p class="gf-prev-title">${escapeHtml(q.title || (q.type === 'section' ? 'Sekce bez názvu' : 'Otázka bez názvu'))}${q.required ? ' <b class="gf-req">*</b>' : ''}</p>
+        ${gfPreview(q)}
+      </div>`;
+    }
+    const foot = `<div class="gf-foot">
+        <button type="button" class="gf-icon" data-gf="up" title="Posunout nahoru" aria-label="Posunout nahoru"${index === 0 ? ' disabled' : ''}>↑</button>
+        <button type="button" class="gf-icon" data-gf="down" title="Posunout dolů" aria-label="Posunout dolů"${index === count - 1 ? ' disabled' : ''}>↓</button>
+        <span class="gf-sep"></span>
+        <button type="button" class="gf-icon" data-gf="copy" title="Duplikovat" aria-label="Duplikovat"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
+        <button type="button" class="gf-icon" data-gf="delete" title="Smazat" aria-label="Smazat"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+        ${q.type === 'section' ? '' : `<span class="gf-sep"></span><label class="gf-switch">Povinná<input type="checkbox" data-f="required"${q.required ? ' checked' : ''}><span></span></label>`}
+      </div>`;
+    if (q.type === 'section') {
+      return `<div class="gf-card gf-q gf-sec is-active" data-qid="${q.id}">
+        <div class="gf-sec-band">Sekce ${gfState.form.questions.slice(0, index + 1).filter((item) => item.type === 'section').length}</div>
+        <input class="gf-qtitle" data-f="title" maxlength="300" value="${escapeHtml(q.title)}" placeholder="Název sekce" aria-label="Název sekce">
+        <textarea class="gf-help" data-f="help" rows="2" maxlength="1000" placeholder="Popis (nepovinné)" aria-label="Popis sekce">${escapeHtml(q.help || '')}</textarea>
+        ${foot}
+      </div>`;
+    }
+    let editor = '';
+    if (GF_CHOICE.has(q.type)) {
+      editor = `<ol class="gf-opts">
+        ${q.options.map((option, i) => `<li>${gfMark(q.type, i)}<input class="gf-opt" data-opt="${i}" maxlength="200" value="${escapeHtml(option)}" placeholder="Možnost ${i + 1}" aria-label="Možnost ${i + 1}"><button type="button" class="gf-icon gf-x" data-gf="opt-del" data-i="${i}" aria-label="Odebrat možnost"${q.options.length < 2 && !q.other ? ' disabled' : ''}>×</button></li>`).join('')}
+        ${q.other ? `<li class="gf-other">${gfMark(q.type, q.options.length)}<span>Jiné…</span><button type="button" class="gf-icon gf-x" data-gf="other-del" aria-label="Odebrat Jiné">×</button></li>` : ''}
+        <li class="gf-addopt">${gfMark(q.type, q.options.length + (q.other ? 1 : 0))}<button type="button" class="gf-link" data-gf="opt-add">Přidat možnost</button>${q.type !== 'dropdown' && !q.other ? ` <span>nebo</span> <button type="button" class="gf-link accent" data-gf="other-add">přidat „Jiné“</button>` : ''}</li>
+      </ol>`;
+    } else if (q.type === 'scale') {
+      editor = `<div class="gf-scale-edit">
+          <select data-f="scale.min" aria-label="Od">${[0, 1].map((n) => `<option${q.scale.min === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span>až</span>
+          <select data-f="scale.max" aria-label="Do">${[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option${q.scale.max === n ? ' selected' : ''}>${n}</option>`).join('')}</select>
+        </div>
+        <div class="gf-scale-labels">
+          <label><span>${q.scale.min}</span><input data-f="scale.minLabel" maxlength="60" value="${escapeHtml(q.scale.minLabel || '')}" placeholder="Popisek (nepovinné)"></label>
+          <label><span>${q.scale.max}</span><input data-f="scale.maxLabel" maxlength="60" value="${escapeHtml(q.scale.maxLabel || '')}" placeholder="Popisek (nepovinné)"></label>
+        </div>`;
+    } else editor = gfPreview({ ...q, help: '' });
+    return `<div class="gf-card gf-q is-active" data-qid="${q.id}">
+      <div class="gf-qhead">
+        <input class="gf-qtitle" data-f="title" maxlength="300" value="${escapeHtml(q.title)}" placeholder="Otázka" aria-label="Otázka">
+        <select class="gf-type" data-f="type" aria-label="Typ otázky">${GF_TYPES.map(([value, label]) => `<option value="${value}"${q.type === value ? ' selected' : ''}>${label}</option>`).join('')}</select>
+      </div>
+      <input class="gf-help" data-f="help" maxlength="1000" value="${escapeHtml(q.help || '')}" placeholder="Popis (nepovinné)" aria-label="Popis otázky">
+      <div class="gf-qbody">${editor}</div>
+      ${foot}
+    </div>`;
+  }
+
+  function gfEditor(host) {
+    const { form } = gfState;
+    host.innerHTML = `<div class="gf-editor">
+      <div class="gf-col">
+        <div class="gf-card gf-headcard${gfState.active === 'head' ? ' is-active' : ''}" data-qid="head">
+          <input class="gf-formtitle" id="gfTitle" maxlength="150" value="${escapeHtml(form.title)}" placeholder="Název formuláře" aria-label="Název formuláře">
+          <textarea class="gf-formdesc" id="gfDesc" rows="2" maxlength="3000" placeholder="Popis formuláře — co má žadatel vědět předem" aria-label="Popis formuláře">${escapeHtml(form.description)}</textarea>
+        </div>
+        <div id="gfQuestions" class="gf-questions">${form.questions.map(gfQuestionCard).join('')}</div>
+        ${form.questions.length ? '' : '<div class="empty-card">Formulář zatím nemá žádnou otázku. Přidej ji tlačítkem vpravo.</div>'}
+      </div>
+      <aside class="gf-tools" aria-label="Přidat">
+        <button type="button" class="gf-icon" data-gf-add="question" title="Přidat otázku" aria-label="Přidat otázku"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></button>
+        <button type="button" class="gf-icon" data-gf-add="section" title="Přidat sekci" aria-label="Přidat sekci"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="5" rx="1"/><rect x="4" y="14" width="16" height="5" rx="1"/></svg></button>
+      </aside>
+    </div>`;
+    const title = $('#gfTitle', host);
+    const desc = $('#gfDesc', host);
+    title.oninput = () => { form.title = title.value; gfTouch(); };
+    desc.oninput = () => { form.description = desc.value; gfTouch(); };
+    autosizeTextarea(desc);
+    $('.gf-headcard', host).addEventListener('focusin', () => gfActivate('head', false));
+    $$('textarea.gf-help', host).forEach(autosizeTextarea);
+    $$('[data-gf-add]', host).forEach((button) => button.onclick = () => gfAdd(button.dataset.gfAdd));
+    const list = $('#gfQuestions', host);
+    list.addEventListener('click', gfQuestionClick);
+    list.addEventListener('keydown', gfQuestionKey);
+    list.addEventListener('input', gfQuestionInput);
+    list.addEventListener('change', gfQuestionChange);
+  }
+  function autosizeTextarea(area) {
+    const fit = () => { area.style.height = 'auto'; area.style.height = `${area.scrollHeight + 2}px`; };
+    area.addEventListener('input', fit);
+    requestAnimationFrame(fit);
+  }
+  const gfQuestion = (el) => {
+    const card = el.closest('[data-qid]');
+    return card ? gfState.form.questions.find((q) => q.id === card.dataset.qid) : null;
+  };
+  function gfRedraw(focus) {
+    const host = $('#gfView');
+    const scroll = window.scrollY;
+    gfEditor(host);
+    window.scrollTo({ top: scroll });
+    if (focus) {
+      const el = typeof focus === 'string' ? $(focus, host) : null;
+      if (el) { el.focus(); if (el.select && el.value && /^(Možnost \d+|Otázka bez názvu)$/.test(el.value)) el.select(); }
+    }
+  }
+  function gfActivate(id, redraw = true) {
+    if (gfState.active === id) return;
+    gfState.active = id;
+    if (redraw) gfRedraw(`[data-qid="${id}"] .gf-qtitle`);
+    else $$('.gf-headcard', $('#gfView')).forEach((card) => card.classList.toggle('is-active', id === 'head'));
+  }
+  function gfAdd(kind) {
+    const { form } = gfState;
+    const q = kind === 'section' ? { id: gfId(), type: 'section', title: '', help: '' } : { id: gfId(), type: 'radio', title: 'Otázka bez názvu', help: '', required: false, options: ['Možnost 1'] };
+    const at = form.questions.findIndex((item) => item.id === gfState.active);
+    form.questions.splice(at < 0 ? form.questions.length : at + 1, 0, q);
+    gfState.active = q.id;
+    gfTouch();
+    gfRedraw(`[data-qid="${q.id}"] .gf-qtitle`);
+    $(`[data-qid="${q.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  function gfQuestionClick(event) {
+    const q = gfQuestion(event.target);
+    if (!q) return;
+    const action = event.target.closest('[data-gf]')?.dataset.gf;
+    if (gfState.active !== q.id) { gfActivate(q.id); return; }
+    if (!action) return;
+    const list = gfState.form.questions;
+    const index = list.indexOf(q);
+    if (action === 'up' || action === 'down') {
+      const to = index + (action === 'up' ? -1 : 1);
+      if (to < 0 || to >= list.length) return;
+      [list[index], list[to]] = [list[to], list[index]];
+      gfTouch(); gfRedraw();
+      $(`[data-qid="${q.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } else if (action === 'copy') {
+      const copy = { ...structuredClone(q), id: gfId() };
+      list.splice(index + 1, 0, copy);
+      gfState.active = copy.id;
+      gfTouch(); gfRedraw(`[data-qid="${copy.id}"] .gf-qtitle`);
+    } else if (action === 'delete') {
+      list.splice(index, 1);
+      gfState.active = list[Math.min(index, list.length - 1)]?.id || null;
+      gfTouch(); gfRedraw();
+      showToast(q.type === 'section' ? 'Sekce smazána.' : 'Otázka smazána.');
+    } else if (action === 'opt-add') {
+      q.options.push(`Možnost ${q.options.length + 1}`);
+      gfTouch(); gfRedraw(`[data-qid="${q.id}"] [data-opt="${q.options.length - 1}"]`);
+    } else if (action === 'opt-del') {
+      q.options.splice(Number(event.target.closest('[data-i]').dataset.i), 1);
+      gfTouch(); gfRedraw();
+    } else if (action === 'other-add' || action === 'other-del') {
+      q.other = action === 'other-add';
+      if (!q.other) delete q.other;
+      gfTouch(); gfRedraw();
+    }
+  }
+  function gfQuestionKey(event) {
+    const card = event.target.closest('[data-qid]');
+    if (card && !card.classList.contains('is-active') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); gfActivate(card.dataset.qid); return; }
+    // Enter in an option adds the next one, like in Google Forms
+    if (event.key === 'Enter' && event.target.matches('.gf-opt')) {
+      event.preventDefault();
+      const q = gfQuestion(event.target);
+      const i = Number(event.target.dataset.opt) + 1;
+      q.options.splice(i, 0, `Možnost ${q.options.length + 1}`);
+      gfTouch(); gfRedraw(`[data-qid="${q.id}"] [data-opt="${i}"]`);
+    }
+  }
+  function gfQuestionInput(event) {
+    const q = gfQuestion(event.target);
+    if (!q) return;
+    const el = event.target;
+    if (el.matches('.gf-opt')) q.options[Number(el.dataset.opt)] = el.value;
+    else if (el.dataset.f === 'title' || el.dataset.f === 'help') q[el.dataset.f] = el.value;
+    else if (el.dataset.f === 'scale.minLabel' || el.dataset.f === 'scale.maxLabel') q.scale[el.dataset.f.slice(6)] = el.value;
+    else return;
+    gfTouch();
+  }
+  function gfQuestionChange(event) {
+    const q = gfQuestion(event.target);
+    if (!q) return;
+    const el = event.target;
+    if (el.dataset.f === 'required') { q.required = el.checked; gfTouch(); return; }
+    if (el.dataset.f === 'scale.min' || el.dataset.f === 'scale.max') { q.scale[el.dataset.f.slice(6)] = Number(el.value); gfTouch(); gfRedraw(); return; }
+    if (el.dataset.f === 'type') {
+      const from = q.type;
+      q.type = el.value;
+      if (GF_CHOICE.has(q.type)) {
+        q.options = Array.isArray(q.options) && q.options.length ? q.options : ['Možnost 1'];
+        if (q.type === 'dropdown') delete q.other;
+      } else { delete q.options; delete q.other; }
+      if (q.type === 'scale') q.scale = q.scale || { min: 1, max: 5, minLabel: '', maxLabel: '' };
+      else delete q.scale;
+      if (from !== q.type) { gfTouch(); gfRedraw(); }
+    }
+  }
+
+  // ----- Nastavení -----
+  function gfSettings(host) {
+    const { form, data } = gfState;
+    host.innerHTML = `<div class="gf-col gf-settings">
+      <div class="gf-card">
+        <h3>Odpovědi</h3>
+        <label class="gf-setting"><span><b>Přijímat odpovědi</b><small>Formulář je na stránce oddělení na veřejném webu a jde vyplnit. Vypnutý formulář se tam neukazuje.</small></span><span class="gf-switch"><input type="checkbox" id="gfSetAccepting"${form.accepting ? ' checked' : ''}><span></span></span></label>
+        <label class="gf-setting"><span><b>Jedna odpověď na osobu</b><small>Každý Discord účet může formulář odeslat jen jednou. Jinak může mít najednou až 3 nevyřízené odpovědi.</small></span><span class="gf-switch"><input type="checkbox" id="gfSetOne"${form.onePerPerson ? ' checked' : ''}><span></span></span></label>
+      </div>
+      <div class="gf-card">
+        <h3>Po odeslání</h3>
+        <label class="qa-field"><span>Potvrzovací zpráva</span><textarea id="gfSetConfirm" rows="3" maxlength="1000" placeholder="Vaše odpověď byla zaznamenána. Oddělení se vám ozve na Discordu.">${escapeHtml(form.confirmation)}</textarea></label>
+        <p class="gf-note">Odpověď přijde do záložky Odpovědi, Chiefovi a zástupcům s právem na formuláře do zvonečku a do Discordu s označením role oddělení. Odpovídající uvidí stav a tvou odpověď na stránce formuláře.</p>
+      </div>
+      <div class="gf-card">
+        <h3>Formulář</h3>
+        <div class="ct-actions">
+          <button type="button" class="btn ghost small" id="gfCopy">Vytvořit kopii</button>
+          <button type="button" class="btn ghost small danger" id="gfDelete">Smazat formulář${data.responses.length ? ` i s ${czechCount(data.responses.length, 'odpovědí', 'odpověďmi', 'odpověďmi')}` : ''}</button>
+        </div>
+      </div>
+    </div>`;
+    $('#gfSetAccepting').onchange = (event) => { form.accepting = event.target.checked; const top = $('#gfAccepting'); if (top) { top.checked = form.accepting; top.parentElement.lastChild.textContent = form.accepting ? 'Na webu' : 'Nezveřejněný'; } gfTouch(true); };
+    $('#gfSetOne').onchange = (event) => { form.onePerPerson = event.target.checked; gfTouch(true); };
+    $('#gfSetConfirm').oninput = (event) => { form.confirmation = event.target.value; gfTouch(); };
+    $('#gfCopy').onclick = async () => {
+      await gfFlush();
+      try { const result = await postJson('/api/department/public-forms/copy', { departmentId: gfState.departmentId, id: form.id }); showToast('Kopie vytvořena — je nezveřejněná.'); location.hash = gfHref(result.id); } catch (error) { showToast(error.message); }
+    };
+    $('#gfDelete').onclick = async () => {
+      if (!confirm(`Smazat formulář „${form.title}“${data.responses.length ? ` a všech ${data.responses.length} odpovědí` : ''}? Nejde to vrátit.`)) return;
+      try { clearTimeout(gfTimer); gfState.dirty = false; await postJson('/api/department/public-forms', { departmentId: gfState.departmentId, id: form.id }, 'DELETE'); showToast('Formulář smazán.'); location.hash = gfHref(); } catch (error) { showToast(error.message); }
+    };
+  }
+
+  // ----- Odpovědi -----
+  function gfAnswerText(q, value) {
+    if (Array.isArray(value)) return value.length ? value.map(escapeHtml).join(', ') : '';
+    if (!value) return '';
+    if (q.type === 'date') return escapeHtml(czDay(value));
+    return escapeHtml(value).replace(/\n/g, '<br>');
+  }
+  function gfResponses(host) {
+    const { data, responsesMode } = gfState;
+    if (!data.responses.length) {
+      host.innerHTML = `<div class="gf-col"><div class="gf-card gf-empty"><b>Zatím žádné odpovědi</b><p>${gfState.form.accepting ? 'Formulář je na webu — odpovědi se tu objeví, jakmile ho někdo vyplní.' : 'Formulář zatím není zveřejněný. Zapni „Na webu“ nahoře.'}</p></div></div>`;
+      return;
+    }
+    host.innerHTML = `<div class="gf-col">
+      <div class="gf-card gf-resp-head"><b>${czechCount(data.responses.length, 'odpověď', 'odpovědi', 'odpovědí')}</b>
+        <div class="gf-seg" role="tablist"><button type="button" class="${responsesMode === 'summary' ? 'active' : ''}" data-gf-mode="summary">Souhrn</button><button type="button" class="${responsesMode !== 'summary' ? 'active' : ''}" data-gf-mode="one">Jednotlivě</button></div>
+      </div>
+      <div id="gfRespBody"></div>
+    </div>`;
+    $$('[data-gf-mode]', host).forEach((button) => button.onclick = () => { gfState.responsesMode = button.dataset.gfMode; gfResponses(host); });
+    const target = $('#gfRespBody', host);
+    if (responsesMode === 'summary') gfSummary(target);
+    else gfIndividual(target);
+  }
+  function gfSummary(host) {
+    host.innerHTML = gfState.data.summary.map((item) => {
+      let content;
+      if (item.rows) {
+        const max = Math.max(1, ...item.rows.map((row) => row.count));
+        const total = Math.max(1, item.answered);
+        content = `<ul class="gf-bars">${item.rows.map((row) => `<li><span class="gf-bar-label">${escapeHtml(row.label)}</span><span class="gf-bar-track"><i style="width:${(row.count / max) * 100}%"></i></span><span class="gf-bar-n">${row.count} <small>(${Math.round((row.count / total) * 100)} %)</small></span></li>`).join('')}</ul>`;
+      } else content = item.samples.length ? `<ul class="gf-samples">${item.samples.map((sample) => `<li>${escapeHtml(item.type === 'date' ? czDay(sample) : sample)}</li>`).join('')}</ul>` : '<p class="gf-note">Bez odpovědí.</p>';
+      return `<div class="gf-card gf-sum"><b>${escapeHtml(item.title)}</b><small>${czechCount(item.answered, 'odpověď', 'odpovědi', 'odpovědí')}</small>${content}</div>`;
+    }).join('') || '<div class="gf-card"><p class="gf-note">Formulář nemá žádné otázky.</p></div>';
+  }
+  function gfIndividual(host) {
+    const { data } = gfState;
+    const selected = data.responses.find((r) => r.id === gfState.responseId) || data.responses[0];
+    gfState.responseId = selected.id;
+    const [label, cls] = GF_STATUS[selected.status] || GF_STATUS.new;
+    host.innerHTML = `<div class="gf-resp">
+      <div class="gf-card gf-resp-list">${data.responses.map((r) => {
+        const [l, c] = GF_STATUS[r.status] || GF_STATUS.new;
+        return `<button type="button" class="gf-resp-row${r.id === selected.id ? ' active' : ''}" data-gf-resp="${escapeHtml(r.id)}"><span class="gf-status ${c}">${l}</span><span><b>${escapeHtml(r.name)}</b><small>${r.username ? `@${escapeHtml(r.username)} · ` : ''}${escapeHtml(formatEditDate(r.createdAt))}</small></span></button>`;
+      }).join('')}</div>
+      <div class="gf-resp-detail">
+        <div class="gf-card">
+          <div class="gf-resp-who"><span class="gf-status ${cls}">${label}</span><b>${escapeHtml(selected.name)}</b>${selected.username ? `<span class="gf-note">Discord @${escapeHtml(selected.username)}</span>` : ''}<span class="gf-note">${escapeHtml(formatEditDate(selected.createdAt))}</span></div>
+          <dl class="gf-answers">${selected.questions.map((q) => (q.type === 'section'
+            ? `<dt class="gf-ans-sec">${escapeHtml(q.title)}</dt>`
+            : `<dt>${escapeHtml(q.title)}</dt><dd>${gfAnswerText(q, selected.answers[q.id]) || '<span class="gf-note">bez odpovědi</span>'}</dd>`)).join('')}</dl>
+        </div>
+        <form class="gf-card gf-handle" id="gfHandle">
+          <h3>Vyřízení</h3>
+          <label class="qa-field"><span>Stav</span><select name="status">${Object.entries(GF_STATUS).map(([key, [text]]) => `<option value="${key}"${selected.status === key ? ' selected' : ''}>${text}</option>`).join('')}</select></label>
+          <label class="qa-field"><span>Odpověď pro odesílatele <em>(uvidí ji na stránce formuláře — např. termín psychotestu)</em></span><textarea name="reply" rows="3" maxlength="2000">${escapeHtml(selected.reply)}</textarea></label>
+          <label class="qa-field"><span>Interní poznámka <em>(jen pro oddělení)</em></span><textarea name="note" rows="2" maxlength="2000">${escapeHtml(selected.note)}</textarea></label>
+          <label class="dt-check"><input type="checkbox" name="sendDm"> Poslat stav a odpověď i do soukromé zprávy na Discord${selected.dmStatus ? ` <small class="gf-note">(poslední zpráva: ${selected.dmStatus === 'sent' ? 'doručena' : `nedoručena — ${escapeHtml(selected.dmStatus)}`})</small>` : ''}</label>
+          <div class="ct-actions"><button type="submit" class="btn primary small">Uložit</button><button type="button" class="btn ghost small danger" id="gfRespDelete">Smazat odpověď</button>${selected.updatedBy ? `<small class="gf-note">Naposledy ${escapeHtml(selected.updatedBy)}, ${escapeHtml(formatEditDate(selected.updatedAt))}</small>` : ''}</div>
+        </form>
+      </div>
+    </div>`;
+    $$('[data-gf-resp]', host).forEach((button) => button.onclick = () => { gfState.responseId = button.dataset.gfResp; gfIndividual(host); });
+    const reload = async () => {
+      gfState.data = await fetchJson(`/api/department/public-forms/one?departmentId=${encodeURIComponent(gfState.departmentId)}&id=${encodeURIComponent(gfState.form.id)}`);
+      gfDraw();
+    };
+    $('#gfHandle', host).onsubmit = async (event) => {
+      event.preventDefault();
+      const f = event.currentTarget.elements;
+      try {
+        const result = await postJson('/api/department/public-forms/response', { departmentId: gfState.departmentId, id: selected.id, status: f.status.value, reply: f.reply.value, note: f.note.value, sendDm: f.sendDm.checked });
+        if (result.dm && !result.dm.ok) alert(`Uloženo, ale zprávu na Discord se nepodařilo doručit: ${result.dm.error}`);
+        else showToast(result.dm ? 'Uloženo a odesláno na Discord.' : 'Uloženo.');
+        await reload();
+      } catch (error) { showToast(error.message); }
+    };
+    $('#gfRespDelete', host).onclick = async () => {
+      if (!confirm(`Smazat odpověď od ${selected.name}?`)) return;
+      try { await postJson('/api/department/public-forms/response', { departmentId: gfState.departmentId, id: selected.id }, 'DELETE'); gfState.responseId = ''; showToast('Odpověď smazána.'); await reload(); } catch (error) { showToast(error.message); }
+    };
+  }
+
   async function fetchJson(url) {
     const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
     const data = await response.json();
@@ -10689,7 +11155,7 @@
   function formEntryRow(entry, showAuthor) {
     const [label, cls] = FORM_ENTRY_STATES[entry.status] || FORM_ENTRY_STATES.new;
     return `<a class="dt-row" href="${formsHref(`entry-${entry.id}`)}">
-      <span class="dt-main"><b>${escapeHtml(entry.formTitle)}${entry.source === 'public' ? ' <span class="df-web">z webu</span>' : ''}</b><small>${showAuthor ? `${escapeHtml(entry.authorName)} · ` : ''}${escapeHtml(formatEditDate(entry.createdAt))}</small></span>
+      <span class="dt-main"><b>${escapeHtml(entry.formTitle)}</b><small>${showAuthor ? `${escapeHtml(entry.authorName)} · ` : ''}${escapeHtml(formatEditDate(entry.createdAt))}</small></span>
       <span class="promo-status ${cls}">${label}</span>
     </a>`;
   }
@@ -10699,7 +11165,7 @@
     body.innerHTML = `
       ${canBuild ? `<div class="qa-toolbar"><a class="btn primary" href="${formsHref('new')}">+ Nový formulář</a></div>` : ''}
       <div class="dp-list">${forms.map((form) => `<article class="dp-card${form.active ? '' : ' df-inactive'}">
-        <div class="dp-head"><b>${escapeHtml(form.title)} ${canEdit ? deptLimitedChip(form.visibleRanks) : ''}${canEdit && form.public ? ` <a class="df-web" href="/formular/${encodeURIComponent(form.id)}" target="_blank" rel="noopener" title="Otevřít na veřejném webu">na webu ↗</a>` : ''}</b><span class="dp-tools">
+        <div class="dp-head"><b>${escapeHtml(form.title)} ${canEdit ? deptLimitedChip(form.visibleRanks) : ''}</b><span class="dp-tools">
           ${form.active ? `<a class="btn primary small" href="${formsHref(`fill-${form.id}`)}">Vyplnit</a>` : '<span class="df-share">Skrytý — členové ho nevidí</span>'}
           ${canBuild ? `<a class="btn ghost small" href="${formsHref(`edit-${form.id}`)}">Upravit</a>` : ''}
         </span></div>
@@ -10736,20 +11202,14 @@
         <label class="qa-field"><span>Popis <em>(nepovinné — kdy a proč se vyplňuje)</em></span><textarea id="ffDesc" rows="2" maxlength="1000">${escapeHtml(form?.description || '')}</textarea></label>
         <ol class="qa-cards" id="ffCards">${fields.map(fieldCard).join('')}</ol>
         <button type="button" class="qa-add" id="ffAdd">+ Přidat pole</button>
-        <label class="dt-check"><input type="checkbox" id="ffActive"${!form || form.active ? ' checked' : ''}> Členové formulář vidí a můžou ho vyplňovat v intranetu</label>
+        <label class="dt-check"><input type="checkbox" id="ffActive"${!form || form.active ? ' checked' : ''}> Členové formulář vidí a můžou ho vyplňovat</label>
         ${deptVisibilityHtml(form ? form.visibleRanks : null)}
-        <fieldset class="ff-public">
-          <label class="dt-check"><input type="checkbox" id="ffPublic"${form?.public ? ' checked' : ''}> Zveřejnit na veřejném webu nemocnice</label>
-          <p class="ff-public-hint">Formulář se objeví na stránce oddělení na veřejném webu. Vyplnit ho může kdokoliv po přihlášení přes Discord; záznam přijde sem a do Discordu s označením role oddělení.${form?.public ? ` <a href="/formular/${encodeURIComponent(form.id)}" target="_blank" rel="noopener">Otevřít na webu ↗</a>` : ''}</p>
-          <label class="qa-field" id="ffPublicIntroWrap"${form?.public ? '' : ' hidden'}><span>Úvodní text na webu <em>(nepovinné — co žadatel potřebuje vědět předem; jinak se použije popis)</em></span><textarea id="ffPublicIntro" rows="3" maxlength="2000">${escapeHtml(form?.publicIntro || '')}</textarea></label>
-        </fieldset>
         <div class="qa-savebar">
           <span class="qa-status">${form ? 'Úpravy se projeví u nových záznamů; vyplněné zůstanou, jak byly.' : 'Nový formulář'}</span>
           ${form ? '<button type="button" class="btn ghost danger" id="ffDelete">Smazat formulář</button>' : ''}
           <button type="button" class="btn primary" id="ffSave">Uložit formulář</button>
         </div>
       </form>`;
-    $('#ffPublic').onchange = () => { $('#ffPublicIntroWrap').hidden = !$('#ffPublic').checked; };
     const list = $('#ffCards');
     const refresh = () => $$('.ff-card', list).forEach((card, index) => {
       $('.qa-card-no', card).textContent = `Pole ${index + 1}`;
@@ -10785,7 +11245,7 @@
       }));
       $('#ffSave').disabled = true;
       try {
-        await postJson('/api/department/forms', { departmentId: department.id, id: form?.id, title: $('#ffTitle').value, description: $('#ffDesc').value, fields: payload, active: $('#ffActive').checked, visibleRanks, public: $('#ffPublic').checked, publicIntro: $('#ffPublicIntro').value });
+        await postJson('/api/department/forms', { departmentId: department.id, id: form?.id, title: $('#ffTitle').value, description: $('#ffDesc').value, fields: payload, active: $('#ffActive').checked, visibleRanks });
         showToast('Formulář uložen.');
         location.hash = formsHref().slice(1);
       } catch (error) { alert(error.message); $('#ffSave').disabled = false; }
@@ -10855,14 +11315,14 @@
       <article class="ff-entry">
         <header class="qa-editor-head">
           <h2>${escapeHtml(entry.formTitle)}</h2>
-          <p><span class="promo-status ${cls}">${label}</span>${entry.source === 'public' ? ' <span class="df-web">z veřejného webu</span>' : ''} ${escapeHtml(entry.authorName)}${entry.authorContact ? ` <span class="df-meta">(Discord @${escapeHtml(entry.authorContact)})</span>` : ''} · ${escapeHtml(formatEditDate(entry.createdAt))}${entry.updatedAt !== entry.createdAt ? ` · upraveno ${escapeHtml(formatEditDate(entry.updatedAt))}` : ''}</p>
+          <p><span class="promo-status ${cls}">${label}</span> ${escapeHtml(entry.authorName)} · ${escapeHtml(formatEditDate(entry.createdAt))}${entry.updatedAt !== entry.createdAt ? ` · upraveno ${escapeHtml(formatEditDate(entry.updatedAt))}` : ''}</p>
           ${entry.reviewNote ? `<p class="ff-returned">${entry.status === 'returned' ? '↩️' : '💬'} ${escapeHtml(entry.reviewNote)}${entry.reviewedBy ? ` — ${escapeHtml(entry.reviewedBy)}` : ''}</p>` : ''}
         </header>
         <div class="ff-answers">${entry.fields.map((field) => formAnswerHtml(field, entry.answers[field.key])).join('')}</div>
       </article>
       ${canEdit ? `<div class="dn-form ff-review">
         <b>Kontrola záznamu</b>
-        <textarea id="ffNote" rows="2" maxlength="1000" placeholder="${entry.source === 'public' ? 'Odpověď žadateli — uvidí ji na webu u své žádosti (např. termín psychotestu)' : 'Poznámka pro autora (při vrácení povinná)'}">${escapeHtml(entry.reviewNote)}</textarea>
+        <textarea id="ffNote" rows="2" maxlength="1000" placeholder="Poznámka pro autora (při vrácení povinná)">${escapeHtml(entry.reviewNote)}</textarea>
         <div class="ct-actions">
           <button type="button" class="btn primary small" data-ff-review="checked">✅ Zkontrolováno</button>
           <button type="button" class="btn ghost small" data-ff-review="returned">↩️ Vrátit k opravě</button>

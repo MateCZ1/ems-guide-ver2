@@ -1,6 +1,7 @@
-// Formuláře oddělení na veřejném webu (např. žádost o psychotesty): Chief ho
-// zveřejní, návštěvník se přihlásí Discordem (jen identita), vyplní ho a záznam
-// přijde oddělení do intranetu + do Discordu s označením role oddělení.
+// Veřejné formuláře oddělení (např. žádost o psychotesty), stavěné jako formulář
+// Google a oddělené od interních Formulářů: Chief ho zveřejní, návštěvník se
+// přihlásí Discordem (jen identita), vyplní ho a odpověď přijde oddělení do
+// intranetu + do Discordu s označením role oddělení.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
@@ -13,7 +14,7 @@ async function visit(ctx, path, { method = 'GET', form = null, cookie = '' } = {
     const response = await worker.fetch(new Request(`https://ems.test${path}`, {
       method,
       headers: { ...(cookie ? { Cookie: cookie } : {}), ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://ems.test' } : {}) },
-      body: form ? new URLSearchParams(form).toString() : undefined,
+      body: form ? new URLSearchParams(Object.entries(form).flatMap(([key, value]) => (Array.isArray(value) ? value.map((item) => [key, item]) : [[key, value]]))).toString() : undefined,
       redirect: 'manual',
     }), ctx.env);
     return { status: response.status, text: await response.text(), headers: response.headers };
@@ -57,105 +58,132 @@ async function visitorLogin(ctx, path, id, username) {
     globalThis.fetch = original;
   }
 }
-const FIELDS = [
-  { type: 'select', label: 'Druh psychotestu', required: true, options: ['Letecký průkaz', 'Zbrojní průkaz'] },
-  { type: 'text', label: 'Jméno a příjmení', required: true },
-  { type: 'checkbox', label: 'Souhlasím se zpracováním údajů', required: true },
+const QUESTIONS = [
+  { id: 'druh', type: 'radio', title: 'Druh psychotestu', required: true, options: ['Letecký průkaz', 'Zbrojní průkaz'], other: true },
+  { id: 'jmeno', type: 'short', title: 'Jméno a příjmení (IC)', required: true },
+  { id: 'sec1', type: 'section', title: 'Zdravotní stav', help: 'Pár otázek navíc' },
+  { id: 'leky', type: 'checkbox', title: 'Užíváte některé z těchto léků?', options: ['Antidepresiva', 'Sedativa'], other: true },
+  { id: 'spanek', type: 'scale', title: 'Jak dobře spíte?', required: true, scale: { min: 1, max: 5, minLabel: 'špatně', maxLabel: 'výborně' } },
+  { id: 'datum', type: 'date', title: 'Datum narození' },
+  { id: 'rozepsana', type: 'short', title: '' },
 ];
 
-async function publicForm(ctx) {
+async function publicForm(ctx, extra = {}) {
   ctx.db.prepare("UPDATE roster_departments SET discord_role_id = '1500000000000000001' WHERE id = 'kardiotest'").run();
   ctx.db.prepare("INSERT INTO bot_settings (event_key, enabled, target, mention_role) VALUES ('public_form', 1, '1500000000000000010', '')").run();
   const chief = await login(ctx, '3', READER);
-  const saved = await call(ctx, chief, 'POST', '/api/department/forms', { departmentId: 'kardiotest', title: 'Žádost o psychotesty', description: 'interní popis', fields: FIELDS, public: true, publicIntro: 'Psychotesty pro letecký a zbrojní průkaz.' });
-  assert.equal(saved.status, 200);
+  const saved = await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Žádost o psychotesty', description: 'Psychotesty pro letecký a zbrojní průkaz.', questions: QUESTIONS, accepting: true, ...extra });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
   return { chief, formId: saved.body.id };
 }
+const ANSWERS = { q_druh: 'Zbrojní průkaz', q_jmeno: 'Jana Nováková', q_spanek: '4', q_datum: '1995-04-02' };
 
-test('Chief zveřejní formulář: je na stránce oddělení, vyplnit jde až po přihlášení Discordem', async () => {
+test('veřejné formuláře jsou oddělené od interních; jen Chief je staví, zástupce s právem je vyřizuje, člen nic', async () => {
   const ctx = makeEnv();
-  const { formId } = await publicForm(ctx);
-  const list = await visit(ctx, '/oddeleni');
-  assert.match(list.text, /Podat žádost online/);
+  const { chief, formId } = await publicForm(ctx);
+  assert.equal((await call(ctx, chief, 'GET', '/api/department/forms?departmentId=kardiotest')).body.forms.length, 0, 'mezi interními formuláři není');
+  const list = (await call(ctx, chief, 'GET', '/api/department/public-forms?departmentId=kardiotest')).body;
+  assert.equal(list.forms[0].id, formId);
+  assert.equal(list.forms[0].questions, 5, 'sekce a rozepsaná otázka se nepočítají');
+  const member = await login(ctx, '2', READER);
+  assert.equal((await call(ctx, member, 'GET', '/api/department/public-forms?departmentId=kardiotest')).status, 403);
+  ctx.db.prepare(`INSERT INTO department_deputies (department_id, discord_id, rights, appointed_at) VALUES ('kardiotest', '2', '["forms"]', '2026-01-01T00:00:00Z')`).run();
+  assert.equal((await call(ctx, member, 'GET', '/api/department/public-forms?departmentId=kardiotest')).status, 200, 'zástupce s právem formulářů vidí');
+  assert.equal((await call(ctx, member, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Zkouška', questions: [] })).status, 403, 'ale nestaví');
+  // a form without real questions can't go public
+  const empty = await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Prázdný', questions: [{ id: 'x', type: 'short', title: '' }], accepting: true });
+  assert.equal(empty.status, 400);
+  assert.equal((await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Prázdný', questions: [{ id: 'x', type: 'short', title: '' }] })).status, 200, 'rozepsaný jde uložit');
+});
+
+test('stránka oddělení ukáže zveřejněné formuláře, vyplnit jde až po přihlášení Discordem', async () => {
+  const ctx = makeEnv();
+  const { chief, formId } = await publicForm(ctx);
+  assert.match((await visit(ctx, '/oddeleni')).text, /Podat žádost online/);
   const detail = await visit(ctx, '/oddeleni/kardiotest');
-  assert.equal(detail.status, 200);
   assert.match(detail.text, /Žádost o psychotesty/);
   assert.match(detail.text, new RegExp(`/formular/${formId}`));
   const gate = await visit(ctx, `/formular/${formId}`);
-  assert.equal(gate.status, 200);
   assert.match(gate.text, /Přihlásit se přes Discord/);
-  assert.doesNotMatch(gate.text, /name="f_/, 'bez přihlášení žádná pole');
+  assert.doesNotMatch(gate.text, /name="q_/);
   assert.match(gate.headers.get('cache-control'), /no-store/);
-  // without a login a POST saves nothing
-  await visit(ctx, `/formular/${formId}`, { method: 'POST', form: { f_f1: 'Letecký průkaz' } });
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM department_form_entries').get().n, 0);
-  // a form that is not public is not on the web
-  const chief = await login(ctx, '3', READER);
-  const hidden = await call(ctx, chief, 'POST', '/api/department/forms', { departmentId: 'kardiotest', title: 'Interní protokol', fields: FIELDS });
-  assert.equal((await visit(ctx, `/formular/${hidden.body.id}`)).status, 404);
+  await visit(ctx, `/formular/${formId}`, { method: 'POST', form: ANSWERS });
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM public_form_responses').get().n, 0);
+  // switched off: not listed and not fillable
+  await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Žádost o psychotesty', questions: QUESTIONS, accepting: false });
+  assert.doesNotMatch((await visit(ctx, '/oddeleni/kardiotest')).text, /Žádost o psychotesty/);
+  assert.match((await visit(ctx, `/formular/${formId}`)).text, /nepřijímá odpovědi/);
   assert.equal((await visit(ctx, '/formular/neexistuje')).status, 404);
 });
 
-test('návštěvník vyplní žádost: přijde oddělení, Chiefovi do zvonečku a do Discordu s rolí oddělení; stav vidí na webu', async () => {
+test('odpověď: povinné otázky, „Jiné“, škála, sekce; přijde oddělení, do zvonečku a do Discordu s rolí; stav a odpověď vidí na webu', async () => {
   const ctx = makeEnv();
   const { chief, formId } = await publicForm(ctx);
   const path = `/formular/${formId}`;
   const visitor = await visitorLogin(ctx, path, '777000111222333', 'jana.n');
   const form = await visit(ctx, path, { cookie: visitor });
   assert.match(form.text, /jana\.n/);
-  const fieldNames = [...form.text.matchAll(/name="(f_[a-z0-9_]+)"/g)].map((m) => m[1]);
-  assert.equal(fieldNames.length, 3);
+  assert.match(form.text, /Zdravotní stav/, 'sekce');
+  assert.match(form.text, /výborně/, 'popisky škály');
+  assert.doesNotMatch(form.text, /q_rozepsana/, 'rozepsaná otázka na webu není');
 
-  const missing = await submit(ctx, path, { [fieldNames[0]]: 'Letecký průkaz' }, visitor);
+  const missing = await submit(ctx, path, { q_jmeno: 'Jana' }, visitor);
   assert.equal(missing.status, 400);
-  assert.match(missing.text, /Vyplňte prosím/);
+  assert.match(missing.text, /2 povinné otázky/);
+  assert.equal((missing.text.match(/pf-missing/g) || []).length, 2);
+  assert.match(missing.text, /value="Jana"/, 'vyplněné zůstane');
 
-  const sent = await submit(ctx, path, { [fieldNames[0]]: 'Zbrojní průkaz', [fieldNames[1]]: 'Jana Nováková', [fieldNames[2]]: 'on' }, visitor);
+  const sent = await submit(ctx, path, { ...ANSWERS, q_druh: '__other__', q_druh_other: 'Řidičský průkaz C', q_leky: ['Sedativa', '__other__'], q_leky_other: 'Melatonin' }, visitor);
   assert.equal(sent.status, 200);
-  assert.match(sent.text, /Žádost odeslána/);
-  const entry = ctx.db.prepare('SELECT * FROM department_form_entries').get();
-  assert.equal(entry.source, 'public');
-  assert.equal(entry.author_id, '777000111222333');
-  assert.equal(entry.author_contact, 'jana.n');
-  assert.equal(entry.department_id, 'kardiotest');
-  assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '3' AND kind = 'department_form'").get(), 'Chief má zvoneček');
+  assert.match(sent.text, /Vaše odpověď byla zaznamenána/);
+  const row = ctx.db.prepare('SELECT * FROM public_form_responses').get();
+  const answers = JSON.parse(row.answers);
+  assert.equal(answers.druh, 'Řidičský průkaz C');
+  assert.deepEqual(answers.leky, ['Sedativa', 'Melatonin']);
+  assert.equal(answers.spanek, '4');
+  assert.equal(row.respondent_id, '777000111222333');
+  assert.equal(row.respondent_username, 'jana.n');
+  assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '3' AND kind = 'department_form' AND link LIKE 'department/kardiotest/public-forms/%~r-%'").get(), 'Chief má zvoneček');
   const post = ctx.sent.find((m) => m.channel === '1500000000000000010');
-  assert.ok(post, 'zpráva v kanálu');
   assert.match(post.content, /<@&1500000000000000001>/);
-  assert.match(post.content, /Žádost o psychotesty/);
   assert.deepEqual(post.roles, ['1500000000000000001']);
 
-  // the department sees it in its Formuláře
-  const entries = (await call(ctx, chief, 'GET', '/api/department/form-entries?departmentId=kardiotest')).body.entries;
-  assert.equal(entries[0].source, 'public');
-  assert.equal(entries[0].answers[entries[0].fields[0].key], 'Zbrojní průkaz');
-  assert.equal((await call(ctx, chief, 'POST', '/api/department/form-entries/review', { departmentId: 'kardiotest', id: entry.id, status: 'checked', note: 'Termín: pátek 18:00 v Pillboxu.' })).status, 200);
+  const one = (await call(ctx, chief, 'GET', `/api/department/public-forms/one?departmentId=kardiotest&id=${formId}`)).body;
+  assert.equal(one.responses.length, 1);
+  const druh = one.summary.find((item) => item.id === 'druh');
+  assert.deepEqual(druh.rows.map((r) => [r.label, r.count]), [['Letecký průkaz', 0], ['Zbrojní průkaz', 0], ['Jiné', 1]]);
+  assert.equal(one.summary.find((item) => item.id === 'spanek').rows.find((r) => r.label === '4').count, 1);
+
+  const handled = await call(ctx, chief, 'POST', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: row.id, status: 'done', reply: 'Termín: pátek 18:00 v Pillboxu.', sendDm: true });
+  assert.equal(handled.body.dm.ok, true);
+  assert.ok(ctx.sent.some((m) => m.channel === 'dm-777000111222333' && /Termín: pátek 18:00/.test(m.content)));
   const status = await visit(ctx, path, { cookie: visitor });
   assert.match(status.text, /Vyřízena/);
   assert.match(status.text, /Termín: pátek 18:00/);
-  // other visitors don't see it
   const other = await visitorLogin(ctx, path, '888000111222333', 'cizi');
   assert.doesNotMatch((await visit(ctx, path, { cookie: other })).text, /Termín: pátek/);
 });
 
-test('nevyřízených žádostí od jednoho člověka je nejvýš pár; zaměstnanec vyplní i se svým přihlášením do intranetu', async () => {
+test('jedna odpověď na osobu; jinak nejvýš 3 nevyřízené; smazání formuláře smaže i odpovědi', async () => {
   const ctx = makeEnv();
-  const { formId } = await publicForm(ctx);
+  const { chief, formId } = await publicForm(ctx, { onePerPerson: true });
   const path = `/formular/${formId}`;
   const visitor = await visitorLogin(ctx, path, '777000111222333', 'jana.n');
-  const names = [...(await visit(ctx, path, { cookie: visitor })).text.matchAll(/name="(f_[a-z0-9_]+)"/g)].map((m) => m[1]);
-  const answers = { [names[0]]: 'Letecký průkaz', [names[1]]: 'Jana', [names[2]]: 'on' };
-  for (let i = 0; i < 3; i += 1) assert.match((await submit(ctx, path, answers, visitor)).text, /Žádost odeslána/);
-  const fourth = await submit(ctx, path, answers, visitor);
-  assert.match(fourth.text, /nevyřízených žádostí/);
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM department_form_entries').get().n, 3);
-
-  const diego = await login(ctx, '2', READER);
-  assert.match((await submit(ctx, path, answers, diego)).text, /Žádost odeslána/);
-  assert.equal(ctx.db.prepare("SELECT author_name FROM department_form_entries WHERE author_id = '2'").get().author_name, 'EMT-1 Diego Ramirez');
+  assert.match((await submit(ctx, path, ANSWERS, visitor)).text, /zaznamenána/);
+  assert.match((await visit(ctx, path, { cookie: visitor })).text, /už odpověděli/);
+  await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Žádost o psychotesty', questions: QUESTIONS, accepting: true, onePerPerson: false });
+  for (let i = 0; i < 2; i += 1) assert.match((await submit(ctx, path, ANSWERS, visitor)).text, /zaznamenána/);
+  assert.match((await submit(ctx, path, ANSWERS, visitor)).text, /nevyřízených odpovědí/);
+  // an employee fills it with the intranet login
+  assert.match((await submit(ctx, path, ANSWERS, await login(ctx, '2', READER))).text, /zaznamenána/);
+  assert.equal(ctx.db.prepare("SELECT respondent_name FROM public_form_responses WHERE respondent_id = '2'").get().respondent_name, 'EMT-1 Diego Ramirez');
+  const copy = await call(ctx, chief, 'POST', '/api/department/public-forms/copy', { departmentId: 'kardiotest', id: formId });
+  assert.equal(ctx.db.prepare('SELECT accepting FROM public_forms WHERE id = ?').get(copy.body.id).accepting, 0, 'kopie je nezveřejněná');
+  assert.equal((await call(ctx, chief, 'DELETE', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId })).status, 200);
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM public_form_responses').get().n, 0);
 });
 
-test('přihlášení návštěvníka vrací jen na stránky formulářů a oddělení', async () => {
+test('přihlášení návštěvníka vrací jen na stránky formulářů, oddělení a kariéry', async () => {
   const ctx = makeEnv();
   const start = await visit(ctx, '/prihlaseni?next=https://zlo.example/');
   const state = new URL(start.headers.get('location')).searchParams.get('state');

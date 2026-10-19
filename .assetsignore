@@ -1,4 +1,6 @@
 _worker.js
+public-site.js
+public-forms.js
 .assetsignore
 wrangler.jsonc
 .dev.vars
