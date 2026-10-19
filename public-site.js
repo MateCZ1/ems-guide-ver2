@@ -134,7 +134,7 @@ export function createPublicSite(h) {
     ${turnstileOn(env) ? `<div class="cf-turnstile" data-sitekey="${esc(String(env.TURNSTILE_SITE_KEY).trim())}" data-language="cs"></div>` : ''}`;
 
   // ---------- page shell ----------
-  const NAV = [['/', 'Domů'], ['/aktuality', 'Aktuality'], ['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení'], ['/kariera', 'Kariéra'], ['/stiznosti', 'Stížnosti a pochvaly'], ['/kontakt', 'Kontakt']];
+  const NAV = [['/', 'Domů'], ['/aktuality', 'Aktuality'], ['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení'], ['/kariera', 'Kariéra'], ['/stiznosti', 'Stížnosti a pochvaly'], ['/kontakt', 'Kontakt'], ['/stav', 'Stav žádosti']];
   function page(env, settings, { title, path, body, description }) {
     ASSET_VERSION ||= Date.now().toString(36);
     const fullTitle = title ? `${title} | ${SITE_NAME}` : `${SITE_NAME} — nemocnice a záchranná služba Los Santos`;
@@ -165,7 +165,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
   <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="44" height="44"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
   <div><h3>Kontakt</h3><p>Tísňová linka <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><br>Recepce <a href="tel:${esc(settings.phone.replace(/[^\d+]/g, ''))}">${esc(settings.phone)}</a><br><a href="mailto:${esc(settings.email)}">${esc(settings.email)}</a></p></div>
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
-  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/stav">Stav požadavku</a></p></div>
+  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/stav">Stav žádosti</a></p></div>
 </div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div></footer>
 </body></html>`;
     return html;
@@ -791,7 +791,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   function noticeVariant(settings, kind, signedIn) {
     const k = NOTICE_KINDS[kind];
     const invite = signedIn && validInvite(settings.notify_invite) ? settings.notify_invite.trim() : '';
-    const later = `Po odeslání dostanete <b>ID požadavku</b>. Podle něj najdete stav ${k.whose} kdykoliv na stránce <a href="/stav" target="_blank" rel="noopener">Stav požadavku</a>.`;
+    const later = `Po odeslání dostanete <b>ID požadavku</b>. Podle něj najdete stav ${k.whose} kdykoliv na stránce <a href="/stav" target="_blank" rel="noopener">Stav žádosti</a>.`;
     if (invite) {
       return `<div data-variant="${kind}"><h2 id="ph-notify-t">Chcete dostávat oznámení?</h2>
         <p>${esc(k.lead)} Stačí se připojit na náš server s oznámeními. Připojení je dobrovolné.</p>
@@ -810,7 +810,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   const optionalLogin = (visitor, here, anonymityNote) => (visitor
     ? `<div class="ph-optin on">${visitorLine(visitor, here)}<p>Oznámení o vyřízení vám můžeme poslat, když se připojíte na náš server s oznámeními.</p></div>`
     : `<div class="ph-optin"><p><b>Chcete dostávat oznámení o vyřízení?</b> Přihlaste se svým online ID ještě před vyplněním — je to nepovinné.${anonymityNote ? ' Podání pak ale není anonymní.' : ''}</p><a class="ph-btn ghost small" href="/prihlaseni?next=${encodeURIComponent(here)}">${ID_ICON}Přihlásit se online ID</a></div>`);
-  const requestIdBox = (code, what) => `<p>ID ${what}:</p><p class="ph-code">${esc(code)}</p><p>Uložte si ho — podle něj najdete stav na stránce <a href="/stav?kod=${encodeURIComponent(code)}">Stav požadavku</a>.</p>`;
+  const requestIdBox = (code, what) => `<p>ID ${what}:</p><p class="ph-code">${esc(code)}</p><p>Uložte si ho — podle něj najdete stav na stránce <a href="/stav?kod=${encodeURIComponent(code)}">Stav žádosti</a>.</p>`;
 
   async function contactPage(request, env, { error = '', sent = null, values = {} } = {}) {
     const settings = await loadSettings(env);
@@ -895,7 +895,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return privateRespond(page(env, settings, { title: 'Kariéra', path: '/kariera', body }), error ? 400 : 200);
   }
 
-  // ---------- Stav požadavku: one lookup for every kind of request ----------
+  // ---------- Stav žádosti: one lookup for every kind of request ----------
   const MESSAGE_STATUS = { new: 'Přijata', done: 'Vyřízena' };
   async function findRequest(env, code) {
     const application = await env.DB.prepare('SELECT * FROM public_applications WHERE code = ?1').bind(code).first();
@@ -941,7 +941,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const found = !limited && /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code) ? await findRequest(env, code) : null;
     const row = found?.row;
     const updated = found ? (found.updatedAt || row.updated_at) : null;
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro veřejnost</p><h1>Stav požadavku</h1><p class="ph-lead">Zadejte ID požadavku, které jste dostali po odeslání přihlášky, žádosti, stížnosti, pochvaly nebo zprávy.</p></div></section>
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro veřejnost</p><h1>Stav žádosti</h1><p class="ph-lead">Zadejte ID požadavku, které jste dostali po odeslání přihlášky, žádosti, stížnosti, pochvaly nebo zprávy.</p></div></section>
 <section class="ph-section"><div class="ph-wrap ph-narrow">
   <form method="get" action="/stav" class="ph-card ph-form ph-inline-form">${field('ID požadavku', `<input name="kod" required maxlength="12" value="${esc(code)}" placeholder="ABCD-1234" autocapitalize="characters" autocomplete="off">`)}<button class="ph-btn" type="submit">Zobrazit</button></form>
   ${url.searchParams.get('chyba') ? `<div class="ph-error" role="alert">${esc(url.searchParams.get('chyba').slice(0, 200))}</div>` : ''}
@@ -954,7 +954,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     ${found.kind === 'career' && row.status === 'interview' && row.interview_at ? `<p><b>Pohovor:</b> ${esc(interviewWhen(row.interview_at))}${row.interview_place ? `, ${esc(row.interview_place)}` : ''}</p>` : ''}
     ${row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : '<p class="ph-muted">Zatím bez odpovědi. Jakmile ji napíšeme, objeví se tady.</p>'}</div>` : ''}
 </div></section>`;
-    return privateRespond(page(env, settings, { title: 'Stav požadavku', path: '/stav', body }));
+    return privateRespond(page(env, settings, { title: 'Stav žádosti', path: '/stav', body }));
   }
 
   async function complaintsPage(request, env, { error = '', sent = null, values = {} } = {}) {

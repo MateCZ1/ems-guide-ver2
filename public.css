@@ -278,15 +278,6 @@ main { display: block; }
   .ph-hero-inner { grid-template-columns: 1fr; gap: 32px; padding: 132px 28px 120px; }
   .ph-join { grid-template-columns: 1fr; padding: 36px; }
   .ph-foot-grid { grid-template-columns: 1fr 1fr; }
-  .ph-header-bar { flex-wrap: wrap; border-radius: 26px; }
-  .ph-menu-btn { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 999px; background: var(--soft); cursor: pointer; }
-  .ph-menu-btn span, .ph-menu-btn span::before, .ph-menu-btn span::after { content: ""; display: block; width: 18px; height: 2px; border-radius: 2px; background: var(--ink); position: relative; }
-  .ph-menu-btn span::before { position: absolute; top: -6px; }
-  .ph-menu-btn span::after { position: absolute; top: 6px; }
-  .ph-nav { display: none; width: 100%; flex-direction: column; align-items: stretch; padding: 6px 0 10px; }
-  .ph-nav a { padding: 12px 14px; }
-  .ph-nav .ph-staff { margin: 6px 0 0; text-align: center; }
-  .ph-menu-toggle:checked ~ .ph-nav { display: flex; }
 }
 @media (max-width: 760px) {
   .ph-wrap { padding-inline: 18px; }
@@ -459,3 +450,17 @@ textarea.pf-line { resize: vertical; min-height: 44px; line-height: 1.55; }
 .ph-dept-meta { display: flex; justify-content: space-between; gap: 10px; }
 .ph-dept-more { color: var(--brand); transition: transform .2s; }
 .ph-dept:hover .ph-dept-more { transform: translateX(3px); }
+
+/* the header menu folds into the button a bit earlier, so no label ever wraps */
+.ph-nav a { white-space: nowrap; }
+@media (max-width: 1240px) {
+  .ph-header-bar { flex-wrap: wrap; border-radius: 26px; }
+  .ph-menu-btn { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 999px; background: var(--soft); cursor: pointer; }
+  .ph-menu-btn span, .ph-menu-btn span::before, .ph-menu-btn span::after { content: ""; display: block; width: 18px; height: 2px; border-radius: 2px; background: var(--ink); position: relative; }
+  .ph-menu-btn span::before { position: absolute; top: -6px; }
+  .ph-menu-btn span::after { position: absolute; top: 6px; }
+  .ph-nav { display: none; width: 100%; flex-direction: column; align-items: stretch; padding: 6px 0 10px; }
+  .ph-nav a { padding: 12px 14px; }
+  .ph-nav .ph-staff { margin: 6px 0 0; text-align: center; }
+  .ph-menu-toggle:checked ~ .ph-nav { display: flex; }
+}
