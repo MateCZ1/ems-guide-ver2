@@ -231,10 +231,10 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
   };
   const deptCard = (d, full = false) => `<article class="ph-card ph-dept">
     <span class="ph-dept-ico">${deptIcon(d.name)}</span>
-    <h3>${full ? `<a href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a>` : esc(d.name)}</h3>
+    <h3><a class="ph-dept-link" href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a></h3>
     ${d.description ? `<p>${esc(full ? d.description : plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
     ${full && d.chief ? `<p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(d.chief)}</p>` : ''}
-    ${!full && d.members ? `<p class="ph-dept-meta">${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}
+    ${!full ? `<p class="ph-dept-meta"><span>${d.members ? `${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}` : ''}</span><span class="ph-dept-more" aria-hidden="true">Více →</span></p>` : ''}
     ${full && d.forms ? `<p class="ph-dept-forms"><a class="ph-btn small" href="/oddeleni/${esc(d.id)}#zadosti">Podat žádost online</a></p>` : ''}
   </article>`;
   const person = (l) => `<article class="ph-card ph-person">

@@ -449,3 +449,13 @@ textarea.pf-line { resize: vertical; min-height: 44px; line-height: 1.55; }
 .ph-slots .ph-btn { background: #fff; }
 .ph-none summary { cursor: pointer; color: var(--brand); font-weight: 700; font-size: 14.5px; }
 .ph-none .ph-form { margin-top: 10px; }
+/* the whole department card opens the department's page */
+.ph-dept { position: relative; }
+.ph-dept-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.ph-dept:hover .ph-dept-link { color: var(--brand); }
+.ph-dept-link:focus-visible { outline: none; }
+.ph-dept:has(.ph-dept-link:focus-visible) { outline: 3px solid rgba(20, 99, 255, .35); outline-offset: 3px; }
+.ph-dept-forms { position: relative; z-index: 1; }
+.ph-dept-meta { display: flex; justify-content: space-between; gap: 10px; }
+.ph-dept-more { color: var(--brand); transition: transform .2s; }
+.ph-dept:hover .ph-dept-more { transform: translateX(3px); }
