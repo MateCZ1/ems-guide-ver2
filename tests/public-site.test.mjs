@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-import { READER, ADMIN, makeEnv, login, call, discordFetch } from './support/real-worker.mjs';
+import { READER, ADMIN, SUPER, makeEnv, login, call, discordFetch } from './support/real-worker.mjs';
 
 async function visit(ctx, path, { method = 'GET', form = null, cookie = '' } = {}) {
   const original = globalThis.fetch;
@@ -162,4 +162,24 @@ test('zpráva vedení a stížnost: ID požadavku a stav na /stav; přihlášen�
   assert.equal(dm.body.dm.ok, true);
   assert.ok(ctx.sent.some((m) => m.channel === 'dm-4' && /Vaše pochvala/.test(m.content) && m.content.includes(complaint.code)));
   assert.equal((await visit(ctx, '/stav?kod=ZZZZ-ZZZZ')).text.includes('Pod tímto ID nic nemáme'), true);
+});
+
+test('vyplněné přihlášky, stížnosti i zprávy maže jen super admin; formuláře oddělení smaže i on', async () => {
+  const ctx = makeEnv();
+  const reader = await login(ctx, '4', READER);
+  await submit(ctx, '/kariera', { name: 'Lucie Dvořáková', age: '27', motivation: 'Pracovala jsem jako sestra a chci k záchranné službě.' }, reader);
+  await submit(ctx, '/stiznosti', { kind: 'complaint', body: 'Při převozu byl záchranář nepříjemný a neodpovídal.' });
+  await submit(ctx, '/kontakt', { name: 'Robert Hale', contact: '555-0101', subject: 'Dozor', body: 'Chceme domluvit zdravotní dozor na závod.' });
+  const admin = await login(ctx, '100', ADMIN);
+  const superAdmin = await login(ctx, '101', SUPER);
+  for (const [kind, table] of [['applications', 'public_applications'], ['complaints', 'public_complaints'], ['messages', 'public_messages']]) {
+    const { id, code } = ctx.db.prepare(`SELECT id, code FROM ${table}`).get();
+    assert.equal((await call(ctx, admin, 'DELETE', `/api/admin/public/${kind}`, { id })).status, 403, `${kind}: admin ne`);
+    assert.equal((await call(ctx, superAdmin, 'DELETE', `/api/admin/public/${kind}`, { id })).status, 200, `${kind}: super admin ano`);
+    assert.equal(ctx.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0);
+    assert.match((await visit(ctx, `/stav?kod=${code}`)).text, /Pod tímto ID nic nemáme/);
+  }
+  // a department's public form response: the super admin may delete it like the Chief
+  ctx.db.prepare("INSERT INTO public_form_responses (id, form_id, department_id, form_title, questions, answers, respondent_id, status, created_at, updated_at, code) VALUES ('r1', 'f1', 'kardiotest', 'Žádost', '[]', '{}', '9', 'new', 'x', 'x', 'AAAA-BBBB')").run();
+  assert.equal((await call(ctx, superAdmin, 'DELETE', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: 'r1' })).status, 200);
 });

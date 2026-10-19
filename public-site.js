@@ -1248,6 +1248,19 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return { type: 7, data: { content: `${base}\n\n🔄 **Požádali jste o jiný termín:** ${times}\nOzveme se vám s novým návrhem.`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } } };
   }
 
+  // only a super admin removes a sent application / complaint / message for good
+  // (a disciplinary record made from a complaint stays — it is its own record)
+  async function deleteInbox(request, env, session, kind) {
+    if (!session.superAdmin) return h.json({ ok: false, error: 'Mazat může jen super admin.' }, 403);
+    const table = { applications: 'public_applications', complaints: 'public_complaints', messages: 'public_messages' }[kind];
+    const row = await env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?1`).bind(String((await body(request)).id || '')).first();
+    if (!row) return h.json({ ok: false, error: 'Nenalezeno.' }, 404);
+    await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?1`).bind(row.id).run();
+    const what = kind === 'applications' ? `přihláška ${row.name}` : kind === 'complaints' ? `${row.kind === 'praise' ? 'pochvala' : 'stížnost'}${row.about_text ? ` (${row.about_text})` : ''}` : `zpráva ${row.name}: ${row.subject}`;
+    await h.logActivity(env, session, `public.${kind}_delete`, `${row.code || ''} ${what}`.trim(), null);
+    return h.json({ ok: true });
+  }
+
   async function adminRoute(request, env, session, url) {
     if (!url.pathname.startsWith('/api/admin/public')) return null;
     if (!h.isAdmin(session)) return deny();
@@ -1264,6 +1277,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const inbox = p.match(/^\/api\/admin\/public\/(applications|complaints|messages)$/);
     if (inbox && m === 'GET') return listInbox(env, inbox[1]);
     if (inbox && m === 'POST') return updateInbox(request, env, session, inbox[1]);
+    if (inbox && m === 'DELETE') return deleteInbox(request, env, session, inbox[1]);
     return h.json({ ok: false, error: 'Neznámá akce.' }, 404);
   }
 

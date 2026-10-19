@@ -8779,7 +8779,7 @@
                   <select name="discordId" aria-label="Zaměstnanec"><option value="">— vyber zaměstnance —</option>${roster.map((m) => `<option value="${escapeHtml(m.discordId)}"${m.discordId === row.aboutDiscordId ? ' selected' : ''}>${escapeHtml(m.callsign)} ${escapeHtml(m.fullName)}</option>`).join('')}</select>
                   <select name="toDiscipline" aria-label="Typ záznamu"><option value="">nezapisovat</option><option value="note">jako poznámku</option><option value="reprimand">jako napomenutí</option><option value="warning">jako písemné varování</option></select></div>`) : ''}
             <label class="wide pw-check"><input type="checkbox" name="sendDm"${row.discordId ? ' checked' : ' disabled'}> Poslat oznámení <small>${row.discordId ? `soukromá zpráva od bota — dojde jen tomu, kdo se připojil na server s oznámeními${kind === 'applications' ? '; u stavu „Pozvánka na pohovor“ s termínem a tlačítky pro potvrzení' : ''}` : 'odesílatel nebyl přihlášený online ID — stav uvidí jen podle ID'}${row.dmStatus ? ` · poslední: ${row.dmStatus === 'sent' ? 'doručeno' : `<b class="pw-dm-fail">nedoručeno</b>`}` : ''}</small></label>
-            <div class="wide pw-save"><button type="submit" class="btn primary small">Uložit</button>${row.updatedBy ? `<small>Naposledy upravil/a ${escapeHtml(row.updatedBy)} ${escapeHtml(pwDate(row.updatedAt))}</small>` : ''}</div>
+            <div class="wide pw-save"><button type="submit" class="btn primary small">Uložit</button>${state.isSuperAdmin ? `<button type="button" class="btn ghost small danger" data-pw-delete-item="${escapeHtml(row.id)}">Smazat</button>` : ''}${row.updatedBy ? `<small>Naposledy upravil/a ${escapeHtml(row.updatedBy)} ${escapeHtml(pwDate(row.updatedAt))}</small>` : ''}</div>
           </form>`;
       return `<details class="pw-item"${row.status === 'new' ? ' open' : ''}>
         <summary><span class="pw-status ${PW_STATUS_CLASS[row.status] || ''}">${escapeHtml(statuses[row.status] || row.status)}</span><span class="pw-head">${head}</span><time>${escapeHtml(pwDate(row.createdAt))}</time>${row.code ? `<code>${escapeHtml(row.code)}</code>` : ''}</summary>
@@ -8787,6 +8787,11 @@
       </details>`;
     };
     list.innerHTML = `<p class="edit-note">${intro}</p>${data.items.length ? `<div class="pw-list">${data.items.map(item).join('')}</div>` : '<div class="empty-card">Zatím tu nic není.</div>'}`;
+    const noun = { applications: 'přihlášku', complaints: 'podání', messages: 'zprávu' }[kind];
+    $$('[data-pw-delete-item]', list).forEach((button) => button.onclick = async () => {
+      if (!confirm(`Opravdu trvale smazat tuhle ${noun}? Nejde to vrátit a odesílatel ji pak nenajde ani podle ID.`)) return;
+      try { await postJson(`/api/admin/public/${kind}`, { id: button.dataset.pwDeleteItem }, 'DELETE'); showToast('Smazáno.'); pwReload(); } catch (error) { pwFail(error); }
+    });
     $$('[data-pw-item]', list).forEach((form) => form.onsubmit = async (event) => {
       event.preventDefault();
       const f = event.currentTarget.elements;
