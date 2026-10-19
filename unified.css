@@ -1,0 +1,167 @@
+/* Sjednocený designový jazyk intranetu s veřejným webem (public.css):
+   písmo Plus Jakarta Sans, nemocniční modrá + tyrkysová, tmavě modrý postranní
+   panel, plovoucí horní lišta, bílé karty s měkkým stínem a zaoblená tlačítka.
+   Načítá se až po styles.css a přepisuje hlavně barevné tokeny. */
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f6fa;
+  --bg-deep: #eaf0f6;
+  --panel: #ffffff;
+  --panel-solid: #ffffff;
+  --panel-soft: #f3f6fa;
+  --line: #e3e9f0;
+  --line-strong: #d0dae5;
+  --text: #0b1726;
+  --muted: #5d6f83;
+  --subtle: #8496aa;
+  --accent: #1463ff;
+  --accent-strong: #0b4fd8;
+  --accent-soft: #e9f0ff;
+  --blue: #1463ff;
+  --blue-soft: #e9f0ff;
+  --red: #e11d48;
+  --red-soft: #ffe8ee;
+  --amber: #b7791f;
+  --amber-soft: #fff3d6;
+  --purple: #6d4fd8;
+  --pink: #c2337f;
+  --pink-soft: #fde7f2;
+  --cyan: #0b9e92;
+  --cyan-soft: #e3f7f5;
+  --shadow: 0 1px 2px rgba(11, 23, 38, .05), 0 12px 32px -14px rgba(11, 23, 38, .2);
+  --sheen: rgba(20, 99, 255, .1);
+  --toast-shadow: rgba(11, 23, 38, .22);
+  --body-text: #33475b;
+  --radius: 20px;
+  --font: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --u-navy: #071a2f;
+  --u-navy-2: #0c2a4a;
+  --u-teal: #0fb5a6;
+  --u-card-shadow: 0 1px 2px rgba(11, 23, 38, .04), 0 10px 28px -16px rgba(11, 23, 38, .22);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #061426;
+  --bg-deep: #04101f;
+  --panel: #0b2038;
+  --panel-solid: #0b2038;
+  --panel-soft: #0f2846;
+  --line: rgba(160, 190, 225, .12);
+  --line-strong: rgba(160, 190, 225, .22);
+  --text: #eef4fb;
+  --muted: #9bb0c7;
+  --subtle: #6f88a3;
+  --accent: #5b93ff;
+  --accent-strong: #3f7bff;
+  --accent-soft: rgba(91, 147, 255, .14);
+  --blue: #5b93ff;
+  --blue-soft: rgba(91, 147, 255, .14);
+  --red: #ff6b85;
+  --red-soft: rgba(255, 107, 133, .13);
+  --amber: #ffc163;
+  --amber-soft: rgba(255, 193, 99, .13);
+  --cyan: #45d6c8;
+  --cyan-soft: rgba(69, 214, 200, .13);
+  --body-text: #c7d5e5;
+  --shadow: 0 28px 70px rgba(0, 0, 0, .35);
+  --u-card-shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 16px 34px -20px rgba(0, 0, 0, .6);
+}
+
+body { font-family: var(--font); background: var(--bg); }
+h1, h2, h3 { font-family: var(--display); letter-spacing: -.025em; font-weight: 800; }
+.ambient { display: none; }
+
+/* ---------- postranní panel: tmavě modrý jako úvod veřejného webu ---------- */
+.sidebar {
+  --text: #ffffff;
+  --muted: rgba(255, 255, 255, .7);
+  --subtle: rgba(255, 255, 255, .45);
+  --panel: rgba(255, 255, 255, .07);
+  --panel-soft: rgba(255, 255, 255, .1);
+  --line: rgba(255, 255, 255, .1);
+  --line-strong: rgba(255, 255, 255, .2);
+  --accent: #7fe3d8;
+  --accent-soft: rgba(127, 227, 216, .13);
+  --bg-deep: rgba(255, 255, 255, .06);
+  color: #fff;
+  border-right: 0;
+  background:
+    radial-gradient(420px 300px at 0% 0%, rgba(20, 99, 255, .35), transparent 70%),
+    radial-gradient(380px 300px at 100% 100%, rgba(15, 181, 166, .22), transparent 70%),
+    linear-gradient(180deg, #06182b 0%, #0a2a4c 100%);
+  backdrop-filter: none;
+}
+.sidebar .brand b { font-family: var(--display); letter-spacing: .1em; }
+.sidebar .brand img { box-shadow: 0 10px 24px rgba(0, 0, 0, .3); }
+.sidebar .nav-link { border-radius: 12px; font-weight: 600; }
+.sidebar .nav-link.active { color: #fff; background: rgba(255, 255, 255, .12); box-shadow: inset 3px 0 0 #7fe3d8; }
+.sidebar .nav-sublink.active { color: #fff; background: rgba(255, 255, 255, .1); }
+.sidebar .nav-heading, .sidebar .nav-label, .sidebar .nav-sub-heading { color: rgba(255, 255, 255, .42); }
+.sidebar .sidebar-search { border-color: rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .07); color: rgba(255, 255, 255, .7); }
+.sidebar .sidebar-search-icon { color: #7fe3d8; }
+.sidebar kbd { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .16); color: rgba(255, 255, 255, .7); }
+
+/* ---------- horní lišta: plovoucí jako hlavička veřejného webu ---------- */
+.topbar {
+  margin: 12px clamp(12px, 2vw, 28px) 0;
+  min-height: 64px;
+  padding: 8px 10px 8px 18px;
+  border: 1px solid color-mix(in srgb, var(--panel) 70%, transparent);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+  box-shadow: 0 8px 30px -12px rgba(7, 26, 47, .25);
+  top: 12px;
+}
+.icon-btn { border-radius: 999px; border-color: var(--line); background: var(--panel-soft); }
+.user-panel { border-left-color: var(--line); }
+.user-avatar { background: linear-gradient(145deg, #1463ff, #0fb5a6); }
+
+/* ---------- typografie a záhlaví stránek ---------- */
+.eyebrow, .kicker { color: var(--cyan); font-size: 11.5px; letter-spacing: .14em; }
+.eyebrow span { background: var(--cyan); }
+.special-head { position: relative; padding: 40px 0 28px; }
+.special-head h1 { font-size: clamp(34px, 4.4vw, 56px); }
+.special-head p { color: var(--muted); font-size: 16.5px; }
+
+/* ---------- karty: bílé s měkkým stínem ---------- */
+.content-block, .empty-card, .pw-card, .pw-item, .pw-row, .discipline-item, .roster-row, .guide-roles div, .perm-wrap,
+.home-card, .dash-card, .dept-card, .vehicle-card, .calendar-event, .admin-card, .bot-settings-group, .stat-card, .widget, .dept-widget, .profile-card,
+[class$="-card"]:not(.ph-card):not(.empty-card) {
+  box-shadow: var(--u-card-shadow);
+}
+.content-block, .roster-row, .pw-card, .bot-settings-group { border: 1px solid var(--line); background: var(--panel); }
+.empty-card { border-style: solid; background: var(--panel); }
+
+/* ---------- tlačítka: zaoblená, hlavní modré ---------- */
+.btn { border-radius: 999px; font-weight: 700; letter-spacing: 0; }
+.btn.primary { background: var(--accent); color: #fff; box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--accent) 85%, transparent); }
+.btn.primary:hover { background: var(--accent-strong); }
+.btn.ghost { background: var(--panel); border-color: var(--line-strong); }
+.btn-save, .edit-btn { border-radius: 999px; }
+.btn-save { background: var(--accent); color: #fff; }
+
+/* ---------- formulářová pole: měkká jako na webu ---------- */
+main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+main select, main textarea {
+  border-radius: 12px;
+  border-color: transparent;
+  background: var(--panel-soft);
+  color: var(--text);
+}
+main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
+main select:focus, main textarea:focus {
+  border-color: var(--accent);
+  background: var(--panel);
+  outline: none;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* ---------- drobnosti ---------- */
+.count-badge, .nav-badge { border-radius: 999px; }
+.admin-subtab { border-radius: 999px; }
+.admin-subtab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, white); outline-offset: 2px; }
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }

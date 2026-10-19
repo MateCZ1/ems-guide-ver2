@@ -15583,7 +15583,7 @@
     });
     document.addEventListener('click', () => { if ($('#userMenu')) $('#userMenu').hidden = true; });
     $('#userMenuTheme').onclick = () => {
-      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       document.documentElement.dataset.theme = next;
       localStorage.setItem('ems-theme', next);
     };
