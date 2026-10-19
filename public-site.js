@@ -469,10 +469,36 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
 
   // bell for the department's Chiefs (and deputies with the forms right) +
   // the Discord channel, pinging the department's role (its Chiefs without one)
+  // who handles a form's answers: the Chief (and admins) always, plus the deputies
+  // with the forms right (unless switched off) and the members the Chief picked
+  const parseHandlers = (raw) => {
+    try {
+      const value = JSON.parse(raw || 'null');
+      if (value && typeof value === 'object') return { deputies: value.deputies !== false, members: Array.isArray(value.members) ? value.members.map(String) : [] };
+    } catch { /* default */ }
+    return { deputies: true, members: [] };
+  };
+  async function cleanHandlers(env, departmentId, input) {
+    const wanted = [...new Set((Array.isArray(input?.members) ? input.members : []).map(String).filter((id) => /^\d{1,25}$/.test(id)))].slice(0, 50);
+    let members = [];
+    if (wanted.length) {
+      const { results } = await env.DB.prepare(`SELECT discord_id FROM roster_member_departments WHERE department_id = ?1 AND discord_id IN (${wanted.map((_, i) => `?${i + 2}`).join(', ')})`).bind(departmentId, ...wanted).all();
+      const inDepartment = new Set((results || []).map((row) => String(row.discord_id)));
+      members = wanted.filter((id) => inDepartment.has(id));
+    }
+    const deputies = input?.deputies !== false;
+    return deputies && !members.length ? null : JSON.stringify({ deputies, members });
+  }
+  async function formHandlerIds(env, form) {
+    const handlers = parseHandlers(form.handlers);
+    const leaders = await h.departmentLeaders(env, form.department_id, handlers.deputies ? 'forms' : '-chiefs-only-');
+    return [...new Set([...leaders, ...handlers.members])];
+  }
+
   async function tellDepartment(env, form, name, visitor, responseId) {
     try {
       const link = `department/${form.department_id}/public-forms/${form.id}~r-${responseId}`;
-      const leaders = await h.departmentLeaders(env, form.department_id, 'forms');
+      const leaders = await formHandlerIds(env, form);
       for (const discordId of leaders) await h.notify(env, discordId, 'department_form', `🌐 Nová odpověď na veřejný formulář „${form.title}“ od ${name}.`, link);
       const role = /^\d{5,25}$/.test(form.discord_role_id || '') ? String(form.discord_role_id) : null;
       const who = visitor.username ? `${name} (@${visitor.username})` : name;
@@ -498,8 +524,15 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const input = method === 'GET' ? Object.fromEntries(url.searchParams) : await body(request);
     const departmentId = String(input.departmentId || '');
     const canBuild = await h.canEditDepartment(env, session, departmentId);
-    const canHandle = canBuild || await h.canDepartment(env, session, departmentId, 'forms');
-    if (!departmentId || !canHandle) return h.json({ ok: false, error: 'Veřejné formuláře spravuje Chief oddělení.' }, 403);
+    const formsDeputy = canBuild || await h.canDepartment(env, session, departmentId, 'forms');
+    const handles = (row) => {
+      if (canBuild) return true;
+      const handlers = parseHandlers(row?.handlers);
+      return (handlers.deputies && formsDeputy) || handlers.members.includes(String(session.sub));
+    };
+    const pickedSomewhere = !formsDeputy && departmentId && await env.DB.prepare('SELECT 1 FROM public_forms WHERE department_id = ?1 AND handlers LIKE ?2').bind(departmentId, `%"${session.sub}"%`).first();
+    if (!departmentId || !(formsDeputy || pickedSomewhere)) return h.json({ ok: false, error: 'Veřejné formuláře spravuje Chief oddělení.' }, 403);
+    const notHandler = () => h.json({ ok: false, error: 'Odpovědi tohoto formuláře nespravuješ.' }, 403);
     const onlyBuilder = () => h.json({ ok: false, error: 'Formuláře upravuje Chief oddělení.' }, 403);
     const path = url.pathname.slice('/api/department/public-forms'.length);
     const ownForm = async (id) => env.DB.prepare('SELECT * FROM public_forms WHERE id = ?1 AND department_id = ?2').bind(String(id || ''), departmentId).first();
@@ -510,14 +543,15 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         env.DB.prepare("SELECT form_id, COUNT(*) AS n, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS waiting FROM public_form_responses WHERE department_id = ?1 GROUP BY form_id").bind(departmentId).all(),
       ]);
       const byForm = new Map((counts || []).map((row) => [row.form_id, row]));
-      return h.json({ ok: true, canBuild, types: QUESTION_TYPES, forms: (forms || []).map((row) => formSummaryRow(row, byForm.get(row.id))) });
+      return h.json({ ok: true, canBuild, types: QUESTION_TYPES, forms: (forms || []).filter(handles).map((row) => formSummaryRow(row, byForm.get(row.id))) });
     }
     if (path === '/one' && method === 'GET') {
       const row = await ownForm(input.id);
       if (!row) return h.json({ ok: false, error: 'Formulář nenalezen.' }, 404);
+      if (!handles(row)) return notHandler();
       const { results } = await env.DB.prepare("SELECT * FROM public_form_responses WHERE form_id = ?1 ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'progress' THEN 1 ELSE 2 END, created_at DESC LIMIT 500").bind(row.id).all();
       const responses = (results || []).map(responseView);
-      const form = { id: row.id, title: row.title, description: row.description || '', questions: JSON.parse(row.questions || '[]'), accepting: Boolean(row.accepting), confirmation: row.confirmation || '', onePerPerson: Boolean(row.one_per_person), updatedAt: row.updated_at, updatedBy: row.updated_by_name || row.created_by_name || '' };
+      const form = { id: row.id, title: row.title, description: row.description || '', questions: JSON.parse(row.questions || '[]'), accepting: Boolean(row.accepting), confirmation: row.confirmation || '', onePerPerson: Boolean(row.one_per_person), handlers: parseHandlers(row.handlers), updatedAt: row.updated_at, updatedBy: row.updated_by_name || row.created_by_name || '' };
       return h.json({ ok: true, canBuild, types: QUESTION_TYPES, statuses: RESPONSE_STATUS, form, responses, summary: summarize(publicQuestions(form.questions), responses), url: `/formular/${row.id}` });
     }
     if (path === '' && method === 'POST') {
@@ -527,19 +561,19 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       const questions = cleanQuestions(input.questions);
       const accepting = input.accepting === true ? 1 : 0;
       if (accepting && !publicQuestions(questions).some((q) => q.type !== 'section')) return h.json({ ok: false, error: 'Než formulář zveřejníš, přidej aspoň jednu otázku.' }, 400);
-      const fields = [title, String(input.description || '').trim().slice(0, 3000) || null, JSON.stringify(questions), accepting, String(input.confirmation || '').trim().slice(0, 1000) || null, input.onePerPerson === true ? 1 : 0];
+      const fields = [title, String(input.description || '').trim().slice(0, 3000) || null, JSON.stringify(questions), accepting, String(input.confirmation || '').trim().slice(0, 1000) || null, input.onePerPerson === true ? 1 : 0, await cleanHandlers(env, departmentId, input.handlers)];
       const at = nowIso();
       const who = session.displayName || null;
       if (input.id) {
         const row = await ownForm(input.id);
         if (!row) return h.json({ ok: false, error: 'Formulář nenalezen.' }, 404);
-        await env.DB.prepare('UPDATE public_forms SET title = ?2, description = ?3, questions = ?4, accepting = ?5, confirmation = ?6, one_per_person = ?7, updated_at = ?8, updated_by_name = ?9 WHERE id = ?1').bind(row.id, ...fields, at, who).run();
+        await env.DB.prepare('UPDATE public_forms SET title = ?2, description = ?3, questions = ?4, accepting = ?5, confirmation = ?6, one_per_person = ?7, handlers = ?8, updated_at = ?9, updated_by_name = ?10 WHERE id = ?1').bind(row.id, ...fields, at, who).run();
         await h.logActivity(env, session, 'department.public_form_update', title, { departmentId });
         return h.json({ ok: true, id: row.id, questions });
       }
       const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS n FROM public_forms WHERE department_id = ?1').bind(departmentId).first();
       const id = crypto.randomUUID();
-      await env.DB.prepare('INSERT INTO public_forms (id, department_id, title, description, questions, accepting, confirmation, one_per_person, sort_order, created_at, created_by_name, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?10, ?11)')
+      await env.DB.prepare('INSERT INTO public_forms (id, department_id, title, description, questions, accepting, confirmation, one_per_person, handlers, sort_order, created_at, created_by_name, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?11, ?12)')
         .bind(id, departmentId, ...fields, (last?.n || 0) + 10, at, who).run();
       await h.logActivity(env, session, 'department.public_form_create', title, { departmentId });
       return h.json({ ok: true, id, questions });
@@ -550,8 +584,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (!row) return h.json({ ok: false, error: 'Formulář nenalezen.' }, 404);
       const id = crypto.randomUUID();
       const at = nowIso();
-      await env.DB.prepare('INSERT INTO public_forms (id, department_id, title, description, questions, accepting, confirmation, one_per_person, sort_order, created_at, created_by_name, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, ?9, ?10, ?9, ?10)')
-        .bind(id, departmentId, `Kopie — ${row.title}`.slice(0, 150), row.description, row.questions, row.confirmation, row.one_per_person, row.sort_order + 1, at, session.displayName || null).run();
+      await env.DB.prepare('INSERT INTO public_forms (id, department_id, title, description, questions, accepting, confirmation, one_per_person, handlers, sort_order, created_at, created_by_name, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, ?9, ?10, ?11, ?10, ?11)')
+        .bind(id, departmentId, `Kopie — ${row.title}`.slice(0, 150), row.description, row.questions, row.confirmation, row.one_per_person, row.handlers, row.sort_order + 1, at, session.displayName || null).run();
       return h.json({ ok: true, id });
     }
     if (path === '' && method === 'DELETE') {
@@ -566,8 +600,9 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       return h.json({ ok: true });
     }
     if (path === '/response' && (method === 'POST' || method === 'DELETE')) {
-      const row = await env.DB.prepare('SELECT r.*, f.title AS current_title FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.id = ?1 AND r.department_id = ?2').bind(String(input.id || ''), departmentId).first();
+      const row = await env.DB.prepare('SELECT r.*, f.title AS current_title, f.handlers FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.id = ?1 AND r.department_id = ?2').bind(String(input.id || ''), departmentId).first();
       if (!row) return h.json({ ok: false, error: 'Odpověď nenalezena.' }, 404);
+      if (!handles(row)) return notHandler();
       if (method === 'DELETE') {
         await env.DB.prepare('DELETE FROM public_form_responses WHERE id = ?1').bind(row.id).run();
         await h.logActivity(env, session, 'department.public_form_response_delete', `${row.form_title}: ${row.respondent_name}`, { departmentId });

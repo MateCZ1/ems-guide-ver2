@@ -4510,6 +4510,8 @@ async function getDepartmentPage(request, env, session) {
     // what this person may do here: everything for the Chief/admin, the picked rights for a deputy
     myRights: canEdit ? Object.keys(DEPUTY_RIGHTS) : [...(myDeputy || [])],
     isDeputy: !canEdit && Boolean(myDeputy?.size),
+    // picked by the Chief to handle the answers of some public form (Veřejné formuláře)
+    publicFormHandler: !canEdit && Boolean(await env.DB.prepare('SELECT 1 FROM public_forms WHERE department_id = ?1 AND handlers LIKE ?2').bind(departmentId, `%"${session.sub}"%`).first()),
     members: (memberRows || []).map((row) => ({
       discordId: row.discord_id,
       callsign: `${row.tag}-${row.number}`,

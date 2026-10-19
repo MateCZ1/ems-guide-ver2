@@ -3999,3 +3999,10 @@ html { scrollbar-gutter: stable; }
   .gf-bars li { grid-template-columns: 1fr auto; }
   .gf-bar-track { grid-column: 1 / -1; grid-row: 2; }
 }
+.gf-handlers { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.gf-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.gf-person { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-size: 13.5px; }
+.gf-person:hover { border-color: var(--line-strong); }
+.gf-person:has(input:checked) { border-color: var(--blue); background: var(--blue-soft); }
+.gf-person input { width: 16px; height: 16px; accent-color: var(--blue); flex: none; }
+.gf-person em { font-style: normal; font-size: 11px; color: var(--muted); }

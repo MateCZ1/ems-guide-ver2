@@ -197,3 +197,37 @@ test('přihlášení návštěvníka vrací jen na stránky formulářů, odděl
   assert.equal(out.headers.get('location'), '/');
   assert.ok(out.headers.getSetCookie().some((v) => v.startsWith('ems_visitor=;')));
 });
+
+test('Chief vybere, kdo spravuje odpovědi: vybraný člen formulář vidí a vyřizuje, ostatní ne; zástupce jde vypnout', async () => {
+  const ctx = makeEnv();
+  const { chief, formId } = await publicForm(ctx);
+  // Diego (2) is a plain member, Olga (4) joins the department as a deputy with the forms right
+  ctx.db.prepare("INSERT INTO roster_member_departments (discord_id, department_id, is_chief, assigned_at) VALUES ('4', 'kardiotest', 0, '2026-01-01T00:00:00Z')").run();
+  ctx.db.prepare(`INSERT INTO department_deputies (department_id, discord_id, rights, appointed_at) VALUES ('kardiotest', '4', '["forms"]', '2026-01-01T00:00:00Z')`).run();
+  const other = await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Jiný formulář', questions: QUESTIONS });
+  const diego = await login(ctx, '2', READER);
+  const olga = await login(ctx, '4', READER);
+  assert.equal((await call(ctx, diego, 'GET', '/api/department/public-forms?departmentId=kardiotest')).status, 403, 'bez výběru nic');
+  assert.equal((await call(ctx, diego, 'GET', '/api/department?id=kardiotest')).body.publicFormHandler, false);
+
+  // Diego picked, deputies switched off; a stranger from another department can't be picked
+  await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Žádost o psychotesty', questions: QUESTIONS, accepting: true, handlers: { deputies: false, members: ['2', '101'] } });
+  assert.deepEqual(JSON.parse(ctx.db.prepare('SELECT handlers FROM public_forms WHERE id = ?').get(formId).handlers), { deputies: false, members: ['2'] });
+  assert.equal((await call(ctx, diego, 'GET', '/api/department?id=kardiotest')).body.publicFormHandler, true, 'v menu uvidí Veřejné formuláře');
+  const diegoList = (await call(ctx, diego, 'GET', '/api/department/public-forms?departmentId=kardiotest')).body;
+  assert.deepEqual(diegoList.forms.map((f) => f.id), [formId], 'jen svůj formulář');
+  assert.equal(diegoList.canBuild, false);
+  assert.equal((await call(ctx, diego, 'GET', `/api/department/public-forms/one?departmentId=kardiotest&id=${other.body.id}`)).status, 403);
+  assert.equal((await call(ctx, diego, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Přejmenováno', questions: QUESTIONS })).status, 403, 'upravovat nesmí');
+  assert.equal((await call(ctx, olga, 'GET', `/api/department/public-forms/one?departmentId=kardiotest&id=${formId}`)).status, 403, 'zástupce vypnutý');
+  assert.equal((await call(ctx, olga, 'GET', `/api/department/public-forms/one?departmentId=kardiotest&id=${other.body.id}`)).status, 200, 'u jiného formuláře zástupce dál smí');
+
+  // a new answer: the bell goes to the Chief and Diego, not to the deputy
+  const visitor = await visitorLogin(ctx, `/formular/${formId}`, '777000111222333', 'jana.n');
+  await submit(ctx, `/formular/${formId}`, ANSWERS, visitor);
+  const told = ctx.db.prepare("SELECT discord_id FROM notifications WHERE kind = 'department_form'").all().map((row) => row.discord_id).sort();
+  assert.deepEqual(told, ['2', '3']);
+  const response = ctx.db.prepare('SELECT id FROM public_form_responses').get();
+  assert.equal((await call(ctx, diego, 'POST', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id, status: 'progress' })).status, 200, 'vyřizuje');
+  assert.equal((await call(ctx, olga, 'POST', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id, status: 'done' })).status, 403);
+});

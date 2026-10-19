@@ -9884,7 +9884,7 @@
     if (nodeId === 'people') return renderDepartmentPeople(departmentPageCache.subId);
     if (nodeId === 'messages') return renderDepartmentMessages(departmentPageCache.subId);
     if (nodeId === 'forms') return renderDepartmentForms(departmentPageCache.subId);
-    if (nodeId === 'public-forms' && deptCan('forms')) return renderDepartmentPublicForms(departmentPageCache.subId);
+    if (nodeId === 'public-forms' && (deptCan('forms') || departmentPageCache.publicFormHandler)) return renderDepartmentPublicForms(departmentPageCache.subId);
     if (nodeId === 'permissions') return renderDepartmentPermissions();
     if (nodeId === 'activity' && deptCan('activity')) return renderDepartmentActivity();
     if (nodeId === 'deputies' && departmentPageCache.canEdit) return renderDepartmentDeputies();
@@ -10149,7 +10149,7 @@
         ${link('rules', 'scale', 'Předpisy', badge(pending.rules ? 1 : 0, 'Nová verze k potvrzení'))}
         ${link('messages', 'mail', deptCan('messages') ? 'Zprávy od členů' : 'Zpráva chiefovi')}
         ${link('forms', 'note', 'Formuláře')}
-        ${deptCan('forms') ? link('public-forms', 'globe', 'Veřejné formuláře') : ''}
+        ${deptCan('forms') || departmentPageCache.publicFormHandler ? link('public-forms', 'globe', 'Veřejné formuláře') : ''}
         ${link('progress', 'checklist', 'Postup')}
         ${link('permissions', 'award', 'Oprávnění')}
         ${deptCan('activity') ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
@@ -10785,7 +10785,7 @@
     try {
       const response = await fetch('/api/department/public-forms', {
         method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ departmentId: st.departmentId, id: form.id, title: form.title, description: form.description, questions: form.questions, accepting: form.accepting, confirmation: form.confirmation, onePerPerson: form.onePerPerson }),
+        body: JSON.stringify({ departmentId: st.departmentId, id: form.id, title: form.title, description: form.description, questions: form.questions, accepting: form.accepting, confirmation: form.confirmation, onePerPerson: form.onePerPerson, handlers: form.handlers }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
@@ -11029,9 +11029,18 @@
         <label class="gf-setting"><span><b>Jedna odpověď na osobu</b><small>Každý Discord účet může formulář odeslat jen jednou. Jinak může mít najednou až 3 nevyřízené odpovědi.</small></span><span class="gf-switch"><input type="checkbox" id="gfSetOne"${form.onePerPerson ? ' checked' : ''}><span></span></span></label>
       </div>
       <div class="gf-card">
+        <h3>Kdo spravuje odpovědi</h3>
+        <p class="gf-note">Vybraní lidé uvidí tenhle formulář ve Veřejných formulářích oddělení, dostanou upozornění na novou odpověď a můžou odpovědi vyřizovat. Formulář samotný upravuje jen Chief. Ty a správci webu odpovědi vidíte vždy.</p>
+        <label class="gf-setting"><span><b>Zástupci s právem „Kontrolovat vyplněné formuláře“</b><small>${(() => { const n = departmentPageCache.members.filter((m) => m.isDeputy).length; return n ? `${czechCount(n, 'zástupce', 'zástupci', 'zástupců')} v oddělení — právo se nastavuje v sekci Zástupci.` : 'Oddělení zatím nemá zástupce.'; })()}</small></span><span class="gf-switch"><input type="checkbox" id="gfSetDeputies"${form.handlers?.deputies !== false ? ' checked' : ''}><span></span></span></label>
+        <div class="gf-handlers">
+          <b>Další lidé z oddělení</b>
+          ${departmentPageCache.members.filter((m) => !m.isChief).length ? `<div class="gf-people">${departmentPageCache.members.filter((m) => !m.isChief).map((m) => `<label class="gf-person"><input type="checkbox" data-gf-handler="${escapeHtml(m.discordId)}"${(form.handlers?.members || []).includes(m.discordId) ? ' checked' : ''}><span><b>${escapeHtml(m.callsign)}</b> ${escapeHtml(m.fullName)}${m.isDeputy ? ' <em>zástupce</em>' : ''}</span></label>`).join('')}</div>` : '<p class="gf-note">V oddělení zatím nikdo další není.</p>'}
+        </div>
+      </div>
+      <div class="gf-card">
         <h3>Po odeslání</h3>
-        <label class="qa-field"><span>Potvrzovací zpráva</span><textarea id="gfSetConfirm" rows="3" maxlength="1000" placeholder="Vaše odpověď byla zaznamenána. Oddělení se vám ozve na Discordu.">${escapeHtml(form.confirmation)}</textarea></label>
-        <p class="gf-note">Odpověď přijde do záložky Odpovědi, Chiefovi a zástupcům s právem na formuláře do zvonečku a do Discordu s označením role oddělení. Odpovídající uvidí stav a tvou odpověď na stránce formuláře.</p>
+        <label class="qa-field"><span>Potvrzovací zpráva</span><textarea id="gfSetConfirm" rows="3" maxlength="1000" placeholder="Vaše odpověď byla zaznamenána.">${escapeHtml(form.confirmation)}</textarea></label>
+        <p class="gf-note">Odpověď přijde do záložky Odpovědi, do zvonečku lidem, kteří odpovědi spravují (viz výš), a do Discordu s označením role oddělení. Odesílatel dostane ID požadavku a stav i tvou odpověď uvidí na webu.</p>
       </div>
       <div class="gf-card">
         <h3>Formulář</h3>
@@ -11043,6 +11052,12 @@
     </div>`;
     $('#gfSetAccepting').onchange = (event) => { form.accepting = event.target.checked; const top = $('#gfAccepting'); if (top) { top.checked = form.accepting; top.parentElement.lastChild.textContent = form.accepting ? 'Na webu' : 'Nezveřejněný'; } gfTouch(true); };
     $('#gfSetOne').onchange = (event) => { form.onePerPerson = event.target.checked; gfTouch(true); };
+    const handlersChanged = () => {
+      form.handlers = { deputies: $('#gfSetDeputies').checked, members: $$('[data-gf-handler]', host).filter((box) => box.checked).map((box) => box.dataset.gfHandler) };
+      gfTouch(true);
+    };
+    $('#gfSetDeputies').onchange = handlersChanged;
+    $$('[data-gf-handler]', host).forEach((box) => box.onchange = handlersChanged);
     $('#gfSetConfirm').oninput = (event) => { form.confirmation = event.target.value; gfTouch(); };
     $('#gfCopy').onclick = async () => {
       await gfFlush();
