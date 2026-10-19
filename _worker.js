@@ -1,3 +1,4 @@
+import { createPublicSite } from './public-site.js';
 const API = 'https://discord.com/api/v10';
 const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -12,6 +13,11 @@ const REALM_ROLES = {
 };
 const ALL_ACCESS_ROLE = '1539150568981794827';
 const SUPER_ADMIN_ROLE = '1539518101597462669';
+
+// The public hospital website (no login) lives in public-site.js; it gets the
+// worker's helpers on first use.
+let publicSiteInstance = null;
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -78,8 +84,12 @@ async function route(request, env) {
   const url = new URL(request.url);
 
   if (url.pathname === '/robots.txt') {
-    return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    // the public hospital site may be indexed; the intranet and everything behind it not
+    return new Response('User-agent: *\nAllow: /$\nAllow: /aktuality\nAllow: /oddeleni\nAllow: /vedeni\nAllow: /kariera\nAllow: /stiznosti\nAllow: /kontakt\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }
+  // the public hospital website: no login, its own pages, forms and pictures
+  const publicResponse = await publicSite().route(request, env);
+  if (publicResponse) return publicResponse;
   if (url.pathname === '/assets/server-icon.png') return secure(await env.ASSETS.fetch(request), false);
   // contracts are readable (and signable) by the other party without a login
   if (url.pathname === '/contract.css' || url.pathname === '/contract.js') return secure(await env.ASSETS.fetch(request), false);
@@ -150,6 +160,14 @@ async function route(request, env) {
     if (isPage(url)) return htmlPage(suspendedPageHtml(suspension), 403);
     return new Response('Máš suspendaci.', { status: 403, headers: securityHeaders('text/plain; charset=utf-8') });
   }
+
+  // the internal app (single page) lives at /intranet; its files sit next to it at the root
+  if (url.pathname === '/intranet' || url.pathname === '/intranet/') {
+    if (url.pathname === '/intranet/') return Response.redirect(`${url.origin}/intranet${url.search}`, 301);
+    return secure(await env.ASSETS.fetch(new Request(`${url.origin}/`, { headers: request.headers })), true, 'revalidate');
+  }
+  const publicAdmin = await publicSite().adminRoute(request, env, session, url);
+  if (publicAdmin) return publicAdmin;
 
   if (session.needsProfile && url.pathname.startsWith('/api/') && !PROFILE_GATE_ALLOWED_PATHS.has(url.pathname)) {
     return json({ ok: false, needsProfile: true, error: 'Nejdřív si nastav IC jméno a volačku.' }, 403);
@@ -6464,7 +6482,7 @@ function czDateTime(iso) {
 
 function siteLink(env, hash) {
   const base = String(env.SITE_URL || '').trim().replace(/\/+$/, '');
-  return base ? `${base}/#${hash}` : '';
+  return base ? `${base}/intranet#${hash}` : '';
 }
 
 // ---------- Discord bot notifications ----------
@@ -6510,6 +6528,9 @@ const BOT_EVENTS = [
   { key: 'activity_check', audience: 'channel', label: 'Kontrola aktivity vyhlášena', who: 'Když admin vyhlásí kontrolu aktivity (označí obecnou roli EMS).' },
   { key: 'rules_published', audience: 'channel', label: 'Nové znění interních předpisů', who: 'Když admin zveřejní novou verzi předpisů, kterou musí všichni potvrdit.' },
   { key: 'cash_reminder', audience: 'channel', label: 'Chybí stav kasy', who: 'V neděli v 18:00 a v pondělí ve 12:00, jen když ještě nikdo nezapsal stav kasy k té neděli. Vyber kanál a roli adminů.' },
+  { key: 'public_application', audience: 'channel', label: 'Veřejný web — nová přihláška', who: 'Když někdo pošle přihlášku přes stránku Kariéra. Vyber kanál vedení / náboru.' },
+  { key: 'public_complaint', audience: 'channel', label: 'Veřejný web — stížnost nebo pochvala', who: 'Když někdo na veřejném webu podá stížnost nebo pochvalu. Text zůstává na webu.' },
+  { key: 'public_message', audience: 'channel', label: 'Veřejný web — zpráva pro vedení', who: 'Když někdo napíše vedení přes kontaktní formulář.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
@@ -10549,7 +10570,9 @@ async function finishLogin(request, env) {
   sessionPayload.needsProfile = !(await hasActiveRosterRow(env, sessionPayload.sub));
   const session = await sign(sessionPayload, env.SESSION_SECRET);
 
-  const returnTo = state.returnTo || '/';
+  // the old app lived at "/": land in the intranet (with the same #route) instead of the public site
+  const asked = state.returnTo || '/';
+  const returnTo = asked === '/' || asked.startsWith('/#') || asked.startsWith('/?') ? `/intranet${asked.slice(1)}` : asked;
   const separator = returnTo.includes('?') ? '&' : '?';
   const welcomeFlag = existedBefore ? 'back' : 'first';
   const headers = new Headers({ Location: `${returnTo}${separator}welcome=${welcomeFlag}`, 'Cache-Control': 'no-store' });
@@ -10561,7 +10584,7 @@ async function finishLogin(request, env) {
 function logout(request) {
   return new Response(null, {
     status: 303,
-    headers: { Location: '/', 'Set-Cookie': cookie(SESSION_COOKIE, '', 0, request), 'Cache-Control': 'no-store' },
+    headers: { Location: '/intranet', 'Set-Cookie': cookie(SESSION_COOKIE, '', 0, request), 'Cache-Control': 'no-store' },
   });
 }
 

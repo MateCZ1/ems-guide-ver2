@@ -33,7 +33,7 @@ test('suspendace: správce ji dá, člověk se nedostane na web, vidí důvod; z
   const blocked = await call(ctx, diego, 'GET', '/api/roster');
   assert.equal(blocked.status, 403);
   assert.equal(blocked.body.suspended, true);
-  const page = await raw(ctx, diego, 'GET', '/');
+  const page = await raw(ctx, diego, 'GET', '/intranet');
   assert.equal(page.status, 403);
   assert.match(page.text, /Máš suspendaci do/);
   assert.match(page.text, /Opakované porušení předpisů/);

@@ -819,6 +819,7 @@
       <div class="nav-heading">Ostatní</div>
       <a class="nav-link" href="#changelog" data-special="changelog"><span>${icon('star')}</span>Co je nového</a>
       <a class="nav-link" href="#help" data-special="help"><span>${icon('help')}</span>Nápověda</a>
+      <a class="nav-link" href="/" target="_blank" rel="noopener"><span>${icon('home')}</span>Web nemocnice ↗</a>
       ${state.isAdmin ? adminNavHtml() : ''}
     `;
     loadNavBadges();
@@ -8580,6 +8581,7 @@
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
+    { key: 'web', label: 'Veřejný web', desc: 'Veřejné stránky nemocnice (bez přihlášení): přihlášky, stížnosti a zprávy od lidí zvenku, aktuality, vedení, oddělení a texty.', tabs: [['applications', 'Přihlášky'], ['complaints', 'Stížnosti a pochvaly'], ['messages', 'Zprávy'], ['news', 'Aktuality'], ['people', 'Vedení a oddělení'], ['positions', 'Volná místa'], ['texts', 'Texty a kontakty']] },
     { key: 'tests', label: 'Testy', desc: 'Zadání testu, opravování a přehled výsledků.' },
     { key: 'questions', label: 'Otázky do testů', desc: 'Otázky ke kapitolám, ze kterých se skládají testy a procvičování.' },
     { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
@@ -8640,6 +8642,7 @@
     ['', ['overview']],
     ['Lidé', ['leaves', 'activitycheck', 'departments']],
     ['Služba', ['msu', 'bonuses', 'finance', 'contracts']],
+    ['Veřejnost', ['web']],
     ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
   ];
   const SETTINGS_NAV_BLOCKS = [
@@ -8697,6 +8700,262 @@
 
 
 
+  // ---------- Veřejný web (Administrace) ----------
+  // Content of the public hospital site (/) and what visitors send through it.
+  const PW_STATUS_CLASS = { new: 'new', review: 'work', interview: 'work', investigating: 'work', accepted: 'ok', resolved: 'ok', rejected: 'bad', done: 'ok' };
+  const pwDate = (iso) => (iso ? formatEditDate(iso) : '');
+
+  async function renderPublicWebAdmin(section) {
+    const tab = adminSubTab(section);
+    const list = $('#adminList');
+    try {
+      if (['applications', 'complaints', 'messages'].includes(tab)) return await renderPublicInbox(list, tab);
+      const response = await fetch('/api/admin/public', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst veřejný web.');
+      if (tab === 'news') renderPublicNews(list, data);
+      else if (tab === 'people') renderPublicPeople(list, data);
+      else if (tab === 'positions') renderPublicPositions(list, data);
+      else renderPublicTexts(list, data);
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+  const pwReload = () => renderAdmin();
+  const pwFail = (error) => alert(error.message);
+  const pwOpenLink = (href, label = 'Otevřít na webu') => `<a class="btn ghost small" href="${escapeHtml(href)}" target="_blank" rel="noopener">${label} ↗</a>`;
+
+  async function pwUpload(target, id, file) {
+    const form = new FormData();
+    form.append('target', target); form.append('id', id || ''); form.append('file', file);
+    const response = await fetch('/api/admin/public/image', { method: 'POST', credentials: 'same-origin', body: form });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Fotku se nepodařilo nahrát.');
+    return result;
+  }
+  const pwPhotoInput = (target, id, label = 'Nahrát fotku') => `<label class="btn ghost small pw-upload">${label}<input type="file" accept="image/png,image/jpeg,image/webp" data-pw-upload="${target}" data-id="${escapeHtml(id || '')}" hidden></label>`;
+  function pwBindUploads(root) {
+    $$('[data-pw-upload]', root).forEach((input) => input.onchange = async () => {
+      const file = input.files[0]; if (!file) return;
+      try { await pwUpload(input.dataset.pwUpload, input.dataset.id, file); showToast('Fotka nahraná.'); pwReload(); } catch (error) { pwFail(error); }
+    });
+  }
+
+  // --- přihlášky, stížnosti, zprávy ---
+  async function renderPublicInbox(list, kind) {
+    const response = await fetch(`/api/admin/public/${kind}`, { credentials: 'same-origin', cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst.');
+    let roster = [];
+    if (kind === 'complaints') {
+      try { roster = (await (await fetch('/api/roster', { credentials: 'same-origin', cache: 'no-store' })).json()).members || []; } catch { roster = []; }
+    }
+    const statuses = data.statuses || { new: 'Nová', done: 'Vyřízená' };
+    const intro = {
+      applications: 'Přihlášky ze stránky <b>Kariéra</b>. Stav a odpověď uvidí uchazeč na webu pod svým kódem — interní poznámka zůstává jen tady.',
+      complaints: 'Stížnosti a pochvaly z veřejného webu. Stav a odpověď uvidí autor pod svým kódem. Stížnost na konkrétního zaměstnance jde jedním klikem zapsat do disciplinárky.',
+      messages: 'Zprávy pro vedení z kontaktního formuláře. Odpovídá se mimo web — na kontakt, který autor uvedl.',
+    }[kind];
+    const item = (row) => {
+      const head = kind === 'applications'
+        ? `<b>${escapeHtml(row.name)}</b><span>${escapeHtml(row.position || 'Obecná přihláška')} · ${row.age} let · Discord ${escapeHtml(row.discord)}</span>`
+        : kind === 'complaints'
+          ? `<b>${row.kind === 'praise' ? 'Pochvala' : 'Stížnost'}${row.about ? ` — ${escapeHtml(row.about)}` : ''}</b><span>${escapeHtml(row.author || 'anonymně')}${row.contact ? ` · ${escapeHtml(row.contact)}` : ''}${row.happenedOn ? ` · stalo se ${escapeHtml(czDay(row.happenedOn))}` : ''}</span>`
+          : `<b>${escapeHtml(row.subject)}</b><span>${escapeHtml(row.name)} · ${escapeHtml(row.contact)}</span>`;
+      const text = kind === 'applications'
+        ? `${row.experience ? `<h4>Zkušenosti</h4><p>${escapeHtml(row.experience)}</p>` : ''}<h4>Motivace</h4><p>${escapeHtml(row.motivation)}</p>${row.availability ? `<h4>Čas na službu</h4><p>${escapeHtml(row.availability)}</p>` : ''}${row.phone ? `<h4>Telefon</h4><p>${escapeHtml(row.phone)}</p>` : ''}`
+        : `<p>${escapeHtml(row.body)}</p>`;
+      const controls = kind === 'messages'
+        ? `<div class="pw-controls"><button type="button" class="btn ${row.status === 'done' ? 'ghost' : 'primary'} small" data-pw-done="${escapeHtml(row.id)}" data-status="${row.status === 'done' ? 'new' : 'done'}">${row.status === 'done' ? 'Vrátit mezi nevyřízené' : 'Označit jako vyřízené'}</button>${row.handledBy ? `<small>Vyřídil/a ${escapeHtml(row.handledBy)} ${escapeHtml(pwDate(row.handledAt))}</small>` : ''}</div>`
+        : `<form class="pw-controls pw-form" data-pw-item="${escapeHtml(row.id)}">
+            <label>Stav<select name="status">${Object.entries(statuses).map(([key, label]) => `<option value="${key}"${row.status === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
+            <label class="wide">Odpověď na webu <small>uvidí ji autor pod kódem ${escapeHtml(row.code)}</small><textarea name="reply" maxlength="2000" rows="3">${escapeHtml(row.reply)}</textarea></label>
+            <label class="wide">Interní poznámka <small>jen pro vedení</small><textarea name="note" maxlength="2000" rows="2">${escapeHtml(row.note)}</textarea></label>
+            ${kind === 'complaints' && row.kind === 'complaint' ? (row.disciplineId
+              ? `<p class="wide pw-linked">Zapsáno do disciplinárky${row.aboutMember ? ` u ${escapeHtml(row.aboutMember)}` : ''}.</p>`
+              : `<div class="wide pw-discipline"><span>Zapsat do disciplinárky:</span>
+                  <select name="discordId" aria-label="Zaměstnanec"><option value="">— vyber zaměstnance —</option>${roster.map((m) => `<option value="${escapeHtml(m.discordId)}"${m.discordId === row.aboutDiscordId ? ' selected' : ''}>${escapeHtml(m.callsign)} ${escapeHtml(m.fullName)}</option>`).join('')}</select>
+                  <select name="toDiscipline" aria-label="Typ záznamu"><option value="">nezapisovat</option><option value="note">jako poznámku</option><option value="reprimand">jako napomenutí</option><option value="warning">jako písemné varování</option></select></div>`) : ''}
+            <div class="wide pw-save"><button type="submit" class="btn primary small">Uložit</button>${row.updatedBy ? `<small>Naposledy upravil/a ${escapeHtml(row.updatedBy)} ${escapeHtml(pwDate(row.updatedAt))}</small>` : ''}</div>
+          </form>`;
+      return `<details class="pw-item"${row.status === 'new' ? ' open' : ''}>
+        <summary><span class="pw-status ${PW_STATUS_CLASS[row.status] || ''}">${escapeHtml(statuses[row.status] || row.status)}</span><span class="pw-head">${head}</span><time>${escapeHtml(pwDate(row.createdAt))}</time>${row.code ? `<code>${escapeHtml(row.code)}</code>` : ''}</summary>
+        <div class="pw-body">${text}${controls}</div>
+      </details>`;
+    };
+    list.innerHTML = `<p class="edit-note">${intro}</p>${data.items.length ? `<div class="pw-list">${data.items.map(item).join('')}</div>` : '<div class="empty-card">Zatím tu nic není.</div>'}`;
+    $$('[data-pw-item]', list).forEach((form) => form.onsubmit = async (event) => {
+      event.preventDefault();
+      const f = event.currentTarget.elements;
+      const payload = { id: form.dataset.pwItem, status: f.status.value, reply: f.reply.value, note: f.note.value };
+      if (f.toDiscipline?.value) {
+        if (!f.discordId.value) { alert('Vyber zaměstnance, kterého se stížnost týká.'); return; }
+        if (!confirm('Zapsat stížnost do disciplinárky vybraného zaměstnance?')) return;
+        payload.toDiscipline = f.toDiscipline.value; payload.discordId = f.discordId.value;
+      }
+      try { await postJson(`/api/admin/public/${kind}`, payload); showToast('Uloženo.'); pwReload(); } catch (error) { pwFail(error); }
+    });
+    $$('[data-pw-done]', list).forEach((button) => button.onclick = () => postJson('/api/admin/public/messages', { id: button.dataset.pwDone, status: button.dataset.status }).then(pwReload).catch(pwFail));
+  }
+
+  // --- aktuality ---
+  let pwEditing = null;
+  function renderPublicNews(list, data) {
+    const editing = pwEditing ? data.news.find((n) => n.id === pwEditing) : null;
+    const formHtml = `<form class="pw-card pw-form pw-news-form" id="pwNewsForm">
+        <h3>${editing ? 'Upravit článek' : 'Nový článek'}</h3>
+        <label class="wide">Nadpis<input name="title" required maxlength="160" value="${escapeHtml(editing?.title || '')}"></label>
+        <label>Rubrika <small>např. Záchranná služba, Akce, Pro pacienty</small><input name="category" maxlength="40" value="${escapeHtml(editing?.category || '')}"></label>
+        <label class="wide">Perex <small>krátké shrnutí pod nadpisem a v náhledu</small><textarea name="perex" maxlength="300" rows="2">${escapeHtml(editing?.perex || '')}</textarea></label>
+        <label class="wide">Text článku<textarea name="body" class="pw-news-body" maxlength="30000" rows="12" required>${escapeHtml(editing?.body || '')}</textarea></label>
+        <label class="pw-check"><input type="checkbox" name="published"${editing?.published ? ' checked' : ''}> Zveřejnit na webu</label>
+        <div class="wide pw-save">
+          <button type="submit" class="btn primary small">${editing ? 'Uložit změny' : 'Uložit článek'}</button>
+          ${editing ? `<button type="button" class="btn ghost small" id="pwNewsCancel">Zrušit úpravy</button>${pwPhotoInput('news', editing.id, editing.coverUrl ? 'Vyměnit titulní fotku' : 'Nahrát titulní fotku')}` : '<small>Titulní fotku nahraješ po uložení.</small>'}
+        </div>
+        ${editing?.coverUrl ? `<img class="pw-cover" src="${escapeHtml(editing.coverUrl)}" alt="">` : ''}
+      </form>`;
+    list.innerHTML = `
+      <div class="pw-toolbar">${pwOpenLink('/aktuality', 'Aktuality na webu')}</div>
+      ${formHtml}
+      <div class="pw-list">${data.news.length ? data.news.map((n) => `
+        <div class="pw-row">
+          ${n.coverUrl ? `<img src="${escapeHtml(n.coverUrl)}" alt="">` : '<span class="pw-thumb"></span>'}
+          <div><b>${escapeHtml(n.title)}</b><small>${n.published ? `Zveřejněno ${escapeHtml(pwDate(n.publishedAt))}` : 'Koncept — na webu není'}${n.category ? ` · ${escapeHtml(n.category)}` : ''} · ${escapeHtml(n.createdByName)}</small></div>
+          <div class="pw-row-actions">
+            ${n.published ? pwOpenLink(`/aktuality/${n.slug}`, 'Zobrazit') : ''}
+            <button type="button" class="btn ghost small" data-pw-edit="${escapeHtml(n.id)}">Upravit</button>
+            <button type="button" class="btn ghost small danger" data-pw-delete="${escapeHtml(n.id)}">Smazat</button>
+          </div>
+        </div>`).join('') : '<div class="empty-card">Zatím žádné články.</div>'}</div>`;
+    const form = $('#pwNewsForm');
+    enhanceMarkdownEditor(form, 'textarea.pw-news-body');
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const f = form.elements;
+      try {
+        await postJson('/api/admin/public/news', { id: editing?.id, title: f.title.value, category: f.category.value, perex: f.perex.value, body: f.body.value, published: f.published.checked });
+        showToast(f.published.checked ? 'Článek je na webu.' : 'Koncept uložen.');
+        pwEditing = null; pwReload();
+      } catch (error) { pwFail(error); }
+    };
+    $('#pwNewsCancel') && ($('#pwNewsCancel').onclick = () => { pwEditing = null; pwReload(); });
+    $$('[data-pw-edit]', list).forEach((button) => button.onclick = () => { pwEditing = button.dataset.pwEdit; pwReload(); });
+    $$('[data-pw-delete]', list).forEach((button) => button.onclick = () => { if (confirm('Smazat článek? Nejde to vrátit.')) postJson('/api/admin/public/news', { id: button.dataset.pwDelete }, 'DELETE').then(pwReload).catch(pwFail); });
+    pwBindUploads(list);
+  }
+
+  // --- vedení a oddělení ---
+  async function renderPublicPeople(list, data) {
+    let roster = [];
+    try { roster = (await (await fetch('/api/roster', { credentials: 'same-origin', cache: 'no-store' })).json()).members || []; } catch { roster = []; }
+    list.innerHTML = `
+      <section class="pw-card">
+        <div class="pw-card-head"><h3>Vedení nemocnice</h3>${pwOpenLink('/vedeni')}</div>
+        <p class="edit-note">Kdo se ukazuje na stránce Vedení, v jakém pořadí a s jakou funkcí. Bez fotky se zobrazí iniciály.</p>
+        <div class="pw-list">${data.leaders.map((l, i) => `
+          <form class="pw-leader" data-pw-leader="${escapeHtml(l.id)}">
+            <span class="pw-avatar">${l.photoUrl ? `<img src="${escapeHtml(l.photoUrl)}" alt="">` : escapeHtml(l.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2))}</span>
+            <div class="pw-leader-fields"><input name="name" maxlength="80" value="${escapeHtml(l.name)}" aria-label="Jméno"><input name="title" maxlength="80" value="${escapeHtml(l.title)}" aria-label="Funkce"><textarea name="bio" maxlength="600" rows="2" aria-label="Krátký popis" placeholder="Krátký popis (nepovinné)">${escapeHtml(l.bio)}</textarea></div>
+            <div class="pw-row-actions">
+              <button type="submit" class="btn primary small">Uložit</button>
+              ${pwPhotoInput('leader', l.id, l.photoUrl ? 'Vyměnit fotku' : 'Nahrát fotku')}
+              <button type="button" class="btn ghost small" data-pw-move="-1"${i === 0 ? ' disabled' : ''} aria-label="Výš">↑</button>
+              <button type="button" class="btn ghost small" data-pw-move="1"${i === data.leaders.length - 1 ? ' disabled' : ''} aria-label="Níž">↓</button>
+              <button type="button" class="btn ghost small danger" data-pw-remove>Odebrat</button>
+            </div>
+          </form>`).join('') || '<div class="empty-card">Zatím nikdo.</div>'}</div>
+        <form class="pw-form pw-add" id="pwLeaderAdd">
+          <label>Zaměstnanec <small>vyplní jméno</small><select name="pick"><option value="">— vybrat ze seznamu —</option>${roster.map((m) => `<option value="${escapeHtml(m.discordId)}" data-name="${escapeHtml(m.fullName)}">${escapeHtml(m.callsign)} ${escapeHtml(m.fullName)}</option>`).join('')}</select></label>
+          <label>Jméno<input name="name" maxlength="80" required></label>
+          <label>Funkce<input name="title" maxlength="80" required placeholder="např. Ředitel nemocnice"></label>
+          <div class="pw-save"><button type="submit" class="btn primary small">Přidat do vedení</button></div>
+        </form>
+      </section>
+      <section class="pw-card">
+        <div class="pw-card-head"><h3>Oddělení na webu</h3>${pwOpenLink('/oddeleni')}</div>
+        <p class="edit-note">Oddělení se berou z intranetu. Tady nastavíš, která se na webu ukážou a jaký popis u nich bude. Vedoucí oddělení se doplní sám podle Chiefa.</p>
+        <div class="pw-list">${data.departments.map((d) => `
+          <form class="pw-dept" data-pw-dept="${escapeHtml(d.id)}">
+            <div class="pw-dept-head"><b>${escapeHtml(d.name)}</b><small>${d.chief ? `Chief: ${escapeHtml(d.chief)}` : 'bez Chiefa'}</small><label class="pw-check"><input type="checkbox" name="visible"${d.visible ? ' checked' : ''}> Ukázat na webu</label></div>
+            <textarea name="description" maxlength="1500" rows="2" placeholder="Popis pro veřejnost — čím se oddělení zabývá">${escapeHtml(d.description)}</textarea>
+            <div class="pw-save"><button type="submit" class="btn ghost small">Uložit</button></div>
+          </form>`).join('')}</div>
+      </section>`;
+    const add = $('#pwLeaderAdd');
+    add.elements.pick.onchange = () => { const o = add.elements.pick.selectedOptions[0]; if (o?.dataset.name) add.elements.name.value = o.dataset.name; };
+    add.onsubmit = (event) => { event.preventDefault(); const f = add.elements; postJson('/api/admin/public/leaders', { discordId: f.pick.value, name: f.name.value, title: f.title.value }).then(() => { showToast('Přidáno.'); pwReload(); }).catch(pwFail); };
+    $$('[data-pw-leader]', list).forEach((form) => {
+      const id = form.dataset.pwLeader;
+      form.onsubmit = (event) => { event.preventDefault(); const f = form.elements; postJson('/api/admin/public/leaders', { id, name: f.name.value, title: f.title.value, bio: f.bio.value }).then(() => showToast('Uloženo.')).catch(pwFail); };
+      $$('[data-pw-move]', form).forEach((b) => b.onclick = () => postJson('/api/admin/public/leaders', { id, move: Number(b.dataset.pwMove) }).then(pwReload).catch(pwFail));
+      $('[data-pw-remove]', form).onclick = () => { if (confirm('Odebrat z vedení na webu?')) postJson('/api/admin/public/leaders', { id }, 'DELETE').then(pwReload).catch(pwFail); };
+    });
+    $$('[data-pw-dept]', list).forEach((form) => form.onsubmit = (event) => {
+      event.preventDefault();
+      postJson('/api/admin/public/departments', { id: form.dataset.pwDept, visible: form.elements.visible.checked, description: form.elements.description.value }).then(() => showToast('Uloženo.')).catch(pwFail);
+    });
+    pwBindUploads(list);
+  }
+
+  // --- volná místa ---
+  function renderPublicPositions(list, data) {
+    list.innerHTML = `
+      <div class="pw-toolbar">${pwOpenLink('/kariera', 'Kariéra na webu')}</div>
+      <p class="edit-note">Pozice, které se ukazují na stránce Kariéra a dají se vybrat v přihlášce. Bez otevřených pozic jde poslat obecná přihláška.</p>
+      <div class="pw-list">${data.positions.map((p) => `
+        <form class="pw-card pw-form" data-pw-position="${escapeHtml(p.id)}">
+          <label class="wide">Název<input name="title" maxlength="100" value="${escapeHtml(p.title)}" required></label>
+          <label class="wide">Popis<textarea name="description" maxlength="1500" rows="3">${escapeHtml(p.description)}</textarea></label>
+          <label class="pw-check"><input type="checkbox" name="open"${p.open ? ' checked' : ''}> Otevřená (ukázat na webu)</label>
+          <div class="wide pw-save"><button type="submit" class="btn primary small">Uložit</button><button type="button" class="btn ghost small danger" data-pw-remove>Smazat</button></div>
+        </form>`).join('')}</div>
+      <form class="pw-card pw-form" id="pwPositionAdd">
+        <h3>Nová pozice</h3>
+        <label class="wide">Název<input name="title" maxlength="100" required placeholder="např. Zdravotní sestra / bratr"></label>
+        <label class="wide">Popis<textarea name="description" maxlength="1500" rows="3"></textarea></label>
+        <div class="wide pw-save"><button type="submit" class="btn primary small">Přidat pozici</button></div>
+      </form>`;
+    $('#pwPositionAdd').onsubmit = (event) => { event.preventDefault(); const f = event.currentTarget.elements; postJson('/api/admin/public/positions', { title: f.title.value, description: f.description.value }).then(pwReload).catch(pwFail); };
+    $$('[data-pw-position]', list).forEach((form) => {
+      const id = form.dataset.pwPosition;
+      form.onsubmit = (event) => { event.preventDefault(); const f = form.elements; postJson('/api/admin/public/positions', { id, title: f.title.value, description: f.description.value, open: f.open.checked }).then(() => showToast('Uloženo.')).catch(pwFail); };
+      $('[data-pw-remove]', form).onclick = () => { if (confirm('Smazat pozici?')) postJson('/api/admin/public/positions', { id }, 'DELETE').then(pwReload).catch(pwFail); };
+    });
+  }
+
+  // --- texty a kontakty ---
+  function renderPublicTexts(list, data) {
+    const s = data.settings;
+    const field = (key, label, rows = 0, hint = '') => `<label class="${rows ? 'wide' : ''}">${label}${hint ? ` <small>${hint}</small>` : ''}${rows ? `<textarea name="${key}" rows="${rows}" maxlength="2000">${escapeHtml(s[key])}</textarea>` : `<input name="${key}" maxlength="200" value="${escapeHtml(s[key])}">`}</label>`;
+    list.innerHTML = `
+      <div class="pw-toolbar">${pwOpenLink('/', 'Úvodní stránka')}</div>
+      <section class="pw-card pw-hero-admin">
+        <div>${data.heroUrl ? `<img src="${escapeHtml(data.heroUrl)}" alt="">` : '<span class="pw-thumb wide"></span>'}</div>
+        <div><h3>Fotka na úvodní stránce</h3><p class="edit-note">Velká fotka za nadpisem, nejlépe na šířku (např. budova nemocnice nebo posádka u sanitky). Bez fotky je tam modrý přechod.</p>${pwPhotoInput('hero', '', data.heroUrl ? 'Vyměnit fotku' : 'Nahrát fotku')}</div>
+      </section>
+      <form class="pw-card pw-form" id="pwTexts">
+        <h3>Úvodní stránka</h3>
+        ${field('hero_title', 'Hlavní nadpis', 2)}
+        ${field('hero_text', 'Text pod nadpisem', 3)}
+        ${field('about', 'O nemocnici', 4, 'úvodní stránka a Oddělení')}
+        ${field('careers_text', 'Text u Kariéry', 3)}
+        <h3 class="wide">Kontakty</h3>
+        ${field('emergency', 'Tísňová linka')}
+        ${field('phone', 'Telefon na recepci')}
+        ${field('email', 'E-mail')}
+        ${field('address', 'Adresa', 2)}
+        ${field('visiting_hours', 'Návštěvní hodiny', 2)}
+        <div class="wide pw-save"><button type="submit" class="btn primary small">Uložit texty</button>${data.turnstile ? '<small>Formuláře chrání Cloudflare Turnstile.</small>' : '<small>Formuláře chrání skryté pole, časová kontrola a limit odeslání. Cloudflare Turnstile zatím není nastavený.</small>'}</div>
+      </form>`;
+    $('#pwTexts').onsubmit = (event) => {
+      event.preventDefault();
+      const payload = Object.fromEntries([...new FormData(event.currentTarget).entries()]);
+      postJson('/api/admin/public/settings', payload).then(() => showToast('Texty uložené — na webu jsou hned.')).catch(pwFail);
+    };
+    pwBindUploads(list);
+  }
+
   async function renderAdmin() {
     const section = ADMIN_SECTIONS.find((item) => item.key === state.adminTab) || ADMIN_SECTIONS[0];
     document.title = `${section.label} · ${section.area === 'settings' ? 'Nastavení' : 'Administrace'} · EMS Internal System`;
@@ -8722,6 +8981,7 @@
     else if (state.adminTab === 'activitycheck') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : renderActivityCheckAdmin());
     else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
+    else if (state.adminTab === 'web') await renderPublicWebAdmin(section);
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
     else if (state.adminTab === 'bonuses') await renderBonusesAdmin();
     else if (state.adminTab === 'msu') await renderMsuAdmin();

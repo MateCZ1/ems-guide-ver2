@@ -1,0 +1,129 @@
+// Veřejný web nemocnice (bez přihlášení) a jeho správa v intranetu.
+// Against real SQLite (see tests/support/real-worker.mjs).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+import { READER, ADMIN, makeEnv, login, call, discordFetch } from './support/real-worker.mjs';
+
+async function visit(ctx, path, { method = 'GET', form = null, cookie = '' } = {}) {
+  const original = globalThis.fetch;
+  globalThis.fetch = discordFetch(ctx.sent);
+  try {
+    const response = await worker.fetch(new Request(`https://ems.test${path}`, {
+      method,
+      headers: { ...(cookie ? { Cookie: cookie } : {}), ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://ems.test' } : {}) },
+      body: form ? new URLSearchParams(form).toString() : undefined,
+      redirect: 'manual',
+    }), ctx.env);
+    return { status: response.status, text: await response.text(), headers: response.headers };
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+// a form needs its signed timestamp and a few seconds of "typing"
+async function submit(ctx, path, fields) {
+  const page = await visit(ctx, path);
+  const token = page.text.match(/name="t" value="([^"]+)"/)[1];
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10000;
+  try {
+    return await visit(ctx, path, { method: 'POST', form: { ...fields, t: token, website: '' } });
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+test('veřejný web jde bez přihlášení; intranet je na /intranet a chce přihlášení', async () => {
+  const ctx = makeEnv();
+  const home = await visit(ctx, '/');
+  assert.equal(home.status, 200);
+  assert.match(home.text, /Pillbox Hill/);
+  assert.match(home.text, /Urgentní příjem/);
+  for (const path of ['/aktuality', '/oddeleni', '/vedeni', '/kariera', '/stiznosti', '/kontakt']) assert.equal((await visit(ctx, path)).status, 200, path);
+  assert.match((await visit(ctx, '/neexistuje-nic')).text, /Discord/, 'cokoliv jiného je pořád za přihlášením');
+  assert.equal((await visit(ctx, '/api/roster')).status, 401);
+  const intranet = await visit(ctx, '/intranet');
+  assert.match(intranet.text, /Discord/, 'nepřihlášený vidí přihlašovací stránku');
+  const cookie = await login(ctx, '2', READER);
+  const app = await visit(ctx, '/intranet', { cookie });
+  assert.equal(app.status, 200);
+  // public pages never show the roster's private data
+  assert.doesNotMatch(home.text, /discord_id|discordId/);
+});
+
+test('přihláška z Kariéry: kód, přehled pro správce, stav s odpovědí pod kódem', async () => {
+  const ctx = makeEnv();
+  const sent = await submit(ctx, '/kariera', { name: 'Lucie Dvořáková', age: '27', discord: 'lucie.d', motivation: 'Pracovala jsem jako sestra a chci k záchranné službě.' });
+  assert.equal(sent.status, 200);
+  const code = sent.text.match(/class="ph-code">([A-Z0-9-]+)</)[1];
+  assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '100' AND kind = 'public_application'").get(), 'správce dostal upozornění');
+
+  const admin = await login(ctx, '100', ADMIN);
+  const list = (await call(ctx, admin, 'GET', '/api/admin/public/applications')).body;
+  assert.equal(list.items[0].name, 'Lucie Dvořáková');
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/applications', { id: list.items[0].id, status: 'interview', reply: 'Ozveme se vám na Discordu.' })).status, 200);
+  const status = await visit(ctx, `/kariera/stav?kod=${code}`);
+  assert.match(status.text, /Pozvánka na pohovor/);
+  assert.match(status.text, /Ozveme se vám na Discordu/);
+  assert.equal((await call(ctx, await login(ctx, '4', READER), 'GET', '/api/admin/public/applications')).status, 403, 'běžný člen nic nevidí');
+});
+
+test('formulář: chybějící údaje, vyplněné skryté pole a odeslání bez podpisu neprojdou', async () => {
+  const ctx = makeEnv();
+  const short = await submit(ctx, '/kariera', { name: 'X', age: '12', discord: '', motivation: 'krátké' });
+  assert.equal(short.status, 400);
+  assert.match(short.text, /Vyplňte jméno/);
+  const noToken = await visit(ctx, '/kontakt', { method: 'POST', form: { name: 'Jan', contact: 'jan', subject: 'Ahoj', body: 'Dlouhá zpráva pro vedení nemocnice.' } });
+  assert.match(noToken.text, /Formulář vypršel/);
+  const page = await visit(ctx, '/kontakt');
+  const token = page.text.match(/name="t" value="([^"]+)"/)[1];
+  const bot = await visit(ctx, '/kontakt', { method: 'POST', form: { name: 'Bot', contact: 'bot', subject: 'Spam', body: 'Kupte si levné hodinky.', t: token, website: 'http://spam' } });
+  assert.match(bot.text, /Děkujeme/, 'robot dostane normální poděkování');
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM public_messages').get().n, 0, 'ale nic se neuloží');
+});
+
+test('stížnost na zaměstnance: propojí se se seznamem, správce ji zapíše do disciplinárky', async () => {
+  const ctx = makeEnv();
+  const sent = await submit(ctx, '/stiznosti', { kind: 'complaint', about: 'Diego Ramirez', body: 'Při převozu byl záchranář velmi nepříjemný a neodpovídal na otázky.' });
+  assert.equal(sent.status, 200);
+  const row = ctx.db.prepare('SELECT * FROM public_complaints').get();
+  assert.equal(row.about_discord_id, '2');
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/complaints', { id: row.id, status: 'resolved', reply: 'Řešeno.', toDiscipline: 'reprimand' })).status, 200);
+  const record = ctx.db.prepare("SELECT * FROM discipline_records WHERE discord_id = '2'").get();
+  assert.equal(record.kind, 'reprimand');
+  assert.match(record.reason, /Stížnost z veřejného webu/);
+  assert.match((await visit(ctx, `/stiznosti/stav?kod=${row.code}`)).text, /Vyřízena/);
+});
+
+test('aktuality: koncept na webu není, zveřejněný článek ano; vedení a oddělení podle správy', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const draft = (await call(ctx, admin, 'POST', '/api/admin/public/news', { title: 'Den otevřených dveří', body: 'V sobotu otevíráme **dveře** veřejnosti.', published: false })).body;
+  assert.equal((await visit(ctx, `/aktuality/${draft.slug}`)).status, 404);
+  await call(ctx, admin, 'POST', '/api/admin/public/news', { id: draft.id, title: 'Den otevřených dveří', body: 'V sobotu otevíráme **dveře** veřejnosti.', published: true });
+  const article = await visit(ctx, `/aktuality/${draft.slug}`);
+  assert.equal(article.status, 200);
+  assert.match(article.text, /<strong>dveře<\/strong>/);
+  assert.match((await visit(ctx, '/')).text, /Den otevřených dveří/);
+
+  await call(ctx, admin, 'POST', '/api/admin/public/leaders', { name: 'Ben Super', title: 'Ředitel nemocnice' });
+  assert.match((await visit(ctx, '/vedeni')).text, /Ředitel nemocnice/);
+  await call(ctx, admin, 'POST', '/api/admin/public/departments', { id: 'chirurgtest', visible: false, description: '' });
+  await call(ctx, admin, 'POST', '/api/admin/public/departments', { id: 'kardiotest', visible: true, description: 'Péče o srdce nonstop.' });
+  const departments = (await visit(ctx, '/oddeleni')).text;
+  assert.match(departments, /Péče o srdce nonstop/);
+  assert.match(departments, /Carla Chief/, 'vedoucí oddělení podle Chiefa');
+  assert.equal((departments.match(/<h3>Surgery<\/h3>/g) || []).length, (await (async () => ctx.db.prepare("SELECT COUNT(*) AS n FROM roster_departments WHERE name = 'Surgery'").get().n - 1)()), 'skryté oddělení na webu není');
+});
+
+test('staré odkazy z Discordu vedou do intranetu', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  // a promotion vote link the bot would send
+  const { siteLinkExample } = { siteLinkExample: 'https://ems.test/intranet#promotions' };
+  ctx.db.prepare("INSERT INTO bot_settings (event_key, enabled, target, mention_role, updated_at) VALUES ('leave_created', 1, 'dm', '', '2026-01-01T00:00:00Z')").run();
+  await call(ctx, await login(ctx, '2', READER), 'POST', '/api/leave', { startsOn: new Date().toISOString().slice(0, 10), endsOn: new Date().toISOString().slice(0, 10), reason: 'Nemoc' });
+  assert.ok(ctx.sent.some((m) => m.content?.includes('https://ems.test/intranet#')), 'odkazy v DM míří na /intranet');
+  void admin; void siteLinkExample;
+});
