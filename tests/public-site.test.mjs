@@ -183,3 +183,13 @@ test('vyplněné přihlášky, stížnosti i zprávy maže jen super admin; form
   ctx.db.prepare("INSERT INTO public_form_responses (id, form_id, department_id, form_title, questions, answers, respondent_id, status, created_at, updated_at, code) VALUES ('r1', 'f1', 'kardiotest', 'Žádost', '[]', '{}', '9', 'new', 'x', 'x', 'AAAA-BBBB')").run();
   assert.equal((await call(ctx, superAdmin, 'DELETE', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: 'r1' })).status, 200);
 });
+
+test('jiná workers.dev adresa webu přesměruje na hlavní adresu (SITE_URL)', async () => {
+  const ctx = makeEnv();
+  ctx.env.SITE_URL = 'https://sanandreas.ls-ems.workers.dev';
+  const response = await worker.fetch(new Request('https://ems-guide-ver2.ls-ems.workers.dev/kariera?x=1'), ctx.env);
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.get('location'), 'https://sanandreas.ls-ems.workers.dev/kariera?x=1');
+  const same = await worker.fetch(new Request('https://sanandreas.ls-ems.workers.dev/kariera'), ctx.env);
+  assert.equal(same.status, 200);
+});

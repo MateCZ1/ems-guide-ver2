@@ -15,7 +15,7 @@
     "DISCORD_GUILD_ID": "1539140359685279746",
     "DISCORD_REQUIRED_ROLE_ID": "1539903073705787454",
     "SESSION_TTL_HOURS": "2",
-    "SITE_URL": "https://ems-guide-ver2.ems-siderp.workers.dev"
+    "SITE_URL": "https://sanandreas.ls-ems.workers.dev"
   },
   "kv_namespaces": [
     { "binding": "USER_DATA", "id": "6c6fe48e3f3e4c58a561bd382636fe51" }
