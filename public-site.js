@@ -604,6 +604,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (!row) return h.json({ ok: false, error: 'Odpověď nenalezena.' }, 404);
       if (!handles(row)) return notHandler();
       if (method === 'DELETE') {
+        // deleting is for the Chief (and admins), not for the people who only handle the answers
+        if (!canBuild) return h.json({ ok: false, error: 'Odpovědi maže jen Chief oddělení.' }, 403);
         await env.DB.prepare('DELETE FROM public_form_responses WHERE id = ?1').bind(row.id).run();
         await h.logActivity(env, session, 'department.public_form_response_delete', `${row.form_title}: ${row.respondent_name}`, { departmentId });
         return h.json({ ok: true });

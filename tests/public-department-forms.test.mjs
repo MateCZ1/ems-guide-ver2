@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-import { READER, makeEnv, login, call, discordFetch } from './support/real-worker.mjs';
+import { READER, ADMIN, makeEnv, login, call, discordFetch } from './support/real-worker.mjs';
 
 async function visit(ctx, path, { method = 'GET', form = null, cookie = '' } = {}) {
   const original = globalThis.fetch;
@@ -230,4 +230,10 @@ test('Chief vybere, kdo spravuje odpovědi: vybraný člen formulář vidí a vy
   const response = ctx.db.prepare('SELECT id FROM public_form_responses').get();
   assert.equal((await call(ctx, diego, 'POST', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id, status: 'progress' })).status, 200, 'vyřizuje');
   assert.equal((await call(ctx, olga, 'POST', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id, status: 'done' })).status, 403);
+  // deleting answers: the Chief and admins only, not the people handling them
+  assert.equal((await call(ctx, diego, 'DELETE', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id })).status, 403);
+  ctx.db.prepare(`UPDATE department_deputies SET rights = '["forms"]' WHERE discord_id = '4'`).run();
+  await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Žádost o psychotesty', questions: QUESTIONS, accepting: true, handlers: { deputies: true, members: ['2'] } });
+  assert.equal((await call(ctx, olga, 'DELETE', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id })).status, 403, 'ani zástupce');
+  assert.equal((await call(ctx, await login(ctx, '100', ADMIN), 'DELETE', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id })).status, 200, 'admin ano');
 });

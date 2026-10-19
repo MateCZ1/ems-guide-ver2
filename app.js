@@ -11127,7 +11127,7 @@
           <label class="qa-field"><span>Odpověď pro odesílatele <em>(uvidí ji na stránce formuláře — např. termín psychotestu)</em></span><textarea name="reply" rows="3" maxlength="2000">${escapeHtml(selected.reply)}</textarea></label>
           <label class="qa-field"><span>Interní poznámka <em>(jen pro oddělení)</em></span><textarea name="note" rows="2" maxlength="2000">${escapeHtml(selected.note)}</textarea></label>
           <label class="dt-check"><input type="checkbox" name="sendDm" checked> Poslat oznámení (soukromá zpráva od bota — dojde jen tomu, kdo se připojil na server s oznámeními)${selected.dmStatus ? ` <small class="gf-note">(poslední: ${selected.dmStatus === 'sent' ? 'doručeno' : 'nedoručeno'})</small>` : ''}</label>
-          <div class="ct-actions"><button type="submit" class="btn primary small">Uložit</button><button type="button" class="btn ghost small danger" id="gfRespDelete">Smazat odpověď</button>${selected.updatedBy ? `<small class="gf-note">Naposledy ${escapeHtml(selected.updatedBy)}, ${escapeHtml(formatEditDate(selected.updatedAt))}</small>` : ''}</div>
+          <div class="ct-actions"><button type="submit" class="btn primary small">Uložit</button>${data.canBuild ? '<button type="button" class="btn ghost small danger" id="gfRespDelete">Smazat odpověď</button>' : ''}${selected.updatedBy ? `<small class="gf-note">Naposledy ${escapeHtml(selected.updatedBy)}, ${escapeHtml(formatEditDate(selected.updatedAt))}</small>` : ''}</div>
         </form>
       </div>
     </div>`;
@@ -11145,7 +11145,7 @@
         await reload();
       } catch (error) { showToast(error.message); }
     };
-    $('#gfRespDelete', host).onclick = async () => {
+    if ($('#gfRespDelete', host)) $('#gfRespDelete', host).onclick = async () => {
       if (!confirm(`Smazat odpověď od ${selected.name}?`)) return;
       try { await postJson('/api/department/public-forms/response', { departmentId: gfState.departmentId, id: selected.id }, 'DELETE'); gfState.responseId = ''; showToast('Odpověď smazána.'); await reload(); } catch (error) { showToast(error.message); }
     };
