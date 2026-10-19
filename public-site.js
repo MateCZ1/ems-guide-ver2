@@ -414,8 +414,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const settings = await loadSettings(env);
     const visitor = await h.readVisitor(request, env);
     const here = `/formular/${form.id}`;
-    const { results: mine } = visitor ? await env.DB.prepare('SELECT code, status, reply, created_at FROM public_form_responses WHERE form_id = ?1 AND respondent_id = ?2 ORDER BY created_at DESC LIMIT 10').bind(form.id, visitor.id).all() : { results: [] };
-    const history = (mine || []).length ? `<div class="pf-card pf-mine"><h3>Vaše odpovědi</h3><ul>${mine.map((e) => `<li><p class="ph-status-line"><span class="ph-pill f-${esc(e.status)}">${esc(RESPONSE_STATUS_PUBLIC[e.status] || e.status)}</span><span>odesláno ${esc(czDate(e.created_at))}${e.code ? ` · ID ${esc(e.code)}` : ''}</span></p>${e.reply ? `<p class="ph-reply"><b>Odpověď oddělení:</b> ${nl2br(e.reply)}</p>` : ''}</li>`).join('')}</ul></div>` : '';
+    const { results: mine } = visitor ? await env.DB.prepare('SELECT code, status, reply, created_at, meeting_status, meeting_at FROM public_form_responses WHERE form_id = ?1 AND respondent_id = ?2 ORDER BY created_at DESC LIMIT 10').bind(form.id, visitor.id).all() : { results: [] };
+    const history = (mine || []).length ? `<div class="pf-card pf-mine"><h3>Vaše odpovědi</h3><ul>${mine.map((e) => `<li><p class="ph-status-line"><span class="ph-pill f-${esc(e.status)}">${esc(RESPONSE_STATUS_PUBLIC[e.status] || e.status)}</span><span>odesláno ${esc(czDate(e.created_at))}${e.code ? ` · ID ${esc(e.code)}` : ''}</span></p>${e.reply ? `<p class="ph-reply"><b>Odpověď oddělení:</b> ${nl2br(e.reply)}</p>` : ''}${e.meeting_status === 'proposed' && e.code ? `<p class="ph-reply"><a class="ph-link" href="/stav?kod=${encodeURIComponent(e.code)}">📅 Oddělení vám navrhlo termíny schůzky — vyberte jeden →</a></p>` : e.meeting_status === 'confirmed' ? `<p class="ph-reply"><b>Schůzka:</b> ${esc(interviewWhen(e.meeting_at))}</p>` : ''}</li>`).join('')}</ul></div>` : '';
     const head = `<div class="pf-card pf-head"><p class="pf-dept"><a href="/oddeleni/${esc(form.department_id)}">${esc(form.department_name)}</a></p><h1>${esc(form.title)}</h1>${form.description && !sent ? `<div class="pf-desc">${nl2br(form.description)}</div>` : ''}
       ${visitor ? `<div class="pf-who">${visitorLine(visitor, here)}</div>` : ''}${visitor && !sent && form.accepting ? '<p class="pf-legend"><b class="pf-req">*</b> Označuje povinnou otázku</p>' : ''}</div>`;
     let main;
@@ -509,6 +509,112 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     }
   }
 
+  // ---------- a personal meeting offered on a public form's response ----------
+  // The handler proposes up to 3 times (Prague time, as typed); the sender picks
+  // one on /stav (by request ID) or with the buttons in the bot's DM. The chosen
+  // one becomes a calendar event only the handler sees, with them signed up.
+  const MEETING_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+  // 'YYYY-MM-DDTHH:MM' in Prague → ISO UTC
+  function pragueToIso(local) {
+    const m = String(local || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+    if (!m) return null;
+    const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(guess)).map((p) => [p.type, p.value]));
+    const shown = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute);
+    return new Date(guess - (shown - guess)).toISOString();
+  }
+  const meetingSlotsOf = (row) => { try { return (JSON.parse(row.meeting_slots || '[]') || []).filter((slot) => MEETING_RE.test(slot)); } catch { return []; } };
+  const MEETING_PICK = 'meeting:pick:';
+  const MEETING_NONE = 'meeting:none:';
+  const MEETING_NOTE = 'meeting:note:';
+
+  async function proposeMeeting(env, session, row, form, input) {
+    const slots = [...new Set((Array.isArray(input.slots) ? input.slots : []).map(String).filter((slot) => MEETING_RE.test(slot)))].slice(0, 3);
+    if (!slots.length) return h.json({ ok: false, error: 'Zadej aspoň jeden termín.' }, 400);
+    if (slots.some((slot) => pragueToIso(slot) <= new Date().toISOString())) return h.json({ ok: false, error: 'Termíny musí být v budoucnu.' }, 400);
+    const place = String(input.place || '').trim().slice(0, 200) || null;
+    await removeMeetingEvent(env, row);
+    await env.DB.prepare("UPDATE public_form_responses SET meeting_slots = ?2, meeting_place = ?3, meeting_by_id = ?4, meeting_by_name = ?5, meeting_status = 'proposed', meeting_at = NULL, meeting_note = NULL, meeting_event_id = NULL, status = CASE WHEN status = 'new' THEN 'progress' ELSE status END, updated_at = ?6, updated_by_name = ?5 WHERE id = ?1")
+      .bind(row.id, JSON.stringify(slots), place, String(session.sub), session.displayName || null, nowIso()).run();
+    let dm = null;
+    if (input.sendDm) {
+      const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(row.department_id).first();
+      const numbers = ['1️⃣', '2️⃣', '3️⃣'];
+      dm = await h.sendDiscordDm(env, row.respondent_id, [
+        `🏥 **${SITE_NAME} — ${department?.name || 'oddělení'}**`,
+        `K vaší odpovědi na formulář „${row.form_title}“ vám navrhujeme osobní schůzku. Vyberte prosím termín:`,
+        ...slots.map((slot, i) => `${numbers[i]} **${interviewWhen(slot)}**`),
+        place ? `📍 ${place}` : '',
+        statusLine(env, row.code),
+      ].filter(Boolean).join('\n'), [{ type: 1, components: [
+        ...slots.map((slot, i) => ({ type: 2, style: 1, label: interviewWhen(slot).slice(0, 80), custom_id: `${MEETING_PICK}${row.id}:${i}` })),
+        { type: 2, style: 2, label: 'Nehodí se mi', custom_id: `${MEETING_NONE}${row.id}` },
+      ] }]);
+      await env.DB.prepare('UPDATE public_form_responses SET dm_status = ?2 WHERE id = ?1').bind(row.id, dm.ok ? 'sent' : String(dm.error || 'nedoručeno').slice(0, 200)).run();
+    }
+    await h.logActivity(env, session, 'department.public_form_meeting', `${row.form_title}: ${row.respondent_name} (${slots.length} termíny)`, { departmentId: row.department_id });
+    return h.json({ ok: true, dm: dm ? { ok: dm.ok, error: dm.error || '' } : null });
+  }
+  async function removeMeetingEvent(env, row) {
+    if (!row.meeting_event_id) return;
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM calendar_signups WHERE event_id = ?1').bind(row.meeting_event_id),
+      env.DB.prepare('DELETE FROM calendar_events WHERE id = ?1').bind(row.meeting_event_id),
+    ]);
+  }
+  // the sender picked slot `index`: into the handler's calendar, and tell them
+  async function confirmMeeting(env, row, index) {
+    const slots = meetingSlotsOf(row);
+    const slot = slots[index];
+    if (row.meeting_status !== 'proposed' || !slot) return { ok: false, error: 'Tenhle termín už vybrat nejde.' };
+    const startsAt = pragueToIso(slot);
+    if (startsAt <= nowIso()) return { ok: false, error: 'Tenhle termín už proběhl.' };
+    const eventId = crypto.randomUUID();
+    const at = nowIso();
+    const handler = String(row.meeting_by_id);
+    const link = `department/${row.department_id}/public-forms/${row.form_id}~r-${row.id}`;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO calendar_events (id, title, description, location, starts_at, ends_at, department_id, capacity, created_by_id, created_by_name, created_at, audience, audience_label, mandatory)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, 0)`).bind(eventId, `Schůzka: ${row.respondent_name || 'žadatel'} (${row.form_title})`.slice(0, 120),
+        `Osobní schůzka k odpovědi na veřejný formulář „${row.form_title}“. ID požadavku ${row.code}.\nOdpověď: ${h.siteLink(env, link)}`, row.meeting_place, startsAt, new Date(Date.parse(startsAt) + 3600e3).toISOString(),
+        row.department_id, handler, row.meeting_by_name, at, JSON.stringify({ tags: [], departments: [], chiefs: [], people: [handler] }), row.meeting_by_name || 'vyřizujícího'),
+      env.DB.prepare('INSERT OR IGNORE INTO calendar_signups (event_id, discord_id, member_name, created_at) VALUES (?1, ?2, ?3, ?4)').bind(eventId, handler, row.meeting_by_name, at),
+      env.DB.prepare("UPDATE public_form_responses SET meeting_status = 'confirmed', meeting_at = ?2, meeting_note = NULL, meeting_event_id = ?3, updated_at = ?4 WHERE id = ?1").bind(row.id, slot, eventId, at),
+    ]);
+    await h.notify(env, handler, 'department_form', `📅 ${row.respondent_name} si vybral/a termín schůzky: ${interviewWhen(slot)} („${row.form_title}“). Je v tvém kalendáři.`, `calendar/${eventId}`);
+    return { ok: true, slot };
+  }
+  async function declineMeeting(env, row, note) {
+    if (row.meeting_status !== 'proposed') return { ok: false, error: 'Termíny už nejsou aktuální.' };
+    const text = String(note || '').trim().slice(0, 300);
+    await env.DB.prepare("UPDATE public_form_responses SET meeting_status = 'declined', meeting_note = ?2, updated_at = ?3 WHERE id = ?1").bind(row.id, text || null, nowIso()).run();
+    if (row.meeting_by_id) await h.notify(env, row.meeting_by_id, 'department_form', `🔄 ${row.respondent_name} nemůže ani v jednom z navržených termínů schůzky${text ? `: „${text}“` : ''}.`, `department/${row.department_id}/public-forms/${row.form_id}~r-${row.id}`);
+    return { ok: true };
+  }
+  // the buttons in the bot's DM (Discord sends the click to /discord/interactions)
+  async function meetingInteraction(env, interaction) {
+    const customId = String(interaction.data?.custom_id || '');
+    const whisper = (content) => ({ type: 4, data: { content, flags: 64 } });
+    const [, kind, id, index] = customId.split(':');
+    const user = interaction.user || interaction.member?.user || {};
+    const row = await env.DB.prepare('SELECT * FROM public_form_responses WHERE id = ?1').bind(String(id || '')).first();
+    if (!row || String(row.respondent_id) !== String(user.id || '')) return whisper('Tahle nabídka termínů už neplatí.');
+    const base = String(interaction.message?.content || '');
+    const done = (line) => ({ type: 7, data: { content: `${base}\n\n${line}`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } } });
+    if (row.meeting_status !== 'proposed') return done(row.meeting_status === 'confirmed' ? `✅ Termín je domluvený: **${interviewWhen(row.meeting_at)}**.` : 'Termíny už nejsou aktuální.');
+    if (kind === 'none') {
+      return { type: 9, data: { custom_id: `${MEETING_NOTE}${row.id}`, title: 'Žádný termín se mi nehodí', components: [{ type: 1, components: [
+        { type: 4, custom_id: 'note', style: 2, label: 'Kdy byste mohli?', placeholder: 'např. všední dny po 18:00', min_length: 3, max_length: 300, required: true },
+      ] }] } };
+    }
+    if (kind === 'note') {
+      await declineMeeting(env, row, interaction.data?.components?.[0]?.components?.[0]?.value);
+      return done('🔄 **Napsali jste, že se vám termíny nehodí.** Ozveme se s novými.');
+    }
+    const result = await confirmMeeting(env, row, Number(index));
+    return result.ok ? done(`✅ **Termín je domluvený: ${interviewWhen(result.slot)}.** Těšíme se na vás.`) : whisper(result.error);
+  }
+
   // ---------- intranet API: a department's public forms ----------
   const formSummaryRow = (row, counts) => ({ id: row.id, title: row.title, description: row.description || '', accepting: Boolean(row.accepting), questions: (() => { try { return publicQuestions(JSON.parse(row.questions || '[]')).filter((q) => q.type !== 'section').length; } catch { return 0; } })(), responses: counts?.n || 0, waiting: counts?.waiting || 0, updatedAt: row.updated_at, updatedBy: row.updated_by_name || row.created_by_name || '' });
   const responseView = (row) => {
@@ -516,7 +622,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     let answers = {};
     try { questions = JSON.parse(row.questions || '[]'); } catch { questions = []; }
     try { answers = JSON.parse(row.answers || '{}'); } catch { answers = {}; }
-    return { id: row.id, code: row.code || '', formId: row.form_id, questions, answers, respondentId: row.respondent_id, name: row.respondent_name || '', username: row.respondent_username || '', status: row.status, reply: row.reply || '', note: row.internal_note || '', dmStatus: row.dm_status || '', createdAt: row.created_at, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '' };
+    return { id: row.id, code: row.code || '', formId: row.form_id, questions, answers, respondentId: row.respondent_id, name: row.respondent_name || '', username: row.respondent_username || '', status: row.status, reply: row.reply || '', note: row.internal_note || '', dmStatus: row.dm_status || '', createdAt: row.created_at, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '',
+      meeting: row.meeting_status ? { status: row.meeting_status, slots: meetingSlotsOf(row), place: row.meeting_place || '', byName: row.meeting_by_name || '', at: row.meeting_at || '', note: row.meeting_note || '', eventId: row.meeting_event_id || '' } : null };
   };
   async function departmentRoute(request, env, session, url) {
     if (!url.pathname.startsWith('/api/department/public-forms')) return null;
@@ -551,7 +658,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (!handles(row)) return notHandler();
       const { results } = await env.DB.prepare("SELECT * FROM public_form_responses WHERE form_id = ?1 ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'progress' THEN 1 ELSE 2 END, created_at DESC LIMIT 500").bind(row.id).all();
       const responses = (results || []).map(responseView);
-      const form = { id: row.id, title: row.title, description: row.description || '', questions: JSON.parse(row.questions || '[]'), accepting: Boolean(row.accepting), confirmation: row.confirmation || '', onePerPerson: Boolean(row.one_per_person), handlers: parseHandlers(row.handlers), updatedAt: row.updated_at, updatedBy: row.updated_by_name || row.created_by_name || '' };
+      const form = { id: row.id, title: row.title, description: row.description || '', questions: JSON.parse(row.questions || '[]'), accepting: Boolean(row.accepting), confirmation: row.confirmation || '', onePerPerson: Boolean(row.one_per_person), meetingSlots: Boolean(row.meeting_slots), handlers: parseHandlers(row.handlers), updatedAt: row.updated_at, updatedBy: row.updated_by_name || row.created_by_name || '' };
       return h.json({ ok: true, canBuild, types: QUESTION_TYPES, statuses: RESPONSE_STATUS, form, responses, summary: summarize(publicQuestions(form.questions), responses), url: `/formular/${row.id}` });
     }
     if (path === '' && method === 'POST') {
@@ -567,7 +674,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (input.id) {
         const row = await ownForm(input.id);
         if (!row) return h.json({ ok: false, error: 'Formulář nenalezen.' }, 404);
-        await env.DB.prepare('UPDATE public_forms SET title = ?2, description = ?3, questions = ?4, accepting = ?5, confirmation = ?6, one_per_person = ?7, handlers = ?8, updated_at = ?9, updated_by_name = ?10 WHERE id = ?1').bind(row.id, ...fields, at, who).run();
+        await env.DB.prepare('UPDATE public_forms SET title = ?2, description = ?3, questions = ?4, accepting = ?5, confirmation = ?6, one_per_person = ?7, handlers = ?8, updated_at = ?9, updated_by_name = ?10, meeting_slots = ?11 WHERE id = ?1').bind(row.id, ...fields, at, who, input.meetingSlots === true ? 1 : 0).run();
         await h.logActivity(env, session, 'department.public_form_update', title, { departmentId });
         return h.json({ ok: true, id: row.id, questions });
       }
@@ -575,6 +682,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       const id = crypto.randomUUID();
       await env.DB.prepare('INSERT INTO public_forms (id, department_id, title, description, questions, accepting, confirmation, one_per_person, handlers, sort_order, created_at, created_by_name, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?11, ?12)')
         .bind(id, departmentId, ...fields, (last?.n || 0) + 10, at, who).run();
+      if (input.meetingSlots === true) await env.DB.prepare('UPDATE public_forms SET meeting_slots = 1 WHERE id = ?1').bind(id).run();
       await h.logActivity(env, session, 'department.public_form_create', title, { departmentId });
       return h.json({ ok: true, id, questions });
     }
@@ -586,18 +694,34 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       const at = nowIso();
       await env.DB.prepare('INSERT INTO public_forms (id, department_id, title, description, questions, accepting, confirmation, one_per_person, handlers, sort_order, created_at, created_by_name, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, ?9, ?10, ?11, ?10, ?11)')
         .bind(id, departmentId, `Kopie — ${row.title}`.slice(0, 150), row.description, row.questions, row.confirmation, row.one_per_person, row.handlers, row.sort_order + 1, at, session.displayName || null).run();
+      await env.DB.prepare('UPDATE public_forms SET meeting_slots = ?2 WHERE id = ?1').bind(id, row.meeting_slots || 0).run();
       return h.json({ ok: true, id });
     }
     if (path === '' && method === 'DELETE') {
       if (!canBuild) return onlyBuilder();
       const row = await ownForm(input.id);
       if (!row) return h.json({ ok: false, error: 'Formulář nenalezen.' }, 404);
+      // agreed meetings of its answers leave the calendar too
       await env.DB.batch([
+        env.DB.prepare('DELETE FROM calendar_signups WHERE event_id IN (SELECT meeting_event_id FROM public_form_responses WHERE form_id = ?1 AND meeting_event_id IS NOT NULL)').bind(row.id),
+        env.DB.prepare('DELETE FROM calendar_events WHERE id IN (SELECT meeting_event_id FROM public_form_responses WHERE form_id = ?1 AND meeting_event_id IS NOT NULL)').bind(row.id),
         env.DB.prepare('DELETE FROM public_form_responses WHERE form_id = ?1').bind(row.id),
         env.DB.prepare('DELETE FROM public_forms WHERE id = ?1').bind(row.id),
       ]);
       await h.logActivity(env, session, 'department.public_form_delete', row.title, { departmentId });
       return h.json({ ok: true });
+    }
+    if (path === '/meeting' && method === 'POST') {
+      const row = await env.DB.prepare('SELECT r.*, f.handlers, f.meeting_slots AS form_meetings FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.id = ?1 AND r.department_id = ?2').bind(String(input.id || ''), departmentId).first();
+      if (!row) return h.json({ ok: false, error: 'Odpověď nenalezena.' }, 404);
+      if (!handles(row)) return notHandler();
+      if (input.cancel) {
+        await removeMeetingEvent(env, row);
+        await env.DB.prepare('UPDATE public_form_responses SET meeting_slots = NULL, meeting_place = NULL, meeting_by_id = NULL, meeting_by_name = NULL, meeting_status = NULL, meeting_at = NULL, meeting_note = NULL, meeting_event_id = NULL WHERE id = ?1').bind(row.id).run();
+        return h.json({ ok: true });
+      }
+      if (!row.form_meetings) return h.json({ ok: false, error: 'Tenhle formulář termíny schůzky nenabízí — zapne je Chief v Nastavení formuláře.' }, 400);
+      return proposeMeeting(env, session, row, null, input);
     }
     if (path === '/response' && (method === 'POST' || method === 'DELETE')) {
       const row = await env.DB.prepare('SELECT r.*, f.title AS current_title, f.handlers FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.id = ?1 AND r.department_id = ?2').bind(String(input.id || ''), departmentId).first();
@@ -606,6 +730,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (method === 'DELETE') {
         // deleting is for the Chief (and admins), not for the people who only handle the answers
         if (!canBuild) return h.json({ ok: false, error: 'Odpovědi maže jen Chief oddělení.' }, 403);
+        await removeMeetingEvent(env, row);
         await env.DB.prepare('DELETE FROM public_form_responses WHERE id = ?1').bind(row.id).run();
         await h.logActivity(env, session, 'department.public_form_response_delete', `${row.form_title}: ${row.respondent_name}`, { departmentId });
         return h.json({ ok: true });
@@ -776,6 +901,30 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return null;
   }
   const STATUS_PILL = { done: 'resolved', accepted: 'accepted', resolved: 'resolved', rejected: 'rejected', interview: 'interview', investigating: 'investigating', progress: 'investigating', review: 'investigating' };
+  async function meetingBlock(env, row) {
+    const slots = meetingSlotsOf(row);
+    if (row.meeting_status === 'confirmed') return `<div class="ph-meeting done"><h3>Osobní schůzka</h3><p><b>${esc(interviewWhen(row.meeting_at))}</b>${row.meeting_place ? `, ${esc(row.meeting_place)}` : ''}</p><p class="ph-muted">Termín je domluvený.${row.meeting_by_name ? ` Za oddělení: ${esc(row.meeting_by_name)}.` : ''}</p></div>`;
+    if (row.meeting_status === 'declined') return `<div class="ph-meeting"><h3>Osobní schůzka</h3><p>Napsali jste, že se vám navržené termíny nehodí${row.meeting_note ? ` („${esc(row.meeting_note)}“)` : ''}. Oddělení navrhne nové — objeví se tady.</p></div>`;
+    const token = await protectFields(env, 'meeting');
+    return `<div class="ph-meeting"><h3>Vyberte termín osobní schůzky</h3>${row.meeting_place ? `<p>📍 ${esc(row.meeting_place)}</p>` : ''}
+      <div class="ph-slots">${slots.map((slot, i) => `<form method="post" action="/stav/termin"><input type="hidden" name="kod" value="${esc(row.code)}"><input type="hidden" name="slot" value="${i}">${token}<button class="ph-btn ghost" type="submit">${esc(interviewWhen(slot))}</button></form>`).join('')}</div>
+      <details class="ph-none"><summary>Žádný z termínů se mi nehodí</summary><form method="post" action="/stav/termin" class="ph-form"><input type="hidden" name="kod" value="${esc(row.code)}"><input type="hidden" name="slot" value="none">${field('Kdy byste mohli?', '<input name="note" maxlength="300" required placeholder="např. všední dny po 18:00">')}${token}<button class="ph-btn small" type="submit">Odeslat</button></form></details></div>`;
+  }
+  async function postMeetingPick(request, env) {
+    const data = await readForm(request);
+    const code = String(data.get('kod') || '').trim().toUpperCase().slice(0, 12);
+    const url = new URL(`/stav?kod=${encodeURIComponent(code)}`, request.url);
+    const guard = await guardForm(request, env, 'meeting', data);
+    const row = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code) ? await env.DB.prepare('SELECT * FROM public_form_responses WHERE code = ?1').bind(code).first() : null;
+    if (!guard && row) {
+      const slot = String(data.get('slot') || '');
+      const result = slot === 'none' ? await declineMeeting(env, row, data.get('note')) : await confirmMeeting(env, row, Number(slot));
+      if (!result.ok) url.searchParams.set('chyba', result.error);
+    } else if (guard && guard !== 'spam') url.searchParams.set('chyba', guard);
+    // back to the status page (a reload doesn't send the pick again)
+    return new Response(null, { status: 303, headers: { Location: `${url.pathname}${url.search}`, 'Cache-Control': 'no-store' } });
+  }
+
   async function statusPage(env, url) {
     const settings = await loadSettings(env);
     const code = String(url.searchParams.get('kod') || '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 12);
@@ -785,10 +934,12 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro veřejnost</p><h1>Stav požadavku</h1><p class="ph-lead">Zadejte ID požadavku, které jste dostali po odeslání přihlášky, žádosti, stížnosti, pochvaly nebo zprávy.</p></div></section>
 <section class="ph-section"><div class="ph-wrap ph-narrow">
   <form method="get" action="/stav" class="ph-card ph-form ph-inline-form">${field('ID požadavku', `<input name="kod" required maxlength="12" value="${esc(code)}" placeholder="ABCD-1234" autocapitalize="characters" autocomplete="off">`)}<button class="ph-btn" type="submit">Zobrazit</button></form>
+  ${url.searchParams.get('chyba') ? `<div class="ph-error" role="alert">${esc(url.searchParams.get('chyba').slice(0, 200))}</div>` : ''}
   ${code && !found ? '<div class="ph-error" role="alert">Pod tímto ID nic nemáme. Zkontrolujte, že ho píšete správně (např. ABCD-1234).</div>' : ''}
   ${found ? `<div class="ph-card ph-status">
     <p class="ph-status-kind">${esc(found.what)}${found.detail ? ` <span>· ${esc(found.detail)}</span>` : ''}</p>
     <p class="ph-status-line"><span class="ph-pill s-${esc(STATUS_PILL[found.status] || found.status)}">${esc(found.label || found.status)}</span><span>podáno ${esc(czDate(row.created_at))}${updated && updated !== row.created_at ? ` · aktualizováno ${esc(czDate(updated))}` : ''}</span></p>
+    ${found.kind === 'form' && row.meeting_status ? await meetingBlock(env, row) : ''}
     ${found.kind === 'career' && row.status === 'interview' && row.interview_at ? `<p><b>Pohovor:</b> ${esc(interviewWhen(row.interview_at))}${row.interview_place ? `, ${esc(row.interview_place)}` : ''}</p>` : ''}
     ${row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : '<p class="ph-muted">Zatím bez odpovědi. Jakmile ji napíšeme, objeví se tady.</p>'}</div>` : ''}
 </div></section>`;
@@ -917,7 +1068,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // ---------- public router ----------
-  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64})?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|stav)\/?$/;
+  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64})?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|stav(\/termin)?)\/?$/;
   function isPublic(url) {
     return url.pathname === '/' || PUBLIC_PAGES.test(url.pathname) || url.pathname.startsWith('/media/') || url.pathname === '/public.css' || url.pathname === '/public.js';
   }
@@ -939,6 +1090,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         const origin = request.headers.get('Origin');
         if (origin && origin !== 'null' && origin !== url.origin) return new Response('Forbidden', { status: 403 });
         const posted = path === '/kontakt' ? await postContact(request, env) : path === '/kariera' ? await postCareer(request, env) : path === '/stiznosti' ? await postComplaint(request, env)
+          : path === '/stav/termin' ? await postMeetingPick(request, env)
           : path.startsWith('/formular/') ? await postPublicForm(request, env, path.slice('/formular/'.length)) : null;
         if (!posted) return new Response('Method Not Allowed', { status: 405 });
         posted.headers.set('Cache-Control', 'no-store');
@@ -955,6 +1107,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (path === '/kontakt') return contactPage(request, env);
       if (path === '/kariera') return careersPage(request, env);
       if (path === '/stav') return statusPage(env, url);
+      if (path === '/stav/termin') return new Response(null, { status: 303, headers: { Location: '/stav' } });
       // the old per-kind status pages
       if (path === '/kariera/stav' || path === '/stiznosti/stav') return new Response(null, { status: 301, headers: { Location: `/stav${url.search}` } });
       if (path === '/stiznosti') return complaintsPage(request, env);
@@ -1327,5 +1480,5 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     } catch { return null; }
   }
 
-  return { route, isPublic, adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction };
+  return { route, isPublic, adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction };
 }

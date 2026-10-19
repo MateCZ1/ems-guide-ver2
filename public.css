@@ -439,3 +439,13 @@ textarea.pf-line { resize: vertical; min-height: 44px; line-height: 1.55; }
   .ph-dialog { padding: 24px 20px 20px; }
   .ph-dialog-actions .ph-btn { flex: 1 1 100%; }
 }
+/* personal meeting on /stav */
+.ph-meeting { margin-top: 18px; padding: 18px 20px; border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--line)); border-radius: 16px; background: var(--brand-soft); }
+.ph-meeting.done { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); background: #e9faf2; }
+.ph-meeting h3 { margin: 0 0 8px; }
+.ph-meeting p { margin: 0 0 8px; }
+.ph-slots { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.ph-slots form { margin: 0; }
+.ph-slots .ph-btn { background: #fff; }
+.ph-none summary { cursor: pointer; color: var(--brand); font-weight: 700; font-size: 14.5px; }
+.ph-none .ph-form { margin-top: 10px; }

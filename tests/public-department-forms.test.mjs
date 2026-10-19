@@ -237,3 +237,85 @@ test('Chief vybere, kdo spravuje odpovědi: vybraný člen formulář vidí a vy
   assert.equal((await call(ctx, olga, 'DELETE', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id })).status, 403, 'ani zástupce');
   assert.equal((await call(ctx, await login(ctx, '100', ADMIN), 'DELETE', '/api/department/public-forms/response', { departmentId: 'kardiotest', id: response.id })).status, 200, 'admin ano');
 });
+
+async function signedClicker(ctx) {
+  const keys = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  ctx.env.DISCORD_PUBLIC_KEY = Buffer.from(new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey))).toString('hex');
+  return async (payload) => {
+    const body = JSON.stringify(payload);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = Buffer.from(await crypto.subtle.sign('Ed25519', keys.privateKey, new TextEncoder().encode(timestamp + body))).toString('hex');
+    const original = globalThis.fetch;
+    globalThis.fetch = discordFetch(ctx.sent);
+    try {
+      return (await worker.fetch(new Request('https://ems.test/discord/interactions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Signature-Ed25519': signature, 'X-Signature-Timestamp': timestamp }, body }), ctx.env)).json();
+    } finally {
+      globalThis.fetch = original;
+    }
+  };
+}
+
+test('termíny schůzky: vyřizující nabídne až 3, odesílatel vybere na webu nebo tlačítkem a schůzka se vyřizujícímu zapíše do kalendáře', async () => {
+  const ctx = makeEnv();
+  const { chief, formId } = await publicForm(ctx);
+  const path = `/formular/${formId}`;
+  const visitor = await visitorLogin(ctx, path, '777000111222333', 'jana.n');
+  await submit(ctx, path, ANSWERS, visitor);
+  const response = ctx.db.prepare('SELECT id, code FROM public_form_responses').get();
+  const propose = (body) => call(ctx, chief, 'POST', '/api/department/public-forms/meeting', { departmentId: 'kardiotest', id: response.id, ...body });
+  assert.equal((await propose({ slots: ['2099-03-10T18:00'] })).status, 400, 'u formuláře vypnuté');
+  await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Žádost o psychotesty', questions: QUESTIONS, accepting: true, meetingSlots: true });
+  assert.equal((await propose({ slots: ['2020-01-01T10:00'] })).status, 400, 'jen budoucí');
+  const offered = await propose({ slots: ['2099-03-10T18:00', '2099-03-12T09:30', '2099-03-14T14:00', '2099-03-15T14:00'], place: 'Pillbox, 2. patro', sendDm: true });
+  assert.equal(offered.status, 200);
+  const dm = ctx.sent.find((m) => m.channel === 'dm-777000111222333' && /navrhujeme osobní schůzku/.test(m.content));
+  assert.deepEqual(dm.components[0].components.map((b) => b.custom_id), [`meeting:pick:${response.id}:0`, `meeting:pick:${response.id}:1`, `meeting:pick:${response.id}:2`, `meeting:none:${response.id}`], 'nejvýš 3 termíny + nehodí se');
+
+  // the sender picks on /stav by the request ID
+  const status = await visit(ctx, `/stav?kod=${response.code}`);
+  assert.match(status.text, /Vyberte termín osobní schůzky/);
+  assert.match(status.text, /Pillbox, 2\. patro/);
+  const token = status.text.match(/name="t" value="([^"]+)"/)[1];
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10000;
+  let picked;
+  try {
+    picked = await visit(ctx, '/stav/termin', { method: 'POST', form: { kod: response.code, slot: '1', t: token, website: '' } });
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(picked.status, 303);
+  const row = ctx.db.prepare('SELECT * FROM public_form_responses').get();
+  assert.equal(row.meeting_status, 'confirmed');
+  assert.equal(row.meeting_at, '2099-03-12T09:30');
+  const event = ctx.db.prepare('SELECT * FROM calendar_events WHERE id = ?').get(row.meeting_event_id);
+  assert.equal(event.starts_at, '2099-03-12T08:30:00.000Z', 'pražský čas → UTC');
+  assert.equal(event.created_by_id, '3');
+  assert.deepEqual(JSON.parse(event.audience).people, ['3']);
+  assert.ok(ctx.db.prepare("SELECT 1 FROM calendar_signups WHERE event_id = ? AND discord_id = '3'").get(row.meeting_event_id));
+  assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '3' AND message LIKE '%vybral/a termín schůzky%'").get());
+  const chiefCalendar = (await call(ctx, chief, 'GET', '/api/calendar?from=2099-03-01T00:00:00Z&to=2099-04-01T00:00:00Z')).body;
+  assert.ok(chiefCalendar.events.some((e) => e.id === row.meeting_event_id && e.signedUp));
+  const diego = await login(ctx, '2', READER);
+  assert.ok(!(await call(ctx, diego, 'GET', '/api/calendar?from=2099-03-01T00:00:00Z&to=2099-04-01T00:00:00Z')).body.events.some((e) => e.id === row.meeting_event_id), 'ostatní ji nevidí');
+  assert.match((await visit(ctx, `/stav?kod=${response.code}`)).text, /Termín je domluvený/);
+
+  // new slots replace the agreed meeting; the DM buttons pick or turn them down
+  await propose({ slots: ['2099-04-01T10:00', '2099-04-02T10:00'] });
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM calendar_events').get().n, 0, 'stará schůzka zmizela z kalendáře');
+  const click = await signedClicker(ctx);
+  const stranger = await click({ type: 3, user: { id: '999' }, message: { content: 'x' }, data: { custom_id: `meeting:pick:${response.id}:0` } });
+  assert.match(stranger.data.content, /neplatí/);
+  const modal = await click({ type: 3, user: { id: '777000111222333' }, message: { content: 'x' }, data: { custom_id: `meeting:none:${response.id}` } });
+  assert.equal(modal.type, 9);
+  const declined = await click({ type: 5, user: { id: '777000111222333' }, message: { content: 'x' }, data: { custom_id: `meeting:note:${response.id}`, components: [{ type: 1, components: [{ type: 4, custom_id: 'note', value: 'jen víkendy' }] }] } });
+  assert.match(declined.data.content, /nehodí/);
+  assert.equal(ctx.db.prepare('SELECT meeting_note FROM public_form_responses').get().meeting_note, 'jen víkendy');
+  await propose({ slots: ['2099-04-05T10:00'] });
+  const ok = await click({ type: 3, user: { id: '777000111222333' }, message: { content: 'x' }, data: { custom_id: `meeting:pick:${response.id}:0` } });
+  assert.match(ok.data.content, /Termín je domluvený/);
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM calendar_events').get().n, 1);
+  // cancelling removes it again
+  assert.equal((await propose({ cancel: true })).status, 200);
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM calendar_events').get().n, 0);
+});

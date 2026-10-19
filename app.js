@@ -10820,7 +10820,7 @@
     try {
       const response = await fetch('/api/department/public-forms', {
         method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ departmentId: st.departmentId, id: form.id, title: form.title, description: form.description, questions: form.questions, accepting: form.accepting, confirmation: form.confirmation, onePerPerson: form.onePerPerson, handlers: form.handlers }),
+        body: JSON.stringify({ departmentId: st.departmentId, id: form.id, title: form.title, description: form.description, questions: form.questions, accepting: form.accepting, confirmation: form.confirmation, onePerPerson: form.onePerPerson, meetingSlots: form.meetingSlots, handlers: form.handlers }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
@@ -11062,6 +11062,7 @@
         <h3>Odpovědi</h3>
         <label class="gf-setting"><span><b>Přijímat odpovědi</b><small>Formulář je na stránce oddělení na veřejném webu a jde vyplnit. Vypnutý formulář se tam neukazuje.</small></span><span class="gf-switch"><input type="checkbox" id="gfSetAccepting"${form.accepting ? ' checked' : ''}><span></span></span></label>
         <label class="gf-setting"><span><b>Jedna odpověď na osobu</b><small>Každý Discord účet může formulář odeslat jen jednou. Jinak může mít najednou až 3 nevyřízené odpovědi.</small></span><span class="gf-switch"><input type="checkbox" id="gfSetOne"${form.onePerPerson ? ' checked' : ''}><span></span></span></label>
+        <label class="gf-setting"><span><b>Nabízet termíny osobní schůzky</b><small>Kdo odpověď vyřizuje, může odesílateli navrhnout až 3 termíny schůzky. Odesílatel si jeden vybere (na webu podle ID požadavku, nebo tlačítkem v soukromé zprávě) a schůzka se tomu, kdo termíny navrhl, sama zapíše do kalendáře.</small></span><span class="gf-switch"><input type="checkbox" id="gfSetMeeting"${form.meetingSlots ? ' checked' : ''}><span></span></span></label>
       </div>
       <div class="gf-card">
         <h3>Kdo spravuje odpovědi</h3>
@@ -11087,6 +11088,7 @@
     </div>`;
     $('#gfSetAccepting').onchange = (event) => { form.accepting = event.target.checked; const top = $('#gfAccepting'); if (top) { top.checked = form.accepting; top.parentElement.lastChild.textContent = form.accepting ? 'Na webu' : 'Nezveřejněný'; } gfTouch(true); };
     $('#gfSetOne').onchange = (event) => { form.onePerPerson = event.target.checked; gfTouch(true); };
+    $('#gfSetMeeting').onchange = (event) => { form.meetingSlots = event.target.checked; gfTouch(true); };
     const handlersChanged = () => {
       form.handlers = { deputies: $('#gfSetDeputies').checked, members: $$('[data-gf-handler]', host).filter((box) => box.checked).map((box) => box.dataset.gfHandler) };
       gfTouch(true);
@@ -11139,6 +11141,26 @@
       return `<div class="gf-card gf-sum"><b>${escapeHtml(item.title)}</b><small>${czechCount(item.answered, 'odpověď', 'odpovědi', 'odpovědí')}</small>${content}</div>`;
     }).join('') || '<div class="gf-card"><p class="gf-note">Formulář nemá žádné otázky.</p></div>';
   }
+  function gfMeetingCard(response) {
+    const meeting = response.meeting;
+    const when = (slot) => { const [d, t] = String(slot).split('T'); return d && t ? `${czDay(d)} v ${t}` : slot; };
+    const state = !meeting ? ''
+      : meeting.status === 'confirmed' ? `<p class="gf-meeting-state ok">✅ Domluveno: <b>${escapeHtml(when(meeting.at))}</b>${meeting.place ? `, ${escapeHtml(meeting.place)}` : ''} — zapsáno do kalendáře (${escapeHtml(meeting.byName)}). ${meeting.eventId ? `<a href="#calendar/${escapeHtml(meeting.eventId)}">Otevřít v kalendáři</a>` : ''}</p>`
+        : meeting.status === 'declined' ? `<p class="gf-meeting-state warn">🔄 Odesílateli se žádný termín nehodí${meeting.note ? `: „${escapeHtml(meeting.note)}“` : ''}. Navrhni nové.</p>`
+          : `<p class="gf-meeting-state">⏳ Čeká se na výběr: ${meeting.slots.map((slot) => escapeHtml(when(slot))).join(' · ')}${meeting.place ? ` (${escapeHtml(meeting.place)})` : ''} — navrhl/a ${escapeHtml(meeting.byName)}.</p>`;
+    const values = meeting && meeting.status !== 'confirmed' ? meeting.slots : [];
+    return `<form class="gf-card gf-meeting" id="gfMeeting">
+      <h3>Osobní schůzka</h3>
+      ${state}
+      ${!gfState.form.meetingSlots ? '<p class="gf-note">Nabízení termínů je u formuláře vypnuté.</p>' : `
+      <p class="gf-note">Navrhni až 3 termíny. Odesílatel si jeden vybere a schůzka se ti zapíše do kalendáře.${meeting?.status === 'confirmed' ? ' Nové termíny zruší ten domluvený.' : ''}</p>
+      <div class="gf-slots">${[0, 1, 2].map((i) => `<label class="qa-field"><span>Termín ${i + 1}${i ? ' <em>(nepovinný)</em>' : ''}</span><input type="datetime-local" name="slot" value="${escapeHtml(values[i] || '')}"></label>`).join('')}</div>
+      <label class="qa-field"><span>Místo <em>(nepovinné)</em></span><input name="place" maxlength="200" value="${escapeHtml(meeting?.place || '')}" placeholder="např. Pillbox Hill, 2. patro — psychologie"></label>
+      <label class="dt-check"><input type="checkbox" name="sendDm" checked> Poslat termíny i soukromou zprávou s tlačítky (dojde, když je odesílatel na serveru s oznámeními)</label>
+      <div class="ct-actions"><button type="submit" class="btn primary small">${meeting ? 'Nabídnout nové termíny' : 'Nabídnout termíny'}</button>${meeting ? '<button type="button" class="btn ghost small danger" id="gfMeetingCancel">Zrušit termíny</button>' : ''}</div>`}
+    </form>`;
+  }
+
   function gfIndividual(host) {
     const { data } = gfState;
     const selected = data.responses.find((r) => r.id === gfState.responseId) || data.responses[0];
@@ -11156,6 +11178,7 @@
             ? `<dt class="gf-ans-sec">${escapeHtml(q.title)}</dt>`
             : `<dt>${escapeHtml(q.title)}</dt><dd>${gfAnswerText(q, selected.answers[q.id]) || '<span class="gf-note">bez odpovědi</span>'}</dd>`)).join('')}</dl>
         </div>
+        ${gfState.form.meetingSlots || selected.meeting ? gfMeetingCard(selected) : ''}
         <form class="gf-card gf-handle" id="gfHandle">
           <h3>Vyřízení</h3>
           <label class="qa-field"><span>Stav</span><select name="status">${Object.entries(GF_STATUS).map(([key, [text]]) => `<option value="${key}"${selected.status === key ? ' selected' : ''}>${text}</option>`).join('')}</select></label>
@@ -11167,6 +11190,21 @@
       </div>
     </div>`;
     $$('[data-gf-resp]', host).forEach((button) => button.onclick = () => { gfState.responseId = button.dataset.gfResp; gfIndividual(host); });
+    const meetingForm = $('#gfMeeting', host);
+    if (meetingForm) meetingForm.onsubmit = async (event) => {
+      event.preventDefault();
+      const f = event.currentTarget.elements;
+      const slots = [...event.currentTarget.querySelectorAll('[name="slot"]')].map((input) => input.value).filter(Boolean);
+      try {
+        const result = await postJson('/api/department/public-forms/meeting', { departmentId: gfState.departmentId, id: selected.id, slots, place: f.place.value, sendDm: f.sendDm.checked });
+        showToast(!result.dm ? 'Termíny nabídnuty — odesílatel je uvidí na webu pod ID požadavku.' : result.dm.ok ? 'Termíny nabídnuty a poslány soukromou zprávou.' : 'Termíny nabídnuty. Zpráva nedošla (odesílatel asi není na serveru s oznámeními) — uvidí je na webu podle ID.');
+        await reload();
+      } catch (error) { showToast(error.message); }
+    };
+    $('#gfMeetingCancel', host)?.addEventListener('click', async () => {
+      if (!confirm('Zrušit nabídnuté termíny? Domluvená schůzka zmizí i z kalendáře.')) return;
+      try { await postJson('/api/department/public-forms/meeting', { departmentId: gfState.departmentId, id: selected.id, cancel: true }); showToast('Termíny zrušeny.'); await reload(); } catch (error) { showToast(error.message); }
+    });
     const reload = async () => {
       gfState.data = await fetchJson(`/api/department/public-forms/one?departmentId=${encodeURIComponent(gfState.departmentId)}&id=${encodeURIComponent(gfState.form.id)}`);
       gfDraw();

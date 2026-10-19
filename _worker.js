@@ -10311,6 +10311,10 @@ async function handleDiscordInteraction(request, env) {
     if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
     return reply(await publicSite().interviewInteraction(env, interaction));
   }
+  if ((interaction.type === 3 || interaction.type === 5) && customId.startsWith('meeting:')) {
+    if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
+    return reply(await publicSite().meetingInteraction(env, interaction));
+  }
   if (interaction.type === 3 && customId.startsWith(ROLE_BUTTON_PREFIX)) return reply(await roleButtonClick(env, interaction));
   if (interaction.type !== 3 || !customId.startsWith(DEFECT_FIX_PREFIX)) return whisper('Tohle tlačítko už nefunguje.');
   if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
