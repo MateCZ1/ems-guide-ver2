@@ -4396,7 +4396,7 @@
       list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
-    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '', suspendedRole = '', botCanMentionAll = null } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '', suspendedRole = '', roleButton = null, botCanMentionAll = null } = botSettingsCache;
     // A role the bot may not ping shows up in Discord as plain "@Role" text.
     const pingWarning = (roleId) => {
       const role = roles.find((item) => item.id === roleId);
@@ -4500,6 +4500,23 @@
               <select class="bot-setting-target" aria-label="Role hodnosti ${escapeHtml(rank.tag)}">${roleOptions(rank.discordRoleId).replace('Bez pingu role', '— bez role —')}</select>
             </div>`).join('')}
         </section>
+        <section class="bot-settings-group" id="roleButtonBox">
+          <h2>Zpráva s tlačítkem pro roli</h2>
+          <p class="bot-group-note">Bot pošle do vybraného kanálu na oznamovacím serveru zprávu s tlačítkem. Kdo na něj klikne, dostane hned vybranou roli — třeba každý nový člověk na serveru. Bot potřebuje oprávnění „Spravovat role“ a jeho role musí být v seznamu rolí výš než ta, kterou dává. Nevybírej roli, kterou spravuje synchronizace rolí (hodnosti, oddělení), ta by ji zase odebrala.</p>
+          ${roleButton?.messageId ? `<p class="role-button-live">✅ Zpráva je v kanálu <b>#${escapeHtml(channels.find((channel) => channel.id === roleButton.channelId)?.name || roleButton.channelId)}</b> a dává roli <b>@${escapeHtml(roles.find((role) => role.id === roleButton.roleId)?.name || roleButton.roleId)}</b>. <a href="https://discord.com/channels/${escapeHtml(notifyGuildId)}/${escapeHtml(roleButton.channelId)}/${escapeHtml(roleButton.messageId)}" target="_blank" rel="noopener">Otevřít na Discordu ↗</a></p>` : ''}
+          <div class="role-button-form">
+            <label class="qa-field"><span>Kanál</span><select id="rbChannel"><option value="">— vyber kanál —</option>${channelOptions(roleButton?.channelId || '')}</select></label>
+            <label class="qa-field"><span>Role, kterou tlačítko dá</span><select id="rbRole">${roleOptions(roleButton?.roleId || '').replace('Bez pingu role', '— vyber roli —')}</select></label>
+            <label class="qa-field rb-wide"><span>Text zprávy</span><textarea id="rbText" rows="3" maxlength="1800" placeholder="Vítej na serveru! Klikni na tlačítko níž a získáš přístup ke kanálům s oznámeními.">${escapeHtml(roleButton?.text || '')}</textarea></label>
+            <label class="qa-field"><span>Popisek tlačítka</span><input id="rbLabel" maxlength="80" value="${escapeHtml(roleButton?.label || 'Získat roli')}"></label>
+            <label class="bot-role-check"><input type="checkbox" id="rbRemovable"${roleButton?.removable ? ' checked' : ''}> Přidat i tlačítko „Odebrat roli“</label>
+          </div>
+          <div class="role-sync-actions">
+            <button type="button" class="btn primary small" id="rbSend">${roleButton?.messageId ? 'Uložit a upravit zprávu' : 'Odeslat zprávu s tlačítkem'}</button>
+            ${roleButton?.messageId ? '<button type="button" class="btn ghost small danger" id="rbDelete">Smazat zprávu</button>' : ''}
+            <small id="rbStatus" role="status"></small>
+          </div>
+        </section>
         <section class="bot-settings-group">
           <h2>Synchronizace rolí a přezdívek</h2>
           <p class="bot-group-note">Bot na oznamovacím serveru sám přidá a odebere role hodností, oddělení, Chiefů a oddělovací linky přiřazené výše a nastaví přezdívku s volačkou, např. „[EMT-5] Jan Novák“. Stane se to hned při změně na webu (nová volačka, oddělení, akreditace, Chief, povýšení, úprava jména) a navíc každou noc v 6:00 se srovná, co se mezitím rozjelo — třeba když se někdo na server připojí až po tom, co dostal volačku.</p>
@@ -4521,6 +4538,24 @@
     const status = $('#botSettingsStatus');
     $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select, #roleSyncEnabled, #nickSyncEnabled, #deptDividerRole, #chiefDividerRole, #employeeRole, #suspendedRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
     $('#roleSyncCheck').onclick = () => checkRoleSync();
+    $('#rbSend').onclick = async () => {
+      const button = $('#rbSend');
+      button.disabled = true;
+      $('#rbStatus').textContent = 'Posílám…';
+      try {
+        const result = await postJson('/api/admin/role-button', { channelId: $('#rbChannel').value, roleId: $('#rbRole').value, text: $('#rbText').value, label: $('#rbLabel').value, removable: $('#rbRemovable').checked });
+        botSettingsCache.roleButton = result.roleButton;
+        showToast('Zpráva s tlačítkem je na Discordu.');
+        renderBotSettings();
+      } catch (error) {
+        $('#rbStatus').textContent = error.message;
+        button.disabled = false;
+      }
+    };
+    $('#rbDelete')?.addEventListener('click', async () => {
+      if (!confirm('Smazat zprávu s tlačítkem z Discordu? Kdo už roli má, tomu zůstane.')) return;
+      try { await postJson('/api/admin/role-button', {}, 'DELETE'); botSettingsCache.roleButton = null; showToast('Zpráva smazána.'); renderBotSettings(); } catch (error) { $('#rbStatus').textContent = error.message; }
+    });
     $('#botNotifyGuild').onchange = async (changeEvent) => {
       const select = changeEvent.currentTarget;
       const name = select.selectedOptions[0]?.textContent || '';

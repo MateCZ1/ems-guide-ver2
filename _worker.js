@@ -480,6 +480,8 @@ async function route(request, env) {
   if (url.pathname === '/api/calendar/attendance' && request.method === 'GET') return getEventAttendance(url, env, session);
   if (url.pathname === '/api/calendar/attendance' && request.method === 'POST') return saveEventAttendance(request, env, session);
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'GET') return getBotSettings(env, session);
+  if (url.pathname === '/api/admin/role-button' && request.method === 'POST') return saveRoleButton(request, env, session);
+  if (url.pathname === '/api/admin/role-button' && request.method === 'DELETE') return removeRoleButton(env, session);
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'POST') return saveBotSettings(request, env, session);
   if (url.pathname === '/api/admin/bot-settings/test' && request.method === 'POST') return testBotSetting(request, env, session);
   if (url.pathname === '/api/admin/role-sync' && request.method === 'GET') return getRoleSyncPlan(env, session);
@@ -6677,7 +6679,7 @@ const AUTHOR_PING_EVENTS = new Set(['event_created', 'posting_created', 'changel
 const MAX_PING_ROLES = 10;
 
 async function loadBotConfig(env) {
-  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, nickSync: false, roleSyncError: null, dividerRole: '', chiefDividerRole: '', employeeRole: '', suspendedRole: '' };
+  const config = { notifyGuildId: '', pingableRoles: null, rankRoles: {}, roleSync: false, nickSync: false, roleSyncError: null, dividerRole: '', chiefDividerRole: '', employeeRole: '', suspendedRole: '', roleButton: null };
   if (!env.DB) return config;
   try {
     const { results } = await env.DB.prepare('SELECT key, value FROM bot_config').all();
@@ -6689,6 +6691,7 @@ async function loadBotConfig(env) {
       if (row.key === 'chief_divider_role') config.chiefDividerRole = String(row.value || '');
       if (row.key === 'employee_role') config.employeeRole = String(row.value || '');
       if (row.key === 'suspended_role') config.suspendedRole = String(row.value || '');
+      if (row.key === 'role_button') { try { config.roleButton = JSON.parse(row.value) || null; } catch { /* ignore a broken value */ } }
       if (row.key === 'role_sync_error') { try { config.roleSyncError = JSON.parse(row.value); } catch { /* ignore */ } }
       if (row.key === 'pingable_roles') config.pingableRoles = parseJsonList(row.value);
       if (row.key === 'rank_roles') {
@@ -6768,6 +6771,80 @@ function roleDiff(current, wanted, managed) {
     add: [...wanted].filter((id) => !has.has(id)),
     remove: [...has].filter((id) => managed.has(id) && !wanted.has(id)),
   };
+}
+
+// ---------- a message with a button that gives a role (notification server) ----------
+// The super admin posts it from Discord oznámení; anyone on the server clicks
+// it and gets the role at once (the click comes to /discord/interactions, so the
+// bot needs no always-on connection). Optionally a second button takes it away.
+const ROLE_BUTTON_PREFIX = 'role_button:';
+function roleButtonComponents(config) {
+  return [{ type: 1, components: [
+    { type: 2, style: 3, label: String(config.label || 'Získat roli').slice(0, 80), custom_id: `${ROLE_BUTTON_PREFIX}give` },
+    ...(config.removable ? [{ type: 2, style: 2, label: 'Odebrat roli', custom_id: `${ROLE_BUTTON_PREFIX}remove` }] : []),
+  ] }];
+}
+async function saveRoleButton(request, env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!botToken(env)) return json({ ok: false, error: 'Discord bot není na serveru nastavený.' }, 400);
+  const body = await readBody(request);
+  const config = await loadBotConfig(env);
+  const channelId = String(body?.channelId || '');
+  const roleId = String(body?.roleId || '');
+  const text = String(body?.text || '').trim().slice(0, 1800);
+  if (!/^\d{5,25}$/.test(channelId)) return json({ ok: false, error: 'Vyber kanál.' }, 400);
+  if (!/^\d{5,25}$/.test(roleId)) return json({ ok: false, error: 'Vyber roli.' }, 400);
+  if (text.length < 3) return json({ ok: false, error: 'Napiš text zprávy.' }, 400);
+  const next = { channelId, roleId, text, label: String(body?.label || '').trim().slice(0, 80) || 'Získat roli', removable: body?.removable === true, messageId: null };
+  const previous = config.roleButton;
+  const message = { content: text, components: roleButtonComponents(next), allowed_mentions: { parse: [] } };
+  const headers = { Authorization: `Bot ${botToken(env)}`, 'Content-Type': 'application/json' };
+  // the same channel: edit the message in place, so people's links keep working
+  let response = previous?.messageId && previous.channelId === channelId
+    ? await fetch(`${API}/channels/${channelId}/messages/${previous.messageId}`, { method: 'PATCH', headers, body: JSON.stringify(message) })
+    : null;
+  if (!response?.ok) {
+    response = await fetch(`${API}/channels/${channelId}/messages`, { method: 'POST', headers, body: JSON.stringify(message) });
+    if (response.ok && previous?.messageId) await fetch(`${API}/channels/${previous.channelId}/messages/${previous.messageId}`, { method: 'DELETE', headers }).catch(() => null);
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    return json({ ok: false, error: discordErrorText(response.status, error?.code) }, 400);
+  }
+  next.messageId = String((await response.json())?.id || previous?.messageId || '');
+  await env.DB.prepare("INSERT INTO bot_config (key, value, updated_at) VALUES ('role_button', ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2").bind(JSON.stringify(next), new Date().toISOString()).run();
+  await logActivity(env, session, 'bot.role_button', `Tlačítko pro roli v kanálu ${channelId}`, null);
+  return json({ ok: true, roleButton: next, guildId: notifyGuildId(env, config) });
+}
+async function removeRoleButton(env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  const config = await loadBotConfig(env);
+  const previous = config.roleButton;
+  if (previous?.messageId && botToken(env)) {
+    await fetch(`${API}/channels/${previous.channelId}/messages/${previous.messageId}`, { method: 'DELETE', headers: { Authorization: `Bot ${botToken(env)}` } }).catch(() => null);
+  }
+  await env.DB.prepare("DELETE FROM bot_config WHERE key = 'role_button'").run();
+  await logActivity(env, session, 'bot.role_button_delete', 'Tlačítko pro roli smazáno', null);
+  return json({ ok: true });
+}
+async function roleButtonClick(env, interaction) {
+  const whisper = (content) => ({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
+  const config = env.DB ? await loadBotConfig(env) : {};
+  const button = config.roleButton;
+  const userId = String(interaction.member?.user?.id || interaction.user?.id || '');
+  if (!button || !/^\d+$/.test(button.roleId || '') || !userId) return whisper('Tohle tlačítko už nefunguje.');
+  const guildId = String(interaction.guild_id || '');
+  if (!guildId || guildId !== notifyGuildId(env, config)) return whisper('Tohle tlačítko už nefunguje.');
+  const add = String(interaction.data?.custom_id || '') === `${ROLE_BUTTON_PREFIX}give`;
+  const has = (interaction.member?.roles || []).map(String).includes(button.roleId);
+  if (add && has) return whisper(`Roli <@&${button.roleId}> už máš.`);
+  if (!add && !has) return whisper(`Roli <@&${button.roleId}> nemáš.`);
+  const result = await changeMemberRole(env, guildId, userId, button.roleId, add);
+  if (!result.ok) {
+    console.error('role button failed:', result.error);
+    return whisper(result.retryAfter ? 'Discord teď chvíli brzdí — zkus to prosím za pár sekund.' : 'Roli se teď nepodařilo změnit. Dej prosím vědět vedení.');
+  }
+  return whisper(add ? `✅ Hotovo, máš roli <@&${button.roleId}>.` : `Roli <@&${button.roleId}> jsme ti odebrali.`);
 }
 
 async function changeMemberRole(env, guildId, discordId, roleId, add) {
@@ -7273,6 +7350,7 @@ async function getBotSettings(env, session) {
     chiefDividerRole: config.chiefDividerRole || '',
     employeeRole: config.employeeRole || '',
     suspendedRole: config.suspendedRole || '',
+    roleButton: config.roleButton || null,
     roleSyncError: config.roleSyncError,
     accessGuildId: env.DISCORD_GUILD_ID.trim(),
     notifyGuildId: guildId,
@@ -10233,6 +10311,7 @@ async function handleDiscordInteraction(request, env) {
     if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
     return reply(await publicSite().interviewInteraction(env, interaction));
   }
+  if (interaction.type === 3 && customId.startsWith(ROLE_BUTTON_PREFIX)) return reply(await roleButtonClick(env, interaction));
   if (interaction.type !== 3 || !customId.startsWith(DEFECT_FIX_PREFIX)) return whisper('Tohle tlačítko už nefunguje.');
   if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
 
