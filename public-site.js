@@ -190,7 +190,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
   }
   async function publicDepartments(env) {
     const [{ results: departments }, { results: settings }, { results: chiefs }, { results: counts }] = await Promise.all([
-      env.DB.prepare('SELECT id, name, sort_order FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
+      env.DB.prepare('SELECT id, name, sort_order, logo_key, logo_updated_at FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
       env.DB.prepare('SELECT * FROM public_departments').all(),
       env.DB.prepare('SELECT d.department_id, m.full_name FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.is_chief = 1').all(),
       env.DB.prepare('SELECT d.department_id, COUNT(*) AS n FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 GROUP BY d.department_id').all(),
@@ -198,7 +198,9 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
     const bySetting = new Map((settings || []).map((row) => [row.department_id, row]));
     const chiefOf = new Map(); for (const row of (chiefs || [])) if (!chiefOf.has(row.department_id)) chiefOf.set(row.department_id, row.full_name);
     const countOf = new Map((counts || []).map((row) => [row.department_id, row.n]));
-    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', members: countOf.get(d.id) || 0 }));
+    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', members: countOf.get(d.id) || 0,
+      // the logo the Chief set in the intranet; the version in the URL lets browsers keep it for good
+      logoUrl: d.logo_key ? `/oddeleni/${encodeURIComponent(d.id)}/logo?v=${encodeURIComponent(d.logo_updated_at || '')}` : '' }));
   }
   async function publicForms(env, departmentId = null) {
     const { results } = await env.DB.prepare(`SELECT id, department_id, title, description FROM public_forms WHERE accepting = 1 ${departmentId ? 'AND department_id = ?1' : ''} ORDER BY sort_order ASC, created_at ASC`)
@@ -229,8 +231,9 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
               : '<path d="M12 5v14M5 12h14"/>';
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
   };
+  const deptMark = (d) => (d.logoUrl ? `<span class="ph-dept-ico has-logo"><img src="${esc(d.logoUrl)}" alt="" width="52" height="52" loading="lazy"></span>` : `<span class="ph-dept-ico">${deptIcon(d.name)}</span>`);
   const deptCard = (d, full = false) => `<article class="ph-card ph-dept">
-    <span class="ph-dept-ico">${deptIcon(d.name)}</span>
+    ${deptMark(d)}
     <h3><a class="ph-dept-link" href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a></h3>
     ${d.description ? `<p>${esc(full ? d.description : plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
     ${full && d.chief ? `<p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(d.chief)}</p>` : ''}
@@ -344,7 +347,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (!department) return notFound(env);
     const settings = await loadSettings(env);
     const forms = await publicForms(env, id);
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><h1>${esc(department.name)}</h1>${department.description ? `<p class="ph-lead">${nl2br(department.description)}</p>` : ''}</div></section>
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><div class="ph-dept-title">${department.logoUrl ? `<img class="ph-dept-logo" src="${esc(department.logoUrl)}" alt="" width="72" height="72">` : ''}<h1>${esc(department.name)}</h1></div>${department.description ? `<p class="ph-lead">${nl2br(department.description)}</p>` : ''}</div></section>
 <section class="ph-section"><div class="ph-wrap ph-split wide-right">
   <div>
     ${department.chief ? `<div class="ph-card ph-dept-side"><p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(department.chief)}</p>${department.members ? `<p class="ph-dept-meta">${department.members} ${department.members === 1 ? 'člen týmu' : department.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}</div>` : ''}
@@ -1068,6 +1071,16 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     }
   }
 
+  // a department's logo, only for departments shown on the website
+  async function serveDepartmentLogo(env, id, url) {
+    const department = (await publicDepartments(env)).find((d) => d.id === id && d.visible && d.logoUrl);
+    const row = department && env.DEPT_FILES ? await env.DB.prepare('SELECT logo_key, logo_updated_at FROM roster_departments WHERE id = ?1').bind(id).first() : null;
+    const object = row?.logo_key ? await env.DEPT_FILES.get(row.logo_key) : null;
+    if (!object) return new Response('Not found', { status: 404, headers: publicHeaders('text/plain; charset=utf-8') });
+    const current = url.searchParams.get('v') === String(row.logo_updated_at || '');
+    return new Response(object.body, { headers: { ...publicHeaders(object.httpMetadata?.contentType || 'image/webp', current ? 'public, max-age=31536000, immutable' : 'public, max-age=3600'), 'Content-Security-Policy': "default-src 'none'" } });
+  }
+
   async function serveMedia(env, path) {
     const key = `${MEDIA_PREFIX}${path}`;
     if (!/^[a-z0-9/-]+$/i.test(path) || !env.DEPT_FILES) return new Response('Not found', { status: 404 });
@@ -1077,7 +1090,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // ---------- public router ----------
-  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64})?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|stav(\/termin)?)\/?$/;
+  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64}(\/logo)?)?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|stav(\/termin)?)\/?$/;
   function isPublic(url) {
     return url.pathname === '/' || PUBLIC_PAGES.test(url.pathname) || url.pathname.startsWith('/media/') || url.pathname === '/public.css' || url.pathname === '/public.js';
   }
@@ -1110,6 +1123,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (path === '/aktuality') return newsList(env, url);
       if (path.startsWith('/aktuality/')) return newsDetail(env, path.slice('/aktuality/'.length));
       if (path === '/oddeleni') return departmentsPage(env);
+      if (/^\/oddeleni\/[a-z0-9-]{1,64}\/logo$/.test(path)) return serveDepartmentLogo(env, path.split('/')[2], url);
       if (path.startsWith('/oddeleni/')) return departmentDetail(env, path.slice('/oddeleni/'.length));
       if (path.startsWith('/formular/')) return formPage(request, env, path.slice('/formular/'.length));
       if (path === '/vedeni') return leadershipPage(env);

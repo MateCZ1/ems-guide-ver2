@@ -195,3 +195,21 @@ test('veřejný web neprozradí seznam zaměstnanců ani Discord ID; nezveřejn�
   ctx.db.prepare("INSERT INTO public_forms (id, department_id, title, questions, accepting, created_at, updated_at) VALUES ('draft1', 'kardiotest', 'Rozpracovaný', '[]', 0, 'x', 'x')").run();
   assert.equal((await visit(ctx, '/formular/draft1')).status, 404);
 });
+
+test('logo oddělení z intranetu je i na veřejném webu; skryté oddělení ho nevydá', async () => {
+  const ctx = makeEnv();
+  const files = new Map([['logos/kardio.webp', 'LOGO']]);
+  ctx.env.DEPT_FILES = { get: async (key) => (files.has(key) ? { body: files.get(key), httpMetadata: { contentType: 'image/webp' } } : null) };
+  ctx.db.prepare("UPDATE roster_departments SET logo_key = 'logos/kardio.webp', logo_updated_at = '2026-10-01T10:00:00Z' WHERE id = 'kardiotest'").run();
+  const list = await visit(ctx, '/oddeleni');
+  const src = list.text.match(/src="(\/oddeleni\/kardiotest\/logo\?v=[^"]+)"/)[1].replace(/&amp;/g, '&');
+  assert.match((await visit(ctx, '/')).text, /\/oddeleni\/kardiotest\/logo/, 'i na úvodní stránce');
+  assert.match((await visit(ctx, '/oddeleni/kardiotest')).text, /ph-dept-logo/);
+  const logo = await visit(ctx, src);
+  assert.equal(logo.status, 200);
+  assert.equal(logo.text, 'LOGO');
+  assert.match(logo.headers.get('cache-control'), /immutable/);
+  ctx.db.prepare("INSERT INTO public_departments (department_id, visible, updated_at) VALUES ('kardiotest', 0, 'x')").run();
+  assert.equal((await visit(ctx, src)).status, 404, 'skryté oddělení');
+  assert.equal((await visit(ctx, '/oddeleni/chirurgtest/logo')).status, 404, 'bez loga');
+});
