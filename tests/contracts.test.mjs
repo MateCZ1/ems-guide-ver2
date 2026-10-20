@@ -50,7 +50,7 @@ test('vedení vystaví smlouvu z předlohy; číslo, výpočty a vystavitel se d
   assert.equal((await issue(ctx, plainAdmin)).status, 404, 'jiné předlohy admin vystavit nemůže');
   assert.equal((await call(ctx, plainAdmin, 'GET', '/api/contract-templates')).status, 403);
   const list = (await call(ctx, admin, 'GET', '/api/contracts')).body;
-  assert.equal(list.templates.length, 7, 'sedm výchozích předloh');
+  assert.equal(list.templates.length, 8, 'osm výchozích předloh');
   assert.equal((await issue(ctx, admin, { partyName: '' })).status, 400);
   assert.equal((await issue(ctx, admin, { values: { pocet: '25' } })).status, 400, 'chybí povinná pole');
   const made = await issue(ctx, admin);
@@ -291,4 +291,22 @@ test('pracovní smlouva: zkušební doba 0 dní pro lidi, kteří už v SAMS slo
   })).body;
   assert.match(preview.html, /Zkušební doba činí <span class="ct-fill">0 dní – zaměstnanec již v SAMS slouží/);
   assert.match(preview.html, /není-li zkušební doba sjednána, získává je dnem vzniku služebního poměru/);
+});
+
+test('předloha „zdravotní zajištění během výkonu služby“: pro libovolnou složku, výpočet pojistného a všechna pole se doplní', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  const template = (await call(ctx, admin, 'GET', '/api/contracts')).body.templates.find((t) => t.id === 'tpl-sluzba');
+  assert.ok(template, 'předloha existuje');
+  const values = Object.fromEntries(template.fields.map((field) => [field.key, field.default]));
+  const made = await issue(ctx, admin, { templateId: 'tpl-sluzba', partyName: 'Los Santos Police Department', partyAddress: 'Mission Row, Los Santos', partyRep: 'Jack Daniels', partyRepRole: 'Chief of Police', validTo: shift(pragueToday(), 89), values: { ...values, pocet: '30', cena: '300' } });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const html = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.body.id}`)).body.html;
+  assert.match(html, /Los Santos Police Department/);
+  assert.match(html, /během výkonu služby/);
+  assert.match(html, /9 000 \$/, '30 × 300 $ měsíčně');
+  assert.match(html, /27 000 \$/, 'za tři měsíce');
+  assert.match(html, /48 hodin od ošetření/);
+  assert.match(html, /psychologickou podporu/);
+  assert.doesNotMatch(html, /ct-fill empty/, 'nic nezůstalo nevyplněné');
 });
