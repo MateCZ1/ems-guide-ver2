@@ -8986,7 +8986,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['leaves', 'activitycheck', 'departments']],
-    ['Služba', ['msu', 'bonuses', 'finance', 'contracts']],
+    ['Služba', ['duty', 'msu', 'bonuses', 'finance', 'contracts']],
     ['Veřejnost', ['web']],
     ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
   ];
