@@ -3633,7 +3633,8 @@
       $('[data-dd-cancel]', dialog).onclick = () => finish(false);
       dialog.addEventListener('cancel', () => finish(false));
       $('[data-dd-save]', dialog).onclick = async (event) => {
-        event.currentTarget.disabled = true;
+        const pendingButton = event.currentTarget;
+        pendingButton.disabled = true;
         try {
           await postJson('/api/admin/discipline', { discordId, kind: $('[data-dd-kind]', dialog).value, reason: $('[data-dd-reason]', dialog).value });
           showToast('Disciplinární záznam zapsán.');
@@ -3642,7 +3643,7 @@
           const box = $('.content-editor-error', dialog);
           box.textContent = error.message;
           box.hidden = false;
-          event.currentTarget.disabled = false;
+          pendingButton.disabled = false;
         }
       };
       dialog.showModal();
@@ -4060,14 +4061,15 @@
     textarea.focus();
     $('[data-excuse-cancel]', host).onclick = () => { host.innerHTML = ''; };
     $('[data-excuse-send]', host).onclick = async (event) => {
-      event.currentTarget.disabled = true;
+      const pendingButton = event.currentTarget;
+      pendingButton.disabled = true;
       try {
         const result = await postJson('/api/calendar/excuse', { id: eventId, reason: textarea.value });
         showToast(result.late ? 'Omluva uložena — ale pozdě (má být nejpozději den předem).' : 'Omluva uložena.');
         loadCalendar();
       } catch (error) {
         alert(error.message);
-        event.currentTarget.disabled = false;
+        pendingButton.disabled = false;
       }
     };
   }
@@ -4100,7 +4102,8 @@
     $('[data-att-cancel]', host)?.addEventListener('click', () => { host.innerHTML = ''; });
     $('[data-att-save]', host)?.addEventListener('click', async (event) => {
       const entries = $$('[data-att-person]', host).map((row) => ({ discordId: row.dataset.attPerson, status: $('input:checked', row)?.value || 'present' }));
-      event.currentTarget.disabled = true;
+      const pendingButton = event.currentTarget;
+      pendingButton.disabled = true;
       try {
         await postJson('/api/calendar/attendance', { id: eventId, entries });
         const absent = entries.filter((entry) => entry.status === 'absent').length;
@@ -4108,7 +4111,7 @@
         loadCalendar();
       } catch (error) {
         alert(error.message);
-        event.currentTarget.disabled = false;
+        pendingButton.disabled = false;
       }
     });
   }
@@ -5026,14 +5029,15 @@
         const input = $('input', row);
         input.focus();
         $('[data-fix-confirm]', row).onclick = async (event) => {
-          event.currentTarget.disabled = true;
+          const pendingButton = event.currentTarget;
+          pendingButton.disabled = true;
           try {
             const result = await postJson('/api/vehicles/defects/fix', { id: row.dataset.defectId, note: input.value.trim() });
             showToast(result.backInService ? 'Opraveno — vozidlo je zpět v provozu.' : 'Závada označená jako opravená.');
             await loadVehicles();
           } catch (error) {
             alert(error.message);
-            event.currentTarget.disabled = false;
+            pendingButton.disabled = false;
           }
         };
       }));
@@ -5041,13 +5045,14 @@
       $('[data-vehicle-edit]', card)?.addEventListener('click', () => openVehicleEditor(vehicle));
       $('[data-vehicle-delete]', card)?.addEventListener('click', async (event) => {
         if (!confirm(`Smazat vozidlo ${vehicle.callsign}? Zmizí i jeho fotka a všechna přiřazení.`)) return;
-        event.currentTarget.disabled = true;
+        const pendingButton = event.currentTarget;
+        pendingButton.disabled = true;
         try {
           await postJson('/api/vehicles', { id: vehicle.id }, 'DELETE');
           await loadVehicles();
         } catch (error) {
           alert(error.message);
-          event.currentTarget.disabled = false;
+          pendingButton.disabled = false;
         }
       });
     });
@@ -5161,13 +5166,14 @@
       if (newPanel && fresh) { newPanel.dataset.kind = 'people'; newPanel.hidden = false; renderVehiclePeople(newPanel, fresh); }
     };
     $('[data-assign-add]', panel).onclick = async (event) => {
-      event.currentTarget.disabled = true;
+      const pendingButton = event.currentTarget;
+      pendingButton.disabled = true;
       try {
         await postJson('/api/vehicles/assign', { vehicleId: vehicle.id, scope: scopeSelect.value, ref: $('[data-assign-ref]', panel).value, role: roleSelect.value });
         await refresh();
       } catch (error) {
         alert(error.message);
-        event.currentTarget.disabled = false;
+        pendingButton.disabled = false;
       }
     };
     $$('[data-unassign]', panel).forEach((button) => button.onclick = async () => {
@@ -6460,7 +6466,8 @@
       const errorBox = $('#ctError');
       errorBox.hidden = true;
       if (!confirm('Vystavit smlouvu? Dostane číslo a odkaz pro druhou stranu. Text už pak nepůjde upravit (jen zrušit a vystavit novou).')) return;
-      event.currentTarget.disabled = true;
+      const pendingButton = event.currentTarget;
+      pendingButton.disabled = true;
       try {
         const result = await postJson('/api/contracts', read());
         contractDraft = null;
@@ -6470,7 +6477,7 @@
       } catch (error) {
         errorBox.textContent = error.message;
         errorBox.hidden = false;
-        event.currentTarget.disabled = false;
+        pendingButton.disabled = false;
       }
     };
     read();
@@ -6598,7 +6605,8 @@
     $('#tplSave').onclick = async (event) => {
       const errorBox = $('#tplError');
       errorBox.hidden = true;
-      event.currentTarget.disabled = true;
+      const pendingButton = event.currentTarget;
+      pendingButton.disabled = true;
       try {
         await postJson('/api/contract-templates', collect());
         showToast('Předloha uložena.');
@@ -6607,7 +6615,7 @@
       } catch (error) {
         errorBox.textContent = error.message;
         errorBox.hidden = false;
-        event.currentTarget.disabled = false;
+        pendingButton.disabled = false;
       }
     };
     preview();
@@ -16330,13 +16338,15 @@
       } catch (error) { alert(error.message); button.disabled = false; }
     });
     $('[data-ack-activity]', bar)?.addEventListener('click', async (event) => {
-      event.currentTarget.disabled = true;
+      const pendingButton = event.currentTarget;
+      pendingButton.disabled = true;
       try {
         await postJson('/api/activity-check/ack', {});
         showToast('Díky, aktivita potvrzena.');
         loadPendingAcks();
       } catch (error) {
         alert(error.message);
+        pendingButton.disabled = false;
       }
     });
     clearTimeout(pendingAcksTimer);
