@@ -11307,9 +11307,9 @@ function contractReceiptHtml(contract, payment) {
       <div class="ct-sign"><div class="ct-place">V Los Santos dne ${escapeHtml(czDateLong(payment.receivedOn))}</div>
         <div class="ct-line"><span class="ct-sig">${escapeHtml(surname)}</span>${SAMS_STAMP_SVG}</div>
         <div class="ct-who"><b>${escapeHtml(payment.receivedByName)}</b><span>${escapeHtml(payment.receivedByRole || '')}<br>převzal/a za SAMS</span></div></div>
-      <div class="ct-sign"><div class="ct-place">&nbsp;</div>
-        <div class="ct-line"></div>
-        <div class="ct-who"><b>${escapeHtml(payment.payerName)}</b><span>předal/a${party ? '' : ` za ${escapeHtml(contract.partyName)}`}</span></div></div>
+      <div class="ct-sign"><div class="ct-place">${payment.payerSignedAt ? `V Los Santos dne ${escapeHtml(czDateLong(pragueDate(new Date(payment.payerSignedAt))))}` : 'V Los Santos dne ____________'}</div>
+        <div class="ct-line">${payment.payerSignedAt ? `<span class="ct-sig">${escapeHtml(String(payment.payerSignedName).trim().split(/\s+/).pop())}</span>` : '<span class="ct-unsigned">čeká na podpis</span>'}</div>
+        <div class="ct-who"><b>${escapeHtml(payment.payerSignedName || payment.payerName)}</b><span>předal/a${party ? '' : ` za ${escapeHtml(contract.partyName)}`}</span>${payment.payerSignedAt ? `<small>Podepsáno elektronicky ${escapeHtml(czDateTime(payment.payerSignedAt))} · ověřeno přes online ID</small>` : ''}</div></div>
     </div>
     <div class="ct-foot"><span>Potvrzení č. ${escapeHtml(payment.number)}</span><span>Vedeno elektronicky v systému San Andreas Medical Services</span></div>
   </article>`;
@@ -11320,6 +11320,7 @@ async function attachContractPayments(env, contract) {
   contract.payments = (results || []).map((row) => ({
     id: row.id, number: `${contract.number}/P${row.seq}`, amount: row.amount, receivedOn: row.received_on, purpose: row.purpose, payerName: row.payer_name,
     receivedByName: row.received_by_name, receivedByRole: row.received_by_role || '', createdAt: row.created_at,
+    payerSignedAt: row.payer_signed_at || null, payerSignedName: row.payer_signed_name || '', payerOnlineId: row.payer_online_id || '', payerOnlineName: row.payer_online_name || '',
   }));
   return contract;
 }
@@ -11694,7 +11695,7 @@ const CONTRACT_TOKEN_RE = /^[a-f0-9]{36}$/;
 
 // The other party's page — in the look of the public website (header, menu,
 // footer); the contract itself stays an A4 sheet.
-async function contractPublicPage(env, contract, { message = '', error = '', signer = null } = {}, status = 200) {
+async function contractPublicPage(env, contract, { message = '', error = '', signer = null, receiptError = '' } = {}, status = 200) {
   const state = contractState(contract);
   const banner = {
     awaiting: ['interview', 'Čeká na podpis', 'Přečtěte si smlouvu a pokud souhlasíte, podepište ji dole pod smlouvou.'],
@@ -11721,9 +11722,27 @@ async function contractPublicPage(env, contract, { message = '', error = '', sig
     <button class="ph-btn" type="submit">Podepsat smlouvu</button>
   </form>` : `<div class="ph-card ph-contract-sign" id="podpis">
     <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
-    ${signer ? '<div class="ph-error" role="alert">Tuto smlouvu může podepsat jen určená osoba. Ověřili jste se jiným online ID — přihlaste se účtem, kterému byla smlouva určena.</div>' : `<p class="ph-muted">${contract.signerOnlineId ? 'Smlouvu podepisuje určená osoba.' : 'Smlouvu podepisuje zástupce druhé strany.'} Před podpisem je potřeba ověřit online ID. Ověření slouží jen k potvrzení totožnosti a nedává přístup do systému SAMS.</p>`}
+    ${signer ? '<div class="ph-error" role="alert">Tuto smlouvu může podepsat jen určená osoba. Ověřili jste se jiným online ID — přihlaste se účtem, kterému byla smlouva určena.</div>' : `<p class="ph-muted">${contract.signerOnlineId ? 'Smlouvu podepisuje určená osoba.' : 'Smlouvu podepisuje zástupce druhé strany.'} Před podpisem je potřeba ověřit online ID. Ověření slouží jen k potvrzení totožnosti a nedává přístup do systému SAMS.${(contract.payments || []).some((payment) => !payment.payerSignedAt) ? ' Po ověření půjde podepsat i potvrzení o převzetí hotovosti.' : ''}</p>`}
     ${error ? `<div class="ph-error" role="alert">${escapeHtml(error)}</div>` : ''}
     <a class="ph-btn id" href="/smlouva/${escapeHtml(contract.publicToken)}/overit">${site.idIcon}${signer ? 'Ověřit jiným online ID' : 'Ověřit online ID a podepsat'}</a>
+  </div>`;
+  // cash receipts the person who handed over the money hasn't signed yet
+  const unsignedReceipts = (contract.payments || []).filter((payment) => !payment.payerSignedAt);
+  const receiptBox = !unsignedReceipts.length ? '' : `<div class="ph-card ph-contract-sign" id="${state === 'awaiting' ? 'potvrzeni' : 'podpis'}">
+    <h2>Podpis potvrzení o převzetí hotovosti</h2>
+    <p class="ph-muted">SAMS potvrdila převzetí hotovosti. Kdo hotovost předal, potvrdí předání svým podpisem${unsignedReceipts.length > 1 ? ' — u každého potvrzení zvlášť' : ''}.</p>
+    ${receiptError ? `<div class="ph-error" role="alert">${escapeHtml(receiptError)}</div>` : ''}
+    ${signer ? `<p class="ph-visitor"><span class="ph-visitor-dot" aria-hidden="true"></span>Ověřeno přes online ID</p>
+    ${unsignedReceipts.map((payment) => `<form class="ph-form ph-receipt-sign" method="post">
+      <input type="hidden" name="receipt" value="${escapeHtml(payment.id)}">
+      <p class="ph-receipt-what"><b>${escapeHtml(formatMoney(payment.amount))}</b> · ${escapeHtml(payment.purpose)} <span class="ph-muted">(potvrzení č. ${escapeHtml(payment.number)}, ${escapeHtml(czDateLong(payment.receivedOn))})</span></p>
+      ${field('Jméno a příjmení toho, kdo hotovost předal', `<input name="name" required maxlength="80" value="${escapeHtml(payment.payerName)}" autocomplete="off">`)}
+      <label class="ph-contract-agree"><input type="checkbox" name="agree" value="1" required><span>Potvrzuji, že jsem SAMS předal/a v hotovosti uvedenou částku, a že jsem uvedl/a své správné jméno.</span></label>
+      <button class="ph-btn" type="submit">Podepsat potvrzení</button>
+    </form>`).join('')}
+    <p class="ph-small ph-muted">Za správnost uvedeného jména odpovídá podepisující. Totožnost podepisujícího je ověřena přes online ID, a proto SAMS nenese odpovědnost za nesprávně nebo neúplně uvedené jméno.</p>`
+    : `<p class="ph-muted">Před podpisem je potřeba ověřit online ID. Ověření slouží jen k potvrzení totožnosti a nedává přístup do systému SAMS.</p>
+    <a class="ph-btn id" href="/smlouva/${escapeHtml(contract.publicToken)}/overit">${site.idIcon}Ověřit online ID a podepsat</a>`}
   </div>`;
   const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Smlouva č. ${escapeHtml(contract.number)}</p><h1>${escapeHtml(contract.title)}</h1><p class="ph-lead">${escapeHtml(contract.samsLabel)}: San Andreas Medical Services · ${escapeHtml(contract.partyLabel.toLocaleLowerCase('cs'))}: ${escapeHtml(contract.partyName)}</p></div></section>
 <section class="ph-section ph-contract-doc"><div class="ph-wrap">
@@ -11732,6 +11751,7 @@ async function contractPublicPage(env, contract, { message = '', error = '', sig
   ${!signBox && error ? `<div class="ph-error" role="alert">${escapeHtml(error)}</div>` : ''}
   <div class="ct-sheet-wrap">${renderContractSheet(contract)}</div>
   ${signBox}
+  ${state === 'awaiting' && !signer ? '' : receiptBox}
   <p class="ph-small ph-contract-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online. Smlouvy podepsané vaším online ID najdete také na stránce <a href="/smlouvy">Moje smlouvy</a>.</p>
 </div></section>`;
   return site.shell(env, { title: `Smlouva ${contract.number}`, body, status, head: `<link rel="stylesheet" href="/contract.css?v=${site.assetVersion()}"><script src="/contract.js?v=${site.assetVersion()}" defer></script>` });
@@ -11756,17 +11776,18 @@ async function publicContract(request, env, token) {
   const signer = verifiedSigner && verifiedSigner.contract === token ? verifiedSigner : null;
   if (request.method !== 'POST') {
     const url = new URL(request.url);
-    return contractPublicPage(env, await attachContractCurrentPosition(env, contract), { signer, message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : '' });
+    return contractPublicPage(env, await attachContractCurrentPosition(env, contract), { signer, message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : url.searchParams.get('potvrzeno') === '1' ? 'Potvrzení o převzetí hotovosti je podepsané. Děkujeme.' : '' });
   }
   // signing
   const fetchSite = request.headers.get('Sec-Fetch-Site');
   if (fetchSite && !['same-origin', 'none'].includes(fetchSite)) return htmlPage(messagePageHtml('Nepovolený požadavek', 'Smlouvu podepiš přímo na její stránce.'), 403);
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   if (await rateLimited(env, 'LOGIN_LIMITER', ip)) return contractPublicPage(env, contract, { error: 'Příliš mnoho pokusů, zkuste to za chvíli.' }, 429);
+  const form = await request.formData().catch(() => null);
+  if (form?.get('receipt')) return signContractReceipt(request, env, row, contract, signer, form);
   if (contractState(row) !== 'awaiting') return contractPublicPage(env, contract, { error: 'Tuhle smlouvu už podepsat nejde.' }, 400);
   if (!signer) return contractPublicPage(env, contract, { error: 'Ověření online ID vypršelo nebo chybí. Ověřte se prosím znovu.' }, 403);
   if (row.signer_online_id && signer.id !== row.signer_online_id) return contractPublicPage(env, contract, { signer }, 403);
-  const form = await request.formData().catch(() => null);
   const name = String(form?.get('name') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
   const role = String(form?.get('role') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
   if (form?.get('agree') !== '1') return contractPublicPage(env, contract, { signer, error: 'Pro podpis je potřeba zaškrtnout souhlas se smlouvou.' }, 400);
@@ -11779,8 +11800,31 @@ async function publicContract(request, env, token) {
     if (row.issued_by_id) await notify(env, row.issued_by_id, 'contract_signed', text, 'admin/contracts');
     await botNotify(env, 'contract_signed', [], `✍️ ${text}`);
   }
-  const done = new Headers({ Location: `/smlouva/${token}?podepsano=1`, 'Cache-Control': 'no-store' });
-  done.append('Set-Cookie', cookie(SIGNER_COOKIE, '', 0, request));
+  // keep the verification while cash receipts still wait for a signature
+  const receiptsLeft = (contract.payments || []).some((payment) => !payment.payerSignedAt);
+  const done = new Headers({ Location: `/smlouva/${token}?podepsano=1${receiptsLeft ? '#potvrzeni' : ''}`, 'Cache-Control': 'no-store' });
+  if (!receiptsLeft) done.append('Set-Cookie', cookie(SIGNER_COOKIE, '', 0, request));
+  return new Response(null, { status: 303, headers: done });
+}
+
+// The person who handed over the cash signs the receipt (online ID verified).
+async function signContractReceipt(request, env, row, contract, signer, form) {
+  const payment = (contract.payments || []).find((item) => item.id === String(form.get('receipt')));
+  if (!payment) return contractPublicPage(env, contract, { signer, receiptError: 'Potvrzení nenalezeno.' }, 404);
+  if (payment.payerSignedAt) return contractPublicPage(env, contract, { signer, receiptError: 'Toto potvrzení už je podepsané.' }, 400);
+  if (!signer) return contractPublicPage(env, contract, { receiptError: 'Ověření online ID vypršelo nebo chybí. Ověřte se prosím znovu.' }, 403);
+  const name = String(form.get('name') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
+  if (form.get('agree') !== '1') return contractPublicPage(env, contract, { signer, receiptError: 'Pro podpis je potřeba zaškrtnout potvrzení o předání.' }, 400);
+  if (name.length < 3) return contractPublicPage(env, contract, { signer, receiptError: 'Napište své jméno a příjmení.' }, 400);
+  const updated = await env.DB.prepare('UPDATE contract_payments SET payer_signed_at = ?2, payer_signed_name = ?3, payer_online_id = ?4, payer_online_name = ?5 WHERE id = ?1 AND payer_signed_at IS NULL')
+    .bind(payment.id, new Date().toISOString(), name, signer.id, signer.username || null).run();
+  if (updated?.meta?.changes) {
+    const recorded = await env.DB.prepare('SELECT received_by_id FROM contract_payments WHERE id = ?1').bind(payment.id).first();
+    if (recorded?.received_by_id) await notify(env, recorded.received_by_id, 'contract_signed', `Potvrzení ${payment.number} (${formatMoney(payment.amount)}) podepsal/a předávající: ${name}.`, 'admin/contracts');
+  }
+  const receiptsLeft = contract.payments.some((item) => item.id !== payment.id && !item.payerSignedAt);
+  const done = new Headers({ Location: `/smlouva/${contract.publicToken}?potvrzeno=1${receiptsLeft ? '#podpis' : ''}`, 'Cache-Control': 'no-store' });
+  if (!receiptsLeft && contractState(row) !== 'awaiting') done.append('Set-Cookie', cookie(SIGNER_COOKIE, '', 0, request));
   return new Response(null, { status: 303, headers: done });
 }
 

@@ -133,6 +133,8 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .ph-contract-sign .ph-btn { justify-self: start; }
 .ph-contract-agree { display: flex; align-items: flex-start; gap: 10px; font-weight: 600; color: var(--ink, #0b1726); cursor: pointer; }
 .ph-contract-agree input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--brand, #1463ff); flex: none; }
+.ph-receipt-sign { gap: 12px; padding-top: 14px; border-top: 1px solid var(--line, #e3e9f0); }
+.ph-receipt-what { margin: 0; color: var(--ink, #0b1726); }
 .ph-contract-note { text-align: center; color: var(--muted, #64748b); }
 @media print {
   body:has(.ph-contract-doc) * { visibility: hidden !important; }

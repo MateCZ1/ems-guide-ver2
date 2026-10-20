@@ -402,3 +402,30 @@ test('Moje smlouvy: po přihlášení online ID jen smlouvy tohoto ID (podepsan�
   assert.match(other, /žádnou smlouvu/);
   assert.doesNotMatch(other, /SAMS-SM-/);
 });
+
+test('potvrzení o převzetí hotovosti podepíše předávající na odkazu smlouvy po ověření online ID', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  const made = (await issue(ctx, admin)).body;
+  const paid = (await call(ctx, admin, 'POST', '/api/contracts/payments', { id: made.id, amount: 12500, date: pragueToday(), purpose: 'pojistné za listopad 2026', payer: 'Robert Hale' })).body;
+  const path = new URL(made.publicUrl).pathname;
+  const before = await (await publicGet(ctx, path)).text();
+  assert.match(before, /čeká na podpis/);
+  const cookie = await verifySigner(ctx, path, '888777666555444');
+  const page = await (await publicGet(ctx, path, { headers: { Cookie: cookie } })).text();
+  assert.match(page, /Podpis potvrzení o převzetí hotovosti/);
+  assert.match(page, new RegExp(`name="receipt" value="${paid.id}"`));
+  const noAgree = await signForm(ctx, path, cookie, { receipt: paid.id, name: 'Robert Hale' });
+  assert.equal(noAgree.status, 400);
+  const signed = await signForm(ctx, path, cookie, { receipt: paid.id, name: 'Robert J. Hale', agree: '1' });
+  assert.equal(signed.status, 303);
+  const after = await (await publicGet(ctx, path)).text();
+  assert.match(after, /Robert J\. Hale/);
+  assert.match(after, /Podepsáno elektronicky .* ověřeno přes online ID/);
+  assert.doesNotMatch(after, /888777666555444/, 'online ID se veřejně neukazuje');
+  assert.equal((await signForm(ctx, path, cookie, { receipt: paid.id, name: 'Někdo Jiný', agree: '1' })).status, 400, 'podruhé ne');
+  const payment = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${made.id}`)).body.contract.payments[0];
+  assert.equal(payment.payerSignedName, 'Robert J. Hale');
+  assert.equal(payment.payerOnlineId, '888777666555444');
+  assert.equal((await signForm(ctx, path, '', { receipt: paid.id, name: 'X Y Z', agree: '1' })).status, 400);
+});

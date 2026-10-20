@@ -6278,11 +6278,11 @@
     const month = new Date().toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric' });
     return `<section class="ct-payments">
       <div class="ct-payments-head">
-        <div><b>Platby v hotovosti</b><small>${payments.length ? `${payments.length} potvrzení · celkem převzato <b>${escapeHtml(ctMoney(total))}</b>` : 'Zatím nic nepřevzato. Po zapsání se pod smlouvou vytvoří potvrzení o převzetí hotovosti s podpisem a razítkem SAMS — uvidí ho i druhá strana na svém odkazu.'}</small></div>
+        <div><b>Platby v hotovosti</b><small>${payments.length ? `${payments.length} potvrzení · celkem převzato <b>${escapeHtml(ctMoney(total))}</b>` : 'Zatím nic nepřevzato. Po zapsání se pod smlouvou vytvoří potvrzení o převzetí hotovosti s podpisem a razítkem SAMS. Předávající ho podepíše na odkazu smlouvy po ověření online ID.'}</small></div>
         ${c.cancelledAt ? '' : '<button type="button" class="btn primary small" data-ct-pay>Zapsat převzetí hotovosti</button>'}
       </div>
       ${payments.length ? `<ul class="ct-payment-list">${payments.map((payment) => `<li>
-        <span><b>${escapeHtml(ctMoney(payment.amount))}</b> · ${escapeHtml(payment.purpose)}<small>${escapeHtml(payment.number)} · ${escapeHtml(ctDay(payment.receivedOn))} · předal/a ${escapeHtml(payment.payerName)} · převzal/a ${escapeHtml(payment.receivedByName)}</small></span>
+        <span><b>${escapeHtml(ctMoney(payment.amount))}</b> · ${escapeHtml(payment.purpose)}<small>${escapeHtml(payment.number)} · ${escapeHtml(ctDay(payment.receivedOn))} · předal/a ${escapeHtml(payment.payerSignedName || payment.payerName)} · převzal/a ${escapeHtml(payment.receivedByName)} · ${payment.payerSignedAt ? `✍️ předávající podepsal/a ${escapeHtml(formatEditDate(payment.payerSignedAt))}${payment.payerOnlineId ? ` (online ID ${escapeHtml(payment.payerOnlineName ? `@${payment.payerOnlineName}` : payment.payerOnlineId)})` : ''}` : 'čeká na podpis předávajícího (na odkazu smlouvy)'}</small></span>
         ${state.isSuperAdmin ? `<button type="button" class="btn ghost small danger" data-ct-pay-delete="${escapeHtml(payment.id)}">Smazat</button>` : ''}
       </li>`).join('')}</ul>` : ''}
       ${c.cancelledAt ? '' : `<form class="ct-end-form ct-pay-form" id="ctPayForm" hidden onsubmit="return false">
