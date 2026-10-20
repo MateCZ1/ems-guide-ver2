@@ -328,3 +328,22 @@ test('termíny schůzky: vyřizující nabídne až 3, odesílatel vybere na web
   assert.equal((await propose({ cancel: true })).status, 200);
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM calendar_events').get().n, 0);
 });
+
+test('souhlas: jedno povinné zaškrtávací políčko; bez zaškrtnutí formulář neodejde', async () => {
+  const ctx = makeEnv();
+  const consent = { id: 'souhlas', type: 'consent', title: 'Potvrzuji, že jsem v dotazníku uvedl/a úplné a pravdivé informace.', required: true };
+  const { chief, formId } = await publicForm(ctx, { questions: [...QUESTIONS, consent] });
+  const path = `/formular/${formId}`;
+  const visitor = await visitorLogin(ctx, path, '777000111222333', 'jana.n');
+  const page = await visit(ctx, path, { cookie: visitor });
+  assert.match(page.text, /name="q_souhlas" value="yes"/);
+  assert.match(page.text, /úplné a pravdivé informace/);
+  const without = await submit(ctx, path, ANSWERS, visitor);
+  assert.equal(without.status, 400);
+  assert.match(without.text, /Bez tohoto souhlasu formulář nejde odeslat/);
+  const sent = await submit(ctx, path, { ...ANSWERS, q_souhlas: 'yes' }, visitor);
+  assert.match(sent.text, /zaznamenána/);
+  assert.equal(JSON.parse(ctx.db.prepare('SELECT answers FROM public_form_responses').get().answers).souhlas, 'Souhlasím');
+  const summary = (await call(ctx, chief, 'GET', `/api/department/public-forms/one?departmentId=kardiotest&id=${formId}`)).body.summary;
+  assert.deepEqual(summary.find((item) => item.id === 'souhlas').rows, [{ label: 'Souhlasím', count: 1 }]);
+});

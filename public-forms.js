@@ -12,8 +12,11 @@ export const QUESTION_TYPES = {
   scale: 'Lineární škála',
   date: 'Datum',
   time: 'Čas',
+  consent: 'Souhlas',        // one checkbox: "I confirm the information is complete and true"
   section: 'Sekce',
 };
+export const CONSENT_DEFAULT = 'Potvrzuji, že jsem v dotazníku uvedl/a úplné a pravdivé informace.';
+const CONSENT_VALUE = 'Souhlasím';
 const CHOICE_TYPES = new Set(['radio', 'checkbox', 'dropdown']);
 export const RESPONSE_STATUS = { new: 'Nová', progress: 'Řeší se', done: 'Vyřízená', rejected: 'Zamítnutá' };
 // as the person who sent it sees it on the website
@@ -62,6 +65,7 @@ export function readAnswers(questions, data) {
     const name = `q_${question.id}`;
     const other = String(data.get(`${name}_other`) || '');
     if (question.type === 'checkbox') input[question.id] = data.getAll(name).map(String).map((value) => (value === OTHER ? { other } : value));
+    else if (question.type === 'consent') input[question.id] = data.get(name) === 'yes';
     else {
       const value = String(data.get(name) ?? '');
       input[question.id] = value === OTHER ? { other } : value;
@@ -90,7 +94,8 @@ export function cleanAnswers(questions, input) {
     else if (question.type === 'scale') {
       const number = Number(raw);
       value = raw !== '' && raw != null && Number.isInteger(number) && number >= question.scale.min && number <= question.scale.max ? String(number) : '';
-    } else if (question.type === 'date') value = /^\d{4}-\d{2}-\d{2}$/.test(String(raw || '')) ? String(raw) : '';
+    } else if (question.type === 'consent') value = raw === true || raw === 'yes' ? CONSENT_VALUE : '';
+    else if (question.type === 'date') value = /^\d{4}-\d{2}-\d{2}$/.test(String(raw || '')) ? String(raw) : '';
     else if (question.type === 'time') value = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw || '')) ? String(raw) : '';
     else value = text(raw, question.type === 'paragraph' ? 5000 : 500);
     if (question.required && (Array.isArray(value) ? !value.length : !value)) { missing.push(question.title); missingIds.push(question.id); }
@@ -104,6 +109,7 @@ export function summarize(questions, responses) {
   return questions.filter((question) => question.type !== 'section').map((question) => {
     const values = responses.map((response) => response.answers?.[question.id]).filter((value) => (Array.isArray(value) ? value.length : value));
     const base = { id: question.id, type: question.type, title: question.title, answered: values.length };
+    if (question.type === 'consent') return { ...base, rows: [{ label: CONSENT_VALUE, count: values.length }] };
     if (CHOICE_TYPES.has(question.type) || question.type === 'scale') {
       const keys = question.type === 'scale'
         ? Array.from({ length: question.scale.max - question.scale.min + 1 }, (_, index) => String(question.scale.min + index))

@@ -11025,7 +11025,8 @@
   // Separate from the internal Formuláře: these live on the public website,
   // anyone fills them after a Discord login. The Chief builds them here (saved
   // automatically), the Chief and deputies with the forms right handle answers.
-  const GF_TYPES = [['short', 'Krátká odpověď'], ['paragraph', 'Odstavec'], ['radio', 'Výběr z možností'], ['checkbox', 'Zaškrtávací políčka'], ['dropdown', 'Rozbalovací seznam'], ['scale', 'Lineární škála'], ['date', 'Datum'], ['time', 'Čas']];
+  const GF_TYPES = [['short', 'Krátká odpověď'], ['paragraph', 'Odstavec'], ['radio', 'Výběr z možností'], ['checkbox', 'Zaškrtávací políčka'], ['dropdown', 'Rozbalovací seznam'], ['scale', 'Lineární škála'], ['date', 'Datum'], ['time', 'Čas'], ['consent', 'Souhlas (zaškrtávací políčko)']];
+  const GF_CONSENT_TEXT = 'Potvrzuji, že jsem v dotazníku uvedl/a úplné a pravdivé informace.';
   const GF_CHOICE = new Set(['radio', 'checkbox', 'dropdown']);
   const GF_STATUS = { new: ['Nová', 'gf-s-new'], progress: ['Řeší se', 'gf-s-progress'], done: ['Vyřízená', 'gf-s-done'], rejected: ['Zamítnutá', 'gf-s-rejected'] };
   const gfHref = (sub = '') => `${departmentHref('public-forms')}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
@@ -11206,6 +11207,7 @@
     const help = q.help ? `<p class="gf-prev-help">${escapeHtml(q.help)}</p>` : '';
     let control;
     if (GF_CHOICE.has(q.type)) control = `<ul class="gf-prev-opts">${q.options.map((option, index) => `<li>${gfMark(q.type, index)}${escapeHtml(option || `Možnost ${index + 1}`)}</li>`).join('')}${q.other ? `<li>${gfMark(q.type, q.options.length)}Jiné…</li>` : ''}</ul>`;
+    else if (q.type === 'consent') control = '';
     else if (q.type === 'scale') control = `<div class="gf-prev-scale"><span>${escapeHtml(q.scale.minLabel || '')}</span>${Array.from({ length: q.scale.max - q.scale.min + 1 }, (_, i) => `<i>${q.scale.min + i}</i>`).join('')}<span>${escapeHtml(q.scale.maxLabel || '')}</span></div>`;
     else control = `<div class="gf-prev-line">${{ short: 'Krátká odpověď', paragraph: 'Dlouhá odpověď', date: 'den, měsíc, rok', time: 'čas' }[q.type]}</div>`;
     return help + control;
@@ -11216,7 +11218,7 @@
     if (!active) {
       return `<div class="gf-card gf-q${q.type === 'section' ? ' gf-sec' : ''}" data-qid="${q.id}" tabindex="0" role="button" aria-label="Upravit: ${escapeHtml(q.title || 'otázka bez názvu')}">
         ${q.type === 'section' ? `<div class="gf-sec-band">Sekce</div>` : ''}
-        <p class="gf-prev-title">${escapeHtml(q.title || (q.type === 'section' ? 'Sekce bez názvu' : 'Otázka bez názvu'))}${q.required ? ' <b class="gf-req">*</b>' : ''}</p>
+        <p class="gf-prev-title">${q.type === 'consent' ? `${gfMark('checkbox', 0)} ` : ''}${escapeHtml(q.title || (q.type === 'section' ? 'Sekce bez názvu' : 'Otázka bez názvu'))}${q.required ? ' <b class="gf-req">*</b>' : ''}</p>
         ${gfPreview(q)}
       </div>`;
     }
@@ -11252,10 +11254,12 @@
           <label><span>${q.scale.min}</span><input data-f="scale.minLabel" maxlength="60" value="${escapeHtml(q.scale.minLabel || '')}" placeholder="Popisek (nepovinné)"></label>
           <label><span>${q.scale.max}</span><input data-f="scale.maxLabel" maxlength="60" value="${escapeHtml(q.scale.maxLabel || '')}" placeholder="Popisek (nepovinné)"></label>
         </div>`;
+    } else if (q.type === 'consent') {
+      editor = `<p class="gf-note">Odesílatel uvidí jedno zaškrtávací políčko s textem výše. Když je otázka povinná, bez zaškrtnutí formulář neodešle.</p>`;
     } else editor = gfPreview({ ...q, help: '' });
     return `<div class="gf-card gf-q is-active" data-qid="${q.id}">
       <div class="gf-qhead">
-        <input class="gf-qtitle" data-f="title" maxlength="300" value="${escapeHtml(q.title)}" placeholder="Otázka" aria-label="Otázka">
+        <input class="gf-qtitle" data-f="title" maxlength="300" value="${escapeHtml(q.title)}" placeholder="${q.type === 'consent' ? 'Text souhlasu' : 'Otázka'}" aria-label="${q.type === 'consent' ? 'Text souhlasu' : 'Otázka'}">
         <select class="gf-type" data-f="type" aria-label="Typ otázky">${GF_TYPES.map(([value, label]) => `<option value="${value}"${q.type === value ? ' selected' : ''}>${label}</option>`).join('')}</select>
       </div>
       <input class="gf-help" data-f="help" maxlength="1000" value="${escapeHtml(q.help || '')}" placeholder="Popis (nepovinné)" aria-label="Popis otázky">
@@ -11402,6 +11406,11 @@
       } else { delete q.options; delete q.other; }
       if (q.type === 'scale') q.scale = q.scale || { min: 1, max: 5, minLabel: '', maxLabel: '' };
       else delete q.scale;
+      // a consent: the usual text and required, unless the author already wrote their own
+      if (q.type === 'consent' && from !== 'consent') {
+        if (!q.title || q.title === 'Otázka bez názvu') q.title = GF_CONSENT_TEXT;
+        q.required = true;
+      }
       if (from !== q.type) { gfTouch(); gfRedraw(); }
     }
   }

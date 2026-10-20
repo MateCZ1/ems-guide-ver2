@@ -540,3 +540,6 @@ textarea.pf-line { resize: vertical; min-height: 44px; line-height: 1.55; }
 @media (max-width: 760px) {
   .ph-dept-aside { order: -1; }   /* one column: the chief and the requests come before the long text */
 }
+.pf-consent .pf-opt { align-items: flex-start; margin: 0; font-weight: 600; }
+.pf-consent .pf-opt input { margin-top: 3px; }
+.pf-consent .pf-help { margin-top: 6px; padding-left: 32px; }

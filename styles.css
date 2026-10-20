@@ -4092,3 +4092,4 @@ html { scrollbar-gutter: stable; }
   .duty-pill span { display: none; }
   .duty-pop { position: fixed; top: 76px; right: 12px; left: 12px; width: auto; }
 }
+.gf-prev-title .gf-mark { vertical-align: -3px; margin-right: 6px; }

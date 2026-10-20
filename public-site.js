@@ -398,6 +398,14 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   };
   function questionCard(q, value, missing) {
     if (q.type === 'section') return `<div class="pf-card pf-section"><h2>${esc(q.title)}</h2>${q.help ? `<p>${nl2br(q.help)}</p>` : ''}</div>`;
+    if (q.type === 'consent') {
+      const isMissing = missing.has(q.id);
+      return `<div class="pf-card pf-q pf-consent${isMissing ? ' pf-missing' : ''}">
+        <label class="pf-opt"><input type="checkbox" name="q_${q.id}" value="yes"${value === true ? ' checked' : ''}${q.required ? ' required' : ''}><span>${esc(q.title)}${q.required ? ' <b class="pf-req" aria-label="povinné">*</b>' : ''}</span></label>
+        ${q.help ? `<p class="pf-help">${nl2br(q.help)}</p>` : ''}
+        ${isMissing ? '<p class="pf-error-line">Bez tohoto souhlasu formulář nejde odeslat.</p>' : ''}
+      </div>`;
+    }
     const name = `q_${q.id}`;
     const id = `pf-${q.id}`;
     const req = q.required ? ' required' : '';
