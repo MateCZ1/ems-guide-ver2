@@ -330,3 +330,35 @@ test('pojištění na dobu neurčitou: platba za každý další měsíc, ne „
     assert.doesNotMatch(fixedHtml, /každý další měsíc/, templateId);
   }
 });
+
+test('převzetí hotovosti: potvrzení pod smlouvou i na odkazu druhé strany, mazat jen super admin', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  const made = await issue(ctx, superAdmin);
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const bad = await call(ctx, superAdmin, 'POST', '/api/contracts/payments', { id: made.body.id, amount: 0, date: pragueToday(), purpose: 'pojistné', payer: 'Robert Hale' });
+  assert.equal(bad.status, 400);
+  const future = await call(ctx, superAdmin, 'POST', '/api/contracts/payments', { id: made.body.id, amount: 12500, date: shift(pragueToday(), 1), purpose: 'pojistné', payer: 'Robert Hale' });
+  assert.equal(future.status, 400, 'ne v budoucnu');
+  const paid = await call(ctx, superAdmin, 'POST', '/api/contracts/payments', { id: made.body.id, amount: 12500, date: pragueToday(), purpose: 'pojistné za listopad 2026', payer: 'Robert Hale' });
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  assert.equal(paid.body.number, `${made.body.number}/P1`);
+  const detail = (await call(ctx, superAdmin, 'GET', `/api/contracts/detail?id=${made.body.id}`)).body;
+  assert.equal(detail.contract.payments.length, 1);
+  const text = detail.html.replace(/<[^>]+>/g, '');
+  assert.match(text, /Potvrzení o převzetí hotovosti/);
+  assert.match(text, /12 500 \$/);
+  assert.match(text, /od Robert Hale za San Andreas State Police/);
+  assert.match(text, /pojistné za listopad 2026/);
+  const token = new URL(made.body.publicUrl).pathname.split('/').pop();
+  const page = await (await worker.fetch(new Request(`https://ems.test/smlouva/${token}`), ctx.env, { waitUntil() {} })).text();
+  assert.match(page, /Potvrzení o převzetí hotovosti/, 'druhá strana potvrzení vidí');
+  const admin = await login(ctx, '102', ADMIN);
+  const cancelled = await issue(ctx, superAdmin);
+  await call(ctx, superAdmin, 'POST', '/api/contracts/cancel', { id: cancelled.body.id, reason: 'x' });
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/contracts/payments', { id: cancelled.body.id, amount: 5, date: pragueToday(), purpose: 'platba', payer: 'Robert Hale' })).status, 400, 'zrušená smlouva');
+  const paymentId = detail.contract.payments[0].id;
+  assert.notEqual((await call(ctx, admin, 'DELETE', '/api/contracts/payments', { id: paymentId })).status, 200);
+  assert.equal((await call(ctx, superAdmin, 'DELETE', '/api/contracts/payments', { id: paymentId })).status, 200);
+  assert.equal((await call(ctx, superAdmin, 'GET', `/api/contracts/detail?id=${made.body.id}`)).body.contract.payments.length, 0);
+});

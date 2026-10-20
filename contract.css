@@ -47,6 +47,14 @@
 .ct-current small { color: #555; font-size: 8pt; }
 .ct-ending { border-color: rgba(180, 20, 30, .55); background: #fbf2f2; }
 
+/* cash receipts under the contract */
+.ct-receipts { display: grid; gap: 14px; justify-content: center; margin-top: 14px; }
+.ct-receipt { padding: 14mm 20mm 10mm; }
+.ct-receipt .ct-title { margin-top: 10mm; font-size: 15pt; }
+.ct-receipt .ct-subtitle { margin-bottom: 6mm; }
+.ct-receipt-amount { margin: 2mm 0 4mm !important; text-align: center !important; font: 800 20pt/1.2 Arial, sans-serif; letter-spacing: .02em; }
+.ct-receipt .ct-signs { margin-top: 10mm; }
+
 /* ---------- A4 pages (contract.js splits the sheet) ---------- */
 .ct-pages { display: grid; gap: 14px; justify-content: center; }
 .ct-page { display: flex; flex-direction: column; height: 297mm; padding: 14mm 20mm 10mm; }
@@ -66,6 +74,8 @@
   body:not(.ct-public) .ct-pages { display: block; zoom: 1 !important; }
   body:not(.ct-public) .ct-page { height: 296mm; margin: 0; box-shadow: none; break-after: page; }
   body:not(.ct-public) .ct-page:last-child { break-after: auto; }
+  body:not(.ct-public) .ct-receipts { display: block; margin: 0; zoom: 1 !important; }
+  body:not(.ct-public) .ct-receipt { margin: 0; box-shadow: none; break-before: page; }
 }
 
 /* ---------- public page (no login) ---------- */

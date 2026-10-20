@@ -3385,6 +3385,14 @@ button.admin-subtab.active { background: var(--accent-soft); }
 .ct-end-form label { display: grid; gap: 4px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
 .ct-end-form label > span { display: inline; }
 .ct-end-form .ct-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+/* Smlouvy — platby v hotovosti */
+.ct-payments { display: grid; gap: 10px; margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.ct-payments-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.ct-payments-head small { display: block; color: var(--muted); font-size: 12.5px; }
+.ct-payment-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ct-payment-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.ct-payment-list small { display: block; color: var(--muted); font-size: 12px; }
+.ct-pay-form { margin: 0; border-color: var(--line); }
 .ct-signed-note .link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 
 /* Otázky do testů — list of question topics + inline editor */

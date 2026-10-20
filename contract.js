@@ -143,6 +143,8 @@
     book.style.zoom = 1;
     var width = book.classList.contains('ct-pages') ? (book.firstElementChild || book).offsetWidth : book.offsetWidth;
     book.style.zoom = Math.min(1, (wrap.clientWidth - 24) / width);
+    var receipts = wrap.querySelector('.ct-receipts');
+    if (receipts) receipts.style.zoom = book.style.zoom;
   }
 
   function render(wrap) {

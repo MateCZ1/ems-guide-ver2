@@ -418,6 +418,8 @@ async function route(request, env) {
   if (url.pathname === '/api/contracts/cancel' && request.method === 'POST') return cancelContract(request, env, session);
   if (url.pathname === '/api/contracts/end' && request.method === 'POST') return endEmployment(request, env, session);
   if (url.pathname === '/api/contracts/end' && request.method === 'DELETE') return undoEmploymentEnd(request, env, session);
+  if (url.pathname === '/api/contracts/payments' && request.method === 'POST') return addContractPayment(request, env, session);
+  if (url.pathname === '/api/contracts/payments' && request.method === 'DELETE') return deleteContractPayment(request, env, session);
   if (url.pathname === '/api/contract-templates' && request.method === 'GET') return listContractTemplates(env, session);
   if (url.pathname === '/api/contract-templates' && request.method === 'POST') return saveContractTemplate(request, env, session);
   if (url.pathname === '/api/contract-templates' && request.method === 'DELETE') return archiveContractTemplate(request, env, session);
@@ -11279,7 +11281,42 @@ function renderContractSheet(contract) {
         <div class="ct-who"><b>${escapeHtml(contract.signedName || (party ? contract.partyName : contract.partyRep) || '')}</b><span>${escapeHtml(contract.signedRole || (party ? '' : contract.partyRepRole) || '')}${party ? '' : `<br>za ${escapeHtml(contract.partyName || '')}`} (${escapeHtml(contract.partyShort)})</span>${contract.signedAt ? `<small>Podepsáno elektronicky ${escapeHtml(czDateTime(contract.signedAt))}${contract.signedOnlineId ? ' · ověřeno přes online ID' : ''}</small>` : ''}</div></div>
     </div>
     <div class="ct-foot"><span>Smlouva č. ${escapeHtml(contract.number || '')}</span><span>Vedeno elektronicky v systému San Andreas Medical Services</span></div>
+  </article>${(contract.payments || []).length ? `<div class="ct-receipts">${contract.payments.map((payment) => contractReceiptHtml(contract, payment)).join('')}</div>` : ''}`;
+}
+
+// Cash received under a contract — one receipt sheet per payment, under the
+// contract, signed and stamped by whoever took the money for SAMS.
+function contractReceiptHtml(contract, payment) {
+  const surname = String(payment.receivedByName || '').trim().split(/\s+/).pop() || '';
+  const party = contract.partyKind === 'person';
+  return `<article class="ct-paper ct-receipt">
+    <div class="ct-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center · Los Santos · licence HC-96</small></div><div class="ct-num">Číslo potvrzení<b>${escapeHtml(payment.number)}</b></div></div>
+    <h1 class="ct-title">Potvrzení o převzetí hotovosti</h1>
+    <p class="ct-subtitle">ke smlouvě č. ${escapeHtml(contract.number)} — ${escapeHtml(contract.title)}</p>
+    <div class="ct-body">
+      <p>San Andreas Medical Services, se sídlem Pillbox Hill Medical Center, Los Santos, potvrzuje, že dne <b>${escapeHtml(czDateLong(payment.receivedOn))}</b> převzala v hotovosti od <b>${escapeHtml(payment.payerName)}</b>${party ? '' : ` za <b>${escapeHtml(contract.partyName)}</b>`} částku</p>
+      <p class="ct-receipt-amount">${escapeHtml(formatMoney(payment.amount))}</p>
+      <p>jako <b>${escapeHtml(payment.purpose)}</b> podle smlouvy č. ${escapeHtml(contract.number)}. Převzetím hotovosti je tato platba uhrazena.</p>
+    </div>
+    <div class="ct-signs">
+      <div class="ct-sign"><div class="ct-place">V Los Santos dne ${escapeHtml(czDateLong(payment.receivedOn))}</div>
+        <div class="ct-line"><span class="ct-sig">${escapeHtml(surname)}</span>${SAMS_STAMP_SVG}</div>
+        <div class="ct-who"><b>${escapeHtml(payment.receivedByName)}</b><span>${escapeHtml(payment.receivedByRole || '')}<br>převzal/a za SAMS</span></div></div>
+      <div class="ct-sign"><div class="ct-place">&nbsp;</div>
+        <div class="ct-line"></div>
+        <div class="ct-who"><b>${escapeHtml(payment.payerName)}</b><span>předal/a${party ? '' : ` za ${escapeHtml(contract.partyName)}`}</span></div></div>
+    </div>
+    <div class="ct-foot"><span>Potvrzení č. ${escapeHtml(payment.number)}</span><span>Vedeno elektronicky v systému San Andreas Medical Services</span></div>
   </article>`;
+}
+
+async function attachContractPayments(env, contract) {
+  const { results } = await env.DB.prepare('SELECT * FROM contract_payments WHERE contract_id = ?1 ORDER BY seq ASC').bind(contract.id).all();
+  contract.payments = (results || []).map((row) => ({
+    id: row.id, number: `${contract.number}/P${row.seq}`, amount: row.amount, receivedOn: row.received_on, purpose: row.purpose, payerName: row.payer_name,
+    receivedByName: row.received_by_name, receivedByRole: row.received_by_role || '', createdAt: row.created_at,
+  }));
+  return contract;
 }
 
 // Employment-style contracts (a person with a "funkce" field) keep the text
@@ -11469,7 +11506,7 @@ async function getContractDetail(url, env, session, request) {
   if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(url.searchParams.get('id') || '')).first();
   if (!row || !contractTemplateAllowed(session, row.template_id)) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
-  const contract = await attachContractCurrentPosition(env, contractFromRow(row));
+  const contract = await attachContractPayments(env, await attachContractCurrentPosition(env, contractFromRow(row)));
   const { body, publicToken, currentPosition, ...rest } = contract;
   return json({ ok: true, contract: { ...rest, state: contractState(row) }, html: renderContractSheet(contract), publicUrl: contractPublicUrl(env, row.public_token, request) });
 }
@@ -11544,8 +11581,45 @@ async function deleteContract(request, env, session) {
   if (!row || !contractTemplateAllowed(session, row.template_id)) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
   // a signed contract is a record — it can be cancelled, deleted only by a super admin
   if (row.signed_at && !isSuperAdmin(session)) return json({ ok: false, error: 'Podepsanou smlouvu může smazat jen super admin. Můžeš ji zrušit.' }, 403);
-  await env.DB.prepare('DELETE FROM contracts WHERE id = ?1').bind(row.id).run();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM contract_payments WHERE contract_id = ?1').bind(row.id),
+    env.DB.prepare('DELETE FROM contracts WHERE id = ?1').bind(row.id),
+  ]);
   await logActivity(env, session, 'contract.delete', `${row.number} — ${row.title}`, { id: row.id });
+  return json({ ok: true });
+}
+
+async function addContractPayment(request, env, session) {
+  if (!canUseContracts(session)) return json({ ok: false, error: 'Jen pro vedení (správce).' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM contracts WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row || !contractTemplateAllowed(session, row.template_id)) return json({ ok: false, error: 'Smlouva nenalezena.' }, 404);
+  if (row.cancelled_at) return json({ ok: false, error: 'Smlouva je zrušená.' }, 400);
+  const amount = Number(body?.amount);
+  if (!Number.isInteger(amount) || amount < 1 || amount > 100000000) return json({ ok: false, error: 'Zadej převzatou částku v celých dolarech.' }, 400);
+  const date = String(body?.date || '');
+  if (!isYmd(date) || date > pragueDate()) return json({ ok: false, error: 'Zadej den převzetí (ne v budoucnu).' }, 400);
+  const purpose = String(body?.purpose || '').replace(/\s+/g, ' ').slice(0, 200).trim();
+  if (purpose.length < 3) return json({ ok: false, error: 'Napiš, za co platba je (např. „pojistné za listopad 2026“).' }, 400);
+  const payer = String(body?.payer || '').replace(/\s+/g, ' ').slice(0, 80).trim();
+  if (payer.length < 2) return json({ ok: false, error: 'Napiš, kdo hotovost předal.' }, 400);
+  const last = await env.DB.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM contract_payments WHERE contract_id = ?1').bind(row.id).first();
+  const seq = (last?.n || 0) + 1;
+  const id = crypto.randomUUID();
+  await env.DB.prepare(`INSERT INTO contract_payments (id, contract_id, seq, amount, received_on, purpose, payer_name, received_by_id, received_by_name, received_by_role, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`)
+    .bind(id, row.id, seq, amount, date, purpose, payer, session.sub, await issuerName(env, session), (await issuerRole(env, session)) || null, new Date().toISOString()).run();
+  await logActivity(env, session, 'contract.payment', `${row.number}/P${seq} — ${formatMoney(amount)} od ${payer}`, { id: row.id, paymentId: id });
+  return json({ ok: true, id, number: `${row.number}/P${seq}` });
+}
+
+async function deleteContractPayment(request, env, session) {
+  if (!canUseContracts(session) || !isSuperAdmin(session)) return json({ ok: false, error: 'Potvrzení o platbě může smazat jen super admin.' }, 403);
+  const body = await readBody(request);
+  const payment = await env.DB.prepare('SELECT p.*, c.number, c.template_id FROM contract_payments p JOIN contracts c ON c.id = p.contract_id WHERE p.id = ?1').bind(String(body?.id || '')).first();
+  if (!payment || !contractTemplateAllowed(session, payment.template_id)) return json({ ok: false, error: 'Potvrzení nenalezeno.' }, 404);
+  await env.DB.prepare('DELETE FROM contract_payments WHERE id = ?1').bind(payment.id).run();
+  await logActivity(env, session, 'contract.payment_delete', `${payment.number}/P${payment.seq} — ${formatMoney(payment.amount)}`, { id: payment.contract_id, paymentId: payment.id });
   return json({ ok: true });
 }
 
@@ -11652,7 +11726,7 @@ async function publicContract(request, env, token) {
   if (!env.DB || !CONTRACT_TOKEN_RE.test(token)) return htmlPage(messagePageHtml('Smlouva nenalezena', 'Odkaz je neplatný nebo smlouva už neexistuje.'), 404);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE public_token = ?1').bind(token).first();
   if (!row) return htmlPage(messagePageHtml('Smlouva nenalezena', 'Odkaz je neplatný nebo smlouva už neexistuje.'), 404);
-  const contract = contractFromRow(row);
+  const contract = await attachContractPayments(env, contractFromRow(row));
   const signerRaw = cookies(request)[SIGNER_COOKIE];
   const verifiedSigner = signerRaw ? await verify(signerRaw, env.SESSION_SECRET, 'signer') : null;
   const signer = verifiedSigner && verifiedSigner.contract === token ? verifiedSigner : null;

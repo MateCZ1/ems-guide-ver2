@@ -6193,8 +6193,10 @@
         <p class="content-editor-error" id="ctEndError" role="alert" hidden></p>
         <div class="ct-actions"><button type="button" class="btn primary small" id="ctEndSave">Zapsat ukončení</button><button type="button" class="btn ghost small" data-ct-end-close>Zrušit</button></div>
       </form>` : ''}
+      ${contractPaymentsHtml(c)}
       <div class="ct-sheet-wrap" id="ctSheet">${data.html}</div>`;
     const sheet = $('#ctSheet');
+    bindContractPayments(list, c);
     const endForm = $('#ctEndForm');
     if (endForm) {
       $('[data-ct-end]', list).onclick = () => { endForm.hidden = false; $('#ctEndKind').focus(); };
@@ -6257,6 +6259,65 @@
         contractOpenId = null;
         renderContractsAdmin(ADMIN_SECTIONS.find((item) => item.key === 'contracts'));
       } catch (error) { alert(error.message); }
+    });
+  }
+
+  // Hotovost převzatá podle smlouvy: každé převzetí = potvrzení pod smlouvou
+  // (vidí ho i druhá strana na svém odkazu).
+  const ctMoney = (amount) => `${Number(amount || 0).toLocaleString('cs-CZ')} $`;
+  function contractPaymentsHtml(c) {
+    const payments = c.payments || [];
+    const total = payments.reduce((sum, payment) => sum + payment.amount, 0);
+    const monthly = Number(c.values?.pocet) * Number(c.values?.cena);
+    const month = new Date().toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric' });
+    return `<section class="ct-payments">
+      <div class="ct-payments-head">
+        <div><b>Platby v hotovosti</b><small>${payments.length ? `${payments.length} potvrzení · celkem převzato <b>${escapeHtml(ctMoney(total))}</b>` : 'Zatím nic nepřevzato. Po zapsání se pod smlouvou vytvoří potvrzení o převzetí hotovosti s podpisem a razítkem SAMS — uvidí ho i druhá strana na svém odkazu.'}</small></div>
+        ${c.cancelledAt ? '' : '<button type="button" class="btn primary small" data-ct-pay>Zapsat převzetí hotovosti</button>'}
+      </div>
+      ${payments.length ? `<ul class="ct-payment-list">${payments.map((payment) => `<li>
+        <span><b>${escapeHtml(ctMoney(payment.amount))}</b> · ${escapeHtml(payment.purpose)}<small>${escapeHtml(payment.number)} · ${escapeHtml(ctDay(payment.receivedOn))} · předal/a ${escapeHtml(payment.payerName)} · převzal/a ${escapeHtml(payment.receivedByName)}</small></span>
+        ${state.isSuperAdmin ? `<button type="button" class="btn ghost small danger" data-ct-pay-delete="${escapeHtml(payment.id)}">Smazat</button>` : ''}
+      </li>`).join('')}</ul>` : ''}
+      ${c.cancelledAt ? '' : `<form class="ct-end-form ct-pay-form" id="ctPayForm" hidden onsubmit="return false">
+        <b>Převzetí hotovosti</b>
+        <small>Jako převzal/a se uvede tvoje jméno a funkce. Potvrzení dostane číslo ${escapeHtml(c.number)}/P${payments.length + 1}.</small>
+        <div class="ct-two">
+          <label>Částka ($)<input type="number" id="ctPayAmount" min="1" step="1" value="${monthly > 0 ? escapeHtml(String(monthly)) : ''}"></label>
+          <label>Den převzetí<input type="date" id="ctPayDate" value="${escapeHtml(todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
+        </div>
+        <label>Za co<input type="text" id="ctPayPurpose" maxlength="200" value="${escapeHtml(monthly > 0 ? `pojistné za ${month}` : 'platba za smlouvu')}"></label>
+        <label>Kdo hotovost předal<input type="text" id="ctPayPayer" maxlength="80" value="${escapeHtml(c.signedName || (c.partyKind === 'person' ? c.partyName : c.partyRep) || '')}"></label>
+        <p class="content-editor-error" id="ctPayError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary small" id="ctPaySave">Zapsat a vystavit potvrzení</button><button type="button" class="btn ghost small" data-ct-pay-close>Zrušit</button></div>
+      </form>`}
+    </section>`;
+  }
+
+  function bindContractPayments(list, c) {
+    const form = $('#ctPayForm');
+    if (form) {
+      $('[data-ct-pay]', list).onclick = () => { form.hidden = false; $('#ctPayAmount').focus(); };
+      $('[data-ct-pay-close]', list).onclick = () => { form.hidden = true; };
+      $('#ctPaySave').onclick = async () => {
+        const error = $('#ctPayError');
+        error.hidden = true;
+        const amount = Number($('#ctPayAmount').value);
+        if (!confirm(`Potvrdit převzetí ${ctMoney(amount)} v hotovosti od ${$('#ctPayPayer').value}?`)) return;
+        try {
+          const result = await postJson('/api/contracts/payments', { id: c.id, amount, date: $('#ctPayDate').value, purpose: $('#ctPayPurpose').value, payer: $('#ctPayPayer').value });
+          showToast(`Potvrzení ${result.number} vystaveno.`);
+          drawContractDetail(list, c.id);
+        } catch (err) { error.textContent = err.message; error.hidden = false; }
+      };
+    }
+    $$('[data-ct-pay-delete]', list).forEach((button) => button.onclick = async () => {
+      if (!confirm('Smazat toto potvrzení o převzetí hotovosti? Zmizí i druhé straně.')) return;
+      try {
+        await postJson('/api/contracts/payments', { id: button.dataset.ctPayDelete }, 'DELETE');
+        showToast('Potvrzení smazáno.');
+        drawContractDetail(list, c.id);
+      } catch (err) { alert(err.message); }
     });
   }
 
