@@ -8354,9 +8354,9 @@
       list.innerHTML = `${periodNav}
         <p class="edit-note">Prémie = odsloužené hodiny × sazba ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''}. Počítají se jen ukončené a schválené služby. ${data.canConfigure ? 'Sazbu a způsob výpočtu změníš v záložce Nastavení.' : 'Sazbu a způsob výpočtu nastavuje super admin.'}</p>
         ${data.pending ? `<div class="leave-banner warn"><b>V období čeká ${czechCount(data.pending, 'služba', 'služby', 'služeb')} na schválení.</b><span>Než vytvoříš prémie, vyřiď je v záložce Ke schválení — jinak se nezapočítají.</span></div>` : ''}
-        <table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Prémie</th></tr></thead><tbody>
+        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Prémie</th></tr></thead><tbody>
           ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${dutyHours(row.minutes)}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 4 : 3}">V tomhle období nikdo nesloužil.</td></tr>`}
-        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table>
+        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
         <div class="duty-apply">
           ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>`
             : !finished ? '<p class="edit-note">Prémie půjde vytvořit, až období skončí.</p>'
@@ -8438,9 +8438,9 @@
       <section class="pw-card"><div class="pw-card-head"><h3>Teď ve službě (${data.live.length})</h3></div>
         ${data.live.length ? `<div class="duty-list">${data.live.map((shift) => `<div class="duty-row"><span class="duty-when"><b>${escapeHtml(shift.name)}</b> od ${escapeHtml(dutyDate(shift.startedAt))} ${dutyClock(shift.startedAt)}</span><span class="duty-len">${dutyHours(shift.minutes)}</span><span class="duty-meta">${dutyStatusChip(shift)}</span><button type="button" class="btn ghost small" data-admin-end="${escapeHtml(shift.id)}">Ukončit</button></div>`).join('')}</div>` : '<p class="edit-note">Teď nikdo neslouží.</p>'}
       </section>
-      <table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Započítané hodiny</th><th>Služby</th><th>Ke schválení</th></tr></thead><tbody>
+      <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Započítané hodiny</th><th>Služby</th><th>Ke schválení</th></tr></thead><tbody>
         ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td><b>${dutyHours(row.minutes)}</b></td><td>${row.shifts}</td><td>${row.pending ? `<span class="duty-chip warn">${row.pending}</span>` : '—'}</td></tr>`).join('') : '<tr><td colspan="4">V tomhle období nikdo nesloužil.</td></tr>'}
-      </tbody></table>
+      </tbody></table></div>
       <details class="duty-all"><summary>Všechny služby v období (${data.shifts.length})</summary>
         <div class="duty-list">${data.shifts.map((shift) => `
           <div class="duty-row" data-edit="${escapeHtml(shift.id)}">

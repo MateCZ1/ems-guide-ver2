@@ -548,3 +548,22 @@ textarea.pf-line { resize: vertical; min-height: 44px; line-height: 1.55; }
 .pf-consent .pf-opt { align-items: flex-start; margin: 0; font-weight: 600; }
 .pf-consent .pf-opt input { margin-top: 3px; }
 .pf-consent .pf-help { margin-top: 6px; padding-left: 32px; }
+
+/* ---------- phones ---------- */
+/* never scroll the page sideways (clip keeps the sticky header working) */
+html, body { overflow-x: clip; }
+/* grid/flex items may shrink below their content, so one long word or a
+   native control can't push a card (and the page) wider than the screen */
+.pf-wrap > *, .pf-form > *, .ph-wrap > *, .ph-form > * { min-width: 0; }
+.pf-card, .ph-card { overflow-wrap: anywhere; }
+/* iOS Safari gives date/time inputs their own minimum width */
+.pf-line[type="date"], .pf-line[type="time"], .ph-field input[type="date"], .ph-field input[type="time"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; min-height: 40px; }
+.pf-line::-webkit-date-and-time-value, .ph-field input::-webkit-date-and-time-value { text-align: left; }
+@media (max-width: 720px) {
+  .pf-select { min-width: 0; width: 100%; }
+}
+/* iPhone/iPad: text under 16px makes Safari zoom in on tap and the page then
+   looks wider than the screen */
+@supports (-webkit-touch-callout: none) {
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: max(16px, 1em) !important; }
+}

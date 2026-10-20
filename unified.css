@@ -328,3 +328,21 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
   .home-today .home-champions { justify-content: flex-start; margin: 0 0 14px; }
   .home-today .today-grid { margin-top: 24px; }
 }
+
+/* --- phones: the top bar stays one row (duty clock, bell, avatar fit) and
+   its pop-ups open inside the screen instead of off its edge --- */
+@media (max-width: 650px) {
+  .topbar { flex-wrap: nowrap; gap: 6px; min-height: 56px; margin: 8px 10px 0; padding: 6px 6px 6px 8px; top: 8px; }
+  .topbar .icon-btn, .topbar .search-trigger { width: 40px; height: 40px; flex: 0 0 40px; }
+  .duty-pill { height: 40px; padding: 0 12px; gap: 6px; }
+  .duty-pop { top: 70px; right: 10px; left: 10px; }
+  .topbar-icons { gap: 6px; margin-left: auto; }
+  .user-panel { flex: none; padding: 2px; border-left: 0; }
+  .user-panel .user-caret { display: none; }
+  .user-menu { position: fixed; top: 70px; right: 10px; left: auto; width: min(260px, calc(100vw - 20px)); }
+  .notifications-panel { position: fixed; top: 70px; right: 10px; left: 10px; width: auto; max-height: calc(100dvh - 160px); }
+}
+/* iPhone/iPad: fields under 16px make Safari zoom in on tap */
+@supports (-webkit-touch-callout: none) {
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: max(16px, 1em) !important; }
+}
