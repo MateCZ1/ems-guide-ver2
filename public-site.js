@@ -134,7 +134,7 @@ export function createPublicSite(h) {
     ${turnstileOn(env) ? `<div class="cf-turnstile" data-sitekey="${esc(String(env.TURNSTILE_SITE_KEY).trim())}" data-language="cs"></div>` : ''}`;
 
   // ---------- page shell ----------
-  const NAV = [['/', 'Domů'], ['/aktuality', 'Aktuality'], ['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení'], ['/kariera', 'Kariéra'], ['/stiznosti', 'Stížnosti a pochvaly'], ['/kontakt', 'Kontakt'], ['/stav', 'Stav žádosti']];
+  const NAV = [['/', 'Domů'], ['/aktuality', 'Aktuality'], ['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení'], ['/kariera', 'Kariéra'], ['/stiznosti', 'Stížnosti a pochvaly'], ['/cenik', 'Ceník'], ['/kontakt', 'Kontakt'], ['/stav', 'Stav žádosti']];
   function page(env, settings, { title, path, body, description }) {
     ASSET_VERSION ||= Date.now().toString(36);
     const fullTitle = title ? `${title} | ${SITE_NAME}` : `${SITE_NAME} — nemocnice a záchranná služba Los Santos`;
@@ -165,7 +165,7 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
   <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="44" height="44"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
   <div><h3>Kontakt</h3><p>Tísňová linka <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><br>Recepce <a href="tel:${esc(settings.phone.replace(/[^\d+]/g, ''))}">${esc(settings.phone)}</a><br><a href="mailto:${esc(settings.email)}">${esc(settings.email)}</a></p></div>
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
-  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/stav">Stav žádosti</a></p></div>
+  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/stav">Stav žádosti</a></p></div>
 </div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div></footer>
 </body></html>`;
     return html;
@@ -789,6 +789,36 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
+  // ---------- Ceník: the same price list the intranet edits (Ceník a faktura) ----------
+  const dollars = (value) => `$${Number(value || 0).toLocaleString('cs-CZ')}`;
+  async function pricingPage(env) {
+    const settings = await loadSettings(env);
+    const [{ results: sections }, { results: items }] = await Promise.all([
+      env.DB.prepare('SELECT id, name FROM price_sections ORDER BY sort_order ASC, name ASC').all(),
+      env.DB.prepare('SELECT section_id, name, price, note FROM price_items ORDER BY sort_order ASC, name ASC').all(),
+    ]);
+    const bySection = new Map();
+    for (const item of (items || [])) {
+      if (!bySection.has(item.section_id)) bySection.set(item.section_id, []);
+      bySection.get(item.section_id).push(item);
+    }
+    const filled = (sections || []).filter((section) => bySection.get(section.id)?.length);
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro pacienty</p><h1>Ceník</h1><p class="ph-lead">Ceny úkonů a ošetření v ${SITE_NAME}. Výsledná částka se skládá z úkonů, které vám při ošetření skutečně provedeme.</p></div></section>
+<section class="ph-section"><div class="ph-wrap ph-pricing">
+  ${filled.length ? `
+  <div class="ph-price-search"><label for="ph-price-q" class="ph-sr">Hledat v ceníku</label><input id="ph-price-q" type="search" placeholder="Hledat úkon — např. zlomenina, RTG, šití…" autocomplete="off" data-price-search><span class="ph-price-none" data-price-none hidden>Nic jsme nenašli. Zkuste jiné slovo, nebo se nám <a href="/kontakt">ozvěte</a>.</span></div>
+  <nav class="ph-price-jump" aria-label="Sekce ceníku">${filled.map((section) => `<a href="#cenik-${esc(section.id)}">${esc(section.name)}</a>`).join('')}</nav>
+  <div class="ph-price-sections">${filled.map((section) => `
+    <section class="ph-card ph-price-section" id="cenik-${esc(section.id)}" data-price-section>
+      <h2>${esc(section.name)}</h2>
+      <ul class="ph-price-list">${bySection.get(section.id).map((item) => `<li data-price-item="${esc(`${item.name} ${item.note || ''} ${section.name}`.toLowerCase())}"><span><b>${esc(item.name)}</b>${item.note ? `<small>${esc(item.note)}</small>` : ''}</span><span class="ph-price">${dollars(item.price)}</span></li>`).join('')}</ul>
+    </section>`).join('')}</div>
+  <p class="ph-muted ph-price-foot">Ceny jsou v dolarech. Máte k ceníku dotaz? <a href="/kontakt">Napište nám</a>.</p>`
+    : '<p class="ph-muted">Ceník připravujeme.</p>'}
+</div></section>`;
+    return respond(page(env, settings, { title: 'Ceník', path: '/cenik', body, description: `Ceník úkonů a ošetření — ${SITE_NAME}.` }));
+  }
+
   async function leadershipPage(env) {
     const settings = await loadSettings(env);
     const people = await leaders(env);
@@ -1113,7 +1143,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // ---------- public router ----------
-  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64}(\/logo)?)?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|stav(\/termin)?)\/?$/;
+  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64}(\/logo)?)?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|cenik|stav(\/termin)?)\/?$/;
   function isPublic(url) {
     return url.pathname === '/' || PUBLIC_PAGES.test(url.pathname) || url.pathname.startsWith('/media/') || url.pathname === '/public.css' || url.pathname === '/public.js';
   }
@@ -1150,6 +1180,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (path.startsWith('/oddeleni/')) return departmentDetail(env, path.slice('/oddeleni/'.length));
       if (path.startsWith('/formular/')) return formPage(request, env, path.slice('/formular/'.length));
       if (path === '/vedeni') return leadershipPage(env);
+      if (path === '/cenik') return pricingPage(env);
       if (path === '/kontakt') return contactPage(request, env);
       if (path === '/kariera') return careersPage(request, env);
       if (path === '/stav') return statusPage(request, env, url);

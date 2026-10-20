@@ -94,7 +94,7 @@ async function route(request, env) {
 
   if (url.pathname === '/robots.txt') {
     // the public hospital site may be indexed; the intranet and everything behind it not
-    return new Response('User-agent: *\nAllow: /$\nAllow: /aktuality\nAllow: /oddeleni\nAllow: /vedeni\nAllow: /kariera\nAllow: /stiznosti\nAllow: /kontakt\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    return new Response('User-agent: *\nAllow: /$\nAllow: /aktuality\nAllow: /oddeleni\nAllow: /vedeni\nAllow: /kariera\nAllow: /stiznosti\nAllow: /kontakt\nAllow: /cenik\nAllow: /stav$\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }
   // a visitor of the public website signs in with Discord only to fill in a
   // department's form (e.g. a psychotest request) — no intranet access

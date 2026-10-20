@@ -238,3 +238,19 @@ test('stránka oddělení na webu: Chief napíše krátký popisek a dlouhý pop
   assert.match((await visit(ctx, '/oddeleni/kardiotest')).text, /24 hodin denně/);
   assert.match((await visit(ctx, '/oddeleni')).text, /Nový popisek\./);
 });
+
+test('ceník z intranetu je na veřejném webu (sekce, položky, poznámky, ceny); prázdné sekce se neukazují', async () => {
+  const ctx = makeEnv();
+  ctx.db.prepare("INSERT INTO price_sections (id, name, sort_order, created_at) VALUES ('s1', 'Zlomeniny', 1, 'x'), ('s2', 'Prázdná', 2, 'x')").run();
+  ctx.db.prepare("INSERT INTO price_items (id, section_id, name, price, note, sort_order, updated_at) VALUES ('i1', 's1', 'Zlomenina léčená neinvazivně', 500, 'léčeno dlahou/sádrou', 1, 'x'), ('i2', 's1', 'Zlomenina léčená chirurgicky', 1000, '', 2, 'x')").run();
+  const page = await visit(ctx, '/cenik');
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Zlomenina léčená neinvazivně/);
+  assert.match(page.text, /léčeno dlahou\/sádrou/);
+  assert.match(page.text, /\$1[\s ]000/);
+  assert.doesNotMatch(page.text, /Prázdná/);
+  assert.match((await visit(ctx, '/')).text, /href="\/cenik"/, 'v menu');
+  // a change in the intranet shows right away
+  ctx.db.prepare("UPDATE price_items SET price = 650 WHERE id = 'i1'").run();
+  assert.match((await visit(ctx, '/cenik')).text, /\$650/);
+});

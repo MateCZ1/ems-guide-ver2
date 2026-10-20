@@ -38,3 +38,19 @@
     if (form.requestSubmit) form.requestSubmit(); else form.submit();
   });
 })();
+
+// Ceník: search as you type (without JavaScript the whole list is simply shown)
+(() => {
+  const input = document.querySelector('[data-price-search]');
+  if (!input) return;
+  const fold = (text) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const items = [...document.querySelectorAll('[data-price-item]')].map((el) => [el, fold(el.dataset.priceItem)]);
+  const sections = [...document.querySelectorAll('[data-price-section]')];
+  const none = document.querySelector('[data-price-none]');
+  input.addEventListener('input', () => {
+    const words = fold(input.value).split(/\s+/).filter(Boolean);
+    items.forEach(([el, text]) => { el.hidden = !words.every((word) => text.includes(word)); });
+    sections.forEach((section) => { section.hidden = !section.querySelector('[data-price-item]:not([hidden])'); });
+    if (none) none.hidden = !words.length || sections.some((section) => !section.hidden);
+  });
+})();
