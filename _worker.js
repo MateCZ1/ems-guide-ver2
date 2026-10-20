@@ -113,7 +113,12 @@ async function route(request, env) {
   if (publicResponse) return publicResponse;
   if (url.pathname === '/assets/server-icon.png') return secure(await env.ASSETS.fetch(request), false);
   // contracts are readable (and signable) by the other party without a login
-  if (url.pathname === '/contract.css' || url.pathname === '/contract.js') return secure(await env.ASSETS.fetch(request), false);
+  if (url.pathname === '/contract.css' || url.pathname === '/contract.js') {
+    // revalidated every time (ETag), so a deploy never leaves an old pager in the browser
+    const asset = secure(await env.ASSETS.fetch(request), false);
+    asset.headers.set('Cache-Control', 'public, no-cache');
+    return asset;
+  }
   const contractRoute = url.pathname.match(/^\/smlouva\/([^/]+)$/);
   if (contractRoute && ['GET', 'HEAD', 'POST'].includes(request.method)) return publicContract(request, env, contractRoute[1]);
   const contractVerify = url.pathname.match(/^\/smlouva\/([a-f0-9]{36})\/overit$/);
@@ -11728,7 +11733,7 @@ async function contractPublicPage(env, contract, { message = '', error = '', sig
   ${signBox}
   <p class="ph-small ph-contract-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online. Smlouvy podepsané vaším online ID najdete také na stránce <a href="/smlouvy">Moje smlouvy</a>.</p>
 </div></section>`;
-  return site.shell(env, { title: `Smlouva ${contract.number}`, body, status, head: '<link rel="stylesheet" href="/contract.css"><script src="/contract.js" defer></script>' });
+  return site.shell(env, { title: `Smlouva ${contract.number}`, body, status, head: `<link rel="stylesheet" href="/contract.css?v=${site.assetVersion()}"><script src="/contract.js?v=${site.assetVersion()}" defer></script>` });
 }
 
 async function contractNotFound(env) {

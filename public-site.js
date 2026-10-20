@@ -1610,5 +1610,5 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return response;
   }
 
-  return { route, isPublic, shell, idIcon: ID_ICON, adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction };
+  return { route, isPublic, shell, idIcon: ID_ICON, assetVersion: () => (ASSET_VERSION ||= Date.now().toString(36)), adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction };
 }
