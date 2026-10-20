@@ -31,7 +31,7 @@
     { "name": "WRITE_LIMITER", "namespace_id": "2", "simple": { "limit": 60, "period": 60 } }
   ],
   "triggers": {
-    "crons": ["0 23 * * *", "0 * * * *"]
+    "crons": ["0 23 * * *", "0 * * * *", "*/15 * * * *"]
   },
   "observability": {
     "enabled": true

@@ -1,0 +1,468 @@
+// Zápis do služby — clock in / clock out from the web (top bar) or Discord
+// buttons. People forget to clock out, so:
+//   • after `checkHours` without a sign of life the bot asks "still on duty?"
+//     (DM with buttons + a prompt on the web),
+//   • no answer within `replyMinutes` → the shift ends at the last
+//     confirmation and waits for leadership approval (doesn't count until then),
+//   • no shift is longer than `maxHours` (ends on its own, also needs approval),
+//   • everyone may shorten their own last shift within 24 h ("I ended earlier").
+// Shift hours per period (`periodDays`, from `periodStart`) are the base of the
+// bonus calculation: hours × rate, optionally × the rank's coefficient.
+
+export const DUTY_DEFAULTS = {
+  checkHours: 3,
+  replyMinutes: 45,
+  maxHours: 12,
+  periodDays: 14,
+  periodStart: '2026-10-19', // a Monday; periods run from here in steps of periodDays
+  rate: 0,                   // $ per hour
+  mode: 'time',              // 'time' | 'time_rank'
+  rankCoef: {},              // { tag: coefficient } for 'time_rank'
+  role: '',                  // Discord role "Ve službě" on the notification server
+  panel: null,               // { channelId, messageId } — the Discord message with the buttons
+};
+const PREFIX = 'duty:';
+const MINUTE = 60e3;
+const HOUR = 3600e3;
+
+export function createDuty(h) {
+  const nowIso = () => new Date().toISOString();
+  const pragueClock = (iso) => new Date(iso).toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' });
+  const pragueDay = (iso) => h.pragueDate(new Date(iso));
+  const minutesBetween = (from, to) => Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / MINUTE));
+  const hoursText = (minutes) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
+
+  // 'HH:MM' on the Prague clock → the latest such moment that isn't in the future
+  function pragueClockToIso(hhmm, notBefore) {
+    const m = String(hhmm || '').trim().match(/^(\d{1,2})[:.](\d{2})$/);
+    if (!m || +m[1] > 23 || +m[2] > 59) return null;
+    for (const back of [0, 1]) {
+      const ymd = h.addDaysYmd(h.pragueDate(), -back);
+      const [y, mo, d] = ymd.split('-').map(Number);
+      const guess = Date.UTC(y, mo - 1, d, +m[1], +m[2]);
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(guess)).map((p) => [p.type, p.value]));
+      const shown = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute);
+      const iso = new Date(guess - (shown - guess)).toISOString();
+      if (iso <= nowIso() && (!notBefore || iso >= notBefore)) return iso;
+    }
+    return null;
+  }
+
+  // ---------- settings ----------
+  async function loadSettings(env) {
+    const row = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'duty_settings'").first().catch(() => null);
+    let saved = {};
+    try { saved = JSON.parse(row?.value || '{}') || {}; } catch { saved = {}; }
+    return { ...DUTY_DEFAULTS, ...saved, rankCoef: { ...(saved.rankCoef || {}) } };
+  }
+  async function storeSettings(env, settings, who) {
+    await env.DB.prepare(`INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('duty_settings', ?1, ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(JSON.stringify(settings), nowIso(), who || null).run();
+  }
+
+  // ---------- periods (for the bonus calculation) ----------
+  function periodOf(settings, ymd) {
+    const days = Math.max(1, Math.round(settings.periodDays) || 14);
+    const anchor = Date.parse(`${settings.periodStart}T12:00:00Z`);
+    const offset = Math.floor((Date.parse(`${ymd}T12:00:00Z`) - anchor) / (days * 86400e3));
+    const start = h.addDaysYmd(settings.periodStart, offset * days);
+    return { start, end: h.addDaysYmd(start, days - 1) };
+  }
+
+  // ---------- shift helpers ----------
+  const memberOf = (env, discordId) => env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(String(discordId)).first();
+  const memberLabel = (m) => (m ? `${m.tag}-${m.number} ${m.full_name}` : '');
+  const openShiftOf = (env, discordId) => env.DB.prepare('SELECT * FROM duty_shifts WHERE discord_id = ?1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1').bind(String(discordId)).first();
+  // counted minutes: only finished shifts that don't wait for (or failed) approval
+  const countedMinutes = (row) => (row.ended_at && (!row.review || row.review === 'approved') ? minutesBetween(row.started_at, row.ended_at) : 0);
+  const shiftJson = (row) => ({
+    id: row.id, discordId: row.discord_id, name: row.member_name || '', startedAt: row.started_at, endedAt: row.ended_at || null,
+    lastConfirmedAt: row.last_confirmed_at, checkPending: Boolean(row.check_sent_at && !row.ended_at), endReason: row.end_reason || null,
+    review: row.review || null, originalEndedAt: row.original_ended_at || null, editedBy: row.edited_by_name || '', reviewedBy: row.reviewed_by_name || '',
+    minutes: row.ended_at ? minutesBetween(row.started_at, row.ended_at) : minutesBetween(row.started_at, nowIso()), counted: countedMinutes(row), source: row.source || 'web',
+  });
+
+  async function setDutyRole(env, discordId, on) {
+    const settings = await loadSettings(env);
+    if (!/^\d{5,25}$/.test(settings.role || '') || !h.botToken(env)) return;
+    const config = await h.loadBotConfig(env);
+    const result = await h.changeMemberRole(env, h.notifyGuildId(env, config), discordId, settings.role, on);
+    if (!result.ok) console.error('duty role change failed:', result.error);
+  }
+
+  async function startShift(env, discordId, source) {
+    const member = await memberOf(env, discordId);
+    if (!member) return { error: 'Do služby se zapisují jen zaměstnanci s volačkou.' };
+    if (await h.activeSuspension(env, discordId)) return { error: 'Máš suspendaci — do služby se teď zapsat nejde.' };
+    const open = await openShiftOf(env, discordId);
+    if (open) return { error: 'Už jsi ve službě.', open: shiftJson(open) };
+    const id = crypto.randomUUID();
+    const at = nowIso();
+    await env.DB.prepare('INSERT INTO duty_shifts (id, discord_id, member_name, started_at, last_confirmed_at, source, created_at) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?4)')
+      .bind(id, String(discordId), memberLabel(member), at, source).run();
+    await setDutyRole(env, discordId, true);
+    return { shift: shiftJson({ id, discord_id: String(discordId), member_name: memberLabel(member), started_at: at, last_confirmed_at: at, source }) };
+  }
+
+  // review: NULL (counts) for a normal end, 'pending' when the system ended it
+  async function endShift(env, row, { endedAt = nowIso(), reason = 'manual', review = null, by = null } = {}) {
+    const end = endedAt < row.started_at ? row.started_at : endedAt;
+    await env.DB.prepare('UPDATE duty_shifts SET ended_at = ?2, end_reason = ?3, review = ?4, check_sent_at = NULL, edited_by_name = COALESCE(?5, edited_by_name) WHERE id = ?1 AND ended_at IS NULL')
+      .bind(row.id, end, reason, review, by).run();
+    await setDutyRole(env, row.discord_id, false);
+    return { ...row, ended_at: end, end_reason: reason, review };
+  }
+
+  const confirmShift = (env, row) => env.DB.prepare('UPDATE duty_shifts SET last_confirmed_at = ?2, check_sent_at = NULL WHERE id = ?1 AND ended_at IS NULL').bind(row.id, nowIso()).run();
+
+  // ---------- the scheduled check (every 15 minutes) ----------
+  function checkButtons(id) {
+    return [{ type: 1, components: [
+      { type: 2, style: 3, label: 'Ano, pokračuji', custom_id: `${PREFIX}yes:${id}` },
+      { type: 2, style: 4, label: 'Ukončit službu', custom_id: `${PREFIX}end:${id}` },
+      { type: 2, style: 2, label: 'Skončil/a jsem dřív…', custom_id: `${PREFIX}earlier:${id}` },
+    ] }];
+  }
+  async function cron(env) {
+    if (!env.DB) return;
+    const settings = await loadSettings(env);
+    const now = Date.now();
+    const { results } = await env.DB.prepare('SELECT * FROM duty_shifts WHERE ended_at IS NULL ORDER BY started_at ASC LIMIT 60').all();
+    for (const row of (results || [])) {
+      try {
+        const started = Date.parse(row.started_at);
+        // the safety net: never longer than maxHours
+        if (now - started >= settings.maxHours * HOUR) {
+          const ended = await endShift(env, row, { endedAt: new Date(started + settings.maxHours * HOUR).toISOString(), reason: 'max', review: 'pending' });
+          await tellEnded(env, ended, `Služba trvala ${settings.maxHours} hodin, proto se sama ukončila.`);
+          continue;
+        }
+        if (row.check_sent_at) {
+          // no answer in time → ends at the last confirmation, waits for approval
+          if (now - Date.parse(row.check_sent_at) >= settings.replyMinutes * MINUTE) {
+            const ended = await endShift(env, row, { endedAt: row.last_confirmed_at, reason: 'timeout', review: 'pending' });
+            await tellEnded(env, ended, `Na otázku, jestli jsi pořád ve službě, nepřišla odpověď, proto se služba ukončila k ${pragueClock(row.last_confirmed_at)} (poslední potvrzení).`);
+          }
+          continue;
+        }
+        if (now - Date.parse(row.last_confirmed_at) >= settings.checkHours * HOUR) {
+          await env.DB.prepare('UPDATE duty_shifts SET check_sent_at = ?2 WHERE id = ?1').bind(row.id, nowIso()).run();
+          await h.notify(env, row.discord_id, 'duty_check', `⏱️ Jsi pořád ve službě? Potvrď to do ${settings.replyMinutes} minut, jinak se služba ukončí.`, 'duty');
+          await h.sendDiscordDm(env, row.discord_id, [
+            '⏱️ **Jsi pořád ve službě?**',
+            `Ve službě jsi od ${pragueClock(row.started_at)}. Potvrď to prosím do ${settings.replyMinutes} minut — jinak se služba ukončí k ${pragueClock(row.last_confirmed_at)} a bude čekat na schválení vedením.`,
+          ].join('\n'), checkButtons(row.id));
+        }
+      } catch (error) {
+        console.error('duty check failed:', error?.message || error);
+      }
+    }
+  }
+  async function tellEnded(env, row, why) {
+    await h.notify(env, row.discord_id, 'duty_check', `⏹️ ${why} Než se započítá, schválí ji vedení. Pokud jsi skončil/a dřív, uprav si konec v Moje → Služby.`, 'duty');
+    await h.sendDiscordDm(env, row.discord_id, `⏹️ **Služba ukončena automaticky.** ${why}\nNež se započítá, schválí ji vedení. Pokud jsi skončil/a dřív, uprav si konec na webu v Moje → Služby.`);
+  }
+
+  // ---------- Discord buttons: the panel (start / stop) and the DM check ----------
+  async function interaction(env, data) {
+    const whisper = (content) => ({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
+    const customId = String(data.data?.custom_id || '');
+    const userId = String(data.member?.user?.id || data.user?.id || '');
+    const [, kind, id] = customId.split(':');
+    if (!env.DB || !userId) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
+    if (kind === 'start') {
+      const result = await startShift(env, userId, 'discord');
+      if (result.error) return whisper(result.open ? `Už jsi ve službě od ${pragueClock(result.open.startedAt)}.` : result.error);
+      return whisper(`✅ **Jsi ve službě** od ${pragueClock(result.shift.startedAt)}. Až skončíš, klikni na „Ukončit službu“.`);
+    }
+    if (kind === 'stop') {
+      const open = await openShiftOf(env, userId);
+      if (!open) return whisper('Teď ve službě nejsi.');
+      const ended = await endShift(env, open, { reason: 'discord' });
+      return whisper(`⏹️ **Služba ukončena.** ${pragueClock(open.started_at)}–${pragueClock(ended.ended_at)} (${hoursText(minutesBetween(open.started_at, ended.ended_at))}).`);
+    }
+    // the DM check
+    const row = id ? await env.DB.prepare('SELECT * FROM duty_shifts WHERE id = ?1').bind(id).first() : null;
+    if (!row || row.discord_id !== userId) return whisper('Tahle otázka už neplatí.');
+    const base = String(data.message?.content || '');
+    const done = (line) => ({ type: 7, data: { content: `${base}\n\n${line}`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } } });
+    if (row.ended_at) return done(`Služba už je ukončená (${pragueClock(row.ended_at)}).`);
+    if (kind === 'yes') { await confirmShift(env, row); return done('✅ **Díky, pokračuješ ve službě.**'); }
+    if (kind === 'end') {
+      const ended = await endShift(env, row, { reason: 'discord' });
+      return done(`⏹️ **Služba ukončena** v ${pragueClock(ended.ended_at)} (${hoursText(minutesBetween(row.started_at, ended.ended_at))}).`);
+    }
+    if (kind === 'earlier') {
+      return { type: 9, data: { custom_id: `${PREFIX}time:${row.id}`, title: 'Kdy jsi skončil/a?', components: [{ type: 1, components: [
+        { type: 4, custom_id: 'time', style: 1, label: 'Čas konce (HH:MM)', placeholder: 'např. 21:30', min_length: 4, max_length: 5, required: true },
+      ] }] } };
+    }
+    if (kind === 'time') {
+      const at = pragueClockToIso(data.data?.components?.[0]?.components?.[0]?.value, row.started_at);
+      if (!at) return whisper(`Tenhle čas nesedí — musí být mezi začátkem služby (${pragueClock(row.started_at)}) a teď.`);
+      const ended = await endShift(env, row, { endedAt: at, reason: 'earlier' });
+      return done(`⏹️ **Služba ukončena** k ${pragueClock(ended.ended_at)} (${hoursText(minutesBetween(row.started_at, ended.ended_at))}).`);
+    }
+    return whisper('Tohle tlačítko už nefunguje.');
+  }
+  const isDutyInteraction = (customId) => String(customId || '').startsWith(PREFIX);
+
+  async function postPanel(env, settings, channelId) {
+    const message = {
+      content: '🚑 **Zápis do služby**\nKdyž nastupuješ do služby, klikni na **Nastoupit**. Až končíš, klikni na **Ukončit**. Hodiny se počítají do prémií.\nKaždé 3 hodiny se tě bot zeptá, jestli jsi pořád ve službě.'.replace('3 hodiny', `${settings.checkHours} ${settings.checkHours === 1 ? 'hodinu' : settings.checkHours < 5 ? 'hodiny' : 'hodin'}`),
+      components: [{ type: 1, components: [
+        { type: 2, style: 3, label: 'Nastoupit do služby', emoji: { name: '🟢' }, custom_id: `${PREFIX}start` },
+        { type: 2, style: 4, label: 'Ukončit službu', emoji: { name: '⏹️' }, custom_id: `${PREFIX}stop` },
+      ] }],
+      allowed_mentions: { parse: [] },
+    };
+    const headers = { Authorization: `Bot ${h.botToken(env)}`, 'Content-Type': 'application/json' };
+    const previous = settings.panel;
+    let response = previous?.messageId && previous.channelId === channelId
+      ? await fetch(`https://discord.com/api/v10/channels/${channelId}/messages/${previous.messageId}`, { method: 'PATCH', headers, body: JSON.stringify(message) })
+      : null;
+    if (!response?.ok) {
+      response = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, { method: 'POST', headers, body: JSON.stringify(message) });
+      if (response.ok && previous?.messageId) await fetch(`https://discord.com/api/v10/channels/${previous.channelId}/messages/${previous.messageId}`, { method: 'DELETE', headers }).catch(() => null);
+    }
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      return { error: h.discordErrorText(response.status, error?.code) };
+    }
+    return { panel: { channelId, messageId: String((await response.json())?.id || previous?.messageId || '') } };
+  }
+
+  // ---------- bonus calculation for a period ----------
+  async function periodSummary(env, settings, period) {
+    const from = `${period.start}T00:00:00.000Z`;
+    const to = `${h.addDaysYmd(period.end, 2)}T00:00:00.000Z`; // a little wider; filtered by the Prague day below
+    const [{ results: shifts }, { results: members }, run] = await Promise.all([
+      env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at ASC').bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all(),
+      env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1').all(),
+      env.DB.prepare('SELECT * FROM duty_bonus_runs WHERE period_start = ?1').bind(period.start).first(),
+    ]);
+    void from;
+    const inPeriod = (shifts || []).filter((row) => { const day = pragueDay(row.started_at); return day >= period.start && day <= period.end; });
+    const byMember = new Map();
+    for (const row of inPeriod) {
+      const entry = byMember.get(row.discord_id) || { discordId: row.discord_id, name: row.member_name || '', minutes: 0, shifts: 0, pending: 0, open: false };
+      entry.minutes += countedMinutes(row);
+      entry.shifts += 1;
+      if (row.review === 'pending') entry.pending += 1;
+      if (!row.ended_at) entry.open = true;
+      byMember.set(row.discord_id, entry);
+    }
+    const memberById = new Map((members || []).map((m) => [String(m.discord_id), m]));
+    const rows = [...byMember.values()].map((entry) => {
+      const member = memberById.get(entry.discordId);
+      const tag = member?.tag || '';
+      const coef = settings.mode === 'time_rank' ? Number(settings.rankCoef[tag] ?? 1) : 1;
+      const amount = Math.round((entry.minutes / 60) * Number(settings.rate || 0) * coef);
+      return { ...entry, name: member ? memberLabel(member) : entry.name, tag, coef, amount };
+    }).sort((a, b) => b.minutes - a.minutes);
+    return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total } : null };
+  }
+
+  // ---------- HTTP API ----------
+  const readJson = async (request) => { try { return await request.json(); } catch { return {}; } };
+  async function route(request, env, session, url) {
+    const path = url.pathname;
+    if (!path.startsWith('/api/duty') && !path.startsWith('/api/admin/duty')) return null;
+    if (!env.DB) return h.json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+    const method = request.method;
+    const me = String(session.sub);
+
+    if (path === '/api/duty' && method === 'GET') {
+      const settings = await loadSettings(env);
+      const [member, open, { results: recent }, { results: live }] = await Promise.all([
+        memberOf(env, me),
+        openShiftOf(env, me),
+        env.DB.prepare('SELECT * FROM duty_shifts WHERE discord_id = ?1 ORDER BY started_at DESC LIMIT 60').bind(me).all(),
+        env.DB.prepare('SELECT discord_id, member_name, started_at FROM duty_shifts WHERE ended_at IS NULL ORDER BY started_at ASC').all(),
+      ]);
+      const period = periodOf(settings, h.pragueDate());
+      const mine = (recent || []).filter((row) => { const day = pragueDay(row.started_at); return day >= period.start && day <= period.end; });
+      return h.json({
+        ok: true, member: Boolean(member), open: open ? shiftJson(open) : null, shifts: (recent || []).map(shiftJson),
+        period: { ...period, minutes: mine.reduce((sum, row) => sum + countedMinutes(row), 0), pending: mine.filter((row) => row.review === 'pending').length },
+        live: (live || []).map((row) => ({ discordId: row.discord_id, name: row.member_name || '', since: row.started_at })),
+        settings: { checkHours: settings.checkHours, replyMinutes: settings.replyMinutes, maxHours: settings.maxHours },
+      });
+    }
+    if (path === '/api/duty/start' && method === 'POST') {
+      const result = await startShift(env, me, 'web');
+      return result.error ? h.json({ ok: false, error: result.error, open: result.open || null }, 400) : h.json({ ok: true, shift: result.shift });
+    }
+    if (path === '/api/duty/end' && method === 'POST') {
+      const input = await readJson(request);
+      const open = await openShiftOf(env, me);
+      if (!open) return h.json({ ok: false, error: 'Teď ve službě nejsi.' }, 400);
+      let endedAt = nowIso();
+      let reason = 'manual';
+      if (input.endedAt) {
+        const at = new Date(String(input.endedAt));
+        if (Number.isNaN(at.getTime()) || at.toISOString() < open.started_at || at.toISOString() > nowIso()) return h.json({ ok: false, error: 'Konec musí být mezi začátkem služby a teď.' }, 400);
+        endedAt = at.toISOString();
+        reason = 'earlier';
+      }
+      const ended = await endShift(env, open, { endedAt, reason });
+      return h.json({ ok: true, shift: shiftJson(ended) });
+    }
+    if (path === '/api/duty/confirm' && method === 'POST') {
+      const open = await openShiftOf(env, me);
+      if (open) await confirmShift(env, open);
+      return h.json({ ok: true });
+    }
+    // "I forgot to clock out": shorten your own finished shift, within 24 h of its end
+    if (path === '/api/duty/correct' && method === 'POST') {
+      const input = await readJson(request);
+      const row = await env.DB.prepare('SELECT * FROM duty_shifts WHERE id = ?1 AND discord_id = ?2').bind(String(input.id || ''), me).first();
+      if (!row || !row.ended_at) return h.json({ ok: false, error: 'Služba nenalezena.' }, 404);
+      if (Date.now() - Date.parse(row.ended_at) > 24 * HOUR && !row.review) return h.json({ ok: false, error: 'Službu jde opravit jen do 24 hodin od jejího konce. Napiš vedení.' }, 400);
+      if (row.review === 'approved' || row.review === 'rejected') return h.json({ ok: false, error: 'Tuhle službu už vedení posoudilo.' }, 400);
+      const at = new Date(String(input.endedAt || ''));
+      if (Number.isNaN(at.getTime()) || at.toISOString() <= row.started_at) return h.json({ ok: false, error: 'Konec musí být po začátku služby.' }, 400);
+      if (at.toISOString() > row.ended_at) return h.json({ ok: false, error: 'Sám/sama si službu můžeš jen zkrátit — prodloužit ji může vedení.' }, 400);
+      await env.DB.prepare('UPDATE duty_shifts SET original_ended_at = COALESCE(original_ended_at, ended_at), ended_at = ?2, edited_by_name = ?3, edited_at = ?4 WHERE id = ?1')
+        .bind(row.id, at.toISOString(), session.displayName || null, nowIso()).run();
+      return h.json({ ok: true });
+    }
+
+    // ----- leadership -----
+    if (!path.startsWith('/api/admin/duty')) return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
+    if (!h.isAdmin(session)) return h.json({ ok: false, error: 'Jen pro správce.' }, 403);
+    const settings = await loadSettings(env);
+    if (path === '/api/admin/duty' && method === 'GET') {
+      const asked = url.searchParams.get('period');
+      const period = periodOf(settings, h.isYmd(asked) ? asked : h.pragueDate());
+      const [summary, { results: pending }, { results: live }, { results: shifts }, { results: tags }] = await Promise.all([
+        periodSummary(env, settings, period),
+        env.DB.prepare("SELECT * FROM duty_shifts WHERE review = 'pending' ORDER BY started_at DESC LIMIT 200").all(),
+        env.DB.prepare('SELECT * FROM duty_shifts WHERE ended_at IS NULL ORDER BY started_at ASC').all(),
+        env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at DESC LIMIT 500').bind(`${h.addDaysYmd(period.start, -1)}T00:00:00.000Z`, `${h.addDaysYmd(period.end, 2)}T00:00:00.000Z`).all(),
+        env.DB.prepare('SELECT DISTINCT tag FROM roster_positions ORDER BY sort_order ASC').all(),
+      ]);
+      const current = periodOf(settings, h.pragueDate());
+      return h.json({
+        ok: true, ...summary, current: current.start === period.start,
+        prev: h.addDaysYmd(period.start, -1), next: h.addDaysYmd(period.end, 1),
+        pendingShifts: (pending || []).map(shiftJson), live: (live || []).map(shiftJson),
+        shifts: (shifts || []).filter((row) => { const day = pragueDay(row.started_at); return day >= period.start && day <= period.end; }).map(shiftJson),
+        settings: { ...settings }, canConfigure: h.isSuperAdmin(session), ranks: (tags || []).map((row) => row.tag),
+      });
+    }
+    if (path === '/api/admin/duty/review' && method === 'POST') {
+      const input = await readJson(request);
+      const row = await env.DB.prepare('SELECT * FROM duty_shifts WHERE id = ?1').bind(String(input.id || '')).first();
+      if (!row || !row.ended_at) return h.json({ ok: false, error: 'Služba nenalezena.' }, 404);
+      const decision = input.decision === 'reject' ? 'rejected' : 'approved';
+      let endedAt = row.ended_at;
+      if (input.endedAt) {
+        const at = new Date(String(input.endedAt));
+        if (Number.isNaN(at.getTime()) || at.toISOString() <= row.started_at || at.toISOString() > nowIso()) return h.json({ ok: false, error: 'Konec musí být po začátku služby a ne v budoucnu.' }, 400);
+        endedAt = at.toISOString();
+      }
+      await env.DB.prepare('UPDATE duty_shifts SET review = ?2, ended_at = ?3, original_ended_at = CASE WHEN ?3 != ended_at THEN COALESCE(original_ended_at, ended_at) ELSE original_ended_at END, reviewed_by_name = ?4, reviewed_at = ?5 WHERE id = ?1')
+        .bind(row.id, decision, endedAt, session.displayName || null, nowIso()).run();
+      await h.logActivity(env, session, `duty.${decision === 'approved' ? 'approve' : 'reject'}`, `${row.member_name}: ${pragueDay(row.started_at)} ${pragueClock(row.started_at)}–${pragueClock(endedAt)}`, { id: row.id });
+      await h.notify(env, row.discord_id, 'duty_check', decision === 'approved' ? `✅ Vedení schválilo tvou automaticky ukončenou službu (${pragueDay(row.started_at)}, ${hoursText(minutesBetween(row.started_at, endedAt))}).` : `❌ Vedení nezapočítalo tvou automaticky ukončenou službu z ${pragueDay(row.started_at)}.`, 'duty');
+      return h.json({ ok: true });
+    }
+    if (path === '/api/admin/duty/edit' && method === 'POST') {
+      const input = await readJson(request);
+      const row = await env.DB.prepare('SELECT * FROM duty_shifts WHERE id = ?1').bind(String(input.id || '')).first();
+      if (!row) return h.json({ ok: false, error: 'Služba nenalezena.' }, 404);
+      if (input.delete) {
+        await env.DB.prepare('DELETE FROM duty_shifts WHERE id = ?1').bind(row.id).run();
+        if (!row.ended_at) await setDutyRole(env, row.discord_id, false);
+        await h.logActivity(env, session, 'duty.delete', `${row.member_name}: ${pragueDay(row.started_at)} ${pragueClock(row.started_at)}`, { id: row.id });
+        return h.json({ ok: true });
+      }
+      if (!row.ended_at && input.end) {
+        await endShift(env, row, { reason: 'admin', by: session.displayName || null });
+        await h.logActivity(env, session, 'duty.end', `${row.member_name} — ukončeno vedením`, { id: row.id });
+        return h.json({ ok: true });
+      }
+      const started = new Date(String(input.startedAt || row.started_at));
+      const ended = input.endedAt ? new Date(String(input.endedAt)) : null;
+      if (Number.isNaN(started.getTime()) || (ended && (Number.isNaN(ended.getTime()) || ended <= started))) return h.json({ ok: false, error: 'Konec musí být po začátku.' }, 400);
+      if (started.toISOString() > nowIso() || (ended && ended.toISOString() > nowIso())) return h.json({ ok: false, error: 'Čas nemůže být v budoucnu.' }, 400);
+      await env.DB.prepare('UPDATE duty_shifts SET started_at = ?2, ended_at = COALESCE(?3, ended_at), original_ended_at = COALESCE(original_ended_at, ended_at), edited_by_name = ?4, edited_at = ?5 WHERE id = ?1')
+        .bind(row.id, started.toISOString(), ended ? ended.toISOString() : null, session.displayName || null, nowIso()).run();
+      await h.logActivity(env, session, 'duty.edit', `${row.member_name}: ${pragueDay(started.toISOString())}`, { id: row.id });
+      return h.json({ ok: true });
+    }
+    if (path === '/api/admin/duty/settings' && method === 'POST') {
+      if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Nastavení služeb mění jen super admin.' }, 403);
+      const input = await readJson(request);
+      const num = (value, min, max, fallback) => { const n = Number(value); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback; };
+      const next = {
+        ...settings,
+        checkHours: num(input.checkHours, 0.5, 24, settings.checkHours),
+        replyMinutes: Math.round(num(input.replyMinutes, 5, 240, settings.replyMinutes)),
+        maxHours: num(input.maxHours, 1, 48, settings.maxHours),
+        periodDays: Math.round(num(input.periodDays, 1, 62, settings.periodDays)),
+        periodStart: h.isYmd(input.periodStart) ? input.periodStart : settings.periodStart,
+        rate: Math.round(num(input.rate, 0, 1_000_000, settings.rate)),
+        mode: input.mode === 'time_rank' ? 'time_rank' : 'time',
+        rankCoef: Object.fromEntries(Object.entries(input.rankCoef && typeof input.rankCoef === 'object' ? input.rankCoef : settings.rankCoef)
+          .map(([tag, coef]) => [String(tag).slice(0, 20), Math.round(num(coef, 0, 100, 1) * 100) / 100])),
+        role: /^\d{5,25}$/.test(String(input.role || '')) ? String(input.role) : '',
+      };
+      if (next.checkHours >= next.maxHours) return h.json({ ok: false, error: 'Kontrola „jsi pořád ve službě?“ musí přijít dřív, než služba dosáhne maximální délky.' }, 400);
+      await storeSettings(env, next, session.displayName);
+      await h.logActivity(env, session, 'duty.settings', `Služby: kontrola ${next.checkHours} h, max ${next.maxHours} h, období ${next.periodDays} dní, $${next.rate}/h (${next.mode === 'time_rank' ? 'čas + hodnost' : 'čas'})`, null);
+      return h.json({ ok: true });
+    }
+    if (path === '/api/admin/duty/panel' && (method === 'POST' || method === 'DELETE')) {
+      if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Jen pro super admina.' }, 403);
+      if (method === 'DELETE') {
+        if (settings.panel?.messageId && h.botToken(env)) await fetch(`https://discord.com/api/v10/channels/${settings.panel.channelId}/messages/${settings.panel.messageId}`, { method: 'DELETE', headers: { Authorization: `Bot ${h.botToken(env)}` } }).catch(() => null);
+        await storeSettings(env, { ...settings, panel: null }, session.displayName);
+        return h.json({ ok: true });
+      }
+      const input = await readJson(request);
+      if (!/^\d{5,25}$/.test(String(input.channelId || ''))) return h.json({ ok: false, error: 'Vyber kanál.' }, 400);
+      if (!h.botToken(env)) return h.json({ ok: false, error: 'Discord bot není na serveru nastavený.' }, 400);
+      const result = await postPanel(env, settings, String(input.channelId));
+      if (result.error) return h.json({ ok: false, error: result.error }, 400);
+      await storeSettings(env, { ...settings, panel: result.panel }, session.displayName);
+      await h.logActivity(env, session, 'duty.panel', `Tlačítka služby v kanálu ${input.channelId}`, null);
+      return h.json({ ok: true, panel: result.panel });
+    }
+    // turn a finished period's hours into bonuses (once per period)
+    if (path === '/api/admin/duty/bonuses' && method === 'POST') {
+      if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Prémie ze služeb vytváří super admin.' }, 403);
+      const input = await readJson(request);
+      if (!h.isYmd(input.period)) return h.json({ ok: false, error: 'Chybí období.' }, 400);
+      const period = periodOf(settings, input.period);
+      if (period.end >= h.pragueDate()) return h.json({ ok: false, error: 'Období ještě neskončilo.' }, 400);
+      if (!(Number(settings.rate) > 0)) return h.json({ ok: false, error: 'Nejdřív nastav sazbu za hodinu.' }, 400);
+      const summary = await periodSummary(env, settings, period);
+      if (summary.applied) return h.json({ ok: false, error: 'Za tohle období už prémie vytvořené jsou.' }, 400);
+      if (summary.pending && !input.ignorePending) return h.json({ ok: false, error: `V období čeká ${summary.pending} služeb na schválení. Nejdřív je vyřiď, nebo potvrď, že je chceš vynechat.`, pending: summary.pending }, 409);
+      const rows = summary.rows.filter((row) => row.amount > 0);
+      const at = nowIso();
+      const range = `${period.start.slice(8, 10)}.${period.start.slice(5, 7)}.–${period.end.slice(8, 10)}.${period.end.slice(5, 7)}.`;
+      const statements = rows.map((row) => env.DB.prepare('INSERT INTO bonuses (id, discord_id, member_name, amount, reason, awarded_on, created_by_id, created_by_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)')
+        .bind(crypto.randomUUID(), row.discordId, row.name, row.amount, `Služba ${range}: ${hoursText(row.minutes)}${settings.mode === 'time_rank' ? ` × ${row.coef}` : ''}`, period.end, me, session.displayName || null, at));
+      statements.push(env.DB.prepare('INSERT INTO duty_bonus_runs (period_start, period_end, total, bonus_count, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
+        .bind(period.start, period.end, rows.reduce((sum, row) => sum + row.amount, 0), rows.length, session.displayName || null, at));
+      await env.DB.batch(statements);
+      await h.logActivity(env, session, 'duty.bonuses', `Prémie za službu ${range}: ${rows.length} lidí, $${rows.reduce((sum, row) => sum + row.amount, 0)}`, null);
+      return h.json({ ok: true, count: rows.length });
+    }
+    return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
+  }
+
+  // a call record (XABCDE) is a sign of life: counts as "still on duty"
+  async function activity(env, discordId) {
+    try {
+      await env.DB.prepare('UPDATE duty_shifts SET last_confirmed_at = ?2, check_sent_at = NULL WHERE discord_id = ?1 AND ended_at IS NULL').bind(String(discordId), nowIso()).run();
+    } catch (error) {
+      console.error('duty activity failed:', error?.message || error);
+    }
+  }
+
+  return { route, cron, interaction, isDutyInteraction, activity, loadSettings };
+}

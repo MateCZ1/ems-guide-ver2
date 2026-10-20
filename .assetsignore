@@ -20,3 +20,4 @@ NASAZENI-CLOUDFLARE.md
 migrations/
 .gitattributes
 scripts/
+duty.js

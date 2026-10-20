@@ -1,0 +1,185 @@
+// Zápis do služby: nástup / ukončení z webu i z Discordu, kontrola „jsi pořád
+// ve službě?“, automatické ukončení (čeká na schválení vedením), oprava konce
+// a výpočet prémií za období. Against real SQLite (see tests/support/real-worker.mjs).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+import { READER, ADMIN, SUPER, makeEnv, login, call, cron, discordFetch } from './support/real-worker.mjs';
+
+const ago = (minutes) => new Date(Date.now() - minutes * 60e3).toISOString();
+const shiftOf = (ctx, id = '2') => ctx.db.prepare('SELECT * FROM duty_shifts WHERE discord_id = ? ORDER BY started_at DESC').get(id);
+
+async function clicker(ctx) {
+  const keys = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  ctx.env.DISCORD_PUBLIC_KEY = Buffer.from(new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey))).toString('hex');
+  return async (payload) => {
+    const body = JSON.stringify(payload);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = Buffer.from(await crypto.subtle.sign('Ed25519', keys.privateKey, new TextEncoder().encode(timestamp + body))).toString('hex');
+    const original = globalThis.fetch;
+    globalThis.fetch = discordFetch(ctx.sent);
+    try {
+      return (await worker.fetch(new Request('https://ems.test/discord/interactions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Signature-Ed25519': signature, 'X-Signature-Timestamp': timestamp }, body }), ctx.env)).json();
+    } finally {
+      globalThis.fetch = original;
+    }
+  };
+}
+
+test('nástup a ukončení na webu; dvakrát nastoupit nejde; role „Ve službě“ přijde a odejde', async () => {
+  const ctx = makeEnv();
+  ctx.db.prepare(`INSERT INTO bot_config (key, value, updated_at) VALUES ('duty_settings', '{"role":"1400000000000000088"}', 'x')`).run();
+  const diego = await login(ctx, '2', READER);
+  assert.equal((await call(ctx, diego, 'POST', '/api/duty/start')).status, 200);
+  assert.equal((await call(ctx, diego, 'POST', '/api/duty/start')).status, 400, 'už je ve službě');
+  assert.ok(ctx.sent.some((m) => m.roleChange?.member === '2' && m.roleChange.role === '1400000000000000088' && m.roleChange.add));
+  const me = (await call(ctx, diego, 'GET', '/api/duty')).body;
+  assert.ok(me.open);
+  assert.equal(me.live.length, 1);
+  ctx.db.prepare('UPDATE duty_shifts SET started_at = ?, last_confirmed_at = ?').run(ago(130), ago(130));
+  assert.equal((await call(ctx, diego, 'POST', '/api/duty/end')).status, 200);
+  const row = shiftOf(ctx);
+  assert.equal(row.end_reason, 'manual');
+  assert.equal(row.review, null, 'normální ukončení se počítá hned');
+  assert.ok(ctx.sent.some((m) => m.roleChange?.member === '2' && !m.roleChange.add));
+  assert.equal((await call(ctx, diego, 'GET', '/api/duty')).body.period.minutes, 130);
+  // a suspended member can't start (the gate blocks the whole API)
+  const admin = await login(ctx, '100', ADMIN);
+  await call(ctx, admin, 'POST', '/api/admin/suspensions', { discordId: '2', reason: 'Kontrola služby', days: 1 });
+  assert.equal((await call(ctx, diego, 'POST', '/api/duty/start')).status, 403);
+});
+
+test('zapomenutá služba: po 3 h otázka (DM s tlačítky), bez odpovědi konec k poslednímu potvrzení a čeká na schválení; nepočítá se', async () => {
+  const ctx = makeEnv();
+  const diego = await login(ctx, '2', READER);
+  await call(ctx, diego, 'POST', '/api/duty/start');
+  ctx.db.prepare('UPDATE duty_shifts SET started_at = ?, last_confirmed_at = ?').run(ago(200), ago(185));
+  await cron(ctx, new Date().toISOString(), '*/15 * * * *');
+  const dm = ctx.sent.find((m) => m.channel === 'dm-2' && /pořád ve službě/.test(m.content));
+  assert.ok(dm, 'DM s otázkou');
+  assert.deepEqual(dm.components[0].components.map((b) => b.custom_id.split(':')[1]), ['yes', 'end', 'earlier']);
+  assert.ok(shiftOf(ctx).check_sent_at);
+  assert.ok((await call(ctx, diego, 'GET', '/api/duty')).body.open.checkPending, 'i web ví, že se čeká na potvrzení');
+  // nobody answered for 45 minutes
+  ctx.db.prepare('UPDATE duty_shifts SET check_sent_at = ?').run(ago(46));
+  await cron(ctx, new Date().toISOString(), '*/15 * * * *');
+  const row = shiftOf(ctx);
+  assert.equal(row.end_reason, 'timeout');
+  assert.equal(row.review, 'pending');
+  assert.equal(row.ended_at, row.last_confirmed_at, 'konec k poslednímu potvrzení');
+  assert.equal((await call(ctx, diego, 'GET', '/api/duty')).body.period.minutes, 0, 'dokud vedení neschválí, nepočítá se');
+  assert.ok(ctx.sent.some((m) => m.channel === 'dm-2' && /ukončena automaticky/.test(m.content)));
+
+  // leadership approves it with a shorter end
+  const admin = await login(ctx, '100', ADMIN);
+  const overview = (await call(ctx, admin, 'GET', '/api/admin/duty')).body;
+  assert.equal(overview.pendingShifts.length, 1);
+  const end = new Date(Date.parse(row.started_at) + 60 * 60e3).toISOString();
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/duty/review', { id: row.id, decision: 'approve', endedAt: end })).status, 200);
+  assert.equal((await call(ctx, diego, 'GET', '/api/duty')).body.period.minutes, 60);
+});
+
+test('maximální délka 12 h: služba se ukončí sama a čeká na schválení', async () => {
+  const ctx = makeEnv();
+  const diego = await login(ctx, '2', READER);
+  await call(ctx, diego, 'POST', '/api/duty/start');
+  ctx.db.prepare('UPDATE duty_shifts SET started_at = ?, last_confirmed_at = ?').run(ago(12 * 60 + 5), ago(10));
+  await cron(ctx, new Date().toISOString(), '*/15 * * * *');
+  const row = shiftOf(ctx);
+  assert.equal(row.end_reason, 'max');
+  assert.equal(row.review, 'pending');
+  assert.equal(Date.parse(row.ended_at) - Date.parse(row.started_at), 12 * 3600e3);
+});
+
+test('tlačítka na Discordu: nastoupit / ukončit z panelu, odpověď na kontrolu a „skončil jsem dřív“', async () => {
+  const ctx = makeEnv();
+  const click = await clicker(ctx);
+  const member = (id) => ({ user: { id }, roles: [] });
+  const start = await click({ type: 3, guild_id: '999', member: member('2'), data: { custom_id: 'duty:start' } });
+  assert.match(start.data.content, /Jsi ve službě/);
+  assert.equal(start.data.flags, 64);
+  assert.match((await click({ type: 3, guild_id: '999', member: member('2'), data: { custom_id: 'duty:start' } })).data.content, /Už jsi ve službě/);
+  assert.match((await click({ type: 3, guild_id: '999', member: member('555777'), data: { custom_id: 'duty:start' } })).data.content, /jen zaměstnanci/);
+  const row = shiftOf(ctx);
+  assert.equal(row.source, 'discord');
+
+  const yes = await click({ type: 3, user: { id: '2' }, message: { content: 'otázka' }, data: { custom_id: `duty:yes:${row.id}` } });
+  assert.match(yes.data.content, /pokračuješ/);
+  assert.match((await click({ type: 3, user: { id: '3' }, message: { content: 'x' }, data: { custom_id: `duty:yes:${row.id}` } })).data.content, /neplatí/, 'cizí služba');
+  ctx.db.prepare('UPDATE duty_shifts SET started_at = ?').run(ago(240));
+  const modal = await click({ type: 3, user: { id: '2' }, message: { content: 'x' }, data: { custom_id: `duty:earlier:${row.id}` } });
+  assert.equal(modal.type, 9);
+  const earlier = new Date(Date.now() - 60 * 60e3).toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' });
+  const ended = await click({ type: 5, user: { id: '2' }, message: { content: 'x' }, data: { custom_id: `duty:time:${row.id}`, components: [{ type: 1, components: [{ type: 4, custom_id: 'time', value: earlier }] }] } });
+  assert.match(ended.data.content, /Služba ukončena/);
+  const after = shiftOf(ctx);
+  assert.equal(after.end_reason, 'earlier');
+  assert.ok(Math.abs(Date.parse(after.ended_at) - (Date.now() - 60 * 60e3)) < 2 * 60e3);
+  assert.match((await click({ type: 3, guild_id: '999', member: member('2'), data: { custom_id: 'duty:stop' } })).data.content, /nejsi/);
+});
+
+test('oprava vlastní služby: jen zkrátit a jen do 24 h; vedení může upravit cokoliv', async () => {
+  const ctx = makeEnv();
+  const diego = await login(ctx, '2', READER);
+  await call(ctx, diego, 'POST', '/api/duty/start');
+  ctx.db.prepare('UPDATE duty_shifts SET started_at = ?, last_confirmed_at = ?').run(ago(300), ago(10));
+  await call(ctx, diego, 'POST', '/api/duty/end');
+  const row = shiftOf(ctx);
+  assert.equal((await call(ctx, diego, 'POST', '/api/duty/correct', { id: row.id, endedAt: new Date(Date.parse(row.ended_at) + 60e3).toISOString() })).status, 400, 'prodloužit ne');
+  const shorter = new Date(Date.parse(row.started_at) + 120 * 60e3).toISOString();
+  assert.equal((await call(ctx, diego, 'POST', '/api/duty/correct', { id: row.id, endedAt: shorter })).status, 200);
+  assert.equal(shiftOf(ctx).original_ended_at, row.ended_at, 'původní konec zůstane v záznamu');
+  ctx.db.prepare('UPDATE duty_shifts SET ended_at = ?').run(ago(25 * 60));
+  assert.equal((await call(ctx, diego, 'POST', '/api/duty/correct', { id: row.id, endedAt: ago(26 * 60) })).status, 400, 'po 24 h už ne');
+  const olga = await login(ctx, '4', READER);
+  assert.equal((await call(ctx, olga, 'POST', '/api/duty/correct', { id: row.id, endedAt: shorter })).status, 404, 'cizí ne');
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/duty/edit', { id: row.id, startedAt: ago(30 * 60), endedAt: ago(28 * 60) })).status, 200);
+  assert.equal((await call(ctx, diego, 'GET', '/api/admin/duty')).status, 403);
+});
+
+test('prémie za období: hodiny × sazba (× koeficient hodnosti); jen super admin, jen jednou, jen po skončení období', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/duty/settings', { rate: 100 })).status, 403);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/settings', { checkHours: 3, replyMinutes: 45, maxHours: 12, periodDays: 14, periodStart: '2026-09-07', rate: 100, mode: 'time_rank', rankCoef: { EMT: 1, PM: 1.5 } })).status, 200);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/settings', { checkHours: 13, maxHours: 12 })).status, 400, 'kontrola musí být před maximem');
+  // a finished period 2026-09-21 … 2026-10-04
+  const shift = (id, who, start, minutes, review = null) => ctx.db.prepare('INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, review, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, who, who, start, new Date(Date.parse(start) + minutes * 60e3).toISOString(), start, review, start);
+  shift('a', '2', '2026-09-22T16:00:00.000Z', 150);        // EMT: 2.5 h
+  shift('b', '3', '2026-09-25T16:00:00.000Z', 120);        // PM: 2 h × 1.5
+  shift('c', '3', '2026-09-26T16:00:00.000Z', 600, 'pending');
+  shift('d', '2', '2026-10-06T16:00:00.000Z', 60);         // next period
+  const summary = (await call(ctx, superAdmin, 'GET', '/api/admin/duty?period=2026-09-23')).body;
+  assert.equal(summary.period.start, '2026-09-21');
+  const diego = summary.rows.find((r) => r.discordId === '2');
+  const carla = summary.rows.find((r) => r.discordId === '3');
+  assert.equal(diego.minutes, 150);
+  assert.equal(diego.amount, 250);
+  assert.equal(carla.minutes, 120, 'neschválená služba se nepočítá');
+  assert.equal(carla.amount, 300);
+  assert.equal(summary.pending, 1);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21' })).status, 409, 'čeká na schválení');
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21', ignorePending: true })).status, 403);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21', ignorePending: true })).status, 200);
+  const bonuses = ctx.db.prepare('SELECT discord_id, amount, awarded_on, reason FROM bonuses ORDER BY amount').all();
+  assert.deepEqual(bonuses.map((b) => [b.discord_id, b.amount, b.awarded_on]), [['2', 250, '2026-10-04'], ['3', 300, '2026-10-04']]);
+  assert.match(bonuses[0].reason, /Služba 21\.09\.–04\.10\.: 2 h 30 min/);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21', ignorePending: true })).status, 400, 'podruhé ne');
+  const current = (await call(ctx, superAdmin, 'GET', '/api/admin/duty')).body.period.start;
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: current })).status, 400, 'běžící období ne');
+});
+
+test('záznam výjezdu (XABCDE) se počítá jako potvrzení služby', async () => {
+  const ctx = makeEnv();
+  const diego = await login(ctx, '2', READER);
+  await call(ctx, diego, 'POST', '/api/duty/start');
+  ctx.db.prepare('UPDATE duty_shifts SET last_confirmed_at = ?, check_sent_at = ?').run(ago(200), ago(5));
+  const saved = await call(ctx, diego, 'POST', '/api/call-records', { patientName: 'John Doe', sex: 'Muž', location: 'Vinewood', report: 'Kontrola', records: [], startedAt: new Date().toISOString() });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const row = shiftOf(ctx);
+  assert.equal(row.check_sent_at, null);
+  assert.ok(Date.now() - Date.parse(row.last_confirmed_at) < 60e3);
+});

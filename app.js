@@ -2483,6 +2483,7 @@
     else if (type === 'practice') renderPracticeMenu();
     else if (type === 'myactivity') renderMyActivity();
     else if (type === 'mybonuses') renderMyBonuses();
+    else if (type === 'duty') renderMyDuty();
     else if (type === 'scenarios') renderScenariosList();
     else if (type === 'board') renderDepartmentBoard();
     else if (type === 'meds') renderMedications();
@@ -5265,7 +5266,7 @@
   }
 
   // ---------- Moje: one page that branches into the personal sub-pages ----------
-  const MY_SUBPAGES = new Set(['bookmarks', 'notes', 'mytests', 'myactivity', 'leave', 'mybonuses']);
+  const MY_SUBPAGES = new Set(['bookmarks', 'notes', 'mytests', 'myactivity', 'leave', 'mybonuses', 'duty']);
 
   async function renderMe() {
     document.title = 'Moje · EMS Internal System';
@@ -5295,6 +5296,7 @@
             : `Poslední žádost zamítnuta (${me.promotion.desiredPosition})`;
     const tiles = [
       { href: '#vehicles', icon: 'car', title: 'Moje vozidla', text: me.vehicles.length ? me.vehicles.map((vehicle) => `${vehicle.callsign}${vehicle.myRole === 'lead' ? ' ★' : ''}${vehicle.openDefects ? ' ⚠' : ''}`).join(', ') : 'Žádné přidělené', alert: me.vehicles.some((vehicle) => vehicle.openDefects) },
+      { href: '#duty', icon: 'clock', title: 'Moje služby', text: dutyCache?.open ? `Ve službě od ${dutyClock(dutyCache.open.startedAt)}` : dutyCache?.period ? `Toto období ${dutyHours(dutyCache.period.minutes)}` : 'Odsloužené hodiny', alert: Boolean(dutyCache?.open?.checkPending) },
       { href: '#leave', icon: 'clock', title: 'Omluvenky', text: me.leave.active ? `Omluvenka do ${czDay(me.leave.active.endsOn)}` : me.leave.next ? `Naplánovaná od ${czDay(me.leave.next.startsOn)}` : 'Nic naplánovaného' },
       { href: me.events[0] ? `#calendar/${me.events[0].id}` : '#calendar', icon: 'calendar', title: 'Moje akce', text: me.events[0] ? `${eventWhen(me.events[0].startsAt)} · ${me.events[0].title}` : 'Nikam nejsi přihlášený/á' },
       { href: '#promotions', icon: 'rankup', title: 'Povýšení', text: promotionText },
@@ -8088,6 +8090,312 @@
     link.click();
   }
 
+  // ---------- zápis do služby: the top-bar button, Moje → Služby, Administrace → Služby ----------
+  let dutyCache = null;
+  let dutyStarted = false;
+  const dutyClock = (iso) => new Date(iso).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+  const dutyDate = (iso) => new Date(iso).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' });
+  const dutyHours = (minutes) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
+  const dutyElapsed = (iso) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  // <input type="datetime-local"> works in local time; the API in ISO
+  const fromLocalInput = (value) => (value ? new Date(value).toISOString() : '');
+  const DUTY_REASON = { manual: 'ukončeno', earlier: 'ukončeno zpětně', discord: 'ukončeno na Discordu', timeout: 'bez odpovědi na kontrolu', max: 'překročena max. délka', admin: 'ukončilo vedení', replaced: 'nahrazeno' };
+  const DUTY_REVIEW = { pending: ['Čeká na schválení', 'warn'], approved: ['Schváleno', 'ok'], rejected: ['Nezapočítáno', 'bad'] };
+
+  function startDuty() {
+    if (dutyStarted) return;
+    dutyStarted = true;
+    loadDuty();
+    setInterval(renderDutyPill, 60000);                 // the running clock
+    setInterval(loadDuty, 5 * 60000);                   // the "still on duty?" question
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) loadDuty(); });
+    document.addEventListener('click', dutyClick);
+  }
+  async function loadDuty() {
+    try { dutyCache = await fetchJson('/api/duty'); } catch { dutyCache = null; }
+    renderDutyPill();
+  }
+  function renderDutyPill() {
+    const pill = $('#dutyPill');
+    if (!pill) return;
+    const data = dutyCache;
+    if (!data?.member) { pill.hidden = true; return; }
+    const open = data.open;
+    pill.hidden = false;
+    pill.classList.toggle('on', Boolean(open));
+    pill.classList.toggle('check', Boolean(open?.checkPending));
+    const minutes = open ? dutyElapsed(open.startedAt) : 0;
+    pill.innerHTML = open
+      ? `<i class="duty-dot" aria-hidden="true"></i><span>${open.checkPending ? 'Potvrď službu' : 'Ve službě'}</span><b>${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}</b>`
+      : '<i class="duty-dot" aria-hidden="true"></i><span>Nastoupit do služby</span>';
+    pill.setAttribute('aria-label', open ? `Ve službě od ${dutyClock(open.startedAt)}` : 'Nastoupit do služby');
+    const bar = $('#dutyBar');
+    if (bar) {
+      bar.hidden = !open?.checkPending;
+      if (open?.checkPending) bar.innerHTML = `<span>⏱️ <b>Jsi pořád ve službě?</b> Ve službě jsi od ${dutyClock(open.startedAt)}. Bez potvrzení se služba brzy sama ukončí.</span><span class="duty-bar-actions"><button type="button" class="btn primary small" data-duty="confirm">Ano, pokračuji</button><button type="button" class="btn ghost small" data-duty="end">Ukončit službu</button></span>`;
+    }
+    if ($('#dutyPop') && !$('#dutyPop').hidden) renderDutyPop();
+  }
+  function renderDutyPop() {
+    const pop = $('#dutyPop');
+    const data = dutyCache;
+    if (!pop || !data) return;
+    const open = data.open;
+    const others = (data.live || []).filter((person) => person.discordId !== state.userId);
+    pop.innerHTML = open ? `
+      <p class="duty-pop-head"><b>Ve službě od ${dutyClock(open.startedAt)}</b><small>${dutyHours(dutyElapsed(open.startedAt))}</small></p>
+      ${open.checkPending ? '<button type="button" class="btn primary small" data-duty="confirm">Ano, pořád jsem ve službě</button>' : ''}
+      <button type="button" class="btn ${open.checkPending ? 'ghost' : 'primary'} small" data-duty="end">Ukončit službu</button>
+      <details class="duty-earlier"><summary>Skončil/a jsem dřív…</summary>
+        <label>Konec služby<input type="time" id="dutyEarlierTime" value="${dutyClock(new Date().toISOString())}"></label>
+        <button type="button" class="btn ghost small" data-duty="earlier">Ukončit k tomuto času</button>
+      </details>
+      <p class="duty-pop-note">Každé ${data.settings.checkHours} h se tě zeptáme, jestli jsi pořád ve službě.</p>
+      <a class="duty-pop-link" href="#duty">Moje služby →</a>`
+      : `
+      <p class="duty-pop-head"><b>Nejsi ve službě</b><small>${others.length ? `Teď slouží: ${others.slice(0, 4).map((person) => escapeHtml(person.name)).join(', ')}${others.length > 4 ? ` a další ${others.length - 4}` : ''}` : 'Teď nikdo jiný neslouží.'}</small></p>
+      <button type="button" class="btn primary" data-duty="start">Nastoupit do služby</button>
+      <p class="duty-pop-note">Až skončíš, nezapomeň službu ukončit. Hodiny se počítají do prémií.</p>
+      <a class="duty-pop-link" href="#duty">Moje služby →</a>`;
+  }
+  // "HH:MM" today, or yesterday when that time hasn't come yet today
+  function dutyEarlierIso(hhmm) {
+    const [hours, minutes] = String(hhmm || '').split(':').map(Number);
+    if (!Number.isFinite(hours)) return '';
+    const at = new Date();
+    at.setHours(hours, minutes || 0, 0, 0);
+    if (at > new Date()) at.setDate(at.getDate() - 1);
+    return at.toISOString();
+  }
+  async function dutyClick(event) {
+    const pill = event.target.closest('#dutyPill');
+    const pop = $('#dutyPop');
+    if (pill) {
+      pop.hidden = !pop.hidden;
+      if (!pop.hidden) renderDutyPop();
+      return;
+    }
+    if (pop && !pop.hidden && !event.target.closest('#dutyPop')) pop.hidden = true;
+    const action = event.target.closest('[data-duty]')?.dataset.duty;
+    if (!action) return;
+    try {
+      if (action === 'start') {
+        await postJson('/api/duty/start', {});
+        showToast('Jsi ve službě. Až skončíš, klikni nahoře na „Ve službě“ → Ukončit.');
+      } else if (action === 'end') {
+        const result = await postJson('/api/duty/end', {});
+        showToast(`Služba ukončena — ${dutyHours(result.shift.minutes)}.`);
+      } else if (action === 'earlier') {
+        const iso = dutyEarlierIso($('#dutyEarlierTime')?.value);
+        const result = await postJson('/api/duty/end', { endedAt: iso });
+        showToast(`Služba ukončena k ${dutyClock(result.shift.endedAt)} — ${dutyHours(result.shift.minutes)}.`);
+      } else if (action === 'confirm') {
+        await postJson('/api/duty/confirm', {});
+        showToast('Díky, pokračuješ ve službě.');
+      }
+      if (pop) pop.hidden = true;
+      await loadDuty();
+      if (location.hash === '#duty') renderMyDuty();
+    } catch (error) { showToast(error.message); }
+  }
+
+  // ----- Moje → Služby -----
+  function dutyStatusChip(shift) {
+    if (!shift.endedAt) return `<span class="duty-chip live">${shift.checkPending ? 'čeká na potvrzení' : 'probíhá'}</span>`;
+    const review = DUTY_REVIEW[shift.review];
+    if (review) return `<span class="duty-chip ${review[1]}">${review[0]}</span>`;
+    return '';
+  }
+  async function renderMyDuty() {
+    document.title = 'Moje služby · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje služby</h1><p>Kdy jsi byl/a ve službě. Odsloužené hodiny jsou podklad pro prémie.</p><p class="special-note">Zapomněl/a jsi službu ukončit? Do 24 hodin si u ní můžeš konec sám/sama posunout dřív. Služba ukončená automaticky se započítá až po schválení vedením.</p></header>
+      <div id="myDutyBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    const box = $('#myDutyBody');
+    try {
+      const data = await fetchJson('/api/duty');
+      dutyCache = data;
+      renderDutyPill();
+      if (!box?.isConnected) return;
+      const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'UTC' });
+      const canFix = (shift) => shift.endedAt && shift.review !== 'approved' && shift.review !== 'rejected' && (shift.review === 'pending' || Date.now() - Date.parse(shift.endedAt) < 24 * 3600e3);
+      box.innerHTML = `
+        <div class="duty-summary">
+          <section class="duty-now ${data.open ? 'on' : ''}">
+            ${data.open ? `<small>Teď</small><b>Ve službě od ${dutyClock(data.open.startedAt)}</b><span>${dutyHours(dutyElapsed(data.open.startedAt))}</span><button type="button" class="btn primary small" data-duty="end">Ukončit službu</button>`
+              : `<small>Teď</small><b>Nejsi ve službě</b>${data.member ? '<button type="button" class="btn primary small" data-duty="start">Nastoupit do služby</button>' : '<span>Do služby se zapisují zaměstnanci s volačkou.</span>'}`}
+          </section>
+          <section><small>Období ${day(data.period.start)} – ${day(data.period.end)}</small><b>${dutyHours(data.period.minutes)}</b><span>${data.period.pending ? `${czechCount(data.period.pending, 'služba čeká', 'služby čekají', 'služeb čeká')} na schválení` : 'započítáno'}</span></section>
+        </div>
+        ${data.shifts.length ? `<div class="duty-list">${data.shifts.map((shift) => `
+          <div class="duty-row" data-shift="${escapeHtml(shift.id)}">
+            <span class="duty-when"><b>${escapeHtml(dutyDate(shift.startedAt))}</b> ${dutyClock(shift.startedAt)}–${shift.endedAt ? dutyClock(shift.endedAt) : '…'}</span>
+            <span class="duty-len">${dutyHours(shift.endedAt ? shift.minutes : dutyElapsed(shift.startedAt))}</span>
+            <span class="duty-meta">${dutyStatusChip(shift)}${shift.endReason && shift.endReason !== 'manual' ? `<small>${escapeHtml(DUTY_REASON[shift.endReason] || shift.endReason)}</small>` : ''}${shift.originalEndedAt ? `<small>původně do ${dutyClock(shift.originalEndedAt)}</small>` : ''}</span>
+            ${canFix(shift) ? `<details class="duty-fix"><summary>Opravit konec</summary><input type="datetime-local" value="${toLocalInput(shift.endedAt)}" max="${toLocalInput(shift.endedAt)}" min="${toLocalInput(shift.startedAt)}"><button type="button" class="btn ghost small" data-duty-fix="${escapeHtml(shift.id)}">Uložit</button></details>` : '<span></span>'}
+          </div>`).join('')}</div>` : '<div class="empty-card">Zatím žádná služba. Do služby se zapíšeš tlačítkem nahoře v liště nebo na Discordu.</div>'}`;
+      $$('[data-duty-fix]', box).forEach((button) => button.onclick = async () => {
+        const value = button.previousElementSibling.value;
+        try { await postJson('/api/duty/correct', { id: button.dataset.dutyFix, endedAt: fromLocalInput(value) }); showToast('Konec služby opraven.'); renderMyDuty(); } catch (error) { showToast(error.message); }
+      });
+    } catch (error) {
+      box.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  // ----- Administrace → Služby -----
+  let dutyAdminPeriod = null;
+  async function renderDutyAdmin(section) {
+    const list = $('#adminList');
+    const tab = adminSubTab(section);
+    let data;
+    try {
+      data = await fetchJson(`/api/admin/duty${dutyAdminPeriod ? `?period=${dutyAdminPeriod}` : ''}`);
+    } catch (error) {
+      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    const periodNav = `<div class="duty-period">
+      <button type="button" class="btn ghost small" data-duty-period="${escapeHtml(data.prev)}">← Předchozí</button>
+      <b>${day(data.period.start)} – ${day(data.period.end)}${data.current ? ' <em>(probíhá)</em>' : ''}</b>
+      ${data.current ? '<span></span>' : `<button type="button" class="btn ghost small" data-duty-period="${escapeHtml(data.next)}">Další →</button>`}
+    </div>`;
+    const reload = () => renderDutyAdmin(section);
+    const bindPeriod = () => $$('[data-duty-period]', list).forEach((button) => button.onclick = () => { dutyAdminPeriod = button.dataset.dutyPeriod; reload(); });
+
+    if (tab === 'review') {
+      list.innerHTML = `<p class="edit-note">Služby, které se ukončily samy (bez odpovědi na kontrolu nebo po maximální délce). Dokud je neschválíš, nepočítají se do hodin ani prémií. Konec můžeš před schválením upravit.</p>
+        ${data.pendingShifts.length ? `<div class="duty-list">${data.pendingShifts.map((shift) => `
+          <div class="duty-row review" data-review="${escapeHtml(shift.id)}">
+            <span class="duty-when"><b>${escapeHtml(shift.name)}</b> ${escapeHtml(dutyDate(shift.startedAt))} ${dutyClock(shift.startedAt)}–${dutyClock(shift.endedAt)}</span>
+            <span class="duty-len">${dutyHours(shift.minutes)}</span>
+            <span class="duty-meta"><small>${escapeHtml(DUTY_REASON[shift.endReason] || '')}</small><small>naposledy potvrzeno ${dutyClock(shift.lastConfirmedAt)}</small></span>
+            <span class="duty-review-actions"><input type="datetime-local" value="${toLocalInput(shift.endedAt)}" min="${toLocalInput(shift.startedAt)}" aria-label="Konec služby"><button type="button" class="btn primary small" data-decide="approve">Schválit</button><button type="button" class="btn ghost small danger" data-decide="reject">Nezapočítat</button></span>
+          </div>`).join('')}</div>` : '<div class="empty-card">Nic nečeká na schválení.</div>'}`;
+      $$('[data-review]', list).forEach((row) => $$('[data-decide]', row).forEach((button) => button.onclick = async () => {
+        try { await postJson('/api/admin/duty/review', { id: row.dataset.review, decision: button.dataset.decide, endedAt: fromLocalInput($('input', row).value) }); showToast(button.dataset.decide === 'approve' ? 'Schváleno.' : 'Nezapočítáno.'); reload(); } catch (error) { showToast(error.message); }
+      }));
+      return;
+    }
+
+    if (tab === 'bonuses') {
+      const s = data.settings;
+      const finished = !data.current;
+      list.innerHTML = `${periodNav}
+        <p class="edit-note">Prémie = odsloužené hodiny × sazba ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''}. Počítají se jen ukončené a schválené služby. ${data.canConfigure ? 'Sazbu a způsob výpočtu změníš v záložce Nastavení.' : 'Sazbu a způsob výpočtu nastavuje super admin.'}</p>
+        ${data.pending ? `<div class="leave-banner warn"><b>V období čeká ${czechCount(data.pending, 'služba', 'služby', 'služeb')} na schválení.</b><span>Než vytvoříš prémie, vyřiď je v záložce Ke schválení — jinak se nezapočítají.</span></div>` : ''}
+        <table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Prémie</th></tr></thead><tbody>
+          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${dutyHours(row.minutes)}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 4 : 3}">V tomhle období nikdo nesloužil.</td></tr>`}
+        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table>
+        <div class="duty-apply">
+          ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>`
+            : !finished ? '<p class="edit-note">Prémie půjde vytvořit, až období skončí.</p>'
+              : data.canConfigure ? `<button type="button" class="btn primary" id="dutyApply"${data.total ? '' : ' disabled'}>Vytvořit prémie (${formatDollars(data.total)})</button><small>Zapíšou se do Prémií k datu konce období; vyplacení pak označíš jako obvykle.</small>`
+                : '<p class="edit-note">Prémie ze služby vytváří super admin.</p>'}
+        </div>`;
+      bindPeriod();
+      $('#dutyApply')?.addEventListener('click', async () => {
+        if (!confirm(`Vytvořit prémie za období ${day(data.period.start)} – ${day(data.period.end)} v celkové výši ${formatDollars(data.total)}?`)) return;
+        try {
+          await postJson('/api/admin/duty/bonuses', { period: data.period.start });
+          showToast('Prémie vytvořené.');
+          reload();
+        } catch (error) {
+          if (/čeká/.test(error.message) && confirm(`${error.message}\n\nVytvořit prémie i tak (neschválené služby se nezapočítají)?`)) {
+            try { await postJson('/api/admin/duty/bonuses', { period: data.period.start, ignorePending: true }); showToast('Prémie vytvořené.'); reload(); } catch (again) { showToast(again.message); }
+          } else showToast(error.message);
+        }
+      });
+      return;
+    }
+
+    if (tab === 'settings') {
+      const s = data.settings;
+      let bot = { roles: [], channels: [] };
+      try { bot = await fetchJson('/api/admin/bot-settings'); } catch { /* Discord isn't set up */ }
+      const roleOptions = `<option value="">— bez role —</option>${(bot.roles || []).map((role) => `<option value="${escapeHtml(role.id)}"${role.id === s.role ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}`;
+      const channelOptions = `<option value="">— vyber kanál —</option>${(bot.channels || []).map((channel) => `<option value="${escapeHtml(channel.id)}"${channel.id === s.panel?.channelId ? ' selected' : ''}>#${escapeHtml(channel.name)}</option>`).join('')}`;
+      list.innerHTML = `<form class="duty-settings" id="dutySettings" onsubmit="return false">
+          <section class="pw-card"><h3>Kontrola zapomenutých služeb</h3>
+            <div class="duty-grid">
+              <label class="qa-field"><span>Ptát se „jsi pořád ve službě?“ po (hodinách)</span><input type="number" name="checkHours" min="0.5" max="24" step="0.5" value="${s.checkHours}"></label>
+              <label class="qa-field"><span>Čekat na odpověď (minut)</span><input type="number" name="replyMinutes" min="5" max="240" value="${s.replyMinutes}"></label>
+              <label class="qa-field"><span>Maximální délka služby (hodin)</span><input type="number" name="maxHours" min="1" max="48" value="${s.maxHours}"></label>
+            </div></section>
+          <section class="pw-card"><h3>Prémie</h3>
+            <div class="duty-grid">
+              <label class="qa-field"><span>Délka období (dní)</span><input type="number" name="periodDays" min="1" max="62" value="${s.periodDays}"></label>
+              <label class="qa-field"><span>Období začínají od</span><input type="date" name="periodStart" value="${escapeHtml(s.periodStart)}"></label>
+              <label class="qa-field"><span>Sazba za hodinu ($)</span><input type="number" name="rate" min="0" step="1" value="${s.rate}"></label>
+            </div>
+            <fieldset class="duty-mode"><legend>Výpočet</legend>
+              <label class="dt-check"><input type="radio" name="mode" value="time"${s.mode !== 'time_rank' ? ' checked' : ''}> Jen čas — hodiny × sazba</label>
+              <label class="dt-check"><input type="radio" name="mode" value="time_rank"${s.mode === 'time_rank' ? ' checked' : ''}> Čas + hodnost — hodiny × sazba × koeficient hodnosti</label>
+            </fieldset>
+            <div class="duty-coefs"${s.mode === 'time_rank' ? '' : ' hidden'}>${data.ranks.map((tag) => `<label class="qa-field"><span>${escapeHtml(tag)}</span><input type="number" step="0.05" min="0" max="100" data-coef="${escapeHtml(tag)}" value="${s.rankCoef[tag] ?? 1}"></label>`).join('')}</div>
+          </section>
+          <section class="pw-card"><h3>Discord</h3>
+            <label class="qa-field"><span>Role „Ve službě“ <em>(bot ji přidá při nástupu a odebere při ukončení)</em></span><select name="role">${roleOptions}</select></label>
+            <div class="pw-save"><button type="button" class="btn primary" id="dutySettingsSave">Uložit nastavení</button></div>
+            <hr>
+            <label class="qa-field"><span>Zpráva s tlačítky „Nastoupit / Ukončit“ <em>(kanál na serveru s oznámeními)</em></span><select id="dutyPanelChannel">${channelOptions}</select></label>
+            ${s.panel?.messageId ? '<p class="gf-meeting-state ok">✅ Zpráva s tlačítky je na Discordu.</p>' : ''}
+            <div class="pw-save"><button type="button" class="btn ghost" id="dutyPanelSend">${s.panel?.messageId ? 'Upravit zprávu' : 'Poslat zprávu s tlačítky'}</button>${s.panel?.messageId ? '<button type="button" class="btn ghost danger" id="dutyPanelDelete">Smazat zprávu</button>' : ''}</div>
+          </section>
+        </form>`;
+      const form = $('#dutySettings');
+      $$('[name="mode"]', form).forEach((radio) => radio.onchange = () => { $('.duty-coefs', form).hidden = form.elements.mode.value !== 'time_rank'; });
+      $('#dutySettingsSave').onclick = async () => {
+        const f = form.elements;
+        const rankCoef = Object.fromEntries($$('[data-coef]', form).map((input) => [input.dataset.coef, Number(input.value)]));
+        try {
+          await postJson('/api/admin/duty/settings', { checkHours: Number(f.checkHours.value), replyMinutes: Number(f.replyMinutes.value), maxHours: Number(f.maxHours.value), periodDays: Number(f.periodDays.value), periodStart: f.periodStart.value, rate: Number(f.rate.value), mode: f.mode.value, rankCoef, role: f.role.value });
+          showToast('Nastavení služeb uloženo.');
+        } catch (error) { showToast(error.message); }
+      };
+      $('#dutyPanelSend').onclick = async () => {
+        try { await postJson('/api/admin/duty/panel', { channelId: $('#dutyPanelChannel').value }); showToast('Zpráva s tlačítky je na Discordu.'); reload(); } catch (error) { showToast(error.message); }
+      };
+      $('#dutyPanelDelete')?.addEventListener('click', async () => {
+        if (!confirm('Smazat zprávu s tlačítky z Discordu?')) return;
+        try { await postJson('/api/admin/duty/panel', {}, 'DELETE'); showToast('Zpráva smazána.'); reload(); } catch (error) { showToast(error.message); }
+      });
+      return;
+    }
+
+    // overview: who's on duty now, hours in the period, every shift
+    list.innerHTML = `${periodNav}
+      <section class="pw-card"><div class="pw-card-head"><h3>Teď ve službě (${data.live.length})</h3></div>
+        ${data.live.length ? `<div class="duty-list">${data.live.map((shift) => `<div class="duty-row"><span class="duty-when"><b>${escapeHtml(shift.name)}</b> od ${escapeHtml(dutyDate(shift.startedAt))} ${dutyClock(shift.startedAt)}</span><span class="duty-len">${dutyHours(shift.minutes)}</span><span class="duty-meta">${dutyStatusChip(shift)}</span><button type="button" class="btn ghost small" data-admin-end="${escapeHtml(shift.id)}">Ukončit</button></div>`).join('')}</div>` : '<p class="edit-note">Teď nikdo neslouží.</p>'}
+      </section>
+      <table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Započítané hodiny</th><th>Služby</th><th>Ke schválení</th></tr></thead><tbody>
+        ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td><b>${dutyHours(row.minutes)}</b></td><td>${row.shifts}</td><td>${row.pending ? `<span class="duty-chip warn">${row.pending}</span>` : '—'}</td></tr>`).join('') : '<tr><td colspan="4">V tomhle období nikdo nesloužil.</td></tr>'}
+      </tbody></table>
+      <details class="duty-all"><summary>Všechny služby v období (${data.shifts.length})</summary>
+        <div class="duty-list">${data.shifts.map((shift) => `
+          <div class="duty-row" data-edit="${escapeHtml(shift.id)}">
+            <span class="duty-when"><b>${escapeHtml(shift.name)}</b> ${escapeHtml(dutyDate(shift.startedAt))}</span>
+            <span class="duty-edit"><input type="datetime-local" data-field="start" value="${toLocalInput(shift.startedAt)}" aria-label="Začátek">–<input type="datetime-local" data-field="end" value="${shift.endedAt ? toLocalInput(shift.endedAt) : ''}" aria-label="Konec"${shift.endedAt ? '' : ' disabled'}></span>
+            <span class="duty-meta">${dutyStatusChip(shift)}${shift.editedBy ? `<small>upravil/a ${escapeHtml(shift.editedBy)}</small>` : ''}</span>
+            <span class="duty-review-actions"><button type="button" class="btn ghost small" data-save>Uložit</button><button type="button" class="btn ghost small danger" data-remove>Smazat</button></span>
+          </div>`).join('')}</div></details>`;
+    bindPeriod();
+    $$('[data-admin-end]', list).forEach((button) => button.onclick = async () => {
+      if (!confirm('Ukončit službu teď?')) return;
+      try { await postJson('/api/admin/duty/edit', { id: button.dataset.adminEnd, end: true }); showToast('Služba ukončena.'); reload(); } catch (error) { showToast(error.message); }
+    });
+    $$('[data-edit]', list).forEach((row) => {
+      $('[data-save]', row).onclick = async () => {
+        try { await postJson('/api/admin/duty/edit', { id: row.dataset.edit, startedAt: fromLocalInput($('[data-field="start"]', row).value), endedAt: fromLocalInput($('[data-field="end"]', row).value) || undefined }); showToast('Uloženo.'); reload(); } catch (error) { showToast(error.message); }
+      };
+      $('[data-remove]', row).onclick = async () => {
+        if (!confirm('Smazat tuhle službu? Nepůjde to vrátit.')) return;
+        try { await postJson('/api/admin/duty/edit', { id: row.dataset.edit, delete: true }); showToast('Smazáno.'); reload(); } catch (error) { showToast(error.message); }
+      };
+    });
+  }
+
   async function renderMyBonuses() {
     document.title = 'Moje prémie · EMS Internal System';
     $('#specialView').innerHTML = `
@@ -8614,6 +8922,7 @@
     { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
     { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
+    { key: 'duty', label: 'Služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií ze služby.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Prémie ze služby'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
@@ -8715,7 +9024,7 @@
   }
 
   function myNavHtml() {
-    const onMe = /^#\/?(me|bookmarks|notes|mytests|myactivity|leave|mybonuses)(\/|$)/.test(location.hash);
+    const onMe = /^#\/?(me|bookmarks|notes|mytests|myactivity|leave|mybonuses|duty)(\/|$)/.test(location.hash);
     return `<a class="nav-link${onMe ? ' active' : ''}" href="#me" data-special="me"><span>${icon('user')}</span>Moje</a>`;
   }
 
@@ -9033,6 +9342,7 @@
     else if (state.adminTab === 'web') await renderPublicWebAdmin(section);
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
     else if (state.adminTab === 'bonuses') await renderBonusesAdmin();
+    else if (state.adminTab === 'duty') await renderDutyAdmin(section);
     else if (state.adminTab === 'msu') await renderMsuAdmin();
     else if (state.adminTab === 'notifications') {
       await renderBotSettings();
@@ -15594,7 +15904,7 @@
         state.adminSub = sub;
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'duty' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 
@@ -15865,6 +16175,7 @@
       $('#announceBtn').hidden = !state.isAdmin;
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];
       decorateEditControls();
+      startDuty();
       // badges fetched before we knew this is an admin miss the admin-only ones
       if (state.isAdmin) navBadgesCache = null;
       if (state.isAdmin || state.myDepartments.length) renderSidebarNavigation();

@@ -1,4 +1,5 @@
 import { createPublicSite } from './public-site.js';
+import { createDuty } from './duty.js';
 const API = 'https://discord.com/api/v10';
 const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -17,6 +18,9 @@ const SUPER_ADMIN_ROLE = '1539518101597462669';
 // The public hospital website (no login) lives in public-site.js; it gets the
 // worker's helpers on first use.
 let publicSiteInstance = null;
+let dutyInstance = null;
+// Zápis do služby (duty.js)
+const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
 const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
@@ -63,6 +67,11 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
+    // every 15 minutes: "still on duty?" checks and forgotten shifts
+    if (event.cron === '*/15 * * * *') {
+      ctx.waitUntil(duty().cron(env).catch((error) => console.error('duty check failed:', error?.message || error)));
+      return;
+    }
     if (event.cron === '0 23 * * *') {
       ctx.waitUntil(
         fullRosterResync(env).catch((error) => console.error('nightly roster resync failed:', error?.message || error))
@@ -323,6 +332,9 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/bot-test' && request.method === 'POST') return testDiscordBot(request, env, session);
   if (url.pathname === '/api/admin/backups' && request.method === 'GET') return getBackups(env, session);
   if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
+  // zápis do služby
+  const dutyResponse = await duty().route(request, env, session, url);
+  if (dutyResponse) return dutyResponse;
   // a department's public forms (Google-form style, filled on the public website)
   const publicForms = await publicSite().departmentRoute(request, env, session, url);
   if (publicForms) return publicForms;
@@ -9119,6 +9131,7 @@ async function saveCallRecord(request, env, session) {
     body.deceased === true ? 1 : 0, cleanLine(body.outcome, 200), JSON.stringify(riskFlags), JSON.stringify(assessment), JSON.stringify(timeline), report,
     foldText(patientName), foldText(`${callsign} ${member.full_name}`),
   ).run();
+  await duty().activity(env, session.sub); // a call record = still on duty
   return json({ ok: true, id });
 }
 
@@ -10315,6 +10328,7 @@ async function handleDiscordInteraction(request, env) {
     if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
     return reply(await publicSite().meetingInteraction(env, interaction));
   }
+  if ((interaction.type === 3 || interaction.type === 5) && duty().isDutyInteraction(customId)) return reply(await duty().interaction(env, interaction));
   if (interaction.type === 3 && customId.startsWith(ROLE_BUTTON_PREFIX)) return reply(await roleButtonClick(env, interaction));
   if (interaction.type !== 3 || !customId.startsWith(DEFECT_FIX_PREFIX)) return whisper('Tohle tlačítko už nefunguje.');
   if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
