@@ -360,17 +360,17 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const settings = await loadSettings(env);
     const forms = await publicForms(env, id);
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><div class="ph-dept-title">${department.logoUrl ? `<img class="ph-dept-logo" src="${esc(department.logoUrl)}" alt="" width="72" height="72">` : ''}<h1>${esc(department.name)}</h1></div>${department.summary ? `<p class="ph-lead">${esc(department.summary)}</p>` : ''}</div></section>
-<section class="ph-section"><div class="ph-wrap ph-split wide-left">
+<section class="ph-section"><div class="ph-wrap ph-split wide-left ph-dept-layout">
   <div class="ph-dept-main">
     ${department.description ? `<div class="ph-prose">${markdown(department.description)}</div>` : '<p class="ph-muted">Podrobný popis oddělení připravujeme.</p>'}
+  </div>
+  <aside class="ph-dept-aside">
+    ${department.chief ? `<div class="ph-card ph-dept-side"><p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(department.chief)}</p>${department.members ? `<p class="ph-dept-meta">${department.members} ${department.members === 1 ? 'člen týmu' : department.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}</div>` : ''}
     <div id="zadosti" class="ph-dept-requests">
       <h2>Žádosti online</h2>
-      ${forms.length ? `<div class="ph-forms">${forms.map((f) => `<article class="ph-card ph-form-tile"><h3>${esc(f.title)}</h3>${f.description ? `<p>${esc(plain(f.description, 220))}</p>` : ''}<a class="ph-btn" href="/formular/${esc(f.id)}">Vyplnit formulář</a></article>`).join('')}</div>`
+      ${forms.length ? `<div class="ph-forms">${forms.map((f) => `<article class="ph-card ph-form-tile"><h3>${esc(f.title)}</h3>${f.description ? `<p>${esc(plain(f.description, 160))}</p>` : ''}<a class="ph-btn small" href="/formular/${esc(f.id)}">Vyplnit formulář</a></article>`).join('')}</div>`
         : '<p class="ph-muted">Toto oddělení zatím nepřijímá žádosti přes web. Obraťte se prosím na <a href="/kontakt">kontakt nemocnice</a>.</p>'}
     </div>
-  </div>
-  <aside>
-    ${department.chief ? `<div class="ph-card ph-dept-side"><p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(department.chief)}</p>${department.members ? `<p class="ph-dept-meta">${department.members} ${department.members === 1 ? 'člen týmu' : department.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}</div>` : ''}
     <p><a class="ph-link" href="/oddeleni">← Všechna oddělení</a></p>
   </aside>
 </div></section>`;

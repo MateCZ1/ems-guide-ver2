@@ -525,3 +525,18 @@ textarea.pf-line { resize: vertical; min-height: 44px; line-height: 1.55; }
   .ph-nav-actions { display: grid; gap: 8px; margin: 10px 0 0; }
   .ph-nav .ph-status-btn, .ph-nav .ph-nav-actions .ph-staff { text-align: center; }
 }
+/* department page: the chief and the online requests stay in view beside a long text */
+.ph-dept-aside { display: grid; gap: 18px; align-content: start; }
+.ph-dept-aside .ph-dept-side { margin-bottom: 0; }
+.ph-dept-aside .ph-dept-requests h2 { margin: 0 0 12px; font-size: 21px; }
+.ph-dept-aside .ph-forms { gap: 12px; }
+.ph-dept-aside .ph-form-tile { padding: 20px; }
+.ph-dept-aside .ph-form-tile h3 { font-size: 17px; }
+.ph-dept-aside .ph-form-tile p { font-size: 14.5px; }
+.ph-dept-aside > p { margin: 0; }
+@media (min-width: 761px) {
+  .ph-dept-aside { position: sticky; top: 110px; max-height: calc(100vh - 130px); overflow-y: auto; }
+}
+@media (max-width: 760px) {
+  .ph-dept-aside { order: -1; }   /* one column: the chief and the requests come before the long text */
+}
