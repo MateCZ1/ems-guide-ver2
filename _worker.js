@@ -1,5 +1,6 @@
 import { createPublicSite } from './public-site.js';
 import { createDuty } from './duty.js';
+import { createCertificates } from './certificates.js';
 const API = 'https://discord.com/api/v10';
 const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -20,8 +21,10 @@ const SUPER_ADMIN_ROLE = '1539518101597462669';
 let publicSiteInstance = null;
 let dutyInstance = null;
 // Zápis do služby (duty.js)
+let certificatesInstance = null;
+const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, visitorContracts, departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -119,6 +122,8 @@ async function route(request, env) {
     asset.headers.set('Cache-Control', 'public, no-cache');
     return asset;
   }
+  const certificateRoute = url.pathname.match(/^\/certifikat\/([^/]+)$/);
+  if (certificateRoute && ['GET', 'HEAD'].includes(request.method)) return certificates().publicPage(request, env, certificateRoute[1]);
   const contractRoute = url.pathname.match(/^\/smlouva\/([^/]+)$/);
   if (contractRoute && ['GET', 'HEAD', 'POST'].includes(request.method)) return publicContract(request, env, contractRoute[1]);
   const contractVerify = url.pathname.match(/^\/smlouva\/([a-f0-9]{36})\/overit$/);
@@ -340,6 +345,9 @@ async function route(request, env) {
   // zápis do služby
   const dutyResponse = await duty().route(request, env, session, url);
   if (dutyResponse) return dutyResponse;
+  // certifikáty o absolvování kurzu
+  const certificateResponse = await certificates().route(request, env, session, url);
+  if (certificateResponse) return certificateResponse;
   // a department's public forms (Google-form style, filled on the public website)
   const publicForms = await publicSite().departmentRoute(request, env, session, url);
   if (publicForms) return publicForms;
@@ -4525,7 +4533,7 @@ async function getDepartmentPage(request, env, session) {
 
   return json({
     ok: true,
-    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled), logoUrl: departmentLogoUrl(department), ranksEnabled: Boolean(department.ranks_enabled) },
+    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled), logoUrl: departmentLogoUrl(department), ranksEnabled: Boolean(department.ranks_enabled), certificates: canEdit && await certificates().departmentHasCourses(env, department.id) },
     ranks,
     canEdit,
     // what this person may do here: everything for the Chief/admin, the picked rights for a deputy

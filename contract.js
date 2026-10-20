@@ -153,7 +153,16 @@
     fit(wrap);
   }
 
-  window.SamsContract = { render: render, fit: fit };
+  // certificates: one landscape sheet, scaled to the box
+  function fitCert(wrap) {
+    var cert = wrap && wrap.querySelector('.ct-cert');
+    if (!cert) return;
+    cert.style.zoom = 1;
+    if (wrap.clientWidth < 80) return; // not laid out yet (hidden tab)
+    cert.style.zoom = Math.min(1, (wrap.clientWidth - 32) / cert.offsetWidth);
+  }
+
+  window.SamsContract = { render: render, fit: fit, fitCert: fitCert };
 
   // the other party's page on the public website: paginate, keep it fitted,
   // and no saving or printing of the sheet
@@ -165,5 +174,12 @@
     document.addEventListener('contextmenu', function (e) { if (e.target.closest && e.target.closest('.ct-sheet-wrap')) e.preventDefault(); });
     document.addEventListener('keydown', function (e) { var k = (e.key || '').toLowerCase(); if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'p')) e.preventDefault(); });
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPublic); else initPublic();
+  function initCert() {
+    var wrap = document.querySelector('.ph-cert-doc .ct-cert-wrap');
+    if (!wrap) return;
+    fitCert(wrap);
+    window.addEventListener('resize', function () { fitCert(wrap); });
+  }
+  function init() { initPublic(); initCert(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

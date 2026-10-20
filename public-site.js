@@ -177,7 +177,7 @@ ${head}</head><body>
   <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="44" height="44"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
   <div><h3>Kontakt</h3><p>Tísňová linka <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><br>Recepce <a href="tel:${esc(settings.phone.replace(/[^\d+]/g, ''))}">${esc(settings.phone)}</a><br><a href="mailto:${esc(settings.email)}">${esc(settings.email)}</a></p></div>
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
-  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/stav">Stav žádosti</a><br><a href="/smlouvy">Moje smlouvy</a></p></div>
+  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/stav">Stav žádosti</a><br><a href="/smlouvy">Moje smlouvy a certifikáty</a></p></div>
 </div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div></footer>
 </body></html>`;
     return html;
@@ -1042,7 +1042,12 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   async function myContractsPage(request, env) {
     const settings = await loadSettings(env);
     const visitor = await h.readVisitor(request, env);
-    const contracts = visitor ? await h.visitorContracts(env, visitor.id) : [];
+    const [contracts, certificates] = visitor ? await Promise.all([h.visitorContracts(env, visitor.id), h.visitorCertificates(env, visitor.id)]) : [[], []];
+    const CERT_STATE = { valid: ['Platný', 'accepted'], expired: ['Platnost skončila', 'rejected'], revoked: ['Zrušený', 'rejected'] };
+    const certList = certificates.length ? `<h2 class="ph-mine-heading">Certifikáty</h2><div class="ph-contracts">${certificates.map((c) => `<a class="ph-card ph-contract" href="${esc(c.path)}">
+        <span class="ph-contract-main"><b>${esc(c.courseName)}</b><small>č. ${esc(c.number)} · absolvováno ${esc(czDate(c.completedOn))}${c.validTo ? ` · platí do ${esc(czDate(c.validTo))}` : ''}</small></span>
+        <span class="ph-pill s-${esc((CERT_STATE[c.state] || [])[1] || '')}">${esc((CERT_STATE[c.state] || [c.state])[0])}</span>
+      </a>`).join('')}</div>` : '';
     const validity = (c) => (c.validTo ? `${czDate(c.validFrom)} – ${czDate(c.validTo)}` : `od ${czDate(c.validFrom)}, na dobu neurčitou`);
     const list = contracts.length ? `<div class="ph-contracts">${contracts.map((c) => {
       const [label, pill] = c.ended && c.state === 'expired' ? ['Skončila', 'rejected'] : CONTRACT_STATE[c.state] || [c.state, ''];
@@ -1050,12 +1055,12 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         <span class="ph-contract-main"><b>${esc(c.title)}</b><small>č. ${esc(c.number)} · ${esc(c.partyName)} · ${esc(validity(c))}</small></span>
         <span class="ph-pill s-${esc(pill)}">${esc(label)}</span>
       </a>`;
-    }).join('')}</div>` : `<div class="ph-card"><p><b>Pod tímto online ID u nás nemáte žádnou smlouvu.</b></p><p class="ph-muted">Pokud jste smlouvu podepsali jiným online ID, přihlaste se jím. O odkaz na smlouvu můžete také požádat vedení přes <a href="/kontakt">Kontakt</a>.</p></div>`;
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro veřejnost</p><h1>Moje smlouvy</h1><p class="ph-lead">Smlouvy, které jste se San Andreas Medical Services podepsali svým online ID, a smlouvy, které na váš podpis čekají. Odkaz na smlouvu si tak nemusíte schovávat.</p></div></section>
+    }).join('')}</div>` : certificates.length ? '' : `<div class="ph-card"><p><b>Pod tímto online ID u nás nemáte žádnou smlouvu ani certifikát.</b></p><p class="ph-muted">Pokud jste smlouvu podepsali jiným online ID, přihlaste se jím. O odkaz na smlouvu můžete také požádat vedení přes <a href="/kontakt">Kontakt</a>.</p></div>`;
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro veřejnost</p><h1>Moje smlouvy a certifikáty</h1><p class="ph-lead">Smlouvy, které jste se San Andreas Medical Services podepsali svým online ID, smlouvy, které na váš podpis čekají, a certifikáty z kurzů vydané na vaše online ID. Odkazy si tak nemusíte schovávat.</p></div></section>
 <section class="ph-section"><div class="ph-wrap ph-narrow">
-  ${visitor ? `${visitorLine(visitor, '/smlouvy')}${list}` : `<div class="ph-card">${loginGate('/smlouvy', 'Přihlaste se stejným online ID, kterým jste smlouvu podepsali nebo kterým ji máte podepsat. Přihlášení slouží jen k ověření totožnosti.', 'Přihlaste se online ID')}</div>`}
+  ${visitor ? `${visitorLine(visitor, '/smlouvy')}${contracts.length && certificates.length ? '<h2 class="ph-mine-heading">Smlouvy</h2>' : ''}${list}${certList}` : `<div class="ph-card">${loginGate('/smlouvy', 'Přihlaste se stejným online ID, kterým jste smlouvu podepsali (nebo ji máte podepsat), případně na které vám byl vystaven certifikát. Přihlášení slouží jen k ověření totožnosti.', 'Přihlaste se online ID')}</div>`}
 </div></section>`;
-    return privateRespond(page(env, settings, { title: 'Moje smlouvy', path: '/smlouvy', body }));
+    return privateRespond(page(env, settings, { title: 'Moje smlouvy a certifikáty', path: '/smlouvy', body }));
   }
 
   async function complaintsPage(request, env, { error = '', sent = null, values = {} } = {}) {

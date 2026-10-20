@@ -253,6 +253,8 @@ main { display: block; }
 .ph-contract:hover { border-color: var(--accent, currentColor); }
 .ph-contract-main { display: grid; gap: 4px; min-width: 0; }
 .ph-contract-main small { color: var(--muted); font-size: 13.5px; }
+.ph-mine-heading { margin: 26px 0 12px; font-size: 20px; }
+.ph-visitor + .ph-mine-heading { margin-top: 6px; }
 .ph-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--muted); font-size: 14.5px; }
 .ph-pill { padding: 5px 14px; border-radius: 999px; font-weight: 800; font-size: 14px; background: var(--brand-soft); color: var(--brand-2); }
 .ph-pill.s-accepted, .ph-pill.s-resolved { background: #dcf7ec; color: var(--ok); }

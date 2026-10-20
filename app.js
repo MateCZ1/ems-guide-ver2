@@ -6327,6 +6327,223 @@
     });
   }
 
+  // ---------- Certifikáty o absolvování kurzu ----------
+  // One view for Administrace → Certifikáty (everything) and for a department
+  // page (only that department's courses, for its Chief).
+  const CERT_STATES = { valid: ['Platný', 'approved'], expired: ['Platnost skončila', 'rejected'], revoked: ['Zrušený', 'rejected'] };
+  const CERT_VALIDITY = [[0, 'bez omezení'], [6, '6 měsíců'], [12, '1 rok'], [24, '2 roky'], [36, '3 roky'], [60, '5 let']];
+  let certOpenId = null;
+  let certDraft = null;
+  let certCourseEditing = null;
+
+  function fitCertificate(wrap) {
+    if (window.SamsContract?.fitCert) window.SamsContract.fitCert(wrap);
+  }
+
+  async function renderCertificates(host, { departmentId = '', tab = 'list', setTab = null } = {}) {
+    host.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
+    let data;
+    try {
+      const response = await fetch(`/api/certificates${departmentId ? `?departmentId=${encodeURIComponent(departmentId)}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Certifikáty se nepodařilo načíst.');
+    } catch (error) {
+      host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const again = (nextTab = tab) => renderCertificates(host, { departmentId, tab: nextTab, setTab });
+    const go = (nextTab) => (setTab ? setTab(nextTab) : again(nextTab));
+    const tabsHtml = setTab ? '' : `<div class="admin-subtabs cert-tabs" role="tablist">${[['list', 'Vystavené certifikáty'], ['new', 'Nový certifikát']].map(([key, label]) => `<button type="button" class="admin-subtab${key === tab ? ' active' : ''}" data-cert-tab="${key}">${label}</button>`).join('')}</div>`;
+    const bindTabs = () => $$('[data-cert-tab]', host).forEach((button) => button.onclick = () => { certOpenId = null; again(button.dataset.certTab); });
+    if (tab === 'courses' && data.canManageCourses) return drawCertCourses(host, data, again);
+    if (tab === 'new') return drawCertForm(host, data, { tabsHtml, bindTabs, departmentId, done: (id) => { certOpenId = id; go('list'); } });
+    if (certOpenId) return drawCertDetail(host, data, certOpenId, () => { certOpenId = null; again('list'); });
+    const issuable = data.courses.filter((course) => course.active);
+    host.innerHTML = `${tabsHtml}
+      ${data.certificates.length ? `<div class="ct-list">${data.certificates.map((c) => {
+        const [label, cls] = CERT_STATES[c.state] || [c.state, ''];
+        return `<button type="button" class="ct-row" data-cert-open="${escapeHtml(c.id)}">
+          <span class="ct-row-main"><b>${escapeHtml(c.holderName)}</b><small>${escapeHtml(c.number)} · ${escapeHtml(c.courseName)}</small></span>
+          <span class="ct-row-date">${escapeHtml(ctDay(c.completedOn))}${c.validTo ? ` – ${escapeHtml(ctDay(c.validTo))}` : ''}</span>
+          <span class="promo-status ${cls}">${escapeHtml(label)}</span>
+        </button>`;
+      }).join('')}</div>` : `<div class="empty-card">${issuable.length ? 'Zatím žádný certifikát. Vystav první v záložce „Nový certifikát“.' : data.canManageCourses ? 'Nejdřív založ druh kurzu v záložce „Kurzy“.' : 'Pro toto oddělení zatím vedení nezaložilo žádný kurz.'}</div>`}`;
+    bindTabs();
+    $$('[data-cert-open]', host).forEach((button) => button.onclick = () => { certOpenId = button.dataset.certOpen; again('list'); });
+  }
+
+  function drawCertForm(host, data, { tabsHtml, bindTabs, departmentId, done }) {
+    const courses = data.courses.filter((course) => course.active);
+    if (!courses.length) {
+      host.innerHTML = `${tabsHtml}<div class="empty-card">${data.canManageCourses ? 'Nejdřív založ druh kurzu v záložce „Kurzy“.' : 'Pro toto oddělení zatím vedení nezaložilo žádný kurz.'}</div>`;
+      bindTabs();
+      return;
+    }
+    const d = certDraft && courses.some((course) => course.id === certDraft.courseId) ? certDraft : { courseId: courses[0].id, completedOn: todayYmd(), issuedByRole: data.me.role || '' };
+    const deptName = (id) => data.departments.find((item) => item.id === id)?.name || '';
+    host.innerHTML = `${tabsHtml}
+      <div class="ct-layout">
+        <form class="ct-form" id="certForm" onsubmit="return false">
+          <div class="ct-auto"><span>Vystavuje a podepisuje: <b>${escapeHtml(data.me.name)}</b> <small>(doplněno podle přihlášeného)</small></span><label>Funkce<input id="certRole" value="${escapeHtml(d.issuedByRole || '')}" placeholder="např. instruktor první pomoci"></label></div>
+          <fieldset><legend>Kurz</legend>
+            <label>Druh kurzu<select id="certCourse">${courses.map((course) => `<option value="${escapeHtml(course.id)}"${course.id === d.courseId ? ' selected' : ''}>${escapeHtml(course.name)}${course.departmentId && !departmentId ? ` — ${escapeHtml(deptName(course.departmentId))}` : ''}</option>`).join('')}</select></label>
+            <small class="ct-hint" id="certCourseInfo"></small>
+            <label>Datum absolvování<input type="date" id="certDate" value="${escapeHtml(d.completedOn || todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
+          </fieldset>
+          <fieldset><legend>Absolvent</legend>
+            <label>Jméno a příjmení<input id="certName" value="${escapeHtml(d.holderName || '')}" maxlength="80" placeholder="např. John Smith"></label>
+            <label>Online ID absolventa <span class="optional">(nepovinné — Discord ID)</span><input id="certOnlineId" inputmode="numeric" value="${escapeHtml(d.holderOnlineId || '')}" placeholder="např. 123456789012345678"></label>
+            <small class="ct-hint">S online ID dostane absolvent odkaz zprávou od bota a certifikát najde na webu v „Moje smlouvy a certifikáty“. Bez něj mu pošli odkaz sám.</small>
+            <label>Doplňující text <span class="optional">(nepovinné — objeví se na certifikátu)</span><textarea id="certNote" rows="2" maxlength="600">${escapeHtml(d.note || '')}</textarea></label>
+          </fieldset>
+          <p class="content-editor-error" id="certError" role="alert" hidden></p>
+          <div class="ct-actions"><button type="button" class="btn primary" id="certIssue">Vystavit certifikát</button></div>
+        </form>
+        <div class="ct-cert-wrap ct-preview" id="certPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
+      </div>`;
+    bindTabs();
+    const read = () => (certDraft = { courseId: $('#certCourse').value, completedOn: $('#certDate').value, holderName: $('#certName').value, holderOnlineId: $('#certOnlineId').value.trim(), note: $('#certNote').value, issuedByRole: $('#certRole').value });
+    const info = () => {
+      const course = courses.find((item) => item.id === $('#certCourse').value);
+      $('#certCourseInfo').textContent = course ? `Platnost: ${course.validityMonths ? (CERT_VALIDITY.find(([months]) => months === course.validityMonths)?.[1] || `${course.validityMonths} měsíců`) + ' od absolvování' : 'bez omezení'}.` : '';
+    };
+    let timer = null;
+    const preview = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const result = await postJson('/api/certificates/preview', read());
+          const box = $('#certPreview');
+          if (!box) return;
+          box.innerHTML = result.html;
+          fitCertificate(box);
+        } catch { /* keep the last preview */ }
+      }, 250);
+    };
+    $('#certForm').addEventListener('input', preview);
+    $('#certForm').addEventListener('change', () => { info(); preview(); });
+    info();
+    preview();
+    $('#certIssue').onclick = async (event) => {
+      const pendingButton = event.currentTarget;
+      const error = $('#certError');
+      error.hidden = true;
+      const draft = read();
+      if (!confirm(`Vystavit certifikát pro ${draft.holderName || '…'}? Dostane číslo a odkaz. Zrušit ho půjde, upravit ne.`)) return;
+      pendingButton.disabled = true;
+      try {
+        const result = await postJson('/api/certificates', draft);
+        certDraft = null;
+        showToast(`Certifikát ${result.number} vystaven.`);
+        done(result.id);
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        pendingButton.disabled = false;
+      }
+    };
+  }
+
+  async function drawCertDetail(host, data, id, back) {
+    host.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
+    let detail;
+    try {
+      const response = await fetch(`/api/certificates/detail?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      detail = await response.json();
+      if (!response.ok || !detail.ok) throw new Error(detail.error || 'Certifikát se nepodařilo načíst.');
+    } catch (error) {
+      host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const c = detail.certificate;
+    const [label, cls] = CERT_STATES[c.state] || [c.state, ''];
+    host.innerHTML = `
+      <p><button type="button" class="back-link ct-back" data-cert-back>← Přehled certifikátů</button></p>
+      <div class="ct-detail-head">
+        <div><h2>${escapeHtml(c.holderName)}</h2><small>${escapeHtml(c.number)} · ${escapeHtml(c.courseName)} · vystavil/a ${escapeHtml(c.issuedByName)} ${escapeHtml(formatEditDate(c.createdAt))}</small></div>
+        <span class="promo-status ${cls}">${escapeHtml(label)}</span>
+      </div>
+      <div class="ct-link-box">
+        <div><b>Odkaz na certifikát</b><small>Otevře se bez přihlášení a slouží i k ověření pravosti.${c.holderOnlineId ? ` Absolvent (online ID ${escapeHtml(c.holderOnlineId)}) ho najde i na webu v „Moje smlouvy a certifikáty“.` : ''}</small></div>
+        <input type="text" readonly value="${escapeHtml(c.publicUrl)}" aria-label="Odkaz na certifikát">
+        <div class="ct-actions">
+          <button type="button" class="btn primary small" data-cert-copy>Kopírovat odkaz</button>
+          <a class="btn ghost small" href="${escapeHtml(c.publicUrl)}" target="_blank" rel="noopener">Otevřít jako absolvent</a>
+        </div>
+      </div>
+      ${c.revokedAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(c.revokedAt))}${c.revokedBy ? ` (${escapeHtml(c.revokedBy)})` : ''}${c.revokeReason ? ` — ${escapeHtml(c.revokeReason)}` : ''}</p>` : ''}
+      <div class="ct-actions ct-detail-actions">
+        ${c.revokedAt ? '' : '<button type="button" class="btn ghost small" data-cert-revoke>Zrušit certifikát</button>'}
+        ${data.canDelete ? '<button type="button" class="btn ghost small danger" data-cert-delete>Smazat</button>' : ''}
+      </div>
+      <div class="ct-cert-wrap" id="certSheet">${detail.html}</div>`;
+    fitCertificate($('#certSheet'));
+    $('[data-cert-back]', host).onclick = back;
+    $('[data-cert-copy]', host).onclick = async () => {
+      try { await navigator.clipboard.writeText(c.publicUrl); showToast('Odkaz zkopírován.'); } catch { prompt('Zkopíruj odkaz:', c.publicUrl); }
+    };
+    $('[data-cert-revoke]', host)?.addEventListener('click', async () => {
+      const reason = prompt('Důvod zrušení (uvidí ho i absolvent):', '');
+      if (reason === null) return;
+      try { await postJson('/api/certificates/revoke', { id: c.id, reason }); showToast('Certifikát zrušen.'); drawCertDetail(host, data, id, back); } catch (error) { alert(error.message); }
+    });
+    $('[data-cert-delete]', host)?.addEventListener('click', async () => {
+      if (!confirm(`Smazat certifikát ${c.number}? Odkaz přestane fungovat. Nejde to vzít zpátky.`)) return;
+      try { await postJson('/api/certificates', { id: c.id }, 'DELETE'); showToast('Certifikát smazán.'); back(); } catch (error) { alert(error.message); }
+    });
+  }
+
+  function drawCertCourses(host, data, again) {
+    const editing = certCourseEditing === 'new' ? { name: '', description: '', validityMonths: 0, departmentId: '' } : data.courses.find((course) => course.id === certCourseEditing);
+    const deptName = (id) => data.departments.find((item) => item.id === id)?.name || '';
+    host.innerHTML = `
+      <div class="ct-toolbar"><p class="exp-muted">Druh kurzu určuje, co certifikát potvrzuje, jak dlouho platí a které oddělení (jeho Chief) smí certifikáty vystavovat. Vedení smí vždy. Změna kurzu se už vystaveným certifikátům nepropíše.</p>${editing ? '' : '<button type="button" class="btn primary small" data-course-new>+ Nový kurz</button>'}</div>
+      ${editing ? `<form class="ct-form cert-course-form" id="courseForm" onsubmit="return false">
+        <div class="ct-form-head"><b>${editing.id ? 'Upravit kurz' : 'Nový kurz'}</b></div>
+        <label>Název kurzu<input id="courseName" value="${escapeHtml(editing.name)}" maxlength="150" placeholder="např. Kurz první pomoci pro veřejnost"></label>
+        <label>Co kurz obsahoval <span class="optional">(nepovinné — objeví se na certifikátu)</span><textarea id="courseDesc" rows="3" maxlength="1500" placeholder="např. Kardiopulmonální resuscitace, zástava krvácení, stabilizovaná poloha (4 hodiny).">${escapeHtml(editing.description)}</textarea></label>
+        <div class="ct-two">
+          <label>Platnost certifikátu<select id="courseValidity">${CERT_VALIDITY.map(([months, label]) => `<option value="${months}"${months === editing.validityMonths ? ' selected' : ''}>${label}</option>`).join('')}${CERT_VALIDITY.some(([months]) => months === editing.validityMonths) ? '' : `<option value="${editing.validityMonths}" selected>${editing.validityMonths} měsíců</option>`}</select></label>
+          <label>Vystavuje i Chief oddělení<select id="courseDept"><option value="">— jen vedení —</option>${data.departments.map((item) => `<option value="${escapeHtml(item.id)}"${item.id === editing.departmentId ? ' selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select></label>
+        </div>
+        <p class="content-editor-error" id="courseError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary small" id="courseSave">Uložit kurz</button><button type="button" class="btn ghost small" data-course-cancel>Zrušit</button></div>
+      </form>` : ''}
+      <div class="ct-list">${data.courses.map((course) => `<div class="ct-row static${course.active ? '' : ' archived'}">
+        <span class="ct-row-main"><b>${escapeHtml(course.name)}</b><small>Platnost ${escapeHtml(CERT_VALIDITY.find(([months]) => months === course.validityMonths)?.[1] || `${course.validityMonths} měsíců`)} · ${course.departmentId ? `vystavuje i Chief: ${escapeHtml(deptName(course.departmentId))}` : 'vystavuje jen vedení'}${course.active ? '' : ' · vyřazený'}</small></span>
+        <span class="ct-actions"><button type="button" class="btn ghost small" data-course-edit="${escapeHtml(course.id)}">${course.active ? 'Upravit' : 'Obnovit a upravit'}</button>${course.active ? `<button type="button" class="btn ghost small danger" data-course-archive="${escapeHtml(course.id)}">Vyřadit</button>` : ''}</span>
+      </div>`).join('') || '<div class="empty-card">Zatím žádný kurz.</div>'}</div>`;
+    $('[data-course-new]', host)?.addEventListener('click', () => { certCourseEditing = 'new'; drawCertCourses(host, data, again); });
+    $('[data-course-cancel]', host)?.addEventListener('click', () => { certCourseEditing = null; drawCertCourses(host, data, again); });
+    $$('[data-course-edit]', host).forEach((button) => button.onclick = () => { certCourseEditing = button.dataset.courseEdit; drawCertCourses(host, data, again); });
+    $$('[data-course-archive]', host).forEach((button) => button.onclick = async () => {
+      if (!confirm('Vyřadit kurz? Přestane se nabízet u nových certifikátů, vystavené zůstanou platné.')) return;
+      try { await postJson('/api/certificate-courses', { id: button.dataset.courseArchive }, 'DELETE'); again('courses'); } catch (error) { alert(error.message); }
+    });
+    $('#courseSave')?.addEventListener('click', async (event) => {
+      const pendingButton = event.currentTarget;
+      const error = $('#courseError');
+      error.hidden = true;
+      pendingButton.disabled = true;
+      try {
+        await postJson('/api/certificate-courses', { id: editing.id || '', name: $('#courseName').value, description: $('#courseDesc').value, validityMonths: Number($('#courseValidity').value), departmentId: $('#courseDept').value });
+        certCourseEditing = null;
+        showToast('Kurz uložen.');
+        again('courses');
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        pendingButton.disabled = false;
+      }
+    });
+  }
+
+  async function renderCertificatesAdmin(section) {
+    const tab = adminSubTab(section);
+    if (tab !== 'list') certOpenId = null;
+    await renderCertificates($('#adminList'), { tab, setTab: (next) => { state.adminSub = next; location.hash = `admin/certificates/${next}`; } });
+  }
+
   function contractFieldInput(field, value) {
     const id = `ctf-${field.key}`;
     const val = value ?? field.default ?? '';
@@ -8994,6 +9211,7 @@
     { key: 'duty', label: 'Služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií ze služby.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Prémie ze služby'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
+    { key: 'certificates', label: 'Certifikáty', desc: 'Certifikáty o absolvování kurzu (např. první pomoc pro veřejnost). Vystavuje vedení nebo Chief oddělení, kterému je kurz přiřazený; absolvent ho otevře na odkazu bez přihlášení.', tabs: [['list', 'Vystavené'], ['new', 'Nový certifikát'], ['courses', 'Kurzy']] },
     { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
     { key: 'web', label: 'Veřejný web', desc: 'Veřejné stránky nemocnice (bez přihlášení): přihlášky, stížnosti a zprávy od lidí zvenku, aktuality, vedení, oddělení a texty.', tabs: [['applications', 'Přihlášky'], ['complaints', 'Stížnosti a pochvaly'], ['messages', 'Zprávy'], ['news', 'Aktuality'], ['people', 'Vedení a oddělení'], ['positions', 'Volná místa'], ['texts', 'Texty a kontakty']] },
     { key: 'tests', label: 'Testy', desc: 'Zadání testu, opravování a přehled výsledků.' },
@@ -9055,7 +9273,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['leaves', 'activitycheck', 'departments']],
-    ['Služba', ['duty', 'msu', 'bonuses', 'finance', 'contracts']],
+    ['Služba', ['duty', 'msu', 'bonuses', 'finance', 'contracts', 'certificates']],
     ['Veřejnost', ['web']],
     ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
   ];
@@ -9407,6 +9625,7 @@
     else if (state.adminTab === 'departments') await renderDepartmentsOverview();
     else if (state.adminTab === 'activitycheck') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : renderActivityCheckAdmin());
     else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
+    else if (state.adminTab === 'certificates') await renderCertificatesAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'web') await renderPublicWebAdmin(section);
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
@@ -10302,6 +10521,7 @@
     if (nodeId === 'permissions') return renderDepartmentPermissions();
     if (nodeId === 'activity' && deptCan('activity')) return renderDepartmentActivity();
     if (nodeId === 'duty' && departmentPageCache.canEdit) return renderDepartmentDuty();
+    if (nodeId === 'certificates' && department.certificates) return renderDepartmentCertificates();
     if (nodeId === 'deputies' && departmentPageCache.canEdit) return renderDepartmentDeputies();
     if (nodeId === 'public-page' && departmentPageCache.canEdit) return renderDepartmentPublicPage();
     if (nodeId === 'ranks' && department.ranksEnabled && deptCan('ranks')) return renderDepartmentRanks();
@@ -10570,6 +10790,7 @@
         ${link('permissions', 'award', 'Oprávnění')}
         ${deptCan('activity') ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
         ${departmentPageCache.canEdit ? link('duty', 'clock', 'Služba') : ''}
+        ${department.certificates ? link('certificates', 'award', 'Certifikáty') : ''}
         ${link('people', deptCan('people') ? 'users' : 'folder', deptCan('people') ? 'Zaměstnanci' : 'Moje složka')}
         ${deptCan('tests') ? link('tests', 'clipboard', 'Testy oddělení') : ''}
         ${department.ranksEnabled && deptCan('ranks') ? link('ranks', 'award', 'Hodnosti') : ''}
@@ -10876,6 +11097,13 @@
 
   // ----- "Kontrola aktivity" of a department (Chief) -----
   const DEPT_CHECK_RESOLUTIONS = [['resolved', 'Vyřešeno / omluveno'], ['discipline', 'Řeším s člověkem'], ['offboarded', 'Odchází z oddělení']];
+
+  let deptCertTab = 'list';
+  function renderDepartmentCertificates() {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('certificates', 'Certifikáty', 'Certifikáty o absolvování kurzů, které oddělení vede. Vystavíš je po jednom; podepíše je ten, kdo je vystaví, a absolvent je otevře na odkazu bez přihlášení. Druhy kurzů zakládá vedení.');
+    renderCertificates(body, { departmentId: department.id, tab: deptCertTab, setTab: null });
+  }
 
   // Služba: how the department's people are doing with duty — for the Chief
   // (and leadership), read only; approvals stay in Administrace → Služby.

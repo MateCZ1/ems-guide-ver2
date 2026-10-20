@@ -21,3 +21,4 @@ migrations/
 .gitattributes
 scripts/
 duty.js
+certificates.js
