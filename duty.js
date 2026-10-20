@@ -272,6 +272,42 @@ export function createDuty(h) {
     const method = request.method;
     const me = String(session.sub);
 
+    // a department's Chief (and leadership) reads how the department's people
+    // are doing with duty — read only, approvals stay with leadership
+    if (path === '/api/duty/department' && method === 'GET') {
+      const departmentId = String(url.searchParams.get('id') || '').trim();
+      const department = departmentId ? await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(departmentId).first() : null;
+      if (!department) return h.json({ ok: false, error: 'Neznámé oddělení.' }, 404);
+      if (!(await h.canEditDepartment(env, session, departmentId))) return h.json({ ok: false, error: 'Přehled služeb oddělení vidí jen Chief oddělení a vedení.' }, 403);
+      const settings = await loadSettings(env);
+      const asked = url.searchParams.get('period');
+      const period = periodOf(settings, h.isYmd(asked) ? asked : h.pragueDate());
+      const [{ results: people }, { results: shifts }, { results: live }] = await Promise.all([
+        env.DB.prepare(`SELECT m.discord_id, m.tag, m.number, m.full_name, md.is_chief FROM roster_member_departments md
+          JOIN roster_members m ON m.discord_id = md.discord_id WHERE md.department_id = ?1 AND m.active = 1`).bind(departmentId).all(),
+        env.DB.prepare(`SELECT s.* FROM duty_shifts s JOIN roster_member_departments md ON md.discord_id = s.discord_id AND md.department_id = ?1
+          WHERE s.started_at >= ?2 AND s.started_at < ?3 ORDER BY s.started_at DESC LIMIT 1000`).bind(departmentId, `${h.addDaysYmd(period.start, -1)}T00:00:00.000Z`, `${h.addDaysYmd(period.end, 2)}T00:00:00.000Z`).all(),
+        env.DB.prepare('SELECT s.* FROM duty_shifts s JOIN roster_member_departments md ON md.discord_id = s.discord_id AND md.department_id = ?1 WHERE s.ended_at IS NULL ORDER BY s.started_at ASC').bind(departmentId).all(),
+      ]);
+      const inPeriod = (shifts || []).filter((row) => { const day = pragueDay(row.started_at); return day >= period.start && day <= period.end; });
+      const members = (people || []).map((m) => {
+        const mine = inPeriod.filter((row) => String(row.discord_id) === String(m.discord_id));
+        return {
+          discordId: String(m.discord_id), name: memberLabel(m), chief: Boolean(m.is_chief),
+          minutes: mine.reduce((sum, row) => sum + countedMinutes(row), 0), shifts: mine.length,
+          pending: mine.filter((row) => row.review === 'pending').length, open: (live || []).some((row) => String(row.discord_id) === String(m.discord_id)),
+        };
+      }).sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name, 'cs'));
+      const nameOf = new Map(members.map((m) => [m.discordId, m.name]));
+      const view = (row) => ({ ...shiftJson(row), name: nameOf.get(String(row.discord_id)) || row.member_name || '' });
+      return h.json({
+        ok: true, department: { id: department.id, name: department.name }, period, current: periodOf(settings, h.pragueDate()).start === period.start,
+        prev: h.addDaysYmd(period.start, -1), next: h.addDaysYmd(period.end, 1), periodDays: settings.periodDays,
+        members, total: members.reduce((sum, m) => sum + m.minutes, 0),
+        shifts: inPeriod.map(view), live: (live || []).map(view),
+      });
+    }
+
     if (path === '/api/duty' && method === 'GET') {
       const settings = await loadSettings(env);
       const [member, open, { results: recent }, { results: live }] = await Promise.all([

@@ -10301,6 +10301,7 @@
     if (nodeId === 'public-forms' && (deptCan('forms') || departmentPageCache.publicFormHandler)) return renderDepartmentPublicForms(departmentPageCache.subId);
     if (nodeId === 'permissions') return renderDepartmentPermissions();
     if (nodeId === 'activity' && deptCan('activity')) return renderDepartmentActivity();
+    if (nodeId === 'duty' && departmentPageCache.canEdit) return renderDepartmentDuty();
     if (nodeId === 'deputies' && departmentPageCache.canEdit) return renderDepartmentDeputies();
     if (nodeId === 'public-page' && departmentPageCache.canEdit) return renderDepartmentPublicPage();
     if (nodeId === 'ranks' && department.ranksEnabled && deptCan('ranks')) return renderDepartmentRanks();
@@ -10568,6 +10569,7 @@
         ${link('progress', 'checklist', 'Postup')}
         ${link('permissions', 'award', 'Oprávnění')}
         ${deptCan('activity') ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
+        ${departmentPageCache.canEdit ? link('duty', 'clock', 'Služba') : ''}
         ${link('people', deptCan('people') ? 'users' : 'folder', deptCan('people') ? 'Zaměstnanci' : 'Moje složka')}
         ${deptCan('tests') ? link('tests', 'clipboard', 'Testy oddělení') : ''}
         ${department.ranksEnabled && deptCan('ranks') ? link('ranks', 'award', 'Hodnosti') : ''}
@@ -10874,6 +10876,52 @@
 
   // ----- "Kontrola aktivity" of a department (Chief) -----
   const DEPT_CHECK_RESOLUTIONS = [['resolved', 'Vyřešeno / omluveno'], ['discipline', 'Řeším s člověkem'], ['offboarded', 'Odchází z oddělení']];
+
+  // Služba: how the department's people are doing with duty — for the Chief
+  // (and leadership), read only; approvals stay in Administrace → Služby.
+  let deptDutyPeriod = null;
+  async function renderDepartmentDuty() {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('duty', 'Služba', 'Kdo z oddělení je teď ve službě a kolik kdo odsloužil za období. Jen pro čtení — automaticky ukončené služby schvaluje a časy opravuje vedení.');
+    let data;
+    try {
+      const response = await fetch(`/api/duty/department?id=${encodeURIComponent(department.id)}${deptDutyPeriod ? `&period=${encodeURIComponent(deptDutyPeriod)}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
+      data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Přehled služeb se nepodařilo načíst.');
+    } catch (error) {
+      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    const served = data.members.filter((member) => member.shifts);
+    const idle = data.members.filter((member) => !member.shifts);
+    body.innerHTML = `
+      <section class="pw-card">
+        <h2>Teď ve službě${data.live.length ? ` (${data.live.length})` : ''}</h2>
+        ${data.live.length ? `<div class="duty-list">${data.live.map((shift) => `<div class="duty-row dept-duty-row"><span class="duty-when"><b>${escapeHtml(shift.name)}</b> od ${escapeHtml(dutyDate(shift.startedAt))} ${dutyClock(shift.startedAt)}</span><span><b>${dutyHours(shift.minutes)}</b></span><span class="duty-meta">${shift.checkPending ? '<span class="duty-chip warn">nepotvrdil/a, že je pořád ve službě</span>' : '<span class="duty-chip live">ve službě</span>'}</span></div>`).join('')}</div>` : '<p class="exp-muted">Nikdo z oddělení teď není ve službě.</p>'}
+      </section>
+      <div class="duty-period">
+        <button type="button" class="btn ghost small" data-dd-period="${escapeHtml(data.prev)}">← Předchozí</button>
+        <b>${day(data.period.start)} – ${day(data.period.end)}${data.current ? ' <em>(probíhá)</em>' : ''}</b>
+        ${data.current ? '<span></span>' : `<button type="button" class="btn ghost small" data-dd-period="${escapeHtml(data.next)}">Další →</button>`}
+      </div>
+      <section class="pw-card">
+        <h2>Odslouženo za období</h2>
+        <p class="edit-note">Celkem <b>${dutyHours(data.total)}</b> · sloužilo ${served.length} z ${czechCount(data.members.length, 'člena', 'členů', 'členů')}. Počítají se jen ukončené služby; automaticky ukončené až po schválení vedením.</p>
+        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th><th>Služby</th><th>Čeká na vedení</th></tr></thead><tbody>
+          ${data.members.length ? data.members.map((member) => `<tr${member.shifts ? '' : ' class="dept-duty-idle"'}><td>${escapeHtml(member.name)}${member.chief ? ' <span class="duty-chip">Chief</span>' : ''}${member.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td><b>${dutyHours(member.minutes)}</b></td><td>${member.shifts}</td><td>${member.pending ? `<span class="duty-chip warn">${member.pending}</span>` : '—'}</td></tr>`).join('') : '<tr><td colspan="4">Oddělení nemá žádné členy.</td></tr>'}
+        </tbody></table></div>
+        ${idle.length && served.length ? `<p class="edit-note">Bez služby v tomto období: ${idle.map((member) => escapeHtml(member.name)).join(', ')}.</p>` : ''}
+      </section>
+      <details class="duty-all" open><summary>Jednotlivé služby v období (${data.shifts.length})</summary>
+        ${data.shifts.length ? `<div class="duty-list">${data.shifts.map((shift) => `<div class="duty-row dept-duty-row">
+          <span class="duty-when"><b>${escapeHtml(shift.name)}</b> ${escapeHtml(dutyDate(shift.startedAt))} ${dutyClock(shift.startedAt)}–${shift.endedAt ? dutyClock(shift.endedAt) : 'teď'}</span>
+          <span><b>${dutyHours(shift.minutes)}</b></span>
+          <span class="duty-meta">${dutyStatusChip(shift)}${shift.endReason && shift.endReason !== 'manual' ? `<small>${escapeHtml(DUTY_REASON[shift.endReason] || shift.endReason)}</small>` : ''}${shift.originalEndedAt ? `<small>původně do ${dutyClock(shift.originalEndedAt)}</small>` : ''}</span>
+        </div>`).join('')}</div>` : '<p class="exp-muted">V tomto období nikdo z oddělení nesloužil.</p>'}
+      </details>`;
+    $$('[data-dd-period]', body).forEach((button) => button.onclick = () => { deptDutyPeriod = button.dataset.ddPeriod; renderDepartmentDuty(); });
+  }
 
   async function renderDepartmentActivity() {
     const { department } = departmentPageCache;

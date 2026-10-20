@@ -183,3 +183,29 @@ test('záznam výjezdu (XABCDE) se počítá jako potvrzení služby', async () 
   assert.equal(row.check_sent_at, null);
   assert.ok(Date.now() - Date.parse(row.last_confirmed_at) < 60e3);
 });
+
+test('Služba oddělení: Chief vidí hodiny a jednotlivé služby svých lidí, jen pro čtení; člen ani cizí oddělení ne', async () => {
+  const ctx = makeEnv();
+  const insert = ctx.db.prepare("INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, review, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2026-01-01T00:00:00.000Z')");
+  insert.run('s1', '2', 'Diego', ago(300), ago(180), ago(180), null, 'web');          // 2 h, counted
+  insert.run('s2', '2', 'Diego', ago(170), ago(110), ago(110), 'pending', 'web');     // auto-ended, waits for leadership
+  insert.run('s3', '4', 'Olga', ago(200), ago(100), ago(100), null, 'web');           // another department
+  insert.run('s4', '3', 'Carla', ago(30), null, ago(30), null, 'web');               // Chief on duty now
+  const chief = await login(ctx, '3', READER);
+  const view = await call(ctx, chief, 'GET', '/api/duty/department?id=kardiotest');
+  assert.equal(view.status, 200, JSON.stringify(view.body));
+  const diego = view.body.members.find((m) => m.discordId === '2');
+  assert.equal(diego.minutes, 120, 'čekající služba se nepočítá');
+  assert.equal(diego.shifts, 2);
+  assert.equal(diego.pending, 1);
+  assert.ok(view.body.members.find((m) => m.discordId === '3').open);
+  assert.ok(!view.body.members.some((m) => m.discordId === '4'), 'jen členové oddělení');
+  assert.deepEqual(view.body.shifts.map((s) => s.id).sort(), ['s1', 's2', 's4']);
+  assert.deepEqual(view.body.live.map((s) => s.id), ['s4']);
+  const member = await login(ctx, '2', READER);
+  assert.equal((await call(ctx, member, 'GET', '/api/duty/department?id=kardiotest')).status, 403, 'člen bez Chiefa ne');
+  assert.equal((await call(ctx, chief, 'GET', '/api/duty/department?id=chirurgtest')).status, 403, 'cizí oddělení ne');
+  assert.equal((await call(ctx, chief, 'POST', '/api/admin/duty/review', { id: 's2', decision: 'approve' })).status, 403, 'schvaluje jen vedení');
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, admin, 'GET', '/api/duty/department?id=chirurgtest')).status, 200, 'vedení vidí všechna oddělení');
+});
