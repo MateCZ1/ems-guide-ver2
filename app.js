@@ -6461,7 +6461,7 @@
           <fieldset><legend>Text smlouvy</legend>
             <div class="ct-help">
               <b>Jak psát:</b> <code>## Článek I | Nadpis</code> nový článek · <code>1.</code> číslovaný bod · <code>&nbsp;&nbsp;&nbsp;- </code> podbod a), b)… · <code>**tučně**</code><br>
-              <b>Doplňování:</b> klikni na pole a vloží se do textu. <code>{{pole|seznam}}</code> na samostatném řádku udělá z pole „Seznam“ podbody. Výpočet: <code>{{= pocet * cena * mesice | $}}</code>.
+              <b>Doplňování:</b> klikni na pole a vloží se do textu. <code>{{pole|seznam}}</code> na samostatném řádku udělá z pole „Seznam“ podbody. Výpočet: <code>{{= pocet * cena * mesice | $}}</code>. Text jen pro dobu určitou: <code>{{#urcita}}…{{/urcita}}</code>, jen pro neurčitou: <code>{{#neurcita}}…{{/neurcita}}</code>.
               <div class="ct-chips" id="tplChips"></div>
             </div>
             <textarea id="tplBody" class="ct-body-editor" spellcheck="true" lang="cs">${escapeHtml(t.body)}</textarea>

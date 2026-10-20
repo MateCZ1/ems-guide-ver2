@@ -310,3 +310,23 @@ test('předloha „zdravotní zajištění během výkonu služby“: pro libovo
   assert.match(html, /psychologickou podporu/);
   assert.doesNotMatch(html, /ct-fill empty/, 'nic nezůstalo nevyplněné');
 });
+
+test('pojištění na dobu neurčitou: platba za každý další měsíc, ne „za celou dobu“', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  for (const templateId of ['tpl-pojisteni', 'tpl-sluzba']) {
+    const template = (await call(ctx, admin, 'GET', '/api/contracts')).body.templates.find((t) => t.id === templateId);
+    const values = { ...Object.fromEntries(template.fields.map((field) => [field.key, field.default])), pocet: '20', cena: '300' };
+    const open = await issue(ctx, admin, { templateId, validTo: '', indefinite: true, values });
+    assert.equal(open.status, 200, JSON.stringify(open.body));
+    const html = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${open.body.id}`)).body.html;
+    assert.match(html.replace(/<[^>]+>/g, ''), /6 000 \$ měsíčně, a dále 6 000 \$ za každý další měsíc/, templateId);
+    assert.doesNotMatch(html, /na dobu určitou|uplynutím sjednané doby/, templateId);
+    assert.doesNotMatch(html, /za celou dobu trvání smlouvy/, templateId);
+    assert.doesNotMatch(html, /\{\{/, 'žádné zbylé značky');
+    const fixed = await issue(ctx, admin, { templateId, validTo: shift(pragueToday(), 89), values });
+    const fixedHtml = (await call(ctx, admin, 'GET', `/api/contracts/detail?id=${fixed.body.id}`)).body.html;
+    assert.match(fixedHtml.replace(/<[^>]+>/g, ''), /18 000 \$ za celou dobu trvání smlouvy/, templateId);
+    assert.doesNotMatch(fixedHtml, /každý další měsíc/, templateId);
+  }
+});

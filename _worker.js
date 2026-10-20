@@ -11145,7 +11145,7 @@ function contractContext(contract) {
   };
   const numbers = { mesice: months };
   for (const field of fields) numbers[field.key] = contractNumberValue(values[field.key]);
-  return { fields, values, builtins, numbers };
+  return { fields, values, builtins, numbers, indefinite: !termTo };
 }
 
 const fillSpan = (text) => `<span class="ct-fill">${escapeHtml(text)}</span>`;
@@ -11179,7 +11179,9 @@ function contractPlaceholder(raw, ctx) {
 // placeholders, then a tiny markdown (## articles, 1. items, nested - items).
 function renderContractBody(body, ctx) {
   const lines = [];
-  for (const rawLine of String(body || '').split('\n')) {
+  // {{#urcita}}…{{/urcita}} only for a fixed term, {{#neurcita}}…{{/neurcita}} only for an indefinite one
+  const text = String(body || '').replace(/\{\{#(urcita|neurcita)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_, kind, inner) => ((kind === 'neurcita') === Boolean(ctx.indefinite) ? inner : ''));
+  for (const rawLine of text.split('\n')) {
     const listMatch = rawLine.match(/^(\s*)\{\{\s*([a-z][a-z0-9_]*)\s*\|\s*seznam\s*\}\}\s*$/);
     if (listMatch) {
       const value = String(ctx.values[listMatch[2]] ?? '');
