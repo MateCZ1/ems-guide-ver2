@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-import { READER, ADMIN, SUPER, makeEnv, login, call, cron, pragueToday, shift, notificationsOf } from './support/real-worker.mjs';
+import { READER, ADMIN, SUPER, makeEnv, login, call, cron, pragueToday, shift, notificationsOf, discordFetch } from './support/real-worker.mjs';
 
 const issue = (ctx, cookie, extra = {}) => call(ctx, cookie, 'POST', '/api/contracts', {
   templateId: 'tpl-pojisteni', partyKind: 'org', partyName: 'San Andreas State Police', partyAddress: 'Mission Row, Los Santos', partyRep: 'Robert Hale', partyRepRole: 'Commissioner',
@@ -361,4 +361,42 @@ test('převzetí hotovosti: potvrzení pod smlouvou i na odkazu druhé strany, m
   assert.notEqual((await call(ctx, admin, 'DELETE', '/api/contracts/payments', { id: paymentId })).status, 200);
   assert.equal((await call(ctx, superAdmin, 'DELETE', '/api/contracts/payments', { id: paymentId })).status, 200);
   assert.equal((await call(ctx, superAdmin, 'GET', `/api/contracts/detail?id=${made.body.id}`)).body.contract.payments.length, 0);
+});
+
+// visitor sign-in on the public site (online ID, identify only)
+async function visitorCookie(ctx, id) {
+  const start = await publicGet(ctx, '/prihlaseni?next=%2Fsmlouvy');
+  const state = new URL(start.headers.get('location')).searchParams.get('state');
+  const stateCookie = start.headers.getSetCookie().find((v) => v.startsWith('ems_oauth_state=')).split(';')[0];
+  const original = globalThis.fetch;
+  globalThis.fetch = discordFetch(ctx.sent, async (url) => (url.endsWith('/api/oauth2/token') ? Response.json({ access_token: 't' }) : url.endsWith('/users/@me') ? Response.json({ id, username: `u${id}` }) : null));
+  try {
+    const callback = await publicGet(ctx, `/auth/callback?code=x&state=${encodeURIComponent(state)}`, { headers: { Cookie: stateCookie } });
+    assert.equal(callback.headers.get('location'), '/smlouvy');
+    return callback.headers.getSetCookie().find((v) => v.startsWith('ems_visitor=')).split(';')[0];
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+test('Moje smlouvy: po přihlášení online ID jen smlouvy tohoto ID (podepsané nebo čekající na jeho podpis)', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  const mine = (await issue(ctx, admin, { signerOnlineId: '555666777888999' })).body;
+  const cancelled = (await issue(ctx, admin, { signerOnlineId: '555666777888999', partyName: 'Zrušená Firma' })).body;
+  await call(ctx, admin, 'POST', '/api/contracts/cancel', { id: cancelled.id, reason: 'x' });
+  await issue(ctx, admin, { signerOnlineId: '111111111111111', partyName: 'Cizí Firma' });
+  const anonymous = await (await publicGet(ctx, '/smlouvy')).text();
+  assert.match(anonymous, /Přihlásit se online ID/);
+  assert.doesNotMatch(anonymous, /SAMS-SM-/);
+  assert.doesNotMatch(anonymous, /Discord/i, 'na veřejném webu „online ID“');
+  const cookie = await visitorCookie(ctx, '555666777888999');
+  const page = await (await publicGet(ctx, '/smlouvy', { headers: { Cookie: cookie } })).text();
+  assert.match(page, new RegExp(mine.number));
+  assert.match(page, new RegExp(new URL(mine.publicUrl).pathname));
+  assert.match(page, /Čeká na váš podpis/);
+  assert.doesNotMatch(page, /Cizí Firma|Zrušená Firma/);
+  const other = await (await publicGet(ctx, '/smlouvy', { headers: { Cookie: await visitorCookie(ctx, '222222222222222') } })).text();
+  assert.match(other, /žádnou smlouvu/);
+  assert.doesNotMatch(other, /SAMS-SM-/);
 });

@@ -248,6 +248,11 @@ main { display: block; }
 .ph-code { display: inline-block; margin: 4px 0 16px; padding: 12px 22px; border-radius: 16px; background: var(--ink); color: #fff; font: 800 28px ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .12em; }
 .ph-inline-form { grid-template-columns: 1fr auto; align-items: end; }
 .ph-status { margin-top: 20px; }
+.ph-contracts { display: grid; gap: 12px; }
+.ph-contract { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; color: inherit; text-decoration: none; }
+.ph-contract:hover { border-color: var(--accent, currentColor); }
+.ph-contract-main { display: grid; gap: 4px; min-width: 0; }
+.ph-contract-main small { color: var(--muted); font-size: 13.5px; }
 .ph-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--muted); font-size: 14.5px; }
 .ph-pill { padding: 5px 14px; border-radius: 999px; font-weight: 800; font-size: 14px; background: var(--brand-soft); color: var(--brand-2); }
 .ph-pill.s-accepted, .ph-pill.s-resolved { background: #dcf7ec; color: var(--ok); }

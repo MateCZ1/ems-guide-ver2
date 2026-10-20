@@ -21,7 +21,7 @@ let publicSiteInstance = null;
 let dutyInstance = null;
 // Zápis do služby (duty.js)
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, visitorContracts, departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -10587,7 +10587,7 @@ const VISITOR_COOKIE = 'ems_visitor';
 const VISITOR_SECONDS = 2 * 3600;
 function visitorReturnPath(value) {
   const path = String(value || '');
-  return /^\/(formular|oddeleni)\/[a-z0-9-]{1,64}$/.test(path) || ['/kariera', '/stiznosti', '/kontakt'].includes(path) ? path : '/';
+  return /^\/(formular|oddeleni)\/[a-z0-9-]{1,64}$/.test(path) || ['/kariera', '/stiznosti', '/kontakt', '/smlouvy'].includes(path) ? path : '/';
 }
 async function beginVisitorLogin(request, env) {
   const missing = missingConfig(env);
@@ -11670,6 +11670,20 @@ async function archiveContractTemplate(request, env, session) {
   return json({ ok: true });
 }
 
+// "Moje smlouvy" on the public site: contracts signed with this online ID, or
+// waiting for this online ID's signature — so nobody has to keep the link.
+async function visitorContracts(env, onlineId) {
+  if (!/^\d{5,25}$/.test(String(onlineId || ''))) return [];
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM contracts WHERE signed_online_id = ?1 OR (signed_at IS NULL AND cancelled_at IS NULL AND signer_online_id = ?1) ORDER BY created_at DESC LIMIT 100'
+  ).bind(String(onlineId)).all();
+  const today = pragueDate();
+  return (results || []).map((row) => ({
+    number: row.number, title: row.title, partyName: row.party_name, validFrom: row.valid_from, validTo: row.valid_to || null,
+    state: contractState(row, today), ended: Boolean(row.end_kind), signedAt: row.signed_at || null, path: `/smlouva/${row.public_token}`,
+  }));
+}
+
 // --- public page (no login) ---
 const CONTRACT_TOKEN_RE = /^[a-f0-9]{36}$/;
 
@@ -11707,7 +11721,7 @@ function contractPublicPage(contract, { message = '', error = '', signer = null 
     ${error ? `<p class="ct-error" role="alert">${escapeHtml(error)}</p>` : ''}
     <a class="ct-button" href="/smlouva/${escapeHtml(contract.publicToken)}/overit">${signer ? 'Ověřit jiným online ID' : 'Ověřit online ID a podepsat'}</a>
   </div>`) : ''}
-  <p class="ct-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online na tomto odkazu.</p>
+  <p class="ct-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online na tomto odkazu. Smlouvy podepsané vaším online ID najdete také na stránce <a href="/smlouvy">Moje smlouvy</a>.</p>
 </main>
 <script>
   document.addEventListener('contextmenu', function (e) { if (e.target.closest('.ct-sheet-wrap')) e.preventDefault(); });
