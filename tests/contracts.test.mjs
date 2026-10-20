@@ -76,7 +76,9 @@ test('veřejná stránka bez přihlášení: stejná smlouva, podpis druhé stra
   const page = await publicGet(ctx, path);
   assert.equal(page.status, 200, 'bez cookie');
   const html = await page.text();
-  assert.match(html, /Smlouva čeká na podpis/);
+  assert.match(html, /s-interview">Čeká na podpis/);
+  assert.match(html, /class="ph-header"/, "vzhled veřejného webu");
+  assert.doesNotMatch(html, /Discord/i);
   assert.match(html, /San Andreas State Police/);
   assert.match(html, /Ověřit online ID a podepsat/);
   assert.doesNotMatch(html, /name="agree"/, 'bez ověření se formulář neukáže');
@@ -96,7 +98,7 @@ test('veřejná stránka bez přihlášení: stejná smlouva, podpis druhé stra
   assert.equal(detail.signedOnlineName, 'discord_555000111222333444', 'Discord jméno vidí jen SAMS');
   assert.ok(notificationsOf(ctx, '101').some((n) => n.kind === 'contract_signed'), 'vystavitel dostane upozornění');
   const after = await (await publicGet(ctx, path)).text();
-  assert.match(after, /Platná smlouva/);
+  assert.match(after, /s-accepted">Platná/);
   assert.match(after, /Podepsáno elektronicky/);
   assert.match(after, /ověřeno přes online ID/);
   assert.doesNotMatch(after, /discord_555/, 'veřejně se Discord jméno neukazuje');

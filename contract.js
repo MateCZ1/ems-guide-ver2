@@ -154,4 +154,16 @@
   }
 
   window.SamsContract = { render: render, fit: fit };
+
+  // the other party's page on the public website: paginate, keep it fitted,
+  // and no saving or printing of the sheet
+  function initPublic() {
+    var wrap = document.querySelector('.ph-contract-doc .ct-sheet-wrap');
+    if (!wrap) return;
+    render(wrap);
+    window.addEventListener('resize', function () { fit(wrap); });
+    document.addEventListener('contextmenu', function (e) { if (e.target.closest && e.target.closest('.ct-sheet-wrap')) e.preventDefault(); });
+    document.addEventListener('keydown', function (e) { var k = (e.key || '').toLowerCase(); if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'p')) e.preventDefault(); });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPublic); else initPublic();
 })();

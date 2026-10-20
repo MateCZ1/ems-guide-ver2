@@ -142,7 +142,7 @@ export function createPublicSite(h) {
     ['/kariera', 'Kariéra'],
     ['/kontakt', 'Kontakt'],
   ];
-  function page(env, settings, { title, path, body, description }) {
+  function page(env, settings, { title, path, body, description, head = '' }) {
     ASSET_VERSION ||= Date.now().toString(36);
     const fullTitle = title ? `${title} | ${SITE_NAME}` : `${SITE_NAME} — nemocnice a záchranná služba Los Santos`;
     const active = (href) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
@@ -156,7 +156,7 @@ export function createPublicSite(h) {
 <link rel="stylesheet" href="/public.css?v=${ASSET_VERSION}">
 <script src="/public.js?v=${ASSET_VERSION}" defer></script>
 ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
-</head><body>
+${head}</head><body>
 <a class="ph-skip" href="#obsah">Přeskočit na obsah</a>
 <div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-dot" aria-hidden="true"></span><span><b>Ohrožení života?</b> Volejte <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><span class="ph-hide-sm"> — urgentní příjem je otevřený nonstop</span></span></div></div>
 <header class="ph-header"><div class="ph-wrap ph-header-bar">
@@ -1603,5 +1603,12 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     } catch { return null; }
   }
 
-  return { route, isPublic, adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction };
+  // a page outside this module (the contract page) in the website's look
+  async function shell(env, { title, body, status = 200, head = '' }) {
+    const response = privateRespond(page(env, await loadSettings(env), { title, path: '', body, head }), status);
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return response;
+  }
+
+  return { route, isPublic, shell, idIcon: ID_ICON, adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction };
 }

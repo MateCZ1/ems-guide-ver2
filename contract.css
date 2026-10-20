@@ -25,7 +25,7 @@
 .ct-body li ol { margin-top: 1.2mm; }
 .ct-fill { padding: 0 1px; border-bottom: 1px dotted #888; background: #fff8d6; }
 .ct-fill.empty { color: #b06d00; font-style: italic; }
-.ct-public .ct-fill, .ct-final .ct-fill { border-bottom: 0; background: none; }
+.ct-public .ct-fill, .ct-final .ct-fill, .ph-contract-doc .ct-fill { border-bottom: 0; background: none; }
 .ct-signs { display: grid; grid-template-columns: 1fr 1fr; gap: 12mm; margin-top: 14mm; break-inside: avoid; }
 .ct-sign { display: grid; gap: 1.5mm; font: 9.5pt Arial, sans-serif; }
 .ct-place { color: #444; }
@@ -121,3 +121,20 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .ct-logout button { min-height: 40px; padding: 0 16px; border: 1px solid rgba(150, 177, 204, .35); border-radius: 11px; background: transparent; color: #e8eef6; font: inherit; font-weight: 700; cursor: pointer; }
 .ct-appeal label b { color: #e8eef6; font-size: 15px; }
 .ct-appeal label span { color: #9db0c6; font-weight: 400; font-size: 13.5px; }
+
+/* ---------- the other party's page on the public website ---------- */
+.ph-contract-doc .ph-wrap { display: grid; gap: 16px; }
+.ph-contract-doc .ct-sheet-wrap { overflow-x: auto; padding: 16px; border: 1px solid var(--line, #e3e9f0); border-radius: var(--r, 20px); background: var(--soft, #f3f6fa); -webkit-user-select: none; user-select: none; }
+.ph-contract-doc .ct-paper { box-shadow: 0 1px 2px rgba(11, 23, 38, .06), 0 14px 34px -14px rgba(11, 23, 38, .28); }
+.ph-contract-state { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-block: 16px; color: var(--ink-2, #33475b); font-weight: 600; }
+.ph-contract-sign { display: grid; gap: 14px; justify-items: stretch; max-width: 720px; width: 100%; justify-self: center; }
+.ph-contract-sign h2 { margin: 0; font-size: 22px; }
+.ph-contract-sign p { margin: 0; }
+.ph-contract-sign .ph-btn { justify-self: start; }
+.ph-contract-agree { display: flex; align-items: flex-start; gap: 10px; font-weight: 600; color: var(--ink, #0b1726); cursor: pointer; }
+.ph-contract-agree input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--brand, #1463ff); flex: none; }
+.ph-contract-note { text-align: center; color: var(--muted, #64748b); }
+@media print {
+  body:has(.ph-contract-doc) * { visibility: hidden !important; }
+  body:has(.ph-contract-doc)::before { content: "Tuto smlouvu nelze tisknout — je dostupná pouze online."; visibility: visible; display: block; padding: 40px; font: 16pt Arial, sans-serif; color: #000; }
+}

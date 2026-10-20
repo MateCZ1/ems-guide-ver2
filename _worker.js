@@ -11687,49 +11687,52 @@ async function visitorContracts(env, onlineId) {
 // --- public page (no login) ---
 const CONTRACT_TOKEN_RE = /^[a-f0-9]{36}$/;
 
-function contractPublicPage(contract, { message = '', error = '', signer = null } = {}) {
+// The other party's page — in the look of the public website (header, menu,
+// footer); the contract itself stays an A4 sheet.
+async function contractPublicPage(env, contract, { message = '', error = '', signer = null } = {}, status = 200) {
   const state = contractState(contract);
   const banner = {
-    awaiting: ['wait', '✍️', 'Smlouva čeká na podpis', 'Přečti si ji a pokud souhlasíš, podepiš ji dole pod smlouvou.'],
-    upcoming: ['ok', '✅', 'Podepsaná smlouva', `Platí od ${czDateLong(contract.validFrom)}.`],
-    active: contract.endKind ? ['wait', '📤', 'Pracovní poměr končí', `Posledním dnem je ${czDateLong(contract.validTo)} (${EMPLOYMENT_END_KINDS[contract.endKind] || ''}).`]
-      : ['ok', '✅', 'Platná smlouva', contract.validTo ? `Platí do ${czDateLong(contract.validTo)}.` : 'Platí na dobu neurčitou.'],
-    expired: contract.endKind ? ['bad', '⌛', 'Pracovní poměr skončil', `Posledním dnem byl ${czDateLong(contract.validTo)} (${EMPLOYMENT_END_KINDS[contract.endKind] || ''}).`]
-      : ['bad', '⌛', 'Smlouva pozbyla platnosti', `Platnost skončila ${czDateLong(contract.validTo)}.`],
-    cancelled: ['bad', '⛔', 'Smlouva byla zrušena', `Zrušena ${czDateLong(pragueDate(new Date(contract.cancelledAt)))}${contract.cancelReason ? ` — ${contract.cancelReason}` : ''}.`],
+    awaiting: ['interview', 'Čeká na podpis', 'Přečtěte si smlouvu a pokud souhlasíte, podepište ji dole pod smlouvou.'],
+    upcoming: ['accepted', 'Podepsaná', `Platí od ${czDateLong(contract.validFrom)}.`],
+    active: contract.endKind ? ['interview', 'Pracovní poměr končí', `Posledním dnem je ${czDateLong(contract.validTo)} (${EMPLOYMENT_END_KINDS[contract.endKind] || ''}).`]
+      : ['accepted', 'Platná', contract.validTo ? `Platí do ${czDateLong(contract.validTo)}.` : 'Platí na dobu neurčitou.'],
+    expired: contract.endKind ? ['rejected', 'Pracovní poměr skončil', `Posledním dnem byl ${czDateLong(contract.validTo)} (${EMPLOYMENT_END_KINDS[contract.endKind] || ''}).`]
+      : ['rejected', 'Pozbyla platnosti', `Platnost skončila ${czDateLong(contract.validTo)}.`],
+    cancelled: ['rejected', 'Zrušena', `Zrušena ${czDateLong(pragueDate(new Date(contract.cancelledAt)))}${contract.cancelReason ? ` — ${contract.cancelReason}` : ''}.`],
   }[state];
   const party = contract.partyKind === 'person';
-  return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
-<title>Smlouva ${escapeHtml(contract.number)} · San Andreas Medical Services</title><link rel="stylesheet" href="/contract.css"><script src="/contract.js"></script></head>
-<body class="ct-public"><main class="ct-shell">
-  <header class="ct-brand"><b>San Andreas Medical Services</b><span>Smlouva č. ${escapeHtml(contract.number)}</span></header>
-  <div class="ct-banner ${banner[0]}"><span aria-hidden="true">${banner[1]}</span><div><b>${escapeHtml(banner[2])}</b><p>${escapeHtml(banner[3])}</p></div></div>
-  ${message ? `<div class="ct-banner ok"><span aria-hidden="true">✔</span><div><b>${escapeHtml(message)}</b></div></div>` : ''}
+  const site = publicSite();
+  const field = (label, control) => `<label class="ph-field"><span>${label}</span>${control}</label>`;
+  const canSign = signer && (!contract.signerOnlineId || signer.id === contract.signerOnlineId);
+  const signBox = state !== 'awaiting' ? '' : canSign ? `<form class="ph-card ph-form ph-contract-sign" id="podpis" method="post">
+    <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
+    <p class="ph-visitor"><span class="ph-visitor-dot" aria-hidden="true"></span>Ověřeno přes online ID</p>
+    <p class="ph-muted">Napište své IC jméno — tak bude uvedeno ve smlouvě. Podpisem potvrzujete, že ${party ? 'souhlasíte' : `jste oprávněni jednat za ${escapeHtml(contract.partyName)} a souhlasíte`} se zněním smlouvy výše.</p>
+    ${error ? `<div class="ph-error" role="alert">${escapeHtml(error)}</div>` : ''}
+    ${field('IC jméno a příjmení', `<input name="name" required maxlength="80" value="${escapeHtml(party ? contract.partyName : contract.partyRep)}" autocomplete="off">`)}
+    ${party ? '' : field('Funkce', `<input name="role" maxlength="80" value="${escapeHtml(contract.partyRepRole)}" autocomplete="off">`)}
+    <label class="ph-contract-agree"><input type="checkbox" name="agree" value="1" required><span>Přečetl/a jsem smlouvu a souhlasím s ní.</span></label>
+    <button class="ph-btn" type="submit">Podepsat smlouvu</button>
+  </form>` : `<div class="ph-card ph-contract-sign" id="podpis">
+    <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
+    ${signer ? '<div class="ph-error" role="alert">Tuto smlouvu může podepsat jen určená osoba. Ověřili jste se jiným online ID — přihlaste se účtem, kterému byla smlouva určena.</div>' : `<p class="ph-muted">${contract.signerOnlineId ? 'Smlouvu podepisuje určená osoba.' : 'Smlouvu podepisuje zástupce druhé strany.'} Před podpisem je potřeba ověřit online ID. Ověření slouží jen k potvrzení totožnosti a nedává přístup do systému SAMS.</p>`}
+    ${error ? `<div class="ph-error" role="alert">${escapeHtml(error)}</div>` : ''}
+    <a class="ph-btn id" href="/smlouva/${escapeHtml(contract.publicToken)}/overit">${site.idIcon}${signer ? 'Ověřit jiným online ID' : 'Ověřit online ID a podepsat'}</a>
+  </div>`;
+  const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Smlouva č. ${escapeHtml(contract.number)}</p><h1>${escapeHtml(contract.title)}</h1><p class="ph-lead">${escapeHtml(contract.samsLabel)}: San Andreas Medical Services · ${escapeHtml(contract.partyLabel.toLocaleLowerCase('cs'))}: ${escapeHtml(contract.partyName)}</p></div></section>
+<section class="ph-section ph-contract-doc"><div class="ph-wrap">
+  <div class="ph-card ph-contract-state"><span class="ph-pill s-${banner[0]}">${escapeHtml(banner[1])}</span><span>${escapeHtml(banner[2])}</span></div>
+  ${message ? `<div class="ph-card ph-contract-state ph-contract-done"><span class="ph-pill s-accepted">Hotovo</span><span>${escapeHtml(message)}</span></div>` : ''}
+  ${!signBox && error ? `<div class="ph-error" role="alert">${escapeHtml(error)}</div>` : ''}
   <div class="ct-sheet-wrap">${renderContractSheet(contract)}</div>
-  ${state === 'awaiting' ? (signer && (!contract.signerOnlineId || signer.id === contract.signerOnlineId) ? `<form class="ct-signform" id="podpis" method="post">
-    <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
-    <p class="ct-verified">✔ Ověřeno přes online ID</p>
-    <p>Napiš své IC jméno — tak bude uvedeno ve smlouvě. Podpisem potvrzuješ, že ${party ? 'souhlasíš' : `jsi oprávněn/a jednat za ${escapeHtml(contract.partyName)} a souhlasíš`} se zněním smlouvy výše.</p>
-    ${error ? `<p class="ct-error" role="alert">${escapeHtml(error)}</p>` : ''}
-    <label>IC jméno a příjmení<input name="name" required maxlength="80" value="${escapeHtml(party ? contract.partyName : contract.partyRep)}" autocomplete="off"></label>
-    ${party ? '' : `<label>Funkce<input name="role" maxlength="80" value="${escapeHtml(contract.partyRepRole)}" autocomplete="off"></label>`}
-    <label class="ct-check"><input type="checkbox" name="agree" value="1" required> Přečetl/a jsem smlouvu a souhlasím s ní.</label>
-    <button type="submit">Podepsat smlouvu</button>
-  </form>` : `<div class="ct-signform" id="podpis">
-    <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
-    ${signer ? `<p class="ct-error" role="alert">Tuto smlouvu může podepsat jen určená osoba. Ověřil ses jiným online ID — přihlas se účtem, kterému byla smlouva určena.</p>` : `<p>${contract.signerOnlineId ? 'Smlouvu podepisuje určená osoba.' : 'Smlouvu podepisuje zástupce druhé strany.'} Před podpisem je potřeba ověřit online ID (přihlášení přes Discord slouží jen k ověření totožnosti a nedává přístup k systému SAMS).</p>`}
-    ${error ? `<p class="ct-error" role="alert">${escapeHtml(error)}</p>` : ''}
-    <a class="ct-button" href="/smlouva/${escapeHtml(contract.publicToken)}/overit">${signer ? 'Ověřit jiným online ID' : 'Ověřit online ID a podepsat'}</a>
-  </div>`) : ''}
-  <p class="ct-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online na tomto odkazu. Smlouvy podepsané vaším online ID najdete také na stránce <a href="/smlouvy">Moje smlouvy</a>.</p>
-</main>
-<script>
-  document.addEventListener('contextmenu', function (e) { if (e.target.closest('.ct-sheet-wrap')) e.preventDefault(); });
-  document.addEventListener('keydown', function (e) { var k = (e.key || '').toLowerCase(); if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'p')) e.preventDefault(); });
-  var wrap = document.querySelector('.ct-sheet-wrap');
-  if (window.SamsContract) { window.SamsContract.render(wrap); window.addEventListener('resize', function () { window.SamsContract.fit(wrap); }); }
-</script>
-</body></html>`;
+  ${signBox}
+  <p class="ph-small ph-contract-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online. Smlouvy podepsané vaším online ID najdete také na stránce <a href="/smlouvy">Moje smlouvy</a>.</p>
+</div></section>`;
+  return site.shell(env, { title: `Smlouva ${contract.number}`, body, status, head: '<link rel="stylesheet" href="/contract.css"><script src="/contract.js" defer></script>' });
+}
+
+async function contractNotFound(env) {
+  return publicSite().shell(env, { title: 'Smlouva nenalezena', status: 404, body: '<section class="ph-section ph-wrap ph-narrow"><h1>Smlouva nenalezena</h1><p>Odkaz je neplatný nebo smlouva už neexistuje. Smlouvy podepsané vaším online ID najdete na stránce <a href="/smlouvy">Moje smlouvy</a>.</p><p><a class="ph-btn" href="/smlouvy">Moje smlouvy</a></p></section>' });
 }
 
 function htmlPage(html, status = 200) {
@@ -11737,30 +11740,31 @@ function htmlPage(html, status = 200) {
 }
 
 async function publicContract(request, env, token) {
-  if (!env.DB || !CONTRACT_TOKEN_RE.test(token)) return htmlPage(messagePageHtml('Smlouva nenalezena', 'Odkaz je neplatný nebo smlouva už neexistuje.'), 404);
+  if (!env.DB) return htmlPage(messagePageHtml('Smlouva nenalezena', 'Odkaz je neplatný nebo smlouva už neexistuje.'), 404);
+  if (!CONTRACT_TOKEN_RE.test(token)) return contractNotFound(env);
   const row = await env.DB.prepare('SELECT * FROM contracts WHERE public_token = ?1').bind(token).first();
-  if (!row) return htmlPage(messagePageHtml('Smlouva nenalezena', 'Odkaz je neplatný nebo smlouva už neexistuje.'), 404);
+  if (!row) return contractNotFound(env);
   const contract = await attachContractPayments(env, contractFromRow(row));
   const signerRaw = cookies(request)[SIGNER_COOKIE];
   const verifiedSigner = signerRaw ? await verify(signerRaw, env.SESSION_SECRET, 'signer') : null;
   const signer = verifiedSigner && verifiedSigner.contract === token ? verifiedSigner : null;
   if (request.method !== 'POST') {
     const url = new URL(request.url);
-    return htmlPage(contractPublicPage(await attachContractCurrentPosition(env, contract), { signer, message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : '' }));
+    return contractPublicPage(env, await attachContractCurrentPosition(env, contract), { signer, message: url.searchParams.get('podepsano') === '1' && row.signed_at ? 'Smlouva je podepsaná. Děkujeme.' : '' });
   }
   // signing
   const fetchSite = request.headers.get('Sec-Fetch-Site');
   if (fetchSite && !['same-origin', 'none'].includes(fetchSite)) return htmlPage(messagePageHtml('Nepovolený požadavek', 'Smlouvu podepiš přímo na její stránce.'), 403);
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-  if (await rateLimited(env, 'LOGIN_LIMITER', ip)) return htmlPage(contractPublicPage(contract, { error: 'Příliš mnoho pokusů, zkus to za chvíli.' }), 429);
-  if (contractState(row) !== 'awaiting') return htmlPage(contractPublicPage(contract, { error: 'Tuhle smlouvu už podepsat nejde.' }), 400);
-  if (!signer) return htmlPage(contractPublicPage(contract, { error: 'Ověření online ID vypršelo nebo chybí. Ověř se prosím znovu.' }), 403);
-  if (row.signer_online_id && signer.id !== row.signer_online_id) return htmlPage(contractPublicPage(contract, { signer }), 403);
+  if (await rateLimited(env, 'LOGIN_LIMITER', ip)) return contractPublicPage(env, contract, { error: 'Příliš mnoho pokusů, zkuste to za chvíli.' }, 429);
+  if (contractState(row) !== 'awaiting') return contractPublicPage(env, contract, { error: 'Tuhle smlouvu už podepsat nejde.' }, 400);
+  if (!signer) return contractPublicPage(env, contract, { error: 'Ověření online ID vypršelo nebo chybí. Ověřte se prosím znovu.' }, 403);
+  if (row.signer_online_id && signer.id !== row.signer_online_id) return contractPublicPage(env, contract, { signer }, 403);
   const form = await request.formData().catch(() => null);
   const name = String(form?.get('name') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
   const role = String(form?.get('role') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
-  if (form?.get('agree') !== '1') return htmlPage(contractPublicPage(contract, { signer, error: 'Pro podpis je potřeba zaškrtnout souhlas se smlouvou.' }), 400);
-  if (name.length < 3) return htmlPage(contractPublicPage(contract, { signer, error: 'Napiš své IC jméno a příjmení.' }), 400);
+  if (form?.get('agree') !== '1') return contractPublicPage(env, contract, { signer, error: 'Pro podpis je potřeba zaškrtnout souhlas se smlouvou.' }, 400);
+  if (name.length < 3) return contractPublicPage(env, contract, { signer, error: 'Napište své IC jméno a příjmení.' }, 400);
   const nowIso = new Date().toISOString();
   const updated = await env.DB.prepare('UPDATE contracts SET signed_at = ?2, signed_name = ?3, signed_role = ?4, signed_online_id = ?5, signed_online_name = ?6 WHERE id = ?1 AND signed_at IS NULL AND cancelled_at IS NULL')
     .bind(row.id, nowIso, name, role || null, signer.id, signer.username || null).run();
