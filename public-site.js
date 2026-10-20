@@ -134,7 +134,14 @@ export function createPublicSite(h) {
     ${turnstileOn(env) ? `<div class="cf-turnstile" data-sitekey="${esc(String(env.TURNSTILE_SITE_KEY).trim())}" data-language="cs"></div>` : ''}`;
 
   // ---------- page shell ----------
-  const NAV = [['/', 'Domů'], ['/aktuality', 'Aktuality'], ['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení'], ['/kariera', 'Kariéra'], ['/stiznosti', 'Stížnosti a pochvaly'], ['/cenik', 'Ceník'], ['/kontakt', 'Kontakt'], ['/stav', 'Stav žádosti']];
+  // the top menu: links, and groups that open a small menu (on phones they're listed in place)
+  const NAV = [
+    ['/aktuality', 'Aktuality'],
+    { label: 'O nemocnici', items: [['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení']] },
+    { label: 'Pro pacienty', items: [['/cenik', 'Ceník'], ['/stiznosti', 'Stížnosti a pochvaly']] },
+    ['/kariera', 'Kariéra'],
+    ['/kontakt', 'Kontakt'],
+  ];
   function page(env, settings, { title, path, body, description }) {
     ASSET_VERSION ||= Date.now().toString(36);
     const fullTitle = title ? `${title} | ${SITE_NAME}` : `${SITE_NAME} — nemocnice a záchranná služba Los Santos`;
@@ -155,7 +162,12 @@ ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v
 <header class="ph-header"><div class="ph-wrap ph-header-bar">
   <a class="ph-brand" href="/"><img src="/assets/server-icon.png" alt="" width="40" height="40"><span><b>Pillbox Hill</b><small>Medical Center</small></span></a>
   <input type="checkbox" id="ph-menu" class="ph-menu-toggle" aria-label="Menu"><label for="ph-menu" class="ph-menu-btn" aria-hidden="true"><span></span></label>
-  <nav class="ph-nav" aria-label="Hlavní menu">${NAV.filter(([href]) => href !== '/').map(([href, label]) => `<a href="${href}"${active(href) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}<a class="ph-staff" href="/intranet">Pro zaměstnance</a></nav>
+  <nav class="ph-nav" aria-label="Hlavní menu">${NAV.map((entry, index) => {
+    const link = ([href, label]) => `<a href="${href}"${active(href) ? ' aria-current="page"' : ''}>${label}</a>`;
+    if (Array.isArray(entry)) return link(entry);
+    const open = entry.items.some(([href]) => active(href));
+    return `<div class="ph-dd${open ? ' is-current' : ''}"><button type="button" class="ph-dd-btn" aria-expanded="false" aria-controls="ph-dd-${index}">${entry.label}<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="ph-dd-menu" id="ph-dd-${index}">${entry.items.map(link).join('')}</div></div>`;
+  }).join('')}<span class="ph-nav-actions"><a class="ph-status-btn" href="/stav"${active('/stav') ? ' aria-current="page"' : ''}>Stav žádosti</a><a class="ph-staff" href="/intranet">Pro zaměstnance</a></span></nav>
 </div></header>
 <main id="obsah">${body}</main>
 <footer class="ph-footer"><div class="ph-wrap ph-foot-cta">

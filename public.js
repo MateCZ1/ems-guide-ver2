@@ -54,3 +54,21 @@
     if (none) none.hidden = !words.length || sections.some((section) => !section.hidden);
   });
 })();
+
+// top menu groups: open on click too (touch screens, keyboard); Esc or a click elsewhere closes
+(() => {
+  const groups = [...document.querySelectorAll('.ph-dd')];
+  if (!groups.length) return;
+  const close = (except) => groups.forEach((group) => { if (group !== except) { delete group.dataset.open; group.querySelector('.ph-dd-btn')?.setAttribute('aria-expanded', 'false'); } });
+  groups.forEach((group) => {
+    const button = group.querySelector('.ph-dd-btn');
+    button?.addEventListener('click', () => {
+      const open = !group.dataset.open;
+      close(group);
+      if (open) group.dataset.open = '1'; else delete group.dataset.open;
+      button.setAttribute('aria-expanded', String(open));
+    });
+  });
+  document.addEventListener('click', (event) => { if (!event.target.closest('.ph-dd')) close(); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+})();
