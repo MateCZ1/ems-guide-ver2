@@ -6171,7 +6171,7 @@
         <span class="promo-status ${cls}">${escapeHtml(label)}</span>
       </div>
       <div class="ct-link-box">
-        <div><b>Odkaz pro druhou stranu</b><small>Otevře se bez přihlášení, ve stejné podobě jako tady.${c.state === 'awaiting' ? ' Druhá strana na něm smlouvu podepíše po ověření online ID a napíše své IC jméno.' : ''} Stáhnout ani vytisknout ji tam nejde.</small></div>
+        <div><b>Odkaz pro druhou stranu</b><small>Otevře se bez přihlášení, ve stejné podobě jako tady.${c.state === 'awaiting' ? ' Druhá strana na něm smlouvu podepíše po ověření online ID a napíše své jméno.' : ''} Stáhnout ani vytisknout ji tam nejde.</small></div>
         <input type="text" readonly value="${escapeHtml(data.publicUrl)}" aria-label="Odkaz na smlouvu">
         <div class="ct-actions">
           <button type="button" class="btn primary small" data-ct-copy>Kopírovat odkaz</button>

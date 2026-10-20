@@ -11712,11 +11712,12 @@ async function contractPublicPage(env, contract, { message = '', error = '', sig
   const signBox = state !== 'awaiting' ? '' : canSign ? `<form class="ph-card ph-form ph-contract-sign" id="podpis" method="post">
     <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
     <p class="ph-visitor"><span class="ph-visitor-dot" aria-hidden="true"></span>Ověřeno přes online ID</p>
-    <p class="ph-muted">Napište své IC jméno — tak bude uvedeno ve smlouvě. Podpisem potvrzujete, že ${party ? 'souhlasíte' : `jste oprávněni jednat za ${escapeHtml(contract.partyName)} a souhlasíte`} se zněním smlouvy výše.</p>
+    <p class="ph-muted">Napište své jméno a příjmení — tak bude uvedeno ve smlouvě. Podpisem potvrzujete, že ${party ? 'souhlasíte' : `jste oprávněni jednat za ${escapeHtml(contract.partyName)} a souhlasíte`} se zněním smlouvy výše.</p>
     ${error ? `<div class="ph-error" role="alert">${escapeHtml(error)}</div>` : ''}
-    ${field('IC jméno a příjmení', `<input name="name" required maxlength="80" value="${escapeHtml(party ? contract.partyName : contract.partyRep)}" autocomplete="off">`)}
+    ${field('Jméno a příjmení', `<input name="name" required maxlength="80" value="${escapeHtml(party ? contract.partyName : contract.partyRep)}" autocomplete="off">`)}
     ${party ? '' : field('Funkce', `<input name="role" maxlength="80" value="${escapeHtml(contract.partyRepRole)}" autocomplete="off">`)}
-    <label class="ph-contract-agree"><input type="checkbox" name="agree" value="1" required><span>Přečetl/a jsem smlouvu a souhlasím s ní.</span></label>
+    <label class="ph-contract-agree"><input type="checkbox" name="agree" value="1" required><span>Přečetl/a jsem smlouvu, souhlasím s ní a potvrzuji, že jsem uvedl/a své správné jméno.</span></label>
+    <p class="ph-small ph-muted">Za správnost uvedeného jména odpovídá podepisující. Totožnost podepisujícího je ověřena přes online ID, a proto SAMS nenese odpovědnost za nesprávně nebo neúplně uvedené jméno. Smlouva je platná i v případě chybně uvedeného jména a zavazuje osobu, jejíž online ID bylo při podpisu ověřeno.</p>
     <button class="ph-btn" type="submit">Podepsat smlouvu</button>
   </form>` : `<div class="ph-card ph-contract-sign" id="podpis">
     <h2>Podpis druhé smluvní strany (${escapeHtml(contract.partyShort)})</h2>
@@ -11769,7 +11770,7 @@ async function publicContract(request, env, token) {
   const name = String(form?.get('name') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
   const role = String(form?.get('role') || '').replace(/\s+/g, ' ').slice(0, 80).trim();
   if (form?.get('agree') !== '1') return contractPublicPage(env, contract, { signer, error: 'Pro podpis je potřeba zaškrtnout souhlas se smlouvou.' }, 400);
-  if (name.length < 3) return contractPublicPage(env, contract, { signer, error: 'Napište své IC jméno a příjmení.' }, 400);
+  if (name.length < 3) return contractPublicPage(env, contract, { signer, error: 'Napište své jméno a příjmení.' }, 400);
   const nowIso = new Date().toISOString();
   const updated = await env.DB.prepare('UPDATE contracts SET signed_at = ?2, signed_name = ?3, signed_role = ?4, signed_online_id = ?5, signed_online_name = ?6 WHERE id = ?1 AND signed_at IS NULL AND cancelled_at IS NULL')
     .bind(row.id, nowIso, name, role || null, signer.id, signer.username || null).run();
