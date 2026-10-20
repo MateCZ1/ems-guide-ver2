@@ -103,7 +103,7 @@ export function createCertificates(h) {
       const name = line(input.name, 150);
       if (name.length < 3) return h.json({ ok: false, error: 'Napiš název kurzu.' }, 400);
       const months = Math.round(Number(input.validityMonths) || 0);
-      if (months < 0 || months > 120) return h.json({ ok: false, error: 'Platnost je 0–120 měsíců (0 = bez omezení).' }, 400);
+      if (months < 0 || months > 12) return h.json({ ok: false, error: 'Platnost je 1–12 měsíců, nebo bez omezení.' }, 400);
       const departmentId = String(input.departmentId || '').trim();
       if (departmentId && !(await env.DB.prepare('SELECT 1 AS x FROM roster_departments WHERE id = ?1').bind(departmentId).first())) return h.json({ ok: false, error: 'Neznámé oddělení.' }, 400);
       const values = [name, text(input.description, 1500) || null, months, departmentId || null, nowIso(), session.displayName || null];

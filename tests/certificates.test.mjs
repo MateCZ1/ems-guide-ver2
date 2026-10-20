@@ -26,7 +26,7 @@ test('kurzy zakládá vedení; certifikát vystaví admin i Chief oddělení kur
   const chief = await login(ctx, '3', READER);   // Chief of kardiotest
   const member = await login(ctx, '2', READER);
   assert.equal((await call(ctx, chief, 'POST', '/api/certificate-courses', { name: 'Kurz první pomoci' })).status, 403, 'kurzy jen vedení');
-  const course = (await call(ctx, admin, 'POST', '/api/certificate-courses', { name: 'Kurz první pomoci pro veřejnost', description: 'KPR, zástava krvácení', validityMonths: 24, departmentId: 'kardiotest' })).body;
+  const course = (await call(ctx, admin, 'POST', '/api/certificate-courses', { name: 'Kurz první pomoci pro veřejnost', description: 'KPR, zástava krvácení', validityMonths: 12, departmentId: 'kardiotest' })).body;
   const adminOnly = (await call(ctx, admin, 'POST', '/api/certificate-courses', { name: 'Kurz pro velitele', validityMonths: 0 })).body;
 
   const made = await call(ctx, chief, 'POST', '/api/certificates', { courseId: course.id, holderName: 'John Smith', holderOnlineId: '555666777888999', completedOn: '2026-10-10' });
@@ -39,7 +39,7 @@ test('kurzy zakládá vedení; certifikát vystaví admin i Chief oddělení kur
 
   const list = (await call(ctx, chief, 'GET', '/api/certificates?departmentId=kardiotest')).body;
   assert.equal(list.certificates.length, 1);
-  assert.equal(list.certificates[0].validTo, '2028-10-10', 'platnost 2 roky od absolvování');
+  assert.equal(list.certificates[0].validTo, '2027-10-10', 'platnost 12 měsíců od absolvování');
   assert.equal(list.canManageCourses, false);
   assert.equal((await call(ctx, chief, 'GET', '/api/certificates?departmentId=chirurgtest')).status, 403);
   assert.equal((await call(ctx, chief, 'GET', '/api/certificates')).status, 403, 'celý přehled jen vedení');
@@ -49,7 +49,8 @@ test('kurzy zakládá vedení; certifikát vystaví admin i Chief oddělení kur
   assert.match(text, /John Smith/);
   assert.match(text, /Kurz první pomoci pro veřejnost/);
   assert.match(text, /Carla Chief/, 'podpis toho, kdo vystavil');
-  assert.match(text, /10\. 10\. 2028/);
+  assert.match(text, /10\. 10\. 2027/);
+  assert.equal((await call(ctx, admin, 'POST', '/api/certificate-courses', { name: 'Dlouhý kurz', validityMonths: 24 })).status, 400, 'nejvýš 12 měsíců');
 });
 
 test('veřejný odkaz bez přihlášení, zrušení a Moje smlouvy a certifikáty', async () => {

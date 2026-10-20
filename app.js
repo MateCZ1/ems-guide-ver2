@@ -6331,7 +6331,7 @@
   // One view for Administrace → Certifikáty (everything) and for a department
   // page (only that department's courses, for its Chief).
   const CERT_STATES = { valid: ['Platný', 'approved'], expired: ['Platnost skončila', 'rejected'], revoked: ['Zrušený', 'rejected'] };
-  const CERT_VALIDITY = [[0, 'bez omezení'], [6, '6 měsíců'], [12, '1 rok'], [24, '2 roky'], [36, '3 roky'], [60, '5 let']];
+  const CERT_VALIDITY = [[0, 'bez omezení'], ...Array.from({ length: 12 }, (_, i) => [i + 1, `${i + 1} ${i === 0 ? 'měsíc' : i < 4 ? 'měsíce' : 'měsíců'}`])];
   let certOpenId = null;
   let certDraft = null;
   let certCourseEditing = null;
