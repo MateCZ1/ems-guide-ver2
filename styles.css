@@ -4138,7 +4138,7 @@ html { scrollbar-gutter: stable; }
 .dp-chief-copy .dp-chief-shared { color: var(--accent); font-weight: 600; }
 
 /* Fotky zaměstnanců: Moje + Administrace */
-.me-photo { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 20px; margin: 14px 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
+.me-photo { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 20px; max-width: 900px; box-sizing: border-box; margin: 0 0 18px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
 .me-photo-pics { display: flex; gap: 12px; }
 .me-photo-pics figure, .sp-pics figure { display: grid; gap: 4px; margin: 0; justify-items: center; }
 .me-photo-pics figcaption, .sp-pics figcaption { color: var(--muted); font-size: 11.5px; font-weight: 600; }
