@@ -11300,7 +11300,7 @@
       <input type="file" id="dfFile" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf">
       <input type="text" id="dfFileTitle" maxlength="160" placeholder="Název (nepovinné), např. Certifikát ACLS">
       <label class="dt-check"><input type="checkbox" id="dfFileShared"> Vidí i zaměstnanec</label>
-      <small class="df-meta">Obrázek nebo PDF, nejvýš 5 MB.</small>
+      <small class="df-meta">Obrázek nebo PDF, nejvýš ${departmentPageCache.canEdit ? 20 : 5} MB.</small>
       <div class="ct-actions"><button type="button" class="btn primary small" id="dfFileSave">Nahrát</button><button type="button" class="btn ghost small" data-df-cancel>Zrušit</button></div>
     </form>`;
     body.innerHTML = `
@@ -13242,7 +13242,7 @@
     const file = input.files && input.files[0];
     if (!file) return;
     const sectionId = input.dataset.deptAttachmentUpload;
-    if (file.size > 5 * 1024 * 1024) { alert('Soubor je moc velký (max 5 MB).'); input.value = ''; return; }
+    if (file.size > 20 * 1024 * 1024) { alert('Soubor je moc velký (max 20 MB).'); input.value = ''; return; }
     const formData = new FormData();
     formData.append('departmentId', departmentPageCache.id);
     formData.append('sectionId', sectionId);

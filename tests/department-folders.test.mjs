@@ -50,6 +50,23 @@ test('složky zaměstnanců: chief píše poznámky a soubory, člen vidí jen s
   const uploaded = await worker.fetch(new Request('https://ems.test/api/department/folder/file', { method: 'POST', body: form, headers: { Cookie: chief, Origin: 'https://ems.test' } }), ctx.env, { waitUntil() {} });
   assert.equal(uploaded.status, 200);
 
+  // size: a Chief up to 20 MB, a deputy with the "people" right up to 5 MB
+  const sized = (cookie, megabytes) => {
+    const big = new FormData();
+    big.append('departmentId', 'surg');
+    big.append('discordId', MEMBER);
+    big.append('file', new File([new Uint8Array(megabytes * 1024 * 1024)], 'smernice.pdf', { type: 'application/pdf' }));
+    return worker.fetch(new Request('https://ems.test/api/department/folder/file', { method: 'POST', body: big, headers: { Cookie: cookie, Origin: 'https://ems.test' } }), ctx.env, { waitUntil() {} });
+  };
+  const keysBefore = new Set(ctx.env.DEPT_FILES.store.keys());
+  ctx.db.prepare("INSERT INTO department_deputies (department_id, discord_id, rights, appointed_at) VALUES ('surg', ?, '[\"people\"]', ?)").run(OTHER, now);
+  assert.equal((await sized(chief, 15)).status, 200, 'Chief: 15 MB PDF projde');
+  assert.equal((await sized(chief, 21)).status, 400, 'Chief: nad 20 MB ne');
+  assert.equal((await sized(other, 6)).status, 400, 'zástupce: nad 5 MB ne');
+  ctx.db.prepare("DELETE FROM department_member_items WHERE kind = 'file' AND title != 'Certifikát ACLS'").run();
+  ctx.db.prepare("DELETE FROM department_deputies WHERE discord_id = ?").run(OTHER);
+  for (const key of [...ctx.env.DEPT_FILES.store.keys()]) if (!keysBefore.has(key)) ctx.env.DEPT_FILES.store.delete(key);
+
   const chiefView = (await call(ctx, chief, 'GET', `/api/department/folder?departmentId=surg&discordId=${MEMBER}`)).body;
   assert.equal(chiefView.items.length, 3);
   const mine = (await call(ctx, reader, 'GET', '/api/department/folder?departmentId=surg')).body;

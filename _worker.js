@@ -5536,6 +5536,8 @@ async function departmentsOverview(env, session) {
 // then the member sees the item in "Moje složka". Folders outlive membership
 // (a former member's folder stays for the record).
 const DEPT_FOLDER_FILE_MAX_BYTES = 5 * 1024 * 1024;
+// a department's Chief (and leadership) may upload bigger files — mostly PDFs
+const DEPT_CHIEF_FILE_MAX_BYTES = 20 * 1024 * 1024;
 
 function folderItemView(row) {
   return {
@@ -5626,7 +5628,8 @@ async function uploadDepartmentFolderFile(request, env, session) {
   if (!(await canDepartment(env, session, departmentId, 'people'))) return json({ ok: false, error: 'Do složek zaměstnanců přidává jen Chief oddělení.' }, 403);
   if (!(file instanceof File)) return json({ ok: false, error: 'Chybí soubor.' }, 400);
   if (!DEPT_ATTACHMENT_ALLOWED_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen obrázky (PNG/JPEG/WEBP/GIF) nebo PDF.' }, 400);
-  if (file.size > DEPT_FOLDER_FILE_MAX_BYTES) return json({ ok: false, error: 'Soubor je moc velký (max 5 MB).' }, 400);
+  const chief = await canEditDepartment(env, session, departmentId);
+  if (file.size > (chief ? DEPT_CHIEF_FILE_MAX_BYTES : DEPT_FOLDER_FILE_MAX_BYTES)) return json({ ok: false, error: `Soubor je moc velký (max ${chief ? 20 : 5} MB).` }, 400);
   const known = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(discordId, departmentId).first();
   if (!known) return json({ ok: false, error: 'Člověk není v tomhle oddělení.' }, 404);
   const id = crypto.randomUUID();
@@ -6265,7 +6268,6 @@ async function canManageTest(env, session, testRow) {
 // small and simple: no thumbnails/resizing, no per-file access log, just
 // upload/list/serve/delete gated the same way sections already are
 // (canEditDepartment to change, canViewDepartment to read/download).
-const DEPT_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024; // 5 MB — plenty for a photo or a short PDF, small enough to stay comfortably inside R2's free tier
 const DEPT_ATTACHMENT_ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf']);
 
 async function deleteAttachmentsForSection(env, sectionId) {
@@ -6296,7 +6298,8 @@ async function uploadDepartmentSectionAttachment(request, env, session) {
   const section = await env.DB.prepare('SELECT id FROM department_sections WHERE id = ?1 AND department_id = ?2').bind(sectionId, departmentId).first();
   if (!section) return json({ ok: false, error: 'Sekce nenalezena.' }, 404);
   if (!DEPT_ATTACHMENT_ALLOWED_TYPES.has(file.type)) return json({ ok: false, error: 'Povolené jsou jen obrázky (PNG/JPEG/WEBP/GIF) nebo PDF.' }, 400);
-  if (file.size > DEPT_ATTACHMENT_MAX_BYTES) return json({ ok: false, error: 'Soubor je moc velký (max 5 MB).' }, 400);
+  // only a Chief or leadership gets here, so the Chief limit applies
+  if (file.size > DEPT_CHIEF_FILE_MAX_BYTES) return json({ ok: false, error: 'Soubor je moc velký (max 20 MB).' }, 400);
 
   const id = crypto.randomUUID();
   const filename = String(file.name || 'soubor').slice(0, 180);

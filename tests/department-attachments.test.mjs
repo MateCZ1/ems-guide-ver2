@@ -178,7 +178,10 @@ test('chief smí nahrát přílohu jen k sekci svého oddělení; typ a velikost
   const wrongType = await uploadCall(env, chief, { departmentId: 'cardiology', sectionId: 'sec-1', filename: 'script.exe', type: 'application/x-msdownload', bytes: new Uint8Array([1]) });
   assert.equal(wrongType.status, 400);
 
-  const tooBig = await uploadCall(env, chief, { departmentId: 'cardiology', sectionId: 'sec-1', filename: 'big.png', type: 'image/png', bytes: new Uint8Array(5 * 1024 * 1024 + 1) });
+  // a Chief may upload up to 20 MB (mostly PDFs)
+  const bigPdf = await uploadCall(env, chief, { departmentId: 'cardiology', sectionId: 'sec-1', filename: 'smernice.pdf', type: 'application/pdf', bytes: new Uint8Array(12 * 1024 * 1024) });
+  assert.equal(bigPdf.status, 200, 'Chief: 12 MB PDF projde');
+  const tooBig = await uploadCall(env, chief, { departmentId: 'cardiology', sectionId: 'sec-1', filename: 'big.png', type: 'image/png', bytes: new Uint8Array(20 * 1024 * 1024 + 1) });
   assert.equal(tooBig.status, 400);
 
   const wrongDept = await uploadCall(env, chief, { departmentId: 'surgery', sectionId: 'sec-2', filename: 'foto.png', type: 'image/png', bytes: new Uint8Array([1]) });
