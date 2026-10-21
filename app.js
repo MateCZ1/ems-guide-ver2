@@ -818,6 +818,7 @@
       <a class="nav-link" href="#scenarios" data-special="scenarios"><span>${icon('compass')}</span>Modelové situace</a>
       <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
       <div class="nav-heading">Ostatní</div>
+      ${state.isNewsEditor ? `<a class="nav-link" href="#newsroom" data-special="newsroom"><span>${icon('megaphone')}</span>Aktuality na web</a>` : ''}
       <a class="nav-link" href="#changelog" data-special="changelog"><span>${icon('star')}</span>Co je nového</a>
       <a class="nav-link" href="#help" data-special="help"><span>${icon('help')}</span>Nápověda</a>
       <a class="nav-link" href="/" target="_blank" rel="noopener"><span>${icon('home')}</span>Web nemocnice ↗</a>
@@ -2483,6 +2484,7 @@
     else if (type === 'practice') renderPracticeMenu();
     else if (type === 'myactivity') renderMyActivity();
     else if (type === 'mybonuses') renderMyBonuses();
+    else if (type === 'newsroom') renderNewsroomPage();
     else if (type === 'duty') renderMyDuty();
     else if (type === 'scenarios') renderScenariosList();
     else if (type === 'board') renderDepartmentBoard();
@@ -9345,7 +9347,7 @@
       const response = await fetch('/api/admin/public', { credentials: 'same-origin', cache: 'no-store' });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst veřejný web.');
-      if (tab === 'news') renderPublicNews(list, data);
+      if (tab === 'news') renderNewsroom(list);
       else if (tab === 'people') renderPublicPeople(list, data);
       else if (tab === 'positions') renderPublicPositions(list, data);
       else renderPublicTexts(list, data);
@@ -9442,50 +9444,137 @@
   }
 
   // --- aktuality ---
-  let pwEditing = null;
-  function renderPublicNews(list, data) {
-    const editing = pwEditing ? data.news.find((n) => n.id === pwEditing) : null;
-    const formHtml = `<form class="pw-card pw-form pw-news-form" id="pwNewsForm">
-        <h3>${editing ? 'Upravit článek' : 'Nový článek'}</h3>
-        <label class="wide">Nadpis<input name="title" required maxlength="160" value="${escapeHtml(editing?.title || '')}"></label>
-        <label>Rubrika <small>např. Záchranná služba, Akce, Pro pacienty</small><input name="category" maxlength="40" value="${escapeHtml(editing?.category || '')}"></label>
-        <label class="wide">Perex <small>krátké shrnutí pod nadpisem a v náhledu</small><textarea name="perex" maxlength="300" rows="2">${escapeHtml(editing?.perex || '')}</textarea></label>
-        <label class="wide">Text článku<textarea name="body" class="pw-news-body" maxlength="30000" rows="12" required>${escapeHtml(editing?.body || '')}</textarea></label>
-        <label class="pw-check"><input type="checkbox" name="published"${editing?.published ? ' checked' : ''}> Zveřejnit na webu</label>
-        <div class="wide pw-save">
-          <button type="submit" class="btn primary small">${editing ? 'Uložit změny' : 'Uložit článek'}</button>
-          ${editing ? `<button type="button" class="btn ghost small" id="pwNewsCancel">Zrušit úpravy</button>${pwPhotoInput('news', editing.id, editing.coverUrl ? 'Vyměnit titulní fotku' : 'Nahrát titulní fotku')}` : '<small>Titulní fotku nahraješ po uložení.</small>'}
+  // Aktuality na veřejný web — one view for editors (the "Redaktor" Discord
+  // role: own articles, sent for approval while approval is on) and for
+  // leadership (everything, approves, sets the role).
+  let newsEditing = null;
+  async function renderNewsroom(host) {
+    host.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
+    let data;
+    try {
+      data = await fetchJson('/api/newsroom');
+    } catch (error) {
+      host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const again = () => renderNewsroom(host);
+    const editing = newsEditing === 'new' ? {} : newsEditing ? data.news.find((n) => n.id === newsEditing) : null;
+    const pending = data.news.filter((n) => n.review === 'pending');
+    const stateOf = (n) => (n.published ? ['Na webu', 'approved'] : n.review === 'pending' ? ['Čeká na schválení', 'pending'] : n.review === 'returned' ? ['Vráceno k úpravě', 'rejected'] : ['Koncept', '']);
+    const publishLabel = data.direct ? 'Zveřejnit na webu' : 'Odeslat ke schválení';
+    host.innerHTML = `
+      ${data.admin ? `<section class="pw-card nr-settings" id="nrSettings">
+        <h3>Redaktoři</h3>
+        <p class="exp-muted">Lidé s touto rolí na Discordu můžou psát aktuality na web (vidí jen svoje články). Role se načte při přihlášení — po přidělení se redaktor musí na web přihlásit znovu.</p>
+        <div class="nr-settings-row">
+          <label>Discord role<select id="nrRole"><option value="">— nikdo (jen vedení) —</option>${data.role ? `<option value="${escapeHtml(data.role)}" selected>načítám…</option>` : ''}</select></label>
+          <label class="pw-check"><input type="checkbox" id="nrApproval"${data.approval ? ' checked' : ''}> Články redaktorů schvaluje vedení</label>
+          <button type="button" class="btn primary small" id="nrSettingsSave">Uložit</button>
         </div>
-        ${editing?.coverUrl ? `<img class="pw-cover" src="${escapeHtml(editing.coverUrl)}" alt="">` : ''}
-      </form>`;
-    list.innerHTML = `
-      <div class="pw-toolbar">${pwOpenLink('/aktuality', 'Aktuality na webu')}</div>
-      ${formHtml}
-      <div class="pw-list">${data.news.length ? data.news.map((n) => `
-        <div class="pw-row">
+      </section>` : ''}
+      ${data.admin && pending.length ? `<div class="leave-banner warn"><b>${czechCount(pending.length, 'článek čeká', 'články čekají', 'článků čeká')} na schválení.</b><span>Najdeš ${pending.length === 1 ? 'ho' : 'je'} nahoře v seznamu.</span></div>` : ''}
+      ${!data.admin && !data.direct ? '<p class="exp-muted nr-note">Než se tvůj článek objeví na webu, schválí ho vedení. Dostaneš upozornění, až bude venku nebo když ho vrátí k úpravě.</p>' : ''}
+      <div class="pw-toolbar">${editing ? '' : '<button type="button" class="btn primary small" data-nr-new>+ Nový článek</button>'}${pwOpenLink('/aktuality', 'Aktuality na webu')}</div>
+      ${editing ? `<form class="pw-card pw-form pw-news-form" id="nrForm" onsubmit="return false">
+        <h3>${editing.id ? 'Upravit článek' : 'Nový článek'}</h3>
+        ${editing.review === 'returned' && editing.reviewNote ? `<p class="wide nr-returned"><b>Vedení vrátilo k úpravě${editing.reviewedBy ? ` (${escapeHtml(editing.reviewedBy)})` : ''}:</b> ${escapeHtml(editing.reviewNote)}</p>` : ''}
+        ${editing.published && !data.direct ? '<p class="wide nr-returned">Článek je na webu. Když ho upravíš a odešleš, stáhne se z webu, dokud úpravu neschválí vedení.</p>' : ''}
+        <label class="wide">Nadpis<input name="title" required maxlength="160" value="${escapeHtml(editing.title || '')}"></label>
+        <label>Rubrika <small>např. Záchranná služba, Akce, Pro pacienty</small><input name="category" maxlength="40" value="${escapeHtml(editing.category || '')}"></label>
+        <label class="wide">Perex <small>krátké shrnutí pod nadpisem a v náhledu</small><textarea name="perex" maxlength="300" rows="2">${escapeHtml(editing.perex || '')}</textarea></label>
+        <label class="wide">Text článku<textarea name="body" class="pw-news-body" maxlength="30000" rows="12" required>${escapeHtml(editing.body || '')}</textarea></label>
+        <div class="wide pw-save">
+          <button type="button" class="btn primary small" data-nr-save="publish">${publishLabel}</button>
+          <button type="button" class="btn ghost small" data-nr-save="draft">${editing.published ? 'Uložit a stáhnout z webu' : 'Uložit jako koncept'}</button>
+          <button type="button" class="btn ghost small" data-nr-cancel>Zrušit</button>
+          ${editing.id ? `<label class="btn ghost small pw-upload">${editing.coverUrl ? 'Vyměnit titulní fotku' : 'Nahrát titulní fotku'}<input type="file" accept="image/png,image/jpeg,image/webp" id="nrCover" hidden></label>` : '<small>Titulní fotku nahraješ po prvním uložení.</small>'}
+        </div>
+        <p class="content-editor-error wide" id="nrError" role="alert" hidden></p>
+        ${editing.coverUrl ? `<img class="pw-cover" src="${escapeHtml(editing.coverUrl)}" alt="">` : ''}
+      </form>` : ''}
+      <div class="pw-list">${data.news.length ? data.news.map((n) => {
+        const [label, cls] = stateOf(n);
+        return `<div class="pw-row">
           ${n.coverUrl ? `<img src="${escapeHtml(n.coverUrl)}" alt="">` : '<span class="pw-thumb"></span>'}
-          <div><b>${escapeHtml(n.title)}</b><small>${n.published ? `Zveřejněno ${escapeHtml(pwDate(n.publishedAt))}` : 'Koncept — na webu není'}${n.category ? ` · ${escapeHtml(n.category)}` : ''} · ${escapeHtml(n.createdByName)}</small></div>
+          <div><b>${escapeHtml(n.title)}</b><small><span class="promo-status ${cls}">${label}</span> ${n.published ? `· ${escapeHtml(pwDate(n.publishedAt))} ` : ''}${n.category ? `· ${escapeHtml(n.category)} ` : ''}· ${escapeHtml(n.authorName || '—')}</small>
+            ${n.review === 'returned' && n.reviewNote ? `<small class="nr-row-note">Připomínka: ${escapeHtml(n.reviewNote)}</small>` : ''}</div>
           <div class="pw-row-actions">
+            ${data.admin && n.review === 'pending' ? `<button type="button" class="btn primary small" data-nr-approve="${escapeHtml(n.id)}">Schválit a zveřejnit</button><button type="button" class="btn ghost small" data-nr-return="${escapeHtml(n.id)}">Vrátit k úpravě</button>` : ''}
             ${n.published ? pwOpenLink(`/aktuality/${n.slug}`, 'Zobrazit') : ''}
-            <button type="button" class="btn ghost small" data-pw-edit="${escapeHtml(n.id)}">Upravit</button>
-            <button type="button" class="btn ghost small danger" data-pw-delete="${escapeHtml(n.id)}">Smazat</button>
+            ${data.admin || n.mine ? `<button type="button" class="btn ghost small" data-nr-edit="${escapeHtml(n.id)}">Upravit</button>` : ''}
+            ${n.published && (data.admin || n.mine) ? `<button type="button" class="btn ghost small" data-nr-unpublish="${escapeHtml(n.id)}">Stáhnout z webu</button>` : ''}
+            ${data.admin || (n.mine && !n.published) ? `<button type="button" class="btn ghost small danger" data-nr-delete="${escapeHtml(n.id)}">Smazat</button>` : ''}
           </div>
-        </div>`).join('') : '<div class="empty-card">Zatím žádné články.</div>'}</div>`;
-    const form = $('#pwNewsForm');
-    enhanceMarkdownEditor(form, 'textarea.pw-news-body');
-    form.onsubmit = async (event) => {
-      event.preventDefault();
-      const f = form.elements;
-      try {
-        await postJson('/api/admin/public/news', { id: editing?.id, title: f.title.value, category: f.category.value, perex: f.perex.value, body: f.body.value, published: f.published.checked });
-        showToast(f.published.checked ? 'Článek je na webu.' : 'Koncept uložen.');
-        pwEditing = null; pwReload();
-      } catch (error) { pwFail(error); }
-    };
-    $('#pwNewsCancel') && ($('#pwNewsCancel').onclick = () => { pwEditing = null; pwReload(); });
-    $$('[data-pw-edit]', list).forEach((button) => button.onclick = () => { pwEditing = button.dataset.pwEdit; pwReload(); });
-    $$('[data-pw-delete]', list).forEach((button) => button.onclick = () => { if (confirm('Smazat článek? Nejde to vrátit.')) postJson('/api/admin/public/news', { id: button.dataset.pwDelete }, 'DELETE').then(pwReload).catch(pwFail); });
-    pwBindUploads(list);
+        </div>`;
+      }).join('') : '<div class="empty-card">Zatím žádné články.</div>'}</div>`;
+
+    if (data.admin) {
+      fetchJson('/api/newsroom/roles').then((result) => {
+        const select = $('#nrRole');
+        if (!select?.isConnected) return;
+        select.innerHTML = `<option value="">— nikdo (jen vedení) —</option>${result.roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === data.role ? ' selected' : ''}>${escapeHtml(role.name)}</option>`).join('')}`;
+      }).catch(() => {});
+      $('#nrSettingsSave').onclick = async () => {
+        try { await postJson('/api/newsroom/settings', { role: $('#nrRole').value, approval: $('#nrApproval').checked }); showToast('Nastavení redaktorů uloženo.'); again(); } catch (error) { alert(error.message); }
+      };
+    }
+    $('[data-nr-new]', host)?.addEventListener('click', () => { newsEditing = 'new'; again(); });
+    $('[data-nr-cancel]', host)?.addEventListener('click', () => { newsEditing = null; again(); });
+    $$('[data-nr-edit]', host).forEach((button) => button.onclick = () => { newsEditing = button.dataset.nrEdit; again(); });
+    const form = $('#nrForm');
+    if (form) {
+      enhanceMarkdownEditor(form, 'textarea.pw-news-body');
+      $$('[data-nr-save]', form).forEach((button) => button.onclick = async () => {
+        const f = form.elements;
+        const error = $('#nrError');
+        error.hidden = true;
+        button.disabled = true;
+        try {
+          const result = await postJson('/api/newsroom', { id: editing.id, title: f.title.value, category: f.category.value, perex: f.perex.value, body: f.body.value, action: button.dataset.nrSave });
+          showToast(result.published ? 'Článek je na webu.' : result.pending ? 'Odesláno ke schválení vedení.' : 'Koncept uložen.');
+          newsEditing = editing.id ? null : result.id; // a new article stays open for its cover photo
+          again();
+        } catch (err) { error.textContent = err.message; error.hidden = false; button.disabled = false; }
+      });
+      $('#nrCover')?.addEventListener('change', async () => {
+        const file = $('#nrCover').files[0];
+        if (!file) return;
+        const upload = new FormData();
+        upload.append('id', editing.id);
+        upload.append('file', file);
+        try {
+          const response = await fetch('/api/newsroom/cover', { method: 'POST', credentials: 'same-origin', body: upload });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.error || 'Fotku se nepodařilo nahrát.');
+          showToast('Titulní fotka nahraná.');
+          again();
+        } catch (err) { alert(err.message); }
+      });
+    }
+    $$('[data-nr-approve]', host).forEach((button) => button.onclick = async () => {
+      try { await postJson('/api/newsroom/review', { id: button.dataset.nrApprove, decision: 'approve' }); showToast('Článek je na webu.'); again(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-nr-return]', host).forEach((button) => button.onclick = async () => {
+      const note = prompt('Co je potřeba v článku upravit? (redaktor to uvidí)', '');
+      if (note === null) return;
+      try { await postJson('/api/newsroom/review', { id: button.dataset.nrReturn, decision: 'return', note }); showToast('Článek vrácen redaktorovi.'); again(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-nr-unpublish]', host).forEach((button) => button.onclick = async () => {
+      if (!confirm('Stáhnout článek z webu? Zůstane jako koncept.')) return;
+      try { await postJson('/api/newsroom/unpublish', { id: button.dataset.nrUnpublish }); showToast('Článek stažen z webu.'); again(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-nr-delete]', host).forEach((button) => button.onclick = async () => {
+      if (!confirm('Smazat článek? Nejde to vrátit.')) return;
+      try { await postJson('/api/newsroom', { id: button.dataset.nrDelete }, 'DELETE'); showToast('Článek smazán.'); again(); } catch (error) { alert(error.message); }
+    });
+  }
+
+  function renderNewsroomPage() {
+    document.title = 'Aktuality na web · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>OSTATNÍ</div><h1>Aktuality na web</h1><p>Články na veřejném webu nemocnice. ${state.isAdmin ? 'Schvaluješ tu články redaktorů a nastavuješ, kdo redaktorem je.' : 'Napiš článek, přidej titulní fotku a odešli ho.'}</p></header>
+      <div id="newsroomBody"></div>`;
+    renderNewsroom($('#newsroomBody'));
   }
 
   // --- vedení a oddělení ---
@@ -10750,6 +10839,21 @@
     return { source: img, width: img.naturalWidth, height: img.naturalHeight };
   }
 
+  // the Chief's photo for the public website: a 480 px square, WebP
+  async function chiefPhotoBlob(file) {
+    const image = await decodeImageFile(file);
+    const side = Math.min(image.width, image.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 480;
+    // portraits: keep the top of the picture (the face), not the middle
+    const top = image.height > image.width ? Math.min((image.height - side) / 2, image.height * 0.08) : 0;
+    canvas.getContext('2d').drawImage(image.source, (image.width - side) / 2, top, side, side, 0, 0, 480, 480);
+    image.source.close?.();
+    const webp = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.88));
+    return webp && webp.type === 'image/webp' ? webp : await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+  }
+
   async function departmentLogoBlob(file) {
     const image = await decodeImageFile(file);
     const side = Math.min(image.width, image.height);
@@ -11387,6 +11491,17 @@
       const data = await fetchJson(`/api/department/public-page?departmentId=${encodeURIComponent(department.id)}`);
       body.innerHTML = `
         ${data.visible ? '' : '<div class="leave-banner warn"><b>Oddělení je teď na veřejném webu skryté.</b><span>Texty můžeš připravit, na webu se ukážou, až ho správce webu zobrazí (Administrace → Veřejný web → Vedení a oddělení).</span></div>'}
+        <section class="dp-chief">
+          <div class="dp-chief-photo" id="dpChiefPhoto">${data.chiefPhoto ? `<img src="${escapeHtml(data.chiefPhoto)}" alt="">` : `<span>${escapeHtml((data.chief || '?').split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase())}</span>`}</div>
+          <div class="dp-chief-copy">
+            <b>Fotka vedoucího oddělení</b>
+            <small>Na webu je vedle jména vedoucího${data.chief ? ` (${escapeHtml(data.chief)})` : ''} na stránce oddělení i v přehledu oddělení. Použij fotku postavy; ořízne se na čtverec.</small>
+            <span class="dp-chief-actions">
+              <label class="btn ghost small">${data.chiefPhoto ? 'Změnit fotku' : 'Nahrát fotku'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="dpChiefFile" hidden></label>
+              ${data.chiefPhoto ? '<button type="button" class="btn ghost small danger" id="dpChiefRemove">Odebrat</button>' : ''}
+            </span>
+          </div>
+        </section>
         <form class="qa-editor dp-public" id="dpForm" onsubmit="return false">
           <label class="qa-field"><span>Krátký popisek <em>(karta v přehledu oddělení a úvod stránky oddělení)</em></span>
             <textarea id="dpSummary" rows="2" maxlength="${data.summaryMax}" placeholder="např. Krizová intervence, psychologická vyšetření a psychotesty pro letecký a zbrojní průkaz.">${escapeHtml(data.summary)}</textarea>
@@ -11404,6 +11519,24 @@
       summary.addEventListener('input', count);
       count();
       enhanceMarkdownEditor($('#dpForm'), 'textarea.dp-description');
+      $('#dpChiefFile').onchange = async () => {
+        const file = $('#dpChiefFile').files[0];
+        if (!file) return;
+        try {
+          const form = new FormData();
+          form.append('departmentId', department.id);
+          form.append('file', await chiefPhotoBlob(file), 'chief.webp');
+          const response = await fetch('/api/department/public-page/chief-photo', { method: 'POST', credentials: 'same-origin', body: form });
+          const result = await response.json();
+          if (!response.ok || !result.ok) throw new Error(result.error || 'Fotku se nepodařilo nahrát.');
+          showToast('Fotka vedoucího nahraná — na webu je hned.');
+          renderDepartmentPublicPage();
+        } catch (error) { alert(error.message); }
+      };
+      $('#dpChiefRemove')?.addEventListener('click', async () => {
+        if (!confirm('Odebrat fotku vedoucího z webu?')) return;
+        try { await postJson('/api/department/public-page/chief-photo', { departmentId: department.id }, 'DELETE'); showToast('Fotka odebrána.'); renderDepartmentPublicPage(); } catch (error) { alert(error.message); }
+      });
       $('#dpSave').onclick = async () => {
         const button = $('#dpSave');
         button.disabled = true;
@@ -16258,7 +16391,7 @@
         state.adminSub = sub;
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'duty' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'newsroom' || hash === 'duty' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 
@@ -16526,13 +16659,14 @@
       }
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
+      state.isNewsEditor = Boolean(session.newsEditor);
       $('#announceBtn').hidden = !state.isAdmin;
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];
       decorateEditControls();
       startDuty();
       // badges fetched before we knew this is an admin miss the admin-only ones
       if (state.isAdmin) navBadgesCache = null;
-      if (state.isAdmin || state.myDepartments.length) renderSidebarNavigation();
+      if (state.isAdmin || state.isNewsEditor || state.myDepartments.length) renderSidebarNavigation();
       checkWelcomeSplash(name, session.user.avatarUrl);
       if (session.rulesPending) renderRulesGate(session.rulesPending);
       loadPendingAcks();

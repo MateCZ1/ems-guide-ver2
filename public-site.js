@@ -210,7 +210,7 @@ ${head}</head><body>
     const bySetting = new Map((settings || []).map((row) => [row.department_id, row]));
     const chiefOf = new Map(); for (const row of (chiefs || [])) if (!chiefOf.has(row.department_id)) chiefOf.set(row.department_id, row.full_name);
     const countOf = new Map((counts || []).map((row) => [row.department_id, row.n]));
-    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', members: countOf.get(d.id) || 0,
+    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', chiefPhoto: media(bySetting.get(d.id)?.chief_photo_key || ''), members: countOf.get(d.id) || 0,
       // the logo the Chief set in the intranet; the version in the URL lets browsers keep it for good
       logoUrl: d.logo_key ? `/oddeleni/${encodeURIComponent(d.id)}/logo?v=${encodeURIComponent(d.logo_updated_at || '')}` : '' }));
   }
@@ -244,11 +244,12 @@ ${head}</head><body>
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
   };
   const deptMark = (d) => (d.logoUrl ? `<span class="ph-dept-ico has-logo"><img src="${esc(d.logoUrl)}" alt="" width="52" height="52" loading="lazy"></span>` : `<span class="ph-dept-ico">${deptIcon(d.name)}</span>`);
+  const chiefLine = (d) => `<div class="ph-dept-chief${d.chiefPhoto ? ' has-photo' : ''}">${d.chiefPhoto ? `<img class="ph-chief-photo" src="${esc(d.chiefPhoto)}" alt="" width="64" height="64" loading="lazy">` : ''}<p><span>Vedoucí oddělení</span>${esc(d.chief)}</p></div>`;
   const deptCard = (d, full = false) => `<article class="ph-card ph-dept">
     ${deptMark(d)}
     <h3><a class="ph-dept-link" href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a></h3>
     ${d.summary || d.description ? `<p>${esc(d.summary || plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
-    ${full && d.chief ? `<p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(d.chief)}</p>` : ''}
+    ${full && d.chief ? chiefLine(d) : ''}
     ${!full ? `<p class="ph-dept-meta"><span>${d.members ? `${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}` : ''}</span><span class="ph-dept-more" aria-hidden="true">Více →</span></p>` : ''}
     ${full && d.forms ? `<p class="ph-dept-forms"><a class="ph-btn small" href="/oddeleni/${esc(d.id)}#zadosti">Podat žádost online</a></p>` : ''}
   </article>`;
@@ -365,7 +366,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     ${department.description ? `<div class="ph-prose">${markdown(department.description)}</div>` : '<p class="ph-muted">Podrobný popis oddělení připravujeme.</p>'}
   </div>
   <aside class="ph-dept-aside">
-    ${department.chief ? `<div class="ph-card ph-dept-side"><p class="ph-dept-chief"><span>Vedoucí oddělení</span>${esc(department.chief)}</p>${department.members ? `<p class="ph-dept-meta">${department.members} ${department.members === 1 ? 'člen týmu' : department.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}</div>` : ''}
+    ${department.chief ? `<div class="ph-card ph-dept-side">${chiefLine(department)}${department.members ? `<p class="ph-dept-meta">${department.members} ${department.members === 1 ? 'člen týmu' : department.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}</div>` : ''}
     <div id="zadosti" class="ph-dept-requests">
       <h2>Žádosti online</h2>
       ${forms.length ? `<div class="ph-forms">${forms.map((f) => `<article class="ph-card ph-form-tile"><h3>${esc(f.title)}</h3>${f.description ? `<p>${esc(plain(f.description, 160))}</p>` : ''}<a class="ph-btn small" href="/formular/${esc(f.id)}">Vyplnit formulář</a></article>`).join('')}</div>`
@@ -668,7 +669,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (!departmentId || !(await h.canEditDepartment(env, session, departmentId))) return h.json({ ok: false, error: 'Stránku oddělení na webu upravuje Chief oddělení.' }, 403);
     const department = (await publicDepartments(env)).find((d) => d.id === departmentId);
     if (!department) return h.json({ ok: false, error: 'Oddělení nenalezeno.' }, 404);
-    if (request.method === 'GET') return h.json({ ok: true, summary: department.summary, description: department.description, visible: department.visible, url: `/oddeleni/${departmentId}`, summaryMax: SUMMARY_MAX });
+    if (request.method === 'GET') return h.json({ ok: true, summary: department.summary, description: department.description, visible: department.visible, chief: department.chief, chiefPhoto: department.chiefPhoto, url: `/oddeleni/${departmentId}`, summaryMax: SUMMARY_MAX });
     if (request.method !== 'POST') return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
     const description = String(input.description || '').replace(/\r/g, '').trim().slice(0, DESCRIPTION_MAX) || null;
     await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, summary, description, updated_at) VALUES (?1, 1, ?2, ?3, ?4)
@@ -677,7 +678,36 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return h.json({ ok: true });
   }
 
+  // the Chief's photo next to their name on the department's public page
+  async function departmentChiefPhoto(request, env, session) {
+    if (!env.DEPT_FILES) return h.json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+    let departmentId; let file = null;
+    if (request.method === 'POST') {
+      let form;
+      try { form = await request.formData(); } catch { return h.json({ ok: false, error: 'Neplatný požadavek.' }, 400); }
+      departmentId = String(form.get('departmentId') || '');
+      file = form.get('file');
+    } else departmentId = String((await body(request)).departmentId || '');
+    if (!departmentId || !(await h.canEditDepartment(env, session, departmentId))) return h.json({ ok: false, error: 'Fotku vedoucího mění Chief oddělení.' }, 403);
+    if (!(await env.DB.prepare('SELECT 1 AS x FROM roster_departments WHERE id = ?1').bind(departmentId).first())) return h.json({ ok: false, error: 'Oddělení nenalezeno.' }, 404);
+    const old = await env.DB.prepare('SELECT chief_photo_key FROM public_departments WHERE department_id = ?1').bind(departmentId).first();
+    let key = null;
+    if (request.method === 'POST') {
+      if (!(file instanceof File)) return h.json({ ok: false, error: 'Chybí fotka.' }, 400);
+      if (!IMAGE_TYPES.has(file.type)) return h.json({ ok: false, error: 'Povolené jsou jen fotky PNG, JPEG nebo WEBP.' }, 400);
+      if (file.size > IMAGE_MAX_BYTES) return h.json({ ok: false, error: 'Fotka je moc velká (max 5 MB).' }, 400);
+      key = `${MEDIA_PREFIX}chief/${crypto.randomUUID()}`;
+      await env.DEPT_FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+    }
+    await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, chief_photo_key, updated_at) VALUES (?1, 1, ?2, ?3)
+      ON CONFLICT(department_id) DO UPDATE SET chief_photo_key = ?2, updated_at = ?3`).bind(departmentId, key, nowIso()).run();
+    if (old?.chief_photo_key) await env.DEPT_FILES.delete(old.chief_photo_key).catch(() => {});
+    await h.logActivity(env, session, key ? 'department.chief_photo' : 'department.chief_photo_delete', departmentId, { departmentId });
+    return h.json({ ok: true, chiefPhoto: media(key || '') });
+  }
+
   async function departmentRoute(request, env, session, url) {
+    if (url.pathname === '/api/department/public-page/chief-photo' && ['POST', 'DELETE'].includes(request.method)) return departmentChiefPhoto(request, env, session);
     if (url.pathname === '/api/department/public-page') return departmentPublicPage(request, env, session, url);
     if (!url.pathname.startsWith('/api/department/public-forms')) return null;
     const method = request.method;
@@ -1608,6 +1638,147 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     } catch { return null; }
   }
 
+  // ---------- Redaktoři: a Discord role that may write news ----------
+  // The role and "articles need approval" live in bot_config; admins always
+  // publish directly. An editor sees and edits only their own articles.
+  async function newsConfig(env) {
+    const { results } = await env.DB.prepare("SELECT key, value FROM bot_config WHERE key IN ('news_editor_role', 'news_editor_approval')").all().catch(() => ({ results: [] }));
+    const map = Object.fromEntries((results || []).map((row) => [row.key, row.value]));
+    return { role: String(map.news_editor_role || ''), approval: map.news_editor_approval !== '0' };
+  }
+  async function newsAccess(env, session) {
+    const admin = h.isAdmin(session);
+    const config = env.DB ? await newsConfig(env) : { role: '', approval: true };
+    const editor = admin || Boolean(config.role && Array.isArray(session.roles) && session.roles.map(String).includes(config.role));
+    return { admin, editor, config, direct: admin || !config.approval };
+  }
+  const isNewsEditor = async (env, session) => (await newsAccess(env, session)).editor;
+  const newsView = (n, session) => ({
+    id: n.id, slug: n.slug, title: n.title, perex: n.perex || '', body: n.body, category: n.category || '', published: Boolean(n.published), publishedAt: n.published_at,
+    coverUrl: media(n.cover_key), authorId: n.created_by_id || '', authorName: n.created_by_name || '', mine: String(n.created_by_id || '') === String(session.sub),
+    review: n.review_status || null, reviewNote: n.review_note || '', reviewedBy: n.reviewed_by_name || '', updatedAt: n.updated_at, createdAt: n.created_at,
+  });
+
+  async function newsroomRoute(request, env, session, url) {
+    if (!url.pathname.startsWith('/api/newsroom')) return null;
+    if (!env.DB) return h.json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+    const access = await newsAccess(env, session);
+    if (!access.editor) return h.json({ ok: false, error: 'Aktuality píšou redaktoři a vedení.' }, 403);
+    const p = url.pathname; const m = request.method;
+    const own = (row) => access.admin || String(row.created_by_id || '') === String(session.sub);
+    const load = (id) => env.DB.prepare('SELECT * FROM public_news WHERE id = ?1').bind(String(id || '')).first();
+
+    if (p === '/api/newsroom' && m === 'GET') {
+      const { results } = access.admin
+        ? await env.DB.prepare("SELECT * FROM public_news ORDER BY CASE review_status WHEN 'pending' THEN 0 ELSE 1 END, COALESCE(published_at, created_at) DESC LIMIT 150").all()
+        : await env.DB.prepare('SELECT * FROM public_news WHERE created_by_id = ?1 ORDER BY COALESCE(published_at, created_at) DESC LIMIT 100').bind(session.sub).all();
+      return h.json({ ok: true, admin: access.admin, direct: access.direct, approval: access.config.approval, role: access.admin ? access.config.role : '', news: (results || []).map((n) => newsView(n, session)) });
+    }
+    if (p === '/api/newsroom/roles' && m === 'GET') {
+      if (!access.admin) return h.json({ ok: false, error: 'Jen pro vedení.' }, 403);
+      return h.json({ ok: true, roles: (await h.fetchGuildRoles(env)) || [] });
+    }
+    if (p === '/api/newsroom/settings' && m === 'POST') {
+      if (!access.admin) return h.json({ ok: false, error: 'Redaktory nastavuje vedení.' }, 403);
+      const input = await body(request);
+      const role = String(input.role || '').trim();
+      if (role && !/^\d{5,25}$/.test(role)) return h.json({ ok: false, error: 'Neplatná role.' }, 400);
+      const at = nowIso();
+      for (const [key, value] of [['news_editor_role', role], ['news_editor_approval', input.approval === false ? '0' : '1']]) {
+        await env.DB.prepare('INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3, updated_by_name = ?4')
+          .bind(key, value, at, session.displayName || null).run();
+      }
+      await h.logActivity(env, session, 'public.news.editors', `role ${role || '—'}, schvalování ${input.approval === false ? 'vypnuto' : 'zapnuto'}`, null);
+      return h.json({ ok: true });
+    }
+    if (p === '/api/newsroom' && m === 'POST') {
+      const input = await body(request);
+      const title = String(input.title || '').slice(0, 160).trim();
+      const text = String(input.body || '').slice(0, 30000).trim();
+      if (title.length < 3 || text.length < 10) return h.json({ ok: false, error: 'Vyplň nadpis a text článku.' }, 400);
+      const perex = String(input.perex || '').slice(0, 300).trim() || null;
+      const category = String(input.category || '').slice(0, 40).trim() || null;
+      const publish = input.action === 'publish';
+      const at = nowIso();
+      // an editor's "publish" waits for leadership while approval is on
+      const goesLive = publish && access.direct;
+      const review = publish && !access.direct ? 'pending' : null;
+      let row = input.id ? await load(input.id) : null;
+      if (input.id && !row) return h.json({ ok: false, error: 'Článek nenalezen.' }, 404);
+      if (row && !own(row)) return h.json({ ok: false, error: 'Upravovat můžeš jen svoje články.' }, 403);
+      if (row) {
+        await env.DB.prepare('UPDATE public_news SET title = ?2, perex = ?3, body = ?4, category = ?5, published = ?6, published_at = ?7, review_status = ?8, review_note = CASE WHEN ?8 IS NULL THEN review_note ELSE NULL END, updated_at = ?9 WHERE id = ?1')
+          .bind(row.id, title, perex, text, category, goesLive ? 1 : 0, goesLive ? (row.published_at || at) : row.published_at, review, at).run();
+      } else {
+        let slug = slugify(title);
+        if (await env.DB.prepare('SELECT 1 AS x FROM public_news WHERE slug = ?1').bind(slug).first()) slug = `${slug}-${crypto.randomUUID().slice(0, 4)}`;
+        row = { id: crypto.randomUUID(), slug };
+        await env.DB.prepare('INSERT INTO public_news (id, slug, title, perex, body, category, published, published_at, created_by_id, created_by_name, created_at, updated_at, review_status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)')
+          .bind(row.id, slug, title, perex, text, category, goesLive ? 1 : 0, goesLive ? at : null, session.sub, session.displayName || null, at, review).run();
+      }
+      await h.logActivity(env, session, goesLive ? 'public.news.publish' : review ? 'public.news.submit' : 'public.news.draft', title, { id: row.id });
+      if (!access.admin && (review || goesLive)) {
+        const admins = await h.adminDiscordIds(env);
+        const text2 = review ? `📰 ${session.displayName || 'Redaktor'} poslal/a ke schválení článek „${title}“.` : `📰 ${session.displayName || 'Redaktor'} zveřejnil/a na webu článek „${title}“.`;
+        for (const discordId of admins) await h.notify(env, discordId, 'public_news', text2, 'newsroom');
+      }
+      return h.json({ ok: true, id: row.id, slug: row.slug, published: goesLive, pending: Boolean(review) });
+    }
+    if (p === '/api/newsroom/review' && m === 'POST') {
+      if (!access.admin) return h.json({ ok: false, error: 'Články schvaluje vedení.' }, 403);
+      const input = await body(request);
+      const row = await load(input.id);
+      if (!row) return h.json({ ok: false, error: 'Článek nenalezen.' }, 404);
+      const at = nowIso();
+      if (input.decision === 'return') {
+        const note = String(input.note || '').slice(0, 1000).trim();
+        if (note.length < 3) return h.json({ ok: false, error: 'Napiš, co je potřeba upravit.' }, 400);
+        await env.DB.prepare("UPDATE public_news SET published = 0, review_status = 'returned', review_note = ?2, reviewed_by_name = ?3, updated_at = ?4 WHERE id = ?1").bind(row.id, note, session.displayName || null, at).run();
+        if (row.created_by_id) await h.notify(env, row.created_by_id, 'public_news', `📰 Vedení vrátilo tvůj článek „${row.title}“ k úpravě: ${note}`, 'newsroom');
+      } else {
+        await env.DB.prepare('UPDATE public_news SET published = 1, published_at = COALESCE(published_at, ?2), review_status = NULL, review_note = NULL, reviewed_by_name = ?3, updated_at = ?2 WHERE id = ?1').bind(row.id, at, session.displayName || null).run();
+        if (row.created_by_id && String(row.created_by_id) !== String(session.sub)) await h.notify(env, row.created_by_id, 'public_news', `📰 Tvůj článek „${row.title}“ je schválený a na webu.`, 'newsroom');
+      }
+      await h.logActivity(env, session, input.decision === 'return' ? 'public.news.return' : 'public.news.approve', row.title, { id: row.id });
+      return h.json({ ok: true });
+    }
+    if (p === '/api/newsroom/unpublish' && m === 'POST') {
+      const input = await body(request);
+      const row = await load(input.id);
+      if (!row || !own(row)) return h.json({ ok: false, error: 'Článek nenalezen.' }, 404);
+      await env.DB.prepare('UPDATE public_news SET published = 0, updated_at = ?2 WHERE id = ?1').bind(row.id, nowIso()).run();
+      await h.logActivity(env, session, 'public.news.unpublish', row.title, { id: row.id });
+      return h.json({ ok: true });
+    }
+    if (p === '/api/newsroom' && m === 'DELETE') {
+      const input = await body(request);
+      const row = await load(input.id);
+      if (!row || !own(row)) return h.json({ ok: false, error: 'Článek nenalezen.' }, 404);
+      if (row.published && !access.admin) return h.json({ ok: false, error: 'Zveřejněný článek smaže vedení. Můžeš ho stáhnout z webu.' }, 403);
+      await env.DB.prepare('DELETE FROM public_news WHERE id = ?1').bind(row.id).run();
+      if (row.cover_key && env.DEPT_FILES) await env.DEPT_FILES.delete(row.cover_key).catch(() => {});
+      await h.logActivity(env, session, 'public.news.delete', row.title, null);
+      return h.json({ ok: true });
+    }
+    if (p === '/api/newsroom/cover' && m === 'POST') {
+      if (!env.DEPT_FILES) return h.json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
+      let form;
+      try { form = await request.formData(); } catch { return h.json({ ok: false, error: 'Neplatný požadavek.' }, 400); }
+      const row = await load(form.get('id'));
+      if (!row || !own(row)) return h.json({ ok: false, error: 'Článek nenalezen.' }, 404);
+      const file = form.get('file');
+      if (!(file instanceof File)) return h.json({ ok: false, error: 'Chybí fotka.' }, 400);
+      if (!IMAGE_TYPES.has(file.type)) return h.json({ ok: false, error: 'Povolené jsou jen fotky PNG, JPEG nebo WEBP.' }, 400);
+      if (file.size > IMAGE_MAX_BYTES) return h.json({ ok: false, error: 'Fotka je moc velká (max 5 MB).' }, 400);
+      const key = `${MEDIA_PREFIX}news/${crypto.randomUUID()}`;
+      await env.DEPT_FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+      await env.DB.prepare('UPDATE public_news SET cover_key = ?2, updated_at = ?3 WHERE id = ?1').bind(row.id, key, nowIso()).run();
+      if (row.cover_key) await env.DEPT_FILES.delete(row.cover_key).catch(() => {});
+      return h.json({ ok: true, url: media(key) });
+    }
+    return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
+  }
+
   // a page outside this module (the contract page) in the website's look
   async function shell(env, { title, body, status = 200, head = '' }) {
     const response = privateRespond(page(env, await loadSettings(env), { title, path: '', body, head }), status);
@@ -1615,5 +1786,5 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return response;
   }
 
-  return { route, isPublic, shell, idIcon: ID_ICON, assetVersion: () => (ASSET_VERSION ||= Date.now().toString(36)), adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction };
+  return { route, isPublic, newsroomRoute, isNewsEditor, shell, idIcon: ID_ICON, assetVersion: () => (ASSET_VERSION ||= Date.now().toString(36)), adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction };
 }

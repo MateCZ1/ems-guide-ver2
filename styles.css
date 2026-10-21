@@ -4107,3 +4107,19 @@ html { scrollbar-gutter: stable; }
   .duty-pop { position: fixed; top: 76px; right: 12px; left: 12px; width: auto; }
 }
 .gf-prev-title .gf-mark { vertical-align: -3px; margin-right: 6px; }
+
+/* Stránka na webu — the Chief's photo */
+.dp-chief { display: flex; align-items: center; gap: 16px; margin: 0 0 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.dp-chief-photo { flex: none; display: grid; place-items: center; width: 76px; height: 76px; overflow: hidden; border-radius: 18px; background: linear-gradient(150deg, #0a2a4c, #1463ff); color: #fff; font-weight: 800; font-size: 22px; }
+.dp-chief-photo img { width: 100%; height: 100%; object-fit: cover; }
+.dp-chief-copy { display: grid; gap: 4px; min-width: 0; }
+.dp-chief-copy small { color: var(--muted); font-size: 12.5px; }
+.dp-chief-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+
+/* Aktuality na web (redaktoři + vedení) */
+.nr-settings-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 18px; }
+.nr-settings-row label:not(.pw-check) { display: grid; gap: 5px; min-width: min(280px, 100%); font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.nr-settings-row select { min-height: 38px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-solid); color: var(--text); font: 600 14px var(--font); }
+.nr-returned { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--amber-soft); color: var(--text); font-size: 13.5px; }
+.nr-row-note { display: block; color: var(--amber) !important; }
+.nr-note { margin: 0 0 12px; }

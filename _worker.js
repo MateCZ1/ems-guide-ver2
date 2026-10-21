@@ -24,7 +24,7 @@ let dutyInstance = null;
 let certificatesInstance = null;
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -229,6 +229,7 @@ async function route(request, env) {
       myDepartments: await getMyDepartments(env, session),
       needsProfile: Boolean(session.needsProfile),
       rulesPending: await pendingRulesRevision(env, session),
+      newsEditor: await publicSite().isNewsEditor(env, session),
     });
   }
   if (url.pathname === '/api/session/refresh' && request.method === 'POST') return refreshSession(request, env, session);
@@ -348,6 +349,9 @@ async function route(request, env) {
   // certifikáty o absolvování kurzu
   const certificateResponse = await certificates().route(request, env, session, url);
   if (certificateResponse) return certificateResponse;
+  // aktuality na veřejný web: redaktoři (Discord role) + vedení
+  const newsroom = await publicSite().newsroomRoute(request, env, session, url);
+  if (newsroom) return newsroom;
   // a department's public forms (Google-form style, filled on the public website)
   const publicForms = await publicSite().departmentRoute(request, env, session, url);
   if (publicForms) return publicForms;
@@ -10739,6 +10743,7 @@ async function finishLogin(request, env) {
     requiredRole,
     realms: resolveRealms(roles),
     superAdmin: roles.includes(SUPER_ADMIN_ROLE),
+    roles: roles.map(String).slice(0, 100), // e.g. the "Redaktor" role for the public news
     verifiedAt: now(),
     issuedAt: now(), // logins from before a "log everyone out" stop working
     exp: now() + hours * 3600,
@@ -10894,7 +10899,7 @@ async function rebuildSession(env, session) {
     const roles = Array.isArray(live.member.roles) ? live.member.roles.map(String) : [];
     const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
     if (requiredRole && !roles.includes(requiredRole)) return { end: 'Na Discordu už nemáš roli potřebnou pro přístup.' };
-    return { payload: { ...base, displayName: nameFromNick(live.member.nick, live.member.user?.global_name || base.displayName), realms: resolveRealms(roles), superAdmin: roles.includes(SUPER_ADMIN_ROLE), verifiedAt: now(), exp: now() + hours * 3600 } };
+    return { payload: { ...base, displayName: nameFromNick(live.member.nick, live.member.user?.global_name || base.displayName), realms: resolveRealms(roles), superAdmin: roles.includes(SUPER_ADMIN_ROLE), roles: roles.slice(0, 100), verifiedAt: now(), exp: now() + hours * 3600 } };
   }
   if (!Number.isFinite(base.verifiedAt) || now() - base.verifiedAt > ROLE_RECHECK_GRACE_SECONDS) return { end: 'Přihlášení vypršelo. Přihlas se prosím znovu.' };
   return { payload: { ...base, exp: now() + hours * 3600 } };
