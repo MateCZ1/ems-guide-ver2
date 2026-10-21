@@ -1,6 +1,7 @@
 import { createPublicSite } from './public-site.js';
 import { createDuty } from './duty.js';
 import { createCertificates } from './certificates.js';
+import { createStaffPhotos } from './staff-photos.js';
 const API = 'https://discord.com/api/v10';
 const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -22,9 +23,11 @@ let publicSiteInstance = null;
 let dutyInstance = null;
 // Zápis do služby (duty.js)
 let certificatesInstance = null;
+let staffPhotosInstance = null;
+const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), staffPhotoMap: (env) => staffPhotos().approvedMap(env), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -218,6 +221,8 @@ async function route(request, env) {
         avatarUrl = `https://cdn.discordapp.com/avatars/${session.sub}/${hash}.png?size=64`;
       }
     }
+    // an approved staff photo replaces the Discord avatar
+    avatarUrl = (await staffPhotos().approvedUrl(env, session.sub)) || avatarUrl;
     return json({
       authenticated: true,
       user: { id: session.sub, username: session.username, displayName: session.displayName, avatarUrl },
@@ -349,6 +354,9 @@ async function route(request, env) {
   // certifikáty o absolvování kurzu
   const certificateResponse = await certificates().route(request, env, session, url);
   if (certificateResponse) return certificateResponse;
+  // fotky zaměstnanců (nahraje každý sám, schvaluje vedení)
+  const staffPhotoResponse = await staffPhotos().route(request, env, session, url);
+  if (staffPhotoResponse) return staffPhotoResponse;
   // aktuality na veřejný web: redaktoři (Discord role) + vedení
   const newsroom = await publicSite().newsroomRoute(request, env, session, url);
   if (newsroom) return newsroom;

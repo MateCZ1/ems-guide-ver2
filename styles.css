@@ -4136,3 +4136,23 @@ html { scrollbar-gutter: stable; }
 .nr-settings > .pw-check { margin-top: 12px; }
 .nr-role-body > .bot-group-note { margin: 0; padding: 14px 18px 0; }
 .dp-chief-copy .dp-chief-shared { color: var(--accent); font-weight: 600; }
+
+/* Fotky zaměstnanců: Moje + Administrace */
+.me-photo { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 20px; margin: 14px 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
+.me-photo-pics { display: flex; gap: 12px; }
+.me-photo-pics figure, .sp-pics figure { display: grid; gap: 4px; margin: 0; justify-items: center; }
+.me-photo-pics figcaption, .sp-pics figcaption { color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.me-photo-pic { display: grid; place-items: center; width: 84px; height: 84px; overflow: hidden; border-radius: 20px; background: var(--panel-soft); color: var(--muted); font-size: 12px; }
+.me-photo-pic.pending { outline: 2px dashed var(--amber); outline-offset: 2px; }
+.me-photo-pic img, .sp-pics img { width: 100%; height: 100%; object-fit: cover; }
+.me-photo-copy { display: grid; gap: 4px; flex: 1 1 260px; min-width: 0; }
+.me-photo-copy small { color: var(--muted); font-size: 12.5px; }
+.me-photo-copy .me-photo-reject { color: var(--red); }
+.me-photo-actions, .sp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.sp-heading { margin: 18px 0 10px; font-size: 16px; }
+.sp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.sp-card { display: grid; gap: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.sp-card small { color: var(--muted); font-size: 12px; }
+.sp-pics { display: flex; gap: 8px; margin-bottom: 6px; }
+.sp-pics figure img { width: 76px; height: 76px; border-radius: 16px; }
+.pw-staff-photo { color: var(--muted); font-size: 12px; }

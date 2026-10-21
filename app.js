@@ -5338,6 +5338,83 @@
           <span class="me-tile-arrow" aria-hidden="true">→</span>
         </a>`).join('')}
       </div>`;
+    const photoBox = document.createElement('section');
+    photoBox.className = 'me-photo';
+    $('.me-card', body).after(photoBox);
+    drawMyPhoto(photoBox);
+  }
+
+  // Moje fotka: one photo per employee, approved by leadership before it shows anywhere
+  async function drawMyPhoto(box) {
+    let data;
+    try { data = await fetchJson('/api/staff-photos/me'); } catch (error) { box.innerHTML = `<p class="exp-muted">${escapeHtml(error.message)}</p>`; return; }
+    if (!box.isConnected) return;
+    box.innerHTML = `
+      <div class="me-photo-pics">
+        <figure><div class="me-photo-pic">${data.photoUrl ? `<img src="${escapeHtml(data.photoUrl)}" alt="">` : '<span>bez fotky</span>'}</div><figcaption>Schválená</figcaption></figure>
+        ${data.pending ? `<figure><div class="me-photo-pic pending"><img src="${escapeHtml(data.pendingUrl)}" alt=""></div><figcaption>Čeká na schválení</figcaption></figure>` : ''}
+      </div>
+      <div class="me-photo-copy">
+        <b>Moje fotka</b>
+        <small>Fotka tvé postavy. Po schválení vedením se ukáže vpravo nahoře místo Discord profilovky, v profilu a na veřejném webu (u vedoucích oddělení a ve Vedení). Než ji vedení schválí, neukazuje se nikde.</small>
+        ${data.rejectNote ? `<small class="me-photo-reject">Poslední fotku vedení neschválilo: ${escapeHtml(data.rejectNote)}</small>` : ''}
+        <span class="me-photo-actions">
+          <label class="btn ${data.photoUrl ? 'ghost' : 'primary'} small">${data.pending ? 'Nahrát jinou' : data.photoUrl ? 'Nahrát novou fotku' : 'Nahrát fotku'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="myPhotoFile" hidden></label>
+          ${data.pending ? '<button type="button" class="btn ghost small" id="myPhotoCancel">Zrušit žádost</button>' : ''}
+        </span>
+      </div>`;
+    $('#myPhotoFile', box).onchange = async () => {
+      const file = $('#myPhotoFile', box).files[0];
+      if (!file) return;
+      try {
+        const form = new FormData();
+        form.append('file', await staffPhotoBlob(file), 'photo.webp');
+        const response = await fetch('/api/staff-photos/me', { method: 'POST', credentials: 'same-origin', body: form });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Fotku se nepodařilo nahrát.');
+        showToast('Fotka nahraná — ukáže se, až ji schválí vedení.');
+        drawMyPhoto(box);
+      } catch (error) { alert(error.message); }
+    };
+    $('#myPhotoCancel', box)?.addEventListener('click', async () => {
+      try { await postJson('/api/staff-photos/me', {}, 'DELETE'); drawMyPhoto(box); } catch (error) { alert(error.message); }
+    });
+  }
+
+  // Administrace → Fotky zaměstnanců: approve / reject, remove an approved one
+  async function renderStaffPhotosAdmin() {
+    const list = $('#adminList');
+    let data;
+    try { data = await fetchJson('/api/admin/staff-photos'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const pending = data.people.filter((person) => person.pending);
+    const approved = data.people.filter((person) => person.photoUrl);
+    list.innerHTML = `
+      <h2 class="sp-heading">Čeká na schválení${pending.length ? ` (${pending.length})` : ''}</h2>
+      ${pending.length ? `<div class="sp-grid">${pending.map((person) => `<article class="sp-card">
+        <div class="sp-pics">${person.photoUrl ? `<figure><img src="${escapeHtml(person.photoUrl)}" alt=""><figcaption>teď</figcaption></figure>` : ''}<figure><img src="${escapeHtml(person.pendingUrl)}" alt=""><figcaption>nová</figcaption></figure></div>
+        <b>${escapeHtml(person.name)}</b><small>${escapeHtml(formatEditDate(person.pendingAt))}</small>
+        <span class="sp-actions"><button type="button" class="btn primary small" data-sp-approve="${escapeHtml(person.discordId)}">Schválit</button><button type="button" class="btn ghost small danger" data-sp-reject="${escapeHtml(person.discordId)}">Zamítnout</button></span>
+      </article>`).join('')}</div>` : '<div class="empty-card">Žádná fotka nečeká na schválení.</div>'}
+      <h2 class="sp-heading">Schválené fotky (${approved.length})</h2>
+      ${approved.length ? `<div class="sp-grid">${approved.map((person) => `<article class="sp-card">
+        <div class="sp-pics"><figure><img src="${escapeHtml(person.photoUrl)}" alt=""></figure></div>
+        <b>${escapeHtml(person.name)}</b><small>${person.approvedBy ? `schválil/a ${escapeHtml(person.approvedBy)}` : ''}</small>
+        <span class="sp-actions"><button type="button" class="btn ghost small danger" data-sp-remove="${escapeHtml(person.discordId)}">Odebrat fotku</button></span>
+      </article>`).join('')}</div>` : '<div class="empty-card">Zatím žádná schválená fotka.</div>'}`;
+    const reload = () => renderStaffPhotosAdmin();
+    $$('[data-sp-approve]', list).forEach((button) => button.onclick = async () => {
+      button.disabled = true;
+      try { await postJson('/api/admin/staff-photos/review', { discordId: button.dataset.spApprove, decision: 'approve' }); showToast('Fotka schválena.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+    });
+    $$('[data-sp-reject]', list).forEach((button) => button.onclick = async () => {
+      const note = prompt('Proč fotku neschvaluješ? (zaměstnanec to uvidí)', 'Fotka nepatří k postavě / není vhodná.');
+      if (note === null) return;
+      try { await postJson('/api/admin/staff-photos/review', { discordId: button.dataset.spReject, decision: 'reject', note }); showToast('Fotka zamítnuta.'); reload(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-sp-remove]', list).forEach((button) => button.onclick = async () => {
+      if (!confirm('Odebrat schválenou fotku? Zmizí z webu i z intranetu.')) return;
+      try { await postJson('/api/admin/staff-photos', { discordId: button.dataset.spRemove }, 'DELETE'); showToast('Fotka odebrána.'); reload(); } catch (error) { alert(error.message); }
+    });
   }
 
   // ---------- Administrace → Přihlášení ----------
@@ -9207,6 +9284,7 @@
   const ADMIN_SECTIONS = [
     { key: 'overview', label: 'Co čeká na vyřízení', desc: 'Co právě čeká na vyřízení.' },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
+    { key: 'staffphotos', label: 'Fotky zaměstnanců', desc: 'Fotky, které si zaměstnanci nahráli v Moje. Ukážou se (v horní liště, v profilu a na veřejném webu) až po schválení tady.' },
     { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
     { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
     { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
@@ -9274,7 +9352,7 @@
   // Admin menu split into three blocks instead of 15 items in a row.
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
-    ['Lidé', ['leaves', 'activitycheck', 'departments']],
+    ['Lidé', ['leaves', 'activitycheck', 'departments', 'staffphotos']],
     ['Služba', ['duty', 'msu', 'bonuses', 'finance', 'contracts', 'certificates']],
     ['Veřejnost', ['web']],
     ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
@@ -9638,7 +9716,7 @@
             <div class="pw-leader-fields"><input name="name" maxlength="80" value="${escapeHtml(l.name)}" aria-label="Jméno"><input name="title" maxlength="80" value="${escapeHtml(l.title)}" aria-label="Funkce"><textarea name="bio" maxlength="600" rows="2" aria-label="Krátký popis" placeholder="Krátký popis (nepovinné)">${escapeHtml(l.bio)}</textarea></div>
             <div class="pw-row-actions">
               <button type="submit" class="btn primary small">Uložit</button>
-              ${pwPhotoInput('leader', l.id, l.photoUrl ? 'Vyměnit fotku' : 'Nahrát fotku')}
+              ${l.staffPhoto ? '<small class="pw-staff-photo">Fotka ze zaměstnanců (nahrává si ji sám, schvaluje vedení)</small>' : pwPhotoInput('leader', l.id, l.photoUrl ? 'Vyměnit fotku' : 'Nahrát fotku')}
               <button type="button" class="btn ghost small" data-pw-move="-1"${i === 0 ? ' disabled' : ''} aria-label="Výš">↑</button>
               <button type="button" class="btn ghost small" data-pw-move="1"${i === data.leaders.length - 1 ? ' disabled' : ''} aria-label="Níž">↓</button>
               <button type="button" class="btn ghost small danger" data-pw-remove>Odebrat</button>
@@ -9762,6 +9840,7 @@
     else if (state.adminTab === 'activitycheck') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : renderActivityCheckAdmin());
     else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
     else if (state.adminTab === 'certificates') await renderCertificatesAdmin(section);
+    else if (state.adminTab === 'staffphotos') await renderStaffPhotosAdmin();
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'web') await renderPublicWebAdmin(section);
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
@@ -10892,8 +10971,8 @@
     return { source: img, width: img.naturalWidth, height: img.naturalHeight };
   }
 
-  // the Chief's photo for the public website: a 480 px square, WebP
-  async function chiefPhotoBlob(file) {
+  // a staff photo: a 480 px square, WebP (portraits keep the face at the top)
+  async function staffPhotoBlob(file) {
     const image = await decodeImageFile(file);
     const side = Math.min(image.width, image.height);
     const canvas = document.createElement('canvas');
@@ -11545,15 +11624,10 @@
       body.innerHTML = `
         ${data.visible ? '' : '<div class="leave-banner warn"><b>Oddělení je teď na veřejném webu skryté.</b><span>Texty můžeš připravit, na webu se ukážou, až ho správce webu zobrazí (Administrace → Veřejný web → Vedení a oddělení).</span></div>'}
         <section class="dp-chief">
-          <div class="dp-chief-photo" id="dpChiefPhoto">${data.chiefPhoto ? `<img src="${escapeHtml(data.chiefPhoto)}" alt="">` : `<span>${escapeHtml((data.chief || '?').split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase())}</span>`}</div>
+          <div class="dp-chief-photo">${data.chiefPhoto ? `<img src="${escapeHtml(data.chiefPhoto)}" alt="">` : `<span>${escapeHtml((data.chief || '?').split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase())}</span>`}</div>
           <div class="dp-chief-copy">
             <b>Fotka vedoucího oddělení</b>
-            <small>Na webu je vedle jména vedoucího${data.chief ? ` (${escapeHtml(data.chief)})` : ''} na stránce oddělení i v přehledu oddělení. Použij fotku postavy; ořízne se na čtverec. Stejná fotka se ukáže i na stránce Vedení nemocnice, pokud tam vedoucí je a vlastní fotku nemá.</small>
-            ${data.chiefPhotoShared ? '<small class="dp-chief-shared">Teď se používá jeho fotka ze stránky Vedení nemocnice. Nahráním vlastní ji tady nahradíš.</small>' : ''}
-            <span class="dp-chief-actions">
-              <label class="btn ghost small">${data.chiefPhoto ? 'Nahrát jinou fotku' : 'Nahrát fotku'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="dpChiefFile" hidden></label>
-              ${data.chiefPhoto && !data.chiefPhotoShared ? '<button type="button" class="btn ghost small danger" id="dpChiefRemove">Odebrat</button>' : ''}
-            </span>
+            <small>Na webu je vedle jména vedoucího${data.chief ? ` (${escapeHtml(data.chief)})` : ''}. Bere se z fotek zaměstnanců: vedoucí si ji nahraje sám v <a href="#me">Moje → Můj profil</a> a ukáže se, až ji schválí vedení.</small>
           </div>
         </section>
         <form class="qa-editor dp-public" id="dpForm" onsubmit="return false">
@@ -11573,24 +11647,6 @@
       summary.addEventListener('input', count);
       count();
       enhanceMarkdownEditor($('#dpForm'), 'textarea.dp-description');
-      $('#dpChiefFile').onchange = async () => {
-        const file = $('#dpChiefFile').files[0];
-        if (!file) return;
-        try {
-          const form = new FormData();
-          form.append('departmentId', department.id);
-          form.append('file', await chiefPhotoBlob(file), 'chief.webp');
-          const response = await fetch('/api/department/public-page/chief-photo', { method: 'POST', credentials: 'same-origin', body: form });
-          const result = await response.json();
-          if (!response.ok || !result.ok) throw new Error(result.error || 'Fotku se nepodařilo nahrát.');
-          showToast('Fotka vedoucího nahraná — na webu je hned.');
-          renderDepartmentPublicPage();
-        } catch (error) { alert(error.message); }
-      };
-      $('#dpChiefRemove')?.addEventListener('click', async () => {
-        if (!confirm('Odebrat fotku vedoucího z webu?')) return;
-        try { await postJson('/api/department/public-page/chief-photo', { departmentId: department.id }, 'DELETE'); showToast('Fotka odebrána.'); renderDepartmentPublicPage(); } catch (error) { alert(error.message); }
-      });
       $('#dpSave').onclick = async () => {
         const button = $('#dpSave');
         button.disabled = true;

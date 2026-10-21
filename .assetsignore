@@ -22,3 +22,4 @@ migrations/
 scripts/
 duty.js
 certificates.js
+staff-photos.js
