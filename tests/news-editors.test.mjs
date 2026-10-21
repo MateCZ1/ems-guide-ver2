@@ -27,8 +27,10 @@ test('redaktor: role nastavená vedením, článek čeká na schválení, veden�
   assert.ok(ctx.sent.some((m) => m.roleChange?.member === '2' && m.roleChange.role === EDITOR_ROLE && m.roleChange.add), 'role přidělena na Discordu');
   assert.equal((await call(ctx, admin, 'POST', '/api/newsroom/editors', { discordId: '2', add: false })).status, 200);
   assert.ok(ctx.sent.some((m) => m.roleChange?.member === '2' && m.roleChange.role === EDITOR_ROLE && !m.roleChange.add), 'a zase odebrána');
+  assert.equal((await call(ctx, (await login(ctx, '2', READER)), 'GET', '/api/newsroom')).status, 403, 'po odebrání nemá přístup');
+  await call(ctx, admin, 'POST', '/api/newsroom/editors', { discordId: '2', add: true });
 
-  const editor = await login(ctx, '2', [...READER, EDITOR_ROLE]);
+  const editor = await login(ctx, '2', READER); // the role is on the notification server; the web's list decides
   assert.equal((await call(ctx, editor, 'GET', '/api/session')).body.newsEditor, true);
   const sent = await call(ctx, editor, 'POST', '/api/newsroom', { title: 'Den otevřených dveří', body: 'Přijďte se podívat na urgentní příjem.', action: 'publish' });
   assert.equal(sent.status, 200, JSON.stringify(sent.body));

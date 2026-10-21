@@ -9472,7 +9472,7 @@
     host.innerHTML = `
       ${data.admin ? `<section class="pw-card nr-settings" id="nrSettings">
         <h3>Redaktoři</h3>
-        <p class="exp-muted">Redaktor píše aktuality na web a vidí jen svoje články. Přidáním mu bot dá roli redaktora na Discordu, odebráním mu ji vezme. Přístup se mu projeví nejpozději do 2 hodin, hned po novém přihlášení.</p>
+        <p class="exp-muted">Redaktor píše aktuality na web a vidí jen svoje články. Přidáním mu bot dá roli redaktora na oznamovacím serveru, odebráním mu ji vezme. Přístup má hned (po obnovení stránky). Kdo roli dostane nebo ztratí přímo na Discordu, se tu srovná do hodiny.</p>
         <div id="nrEditors"><div class="empty-card">${skeletonHtml(1)}</div></div>
         <label class="pw-check"><input type="checkbox" id="nrApproval"${data.approval ? ' checked' : ''}> Články redaktorů schvaluje vedení</label>
       </section>` : ''}
@@ -9599,20 +9599,20 @@
 
   // Nastavení → Discord: which Discord role makes someone an editor (super admin)
   async function renderNewsEditorRoleSetting(host) {
-    host.innerHTML = '<h2>Redaktoři aktualit</h2><div class="nr-role-body"><p class="exp-muted">Načítám…</p></div>';
+    host.innerHTML = '<h2>Redaktoři aktualit</h2><div class="nr-role-body"><p class="bot-group-note">Načítám…</p></div>';
     const body = $('.nr-role-body', host);
     try {
       const [news, roles] = await Promise.all([fetchJson('/api/newsroom'), fetchJson('/api/newsroom/roles')]);
-      body.innerHTML = `<p class="exp-muted">Lidé s touto rolí na hlavním Discord serveru můžou psát aktuality na veřejný web. Konkrétní lidi pak přidává a odebírá vedení na stránce <a href="#newsroom">Aktuality na web</a> — bot jim roli dá nebo vezme.</p>
-        <div class="nr-settings-row">
-          <label>Role redaktora<select id="nrRoleSelect"><option value="">— žádná (píše jen vedení) —</option>${roles.roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === news.role ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}</select></label>
-          <button type="button" class="btn primary small" id="nrRoleSave">Uložit</button>
+      body.innerHTML = `<p class="bot-group-note">Role na oznamovacím serveru (tam, kde jsou role oddělení a Chiefů). Kdo ji má, může psát aktuality na veřejný web. Konkrétní lidi pak přidává a odebírá vedení na stránce <a href="#newsroom">Aktuality na web</a> — bot jim roli dá nebo vezme.</p>
+        <div class="bot-server-row">
+          <select id="nrRoleSelect" class="bot-setting-target" aria-label="Role redaktora"><option value="">— žádná (píše jen vedení) —</option>${roles.roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === news.role ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}</select>
+          <span><button type="button" class="btn primary small" id="nrRoleSave">Uložit</button></span>
         </div>`;
       $('#nrRoleSave', body).onclick = async () => {
         try { await postJson('/api/newsroom/settings', { role: $('#nrRoleSelect', body).value }); showToast('Role redaktorů uložena.'); } catch (error) { alert(error.message); }
       };
     } catch (error) {
-      body.innerHTML = `<p class="exp-muted">${escapeHtml(error.message)}</p>`;
+      body.innerHTML = `<p class="bot-group-note">${escapeHtml(error.message)}</p>`;
     }
   }
 

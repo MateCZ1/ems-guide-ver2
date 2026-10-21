@@ -4134,3 +4134,4 @@ html { scrollbar-gutter: stable; }
 .nr-editors small { color: var(--muted); font-weight: 500; }
 .nr-editors-none { color: var(--muted); font-weight: 500 !important; }
 .nr-settings > .pw-check { margin-top: 12px; }
+.nr-role-body > .bot-group-note { margin: 0; padding: 14px 18px 0; }

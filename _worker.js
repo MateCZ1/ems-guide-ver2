@@ -24,7 +24,7 @@ let dutyInstance = null;
 let certificatesInstance = null;
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -8447,6 +8447,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('cash reminder', () => remindCashBalance(env, now));
   await run('activity check reminder', () => remindActivityCheck(env, now));
   await run('contract expiry', () => remindExpiringContracts(env, now));
+  await run('news editors', () => publicSite().syncNewsEditors(env));
   // a few per run (each sends a DM), spread over 9:00–20:00 so a big batch still goes out the same day
   if (pragueHour(now) >= 9 && pragueHour(now) <= 20) await run('permission expiry', () => remindExpiringPermissions(env, now));
   await run('department digest', () => sendDepartmentDigests(env, now));
