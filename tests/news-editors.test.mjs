@@ -87,3 +87,20 @@ test('fotka vedoucího oddělení: nahraje Chief ve „Stránce na webu“, na w
   assert.doesNotMatch(await (await publicGet(ctx, '/oddeleni/kardiotest')).text(), /ph-chief-photo/);
   assert.equal(stored.size, 0, 'stará fotka smazaná z úložiště');
 });
+
+test('jedna fotka na osobu: fotka z Vedení se ukáže i u oddělení, kde je vedoucím, a naopak — bez kopírování', async () => {
+  const ctx = makeEnv();
+  const stored = new Map();
+  ctx.env.DEPT_FILES = { async put(key, value) { stored.set(key, value); }, async get(key) { return stored.has(key) ? { body: stored.get(key), httpMetadata: {} } : null; }, async delete(key) { stored.delete(key); } };
+  // Carla Chief (3) leads kardiotest; she is on "Vedení" by name only, Diego (2) by Discord account
+  ctx.db.prepare("INSERT INTO public_leaders (id, name, title, sort_order, photo_key, created_at) VALUES ('l1', 'Carla  CHIEF', 'Primářka', 0, 'public/leader/carla', '2026-01-01')").run();
+  const page = await (await publicGet(ctx, '/oddeleni/kardiotest')).text();
+  assert.match(page, /class="ph-chief-photo" src="\/media\/leader\/carla"/, 'podle jména (bez ohledu na velikost písmen a mezery)');
+  // the other way round: a chief photo shows on "Vedení" for a leader without their own
+  ctx.db.prepare("INSERT INTO roster_member_departments (discord_id, department_id, is_chief, assigned_at) VALUES ('2', 'chirurgtest', 1, '2026-01-01')").run();
+  ctx.db.prepare("INSERT INTO public_departments (department_id, visible, chief_photo_key, updated_at) VALUES ('chirurgtest', 1, 'public/chief/diego', '2026-01-01')").run();
+  ctx.db.prepare("INSERT INTO public_leaders (id, discord_id, name, title, sort_order, created_at) VALUES ('l2', '2', 'Dr. D. Ramirez', 'Zástupce', 1, '2026-01-01')").run();
+  const leaders = await (await publicGet(ctx, '/vedeni')).text();
+  assert.match(leaders, /src="\/media\/chief\/diego"/, 'podle Discord účtu, i když se jméno liší');
+  assert.match(leaders, /src="\/media\/leader\/carla"/);
+});

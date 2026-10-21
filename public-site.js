@@ -200,17 +200,48 @@ ${head}</head><body>
     const { results } = await env.DB.prepare('SELECT * FROM public_news WHERE published = 1 AND published_at <= ?1 ORDER BY published_at DESC LIMIT ?2 OFFSET ?3').bind(nowIso(), limit, offset).all();
     return results || [];
   }
+  // One photo per person, shown wherever they appear: a leader's photo on
+  // "Vedení" also shows next to them as a department chief and the other way
+  // round. Matched by Discord account, else by name; nothing is copied.
+  const personKey = (name) => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  async function personPhotos(env) {
+    const [{ results: leaderRows }, { results: chiefRows }] = await Promise.all([
+      env.DB.prepare('SELECT discord_id, name, photo_key FROM public_leaders WHERE photo_key IS NOT NULL').all(),
+      env.DB.prepare(`SELECT m.discord_id, m.full_name, p.chief_photo_key FROM public_departments p
+        JOIN roster_member_departments d ON d.department_id = p.department_id AND d.is_chief = 1
+        JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE p.chief_photo_key IS NOT NULL`).all().catch(() => ({ results: [] })),
+    ]);
+    const index = (rows, id, name, key) => {
+      const byId = new Map(); const byName = new Map();
+      for (const row of rows || []) {
+        if (row[id] && !byId.has(String(row[id]))) byId.set(String(row[id]), row[key]);
+        if (row[name] && !byName.has(personKey(row[name]))) byName.set(personKey(row[name]), row[key]);
+      }
+      return (discordId, personName) => (discordId && byId.get(String(discordId))) || byName.get(personKey(personName)) || '';
+    };
+    return { leader: index(leaderRows, 'discord_id', 'name', 'photo_key'), chief: index(chiefRows, 'discord_id', 'full_name', 'chief_photo_key') };
+  }
+
   async function publicDepartments(env) {
-    const [{ results: departments }, { results: settings }, { results: chiefs }, { results: counts }] = await Promise.all([
+    const [{ results: departments }, { results: settings }, { results: chiefs }, { results: counts }, photos] = await Promise.all([
       env.DB.prepare('SELECT id, name, sort_order, logo_key, logo_updated_at FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
       env.DB.prepare('SELECT * FROM public_departments').all(),
-      env.DB.prepare('SELECT d.department_id, m.full_name FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.is_chief = 1').all(),
+      env.DB.prepare('SELECT d.department_id, m.discord_id, m.full_name FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.is_chief = 1').all(),
       env.DB.prepare('SELECT d.department_id, COUNT(*) AS n FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 GROUP BY d.department_id').all(),
+      personPhotos(env),
     ]);
     const bySetting = new Map((settings || []).map((row) => [row.department_id, row]));
-    const chiefOf = new Map(); for (const row of (chiefs || [])) if (!chiefOf.has(row.department_id)) chiefOf.set(row.department_id, row.full_name);
+    const chiefOf = new Map(); const chiefIdOf = new Map();
+    for (const row of (chiefs || [])) if (!chiefOf.has(row.department_id)) { chiefOf.set(row.department_id, row.full_name); chiefIdOf.set(row.department_id, row.discord_id); }
+    // the chief's own photo, else their photo from "Vedení"
+    const chiefPhotoOf = (id) => {
+      const own = bySetting.get(id)?.chief_photo_key;
+      if (own) return { url: media(own), shared: false };
+      const shared = chiefOf.has(id) ? photos.leader(chiefIdOf.get(id), chiefOf.get(id)) : '';
+      return { url: media(shared), shared: Boolean(shared) };
+    };
     const countOf = new Map((counts || []).map((row) => [row.department_id, row.n]));
-    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', chiefPhoto: media(bySetting.get(d.id)?.chief_photo_key || ''), members: countOf.get(d.id) || 0,
+    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', chiefPhoto: chiefPhotoOf(d.id).url, chiefPhotoShared: chiefPhotoOf(d.id).shared, members: countOf.get(d.id) || 0,
       // the logo the Chief set in the intranet; the version in the URL lets browsers keep it for good
       logoUrl: d.logo_key ? `/oddeleni/${encodeURIComponent(d.id)}/logo?v=${encodeURIComponent(d.logo_updated_at || '')}` : '' }));
   }
@@ -220,8 +251,9 @@ ${head}</head><body>
     return results || [];
   }
   async function leaders(env) {
-    const { results } = await env.DB.prepare('SELECT * FROM public_leaders ORDER BY sort_order ASC, created_at ASC').all();
-    return results || [];
+    const [{ results }, photos] = await Promise.all([env.DB.prepare('SELECT * FROM public_leaders ORDER BY sort_order ASC, created_at ASC').all(), personPhotos(env)]);
+    // no photo of their own on "Vedení": the one they have as a department chief
+    return (results || []).map((row) => (row.photo_key ? row : { ...row, photo_key: photos.chief(row.discord_id, row.name) || null }));
   }
 
   // ---------- pieces ----------
@@ -671,7 +703,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (!departmentId || !(await h.canEditDepartment(env, session, departmentId))) return h.json({ ok: false, error: 'Stránku oddělení na webu upravuje Chief oddělení.' }, 403);
     const department = (await publicDepartments(env)).find((d) => d.id === departmentId);
     if (!department) return h.json({ ok: false, error: 'Oddělení nenalezeno.' }, 404);
-    if (request.method === 'GET') return h.json({ ok: true, summary: department.summary, description: department.description, visible: department.visible, chief: department.chief, chiefPhoto: department.chiefPhoto, url: `/oddeleni/${departmentId}`, summaryMax: SUMMARY_MAX });
+    if (request.method === 'GET') return h.json({ ok: true, summary: department.summary, description: department.description, visible: department.visible, chief: department.chief, chiefPhoto: department.chiefPhoto, chiefPhotoShared: department.chiefPhotoShared, url: `/oddeleni/${departmentId}`, summaryMax: SUMMARY_MAX });
     if (request.method !== 'POST') return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
     const description = String(input.description || '').replace(/\r/g, '').trim().slice(0, DESCRIPTION_MAX) || null;
     await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, summary, description, updated_at) VALUES (?1, 1, ?2, ?3, ?4)

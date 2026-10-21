@@ -11548,10 +11548,11 @@
           <div class="dp-chief-photo" id="dpChiefPhoto">${data.chiefPhoto ? `<img src="${escapeHtml(data.chiefPhoto)}" alt="">` : `<span>${escapeHtml((data.chief || '?').split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase())}</span>`}</div>
           <div class="dp-chief-copy">
             <b>Fotka vedoucího oddělení</b>
-            <small>Na webu je vedle jména vedoucího${data.chief ? ` (${escapeHtml(data.chief)})` : ''} na stránce oddělení i v přehledu oddělení. Použij fotku postavy; ořízne se na čtverec.</small>
+            <small>Na webu je vedle jména vedoucího${data.chief ? ` (${escapeHtml(data.chief)})` : ''} na stránce oddělení i v přehledu oddělení. Použij fotku postavy; ořízne se na čtverec. Stejná fotka se ukáže i na stránce Vedení nemocnice, pokud tam vedoucí je a vlastní fotku nemá.</small>
+            ${data.chiefPhotoShared ? '<small class="dp-chief-shared">Teď se používá jeho fotka ze stránky Vedení nemocnice. Nahráním vlastní ji tady nahradíš.</small>' : ''}
             <span class="dp-chief-actions">
-              <label class="btn ghost small">${data.chiefPhoto ? 'Změnit fotku' : 'Nahrát fotku'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="dpChiefFile" hidden></label>
-              ${data.chiefPhoto ? '<button type="button" class="btn ghost small danger" id="dpChiefRemove">Odebrat</button>' : ''}
+              <label class="btn ghost small">${data.chiefPhoto ? 'Nahrát jinou fotku' : 'Nahrát fotku'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="dpChiefFile" hidden></label>
+              ${data.chiefPhoto && !data.chiefPhotoShared ? '<button type="button" class="btn ghost small danger" id="dpChiefRemove">Odebrat</button>' : ''}
             </span>
           </div>
         </section>
