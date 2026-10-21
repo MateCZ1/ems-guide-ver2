@@ -16678,6 +16678,7 @@
       $('#userMenu').hidden = !$('#userMenu').hidden;
     });
     document.addEventListener('click', () => { if ($('#userMenu')) $('#userMenu').hidden = true; });
+    $$('[data-view-as]').forEach((button) => button.onclick = () => chooseViewAs(button.dataset.viewAs));
     $('#userMenuTheme').onclick = () => {
       // without a choice the look follows the system (dark when it says nothing);
       // switching back to what the system wants forgets the choice again
@@ -16863,6 +16864,51 @@
     window.addEventListener('hashchange', route);
   }
 
+  // "Zobrazit jako": leadership previews the site as an ordinary employee or
+  // as a department's Chief (for trainings) — no Discord roles change.
+  let viewAsDepartments = [];
+  function setupViewAs(session) {
+    const menu = $('#userMenuViewAs');
+    if (menu) menu.hidden = !session.canViewAs;
+    viewAsDepartments = session.viewAsDepartments || [];
+    const view = session.viewAs;
+    $$('[data-view-as]').forEach((button) => button.classList.toggle('active', (view?.mode || 'off') === button.dataset.viewAs));
+    const bar = $('#viewAsBar');
+    if (!bar) return;
+    bar.hidden = !view;
+    if (!view) return;
+    const department = viewAsDepartments.find((item) => item.id === view.departmentId);
+    bar.innerHTML = `<span>👁 Prohlížíš web jako <b>${view.mode === 'chief' ? `Chief oddělení ${escapeHtml(department?.name || '')}` : 'běžný zaměstnanec'}</b> — práva vedení jsou dočasně vypnutá. Role na Discordu se nemění.</span><button type="button" class="btn ghost small" data-view-as-end>Ukončit náhled</button>`;
+    $('[data-view-as-end]', bar).onclick = () => chooseViewAs('off');
+  }
+  async function chooseViewAs(mode) {
+    let departmentId = '';
+    if (mode === 'chief') {
+      departmentId = await pickViewAsDepartment();
+      if (!departmentId) return;
+    }
+    try {
+      await postJson('/api/view-as', { mode, departmentId });
+      location.hash = mode === 'chief' ? `department/${departmentId}` : 'home';
+      location.reload();
+    } catch (error) { alert(error.message); }
+  }
+  function pickViewAsDepartment() {
+    return new Promise((resolve) => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'viewas-dialog';
+      dialog.innerHTML = `<form method="dialog">
+        <h2>Zobrazit jako Chief oddělení</h2>
+        <p>Uvidíš web tak, jak ho vidí Chief vybraného oddělení — bez práv vedení. Ukončíš to v horním pruhu nebo v menu u avataru.</p>
+        <select id="viewAsDept">${viewAsDepartments.map((department) => `<option value="${escapeHtml(department.id)}">${escapeHtml(department.name)}</option>`).join('')}</select>
+        <div class="viewas-dialog-actions"><button type="submit" class="btn primary" value="ok">Zobrazit</button><button type="submit" class="btn ghost" value="cancel">Zrušit</button></div>
+      </form>`;
+      document.body.appendChild(dialog);
+      dialog.addEventListener('close', () => { const value = dialog.returnValue === 'ok' ? $('#viewAsDept', dialog).value : ''; dialog.remove(); resolve(value); });
+      dialog.showModal();
+    });
+  }
+
   async function loadDiscordSession() {
     try {
       const response = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
@@ -16889,6 +16935,7 @@
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
       state.isNewsEditor = Boolean(session.newsEditor);
+      setupViewAs(session);
       $('#announceBtn').hidden = !state.isAdmin;
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];
       decorateEditControls();

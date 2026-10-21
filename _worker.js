@@ -200,14 +200,21 @@ async function route(request, env) {
     if (url.pathname === '/intranet/') return Response.redirect(`${url.origin}/intranet${url.search}`, 301);
     return secure(await env.ASSETS.fetch(new Request(`${url.origin}/`, { headers: request.headers })), true, 'revalidate');
   }
-  const publicAdmin = await publicSite().adminRoute(request, env, session, url);
-  if (publicAdmin) return publicAdmin;
 
   if (session.needsProfile && url.pathname.startsWith('/api/') && !PROFILE_GATE_ALLOWED_PATHS.has(url.pathname)) {
     return json({ ok: false, needsProfile: true, error: 'Nejdřív si nastav IC jméno a volačku.' }, 403);
   }
   if (url.pathname === '/api/profile/options' && request.method === 'GET') return getProfileOptions(env, session);
   if (url.pathname === '/api/profile/setup' && request.method === 'POST') return setupProfile(request, env, session);
+
+  // "Zobrazit jako": leadership previews the site as an employee or as a
+  // department's Chief (for trainings) without touching Discord roles. The
+  // real login stays as it is; only this request's permissions change.
+  const realSession = session;
+  if (url.pathname === '/api/view-as' && request.method === 'POST') return setViewAs(request, env, realSession);
+  session = await applyViewAs(request, env, session);
+  const publicAdmin = await publicSite().adminRoute(request, env, session, url);
+  if (publicAdmin) return publicAdmin;
 
   const activeTestId = ACTIVE_TEST_PATHS.has(url.pathname) ? await getActiveTestId(env, session.sub) : null;
 
@@ -235,9 +242,12 @@ async function route(request, env) {
       needsProfile: Boolean(session.needsProfile),
       rulesPending: await pendingRulesRevision(env, session),
       newsEditor: await publicSite().isNewsEditor(env, session),
+      viewAs: session.viewAs || null,
+      canViewAs: isAdmin(realSession),
+      viewAsDepartments: isAdmin(realSession) ? (await loadRosterDepartments(env)).map((department) => ({ id: department.id, name: department.name })) : [],
     });
   }
-  if (url.pathname === '/api/session/refresh' && request.method === 'POST') return refreshSession(request, env, session);
+  if (url.pathname === '/api/session/refresh' && request.method === 'POST') return refreshSession(request, env, realSession);
   if (url.pathname === '/api/admin/sessions/logout-all' && request.method === 'POST') return logoutEveryone(request, env, session);
   if (url.pathname === '/api/test' && request.method === 'GET') return getActiveTest(env, session, activeTestId);
   if (url.pathname === '/api/test/submit' && request.method === 'POST') return submitActiveTest(request, env, session, activeTestId);
@@ -4465,6 +4475,12 @@ async function getMyDepartments(env, session) {
       ).bind(session.sub).all();
       return (results || []).map((row) => ({ id: row.department_id, name: row.name, isChief: Boolean(row.is_chief) }));
     }
+    if (session.viewAs) {
+      const [rows, departments] = await Promise.all([myMemberships(env, session), loadRosterDepartments(env)]);
+      const nameOf = new Map(departments.map((department) => [department.id, department.name]));
+      return rows.filter((row) => nameOf.has(row.department_id)).map((row) => ({ id: row.department_id, name: nameOf.get(row.department_id), isChief: Boolean(row.is_chief) }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+    }
     const { results } = await env.DB.prepare(
       `SELECT rmd.department_id, rmd.is_chief, rd.name
        FROM roster_member_departments rmd
@@ -4479,9 +4495,50 @@ async function getMyDepartments(env, session) {
   }
 }
 
+// ---------- "Zobrazit jako" (view as) ----------
+const VIEW_AS_COOKIE = 'ems_view_as';
+const VIEW_AS_SECONDS = 12 * 3600;
+const ALL_REALMS = [...new Set(Object.values(REALM_ROLES))];
+async function applyViewAs(request, env, session) {
+  if (!isAdmin(session)) return session;
+  const raw = cookies(request)[VIEW_AS_COOKIE];
+  const view = raw ? await verify(raw, env.SESSION_SECRET, 'viewas') : null;
+  if (!view || String(view.sub) !== String(session.sub) || !['member', 'chief'].includes(view.mode)) return session;
+  const departmentId = view.mode === 'chief' ? String(view.departmentId || '') : '';
+  if (view.mode === 'chief' && !departmentId) return session;
+  // an ordinary employee: no leadership rights, every study realm, no Chief/deputy roles
+  return { ...session, realms: ALL_REALMS, superAdmin: false, viewAs: { mode: view.mode, departmentId: departmentId || null } };
+}
+async function setViewAs(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení.' }, 403);
+  const body = await readBody(request);
+  const mode = ['member', 'chief'].includes(body?.mode) ? body.mode : 'off';
+  const departmentId = String(body?.departmentId || '').trim();
+  if (mode === 'chief' && !(env.DB && await env.DB.prepare('SELECT 1 AS x FROM roster_departments WHERE id = ?1').bind(departmentId).first())) return json({ ok: false, error: 'Vyber oddělení.' }, 400);
+  const headers = new Headers(securityHeaders('application/json; charset=utf-8'));
+  if (mode === 'off') headers.append('Set-Cookie', cookie(VIEW_AS_COOKIE, '', 0, request));
+  else headers.append('Set-Cookie', cookie(VIEW_AS_COOKIE, await sign({ kind: 'viewas', sub: String(session.sub), mode, departmentId: mode === 'chief' ? departmentId : null, exp: now() + VIEW_AS_SECONDS }, env.SESSION_SECRET), VIEW_AS_SECONDS, request));
+  return new Response(JSON.stringify({ ok: true, mode }), { status: 200, headers });
+}
+
+// my department memberships — while previewing ("Zobrazit jako") nobody is a
+// Chief except of the one department picked for the Chief preview
+async function myMemberships(env, session) {
+  if (!env.DB) return [];
+  const { results } = await env.DB.prepare('SELECT department_id, is_chief, rank_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all();
+  const rows = (results || []).map((row) => ({ department_id: row.department_id, is_chief: session.viewAs ? 0 : row.is_chief, rank_id: row.rank_id }));
+  const chiefOf = session.viewAs?.mode === 'chief' ? session.viewAs.departmentId : null;
+  if (chiefOf) {
+    const own = rows.find((row) => row.department_id === chiefOf);
+    if (own) own.is_chief = 1; else rows.push({ department_id: chiefOf, is_chief: 1, rank_id: null });
+  }
+  return rows;
+}
+
 async function canViewDepartment(env, session, departmentId) {
   if (isAdmin(session)) return true;
   if (!env.DB) return false;
+  if (session.viewAs) return (await myMemberships(env, session)).some((row) => row.department_id === departmentId);
   const row = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(session.sub, departmentId).first();
   return Boolean(row);
 }
@@ -4489,6 +4546,7 @@ async function canViewDepartment(env, session, departmentId) {
 async function canEditDepartment(env, session, departmentId) {
   if (isAdmin(session)) return true;
   if (!env.DB) return false;
+  if (session.viewAs) return (await myMemberships(env, session)).some((row) => row.department_id === departmentId && row.is_chief);
   const row = await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2 AND is_chief = 1').bind(session.sub, departmentId).first();
   return Boolean(row);
 }
@@ -4503,7 +4561,7 @@ async function getDepartmentPage(request, env, session) {
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
   const canEdit = await canEditDepartment(env, session, departmentId);
   const [myDeputy, { results: deputyRows }, scope, ranks] = await Promise.all([
-    canEdit ? null : deputyRights(env, session.sub, departmentId),
+    canEdit || session.viewAs ? null : deputyRights(env, session.sub, departmentId),
     env.DB.prepare('SELECT discord_id FROM department_deputies WHERE department_id = ?1').bind(departmentId).all(),
     rankScope(env, session, departmentId),
     department.ranks_enabled ? departmentRanks(env, departmentId) : [],
@@ -4764,6 +4822,7 @@ async function deputyRights(env, discordId, departmentId) {
 async function canDepartment(env, session, departmentId, right) {
   if (!departmentId) return false;
   if (await canEditDepartment(env, session, departmentId)) return true;
+  if (session.viewAs) return false; // previewing: no deputy rights
   return (await deputyRights(env, session.sub, departmentId)).has(right);
 }
 
@@ -4818,8 +4877,8 @@ async function cleanVisibleRanks(env, departmentId, input) {
 async function rankScopes(env, session) {
   const [{ results: enabledRows }, { results: mine }, { results: deputies }] = await Promise.all([
     env.DB.prepare('SELECT id, ranks_enabled FROM roster_departments WHERE ranks_enabled = 1').all(),
-    env.DB.prepare('SELECT department_id, rank_id, is_chief FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
-    env.DB.prepare('SELECT department_id FROM department_deputies WHERE discord_id = ?1').bind(session.sub).all(),
+    session.viewAs ? myMemberships(env, session).then((results) => ({ results })) : env.DB.prepare('SELECT department_id, rank_id, is_chief FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    session.viewAs ? { results: [] } : env.DB.prepare('SELECT department_id FROM department_deputies WHERE discord_id = ?1').bind(session.sub).all(),
   ]);
   const enabled = new Set((enabledRows || []).filter((row) => row.ranks_enabled).map((row) => row.id));
   const membership = new Map((mine || []).map((row) => [row.department_id, row]));
@@ -6326,7 +6385,7 @@ async function getDepartmentBoard(request, env, session) {
        ORDER BY dp.created_at DESC`
     ).all(),
     loadRosterDepartments(env),
-    env.DB.prepare('SELECT department_id, is_chief FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    session.viewAs ? myMemberships(env, session).then((results) => ({ results })) : env.DB.prepare('SELECT department_id, is_chief FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
     env.DB.prepare("SELECT department_id FROM department_accreditation_requests WHERE discord_id = ?1 AND status = 'pending'").bind(session.sub).all(),
     env.DB.prepare(
       `SELECT dar.id, dar.department_id, rd.name AS department_name, dar.discord_id, dar.applicant_name, dar.message, dar.created_at
@@ -6341,7 +6400,7 @@ async function getDepartmentBoard(request, env, session) {
   const myChiefDeptIds = new Set((myDeptRows || []).filter((row) => row.is_chief).map((row) => row.department_id));
   const manageableDeptIds = isAdmin(session) ? new Set(allDepartments.map((d) => d.id)) : myChiefDeptIds;
   // deputies with the "accreditations" right decide requests too (postings stay the Chief's)
-  const deciding = new Set([...manageableDeptIds, ...(await deputyDepartmentIds(env, session.sub, 'accreditations'))]);
+  const deciding = new Set([...manageableDeptIds, ...(session.viewAs ? [] : await deputyDepartmentIds(env, session.sub, 'accreditations'))]);
   const myPendingDeptIds = new Set((myPendingRows || []).map((row) => row.department_id));
 
   const postings = (postingRows || []).map((row) => ({
@@ -7288,7 +7347,7 @@ async function announcementAudience(env, ping) {
 async function announcementViewer(env, session) {
   const [member, { results }] = await Promise.all([
     env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
-    env.DB.prepare('SELECT department_id, is_chief, rank_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
+    session.viewAs ? myMemberships(env, session).then((results) => ({ results })) : env.DB.prepare('SELECT department_id, is_chief, rank_id FROM roster_member_departments WHERE discord_id = ?1').bind(session.sub).all(),
   ]);
   return {
     id: session.sub,
@@ -7985,6 +8044,7 @@ async function appealSuspension(request, env, session, row) {
 
 // ---------- kalendář akcí ----------
 async function managedDepartmentIds(env, session) {
+  if (session.viewAs) return new Set((await myMemberships(env, session)).filter((row) => row.is_chief).map((row) => row.department_id));
   const { results } = await env.DB.prepare('SELECT department_id FROM roster_member_departments WHERE discord_id = ?1 AND is_chief = 1').bind(session.sub).all();
   return new Set((results || []).map((row) => row.department_id));
 }
@@ -10504,7 +10564,10 @@ async function getMe(env, session) {
   const [member, positions, deptResult, vehicleResult, assignmentResult, defectResult, leaveResult, eventResult, promotion, testResult, msuCert, msuRequest, inbox, bonusRow, attendanceRows] = await Promise.all([
     env.DB.prepare('SELECT tag, number, full_name, phone, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
     loadRosterPositions(env),
-    env.DB.prepare('SELECT d.department_id, d.is_chief, r.name FROM roster_member_departments d JOIN roster_departments r ON r.id = d.department_id WHERE d.discord_id = ?1 ORDER BY r.name ASC').bind(session.sub).all(),
+    session.viewAs ? Promise.all([myMemberships(env, session), loadRosterDepartments(env)]).then(([rows, departments]) => {
+      const nameOf = new Map(departments.map((department) => [department.id, department.name]));
+      return { results: rows.filter((row) => nameOf.has(row.department_id)).map((row) => ({ ...row, name: nameOf.get(row.department_id) })).sort((a, b) => a.name.localeCompare(b.name, 'cs')) };
+    }) : env.DB.prepare('SELECT d.department_id, d.is_chief, r.name FROM roster_member_departments d JOIN roster_departments r ON r.id = d.department_id WHERE d.discord_id = ?1 ORDER BY r.name ASC').bind(session.sub).all(),
     env.DB.prepare("SELECT id, callsign, model, status, kind FROM vehicles WHERE status != 'retired' ORDER BY callsign COLLATE NOCASE ASC").all(),
     env.DB.prepare('SELECT vehicle_id, scope, ref, role FROM vehicle_assignments').all(),
     env.DB.prepare('SELECT vehicle_id, COUNT(*) AS n FROM vehicle_defects WHERE fixed_at IS NULL GROUP BY vehicle_id').all(),

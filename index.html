@@ -96,12 +96,19 @@
         <div class="user-menu" id="userMenu" hidden>
           <a href="#me">Můj profil</a>
           <button type="button" id="userMenuTheme">Přepnout světlý / tmavý motiv</button>
+          <div class="user-menu-viewas" id="userMenuViewAs" hidden>
+            <small>Zobrazit web jako</small>
+            <button type="button" data-view-as="off">Vedení (normálně)</button>
+            <button type="button" data-view-as="member">Běžný zaměstnanec</button>
+            <button type="button" data-view-as="chief">Chief oddělení…</button>
+          </div>
           <button type="button" id="userMenuLogout" class="danger">Odhlásit</button>
         </div>
       </div>
     </header>
 
     <main id="appMain">
+      <div class="viewas-bar" id="viewAsBar" role="status" hidden></div>
       <div class="ack-bar" id="ackBar" role="region" aria-label="Čeká na tvoje potvrzení" hidden></div>
       <div class="duty-bar" id="dutyBar" role="alert" hidden></div>
       <section class="home-view" id="homeView">
