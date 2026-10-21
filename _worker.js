@@ -518,6 +518,7 @@ async function route(request, env) {
   if (url.pathname === '/api/calendar/excuse' && request.method === 'POST') return excuseCalendarEvent(request, env, session);
   if (url.pathname === '/api/calendar/attendance' && request.method === 'GET') return getEventAttendance(url, env, session);
   if (url.pathname === '/api/calendar/attendance' && request.method === 'POST') return saveEventAttendance(request, env, session);
+  if (url.pathname.startsWith('/api/calendar/agenda')) return eventAgendaRoute(request, env, session, url);
   if (url.pathname === '/api/admin/bot-settings' && request.method === 'GET') return getBotSettings(env, session);
   if (url.pathname === '/api/admin/role-button' && request.method === 'POST') return saveRoleButton(request, env, session);
   if (url.pathname === '/api/admin/role-button' && request.method === 'DELETE') return removeRoleButton(env, session);
@@ -8035,6 +8036,13 @@ async function getCalendar(request, env, session) {
     const { results } = await env.DB.prepare(`SELECT event_id, discord_id, member_name FROM calendar_signups WHERE event_id IN (${placeholders}) ORDER BY created_at ASC`).bind(...ids).all();
     for (const row of (results || [])) signups.get(row.event_id)?.push({ id: row.discord_id, name: row.member_name || '' });
   }
+  const agendaCounts = new Map();
+  const agendaIds = ids.filter((id) => rows.get(id)?.agenda);
+  if (agendaIds.length) {
+    const placeholders = agendaIds.map((_, i) => `?${i + 1}`).join(',');
+    const { results } = await env.DB.prepare(`SELECT event_id, COUNT(*) AS n FROM event_agenda_items WHERE event_id IN (${placeholders}) GROUP BY event_id`).bind(...agendaIds).all();
+    for (const row of results || []) agendaCounts.set(row.event_id, row.n);
+  }
   const shape = (row) => {
     const list = signups.get(row.id) || [];
     const past = (row.ends_at || row.starts_at) < nowIso;
@@ -8057,6 +8065,9 @@ async function getCalendar(request, env, session) {
       mustAttend: Boolean(row.mandatory) && invited && (!row.department_id || myDepts.has(row.department_id)),
       myExcuse: myExcuses.get(row.id) || null,
       canTakeAttendance: Boolean(row.mandatory) && row.created_by_id === session.sub && row.starts_at <= nowIso,
+      agenda: Boolean(row.agenda),
+      canAgenda: Boolean(row.agenda) && (admin || row.created_by_id === session.sub),
+      agendaCount: Boolean(row.agenda) && (admin || row.created_by_id === session.sub) ? (agendaCounts.get(row.id) || 0) : 0,
       attendanceTaken: Boolean(row.attendance_taken_at),
       past,
     };
@@ -8071,6 +8082,97 @@ async function getCalendar(request, env, session) {
       : departments.filter((department) => managed.has(department.id)).map((department) => ({ id: department.id, name: department.name })),
     canCreateHospitalWide: admin,
   });
+}
+
+// ---------- agenda u události (porady) ----------
+// Only leadership and the event's creator see it and add points; points are
+// "k projednání" or "na vědomí", ordered, ticked off with an outcome during
+// the meeting; whatever wasn't discussed moves on to another meeting.
+const AGENDA_KINDS = { discuss: 'K projednání', info: 'Na vědomí' };
+async function eventAgendaRoute(request, env, session, url) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const method = request.method;
+  const body = method === 'GET' ? {} : await request.json().catch(() => ({}));
+  const nowIso = new Date().toISOString();
+  const canAgenda = (event) => event && event.agenda && (isAdmin(session) || event.created_by_id === session.sub);
+  const loadEvent = (id) => env.DB.prepare('SELECT * FROM calendar_events WHERE id = ?1').bind(String(id || '')).first();
+  const loadItem = async (id) => {
+    const item = await env.DB.prepare('SELECT * FROM event_agenda_items WHERE id = ?1').bind(String(id || '')).first();
+    return item ? { item, event: await loadEvent(item.event_id) } : {};
+  };
+  const denied = () => json({ ok: false, error: 'Agendu vidí jen vedení a ten, kdo akci založil.' }, 403);
+  const itemView = (row) => ({ id: row.id, kind: row.kind, title: row.title, description: row.description || '', authorName: row.author_name || '', done: Boolean(row.done), outcome: row.outcome || '', doneBy: row.done_by_name || '', movedFrom: row.moved_from_title || '', createdAt: row.created_at });
+
+  if (url.pathname === '/api/calendar/agenda' && method === 'GET') {
+    const event = await loadEvent(url.searchParams.get('eventId'));
+    if (!canAgenda(event)) return denied();
+    const [{ results }, { results: targets }] = await Promise.all([
+      env.DB.prepare('SELECT * FROM event_agenda_items WHERE event_id = ?1 ORDER BY position ASC, created_at ASC').bind(event.id).all(),
+      // other meetings with an agenda this person may edit (for moving points)
+      env.DB.prepare('SELECT id, title, starts_at, created_by_id FROM calendar_events WHERE agenda = 1 AND id != ?1 AND starts_at >= ?2 ORDER BY starts_at ASC LIMIT 20').bind(event.id, new Date(Date.now() - 86400e3).toISOString()).all(),
+    ]);
+    return json({
+      ok: true, event: { id: event.id, title: event.title, startsAt: event.starts_at, past: (event.ends_at || event.starts_at) < nowIso },
+      items: (results || []).map(itemView), kinds: AGENDA_KINDS,
+      moveTargets: (targets || []).filter((row) => isAdmin(session) || row.created_by_id === session.sub).map((row) => ({ id: row.id, title: row.title, startsAt: row.starts_at })),
+    });
+  }
+  if (url.pathname === '/api/calendar/agenda' && method === 'POST') {
+    const title = String(body.title || '').replace(/\s+/g, ' ').slice(0, 200).trim();
+    const description = String(body.description || '').slice(0, 3000).trim() || null;
+    const kind = AGENDA_KINDS[body.kind] ? body.kind : 'discuss';
+    if (title.length < 2) return json({ ok: false, error: 'Napiš, o čem bod je.' }, 400);
+    if (body.id) {
+      const { item, event } = await loadItem(body.id);
+      if (!item) return json({ ok: false, error: 'Bod nenalezen.' }, 404);
+      if (!canAgenda(event)) return denied();
+      await env.DB.prepare('UPDATE event_agenda_items SET title = ?2, description = ?3, kind = ?4, updated_at = ?5 WHERE id = ?1').bind(item.id, title, description, kind, nowIso).run();
+      return json({ ok: true, id: item.id });
+    }
+    const event = await loadEvent(body.eventId);
+    if (!canAgenda(event)) return denied();
+    const last = await env.DB.prepare('SELECT COALESCE(MAX(position), 0) AS n FROM event_agenda_items WHERE event_id = ?1').bind(event.id).first();
+    const id = crypto.randomUUID();
+    await env.DB.prepare('INSERT INTO event_agenda_items (id, event_id, position, kind, title, description, author_id, author_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)')
+      .bind(id, event.id, (last?.n || 0) + 1, kind, title, description, session.sub, session.displayName || null, nowIso).run();
+    return json({ ok: true, id });
+  }
+  if (url.pathname === '/api/calendar/agenda' && method === 'DELETE') {
+    const { item, event } = await loadItem(body.id);
+    if (!item) return json({ ok: false, error: 'Bod nenalezen.' }, 404);
+    if (!canAgenda(event)) return denied();
+    await env.DB.prepare('DELETE FROM event_agenda_items WHERE id = ?1').bind(item.id).run();
+    return json({ ok: true });
+  }
+  if (url.pathname === '/api/calendar/agenda/done' && method === 'POST') {
+    const { item, event } = await loadItem(body.id);
+    if (!item) return json({ ok: false, error: 'Bod nenalezen.' }, 404);
+    if (!canAgenda(event)) return denied();
+    const done = body.done !== false;
+    await env.DB.prepare('UPDATE event_agenda_items SET done = ?2, outcome = ?3, done_by_name = ?4, updated_at = ?5 WHERE id = ?1')
+      .bind(item.id, done ? 1 : 0, String(body.outcome ?? item.outcome ?? '').slice(0, 3000).trim() || null, done ? (session.displayName || null) : null, nowIso).run();
+    return json({ ok: true });
+  }
+  if (url.pathname === '/api/calendar/agenda/order' && method === 'POST') {
+    const event = await loadEvent(body.eventId);
+    if (!canAgenda(event)) return denied();
+    const ids = Array.isArray(body.ids) ? body.ids.map(String).slice(0, 200) : [];
+    await env.DB.batch(ids.map((id, index) => env.DB.prepare('UPDATE event_agenda_items SET position = ?3 WHERE id = ?1 AND event_id = ?2').bind(id, event.id, index + 1)));
+    return json({ ok: true });
+  }
+  // undiscussed points move on to another meeting (with a note where they came from)
+  if (url.pathname === '/api/calendar/agenda/move' && method === 'POST') {
+    const [from, to] = await Promise.all([loadEvent(body.eventId), loadEvent(body.toEventId)]);
+    if (!canAgenda(from) || !canAgenda(to)) return json({ ok: false, error: 'Body jde přesunout jen na jinou poradu s agendou, kterou můžeš upravovat.' }, 403);
+    const { results } = await env.DB.prepare('SELECT id FROM event_agenda_items WHERE event_id = ?1 AND done = 0 ORDER BY position ASC').bind(from.id).all();
+    if (!(results || []).length) return json({ ok: false, error: 'Žádné neprobrané body k přesunu.' }, 400);
+    const last = await env.DB.prepare('SELECT COALESCE(MAX(position), 0) AS n FROM event_agenda_items WHERE event_id = ?1').bind(to.id).first();
+    await env.DB.batch(results.map((row, index) => env.DB.prepare('UPDATE event_agenda_items SET event_id = ?2, position = ?3, moved_from_title = ?4, updated_at = ?5 WHERE id = ?1')
+      .bind(row.id, to.id, (last?.n || 0) + index + 1, from.title, nowIso)));
+    await logActivity(env, session, 'calendar.agenda_move', `${from.title} → ${to.title}`, { from: from.id, to: to.id, count: results.length });
+    return json({ ok: true, moved: results.length });
+  }
+  return json({ ok: false, error: 'Neznámý požadavek.' }, 404);
 }
 
 async function saveCalendarEvent(request, env, session) {
@@ -8090,6 +8192,7 @@ async function saveCalendarEvent(request, env, session) {
   const endsAt = body?.endsAt ? parseEventTime(body.endsAt) : null;
   const capacity = body?.capacity ? Number(body.capacity) : null;
   const mandatory = body?.mandatory === true ? 1 : 0;
+  const agenda = body?.agenda === true ? 1 : 0;
   if (!title || !startsAt) return json({ ok: false, error: 'Vyplň název a začátek akce.' }, 400);
   if (body?.endsAt && !endsAt) return json({ ok: false, error: 'Neplatný konec akce.' }, 400);
   if (endsAt && endsAt <= startsAt) return json({ ok: false, error: 'Konec musí být až po začátku.' }, 400);
@@ -8125,6 +8228,7 @@ async function saveCalendarEvent(request, env, session) {
     ).bind(id, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity).run();
     // no picks sent (the form couldn't load them) → keep who it's for
     await env.DB.prepare('UPDATE calendar_events SET mandatory = ?2 WHERE id = ?1').bind(id, mandatory).run();
+    if ('agenda' in (body || {})) await env.DB.prepare('UPDATE calendar_events SET agenda = ?2 WHERE id = ?1').bind(id, agenda).run();
     if (ping) {
       await env.DB.prepare('UPDATE calendar_events SET audience = ?2, audience_label = ?3, audience_pick = ?4 WHERE id = ?1')
         .bind(id, target ? JSON.stringify(target.audience) : null, target ? target.label : null, pick).run();
@@ -8141,6 +8245,7 @@ async function saveCalendarEvent(request, env, session) {
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`
   ).bind(newId, title, description || null, location || null, startsAt.toISOString(), endsAt ? endsAt.toISOString() : null, departmentId, capacity, session.sub, session.displayName || null, nowIso,
     target ? JSON.stringify(target.audience) : null, target ? target.label : null, pick, mandatory).run();
+  if (agenda) await env.DB.prepare('UPDATE calendar_events SET agenda = 1 WHERE id = ?1').bind(newId).run();
   await logActivity(env, session, 'calendar.create', title, { id: newId, departmentId });
   await botNotify(env, 'event_created', [], `📆 Nová akce${mandatory ? ' (povinná účast)' : ''}: ${eventLine}${target ? ` (jen pro ${target.label})` : ''}\nPřihlásit se můžeš na webu: ${siteLink(env, `calendar/${newId}`)}`, null, ping);
   return json({ ok: true, id: newId });
@@ -8163,6 +8268,7 @@ async function deleteCalendarEvent(request, env, session) {
   const { results: signed } = await env.DB.prepare('SELECT discord_id FROM calendar_signups WHERE event_id = ?1').bind(id).all();
   await env.DB.batch([
     env.DB.prepare('DELETE FROM calendar_signups WHERE event_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM event_agenda_items WHERE event_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM calendar_events WHERE id = ?1').bind(id),
   ]);
   if (existing.starts_at > new Date().toISOString()) {

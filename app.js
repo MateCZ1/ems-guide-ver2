@@ -3963,6 +3963,7 @@
             ? `<small class="cal-excused">🟡 Omluven/a: ${escapeHtml(event.myExcuse.reason)}${event.myExcuse.late ? ' <em>(pozdě — omluva má být nejpozději den předem)</em>' : ''}</small><button type="button" class="btn ghost small" data-cal-unexcuse="${escapeHtml(event.id)}">Zrušit omluvu</button>`
             : `<button type="button" class="btn ghost small" data-cal-excuse="${escapeHtml(event.id)}">Omluvit se</button>`) : ''}
           ${event.canTakeAttendance ? `<button type="button" class="btn ghost small" data-cal-attendance="${escapeHtml(event.id)}">${event.attendanceTaken ? '✓ Upravit docházku' : 'Zapsat docházku'}</button>` : ''}
+          ${event.canAgenda ? `<button type="button" class="btn ghost small" data-cal-agenda="${escapeHtml(event.id)}">📋 Agenda${event.agendaCount ? ` (${event.agendaCount})` : ''}</button>` : ''}
           ${event.canEdit ? `<button type="button" class="btn ghost small" data-cal-edit="${escapeHtml(event.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-cal-delete="${escapeHtml(event.id)}">Smazat</button>` : ''}
         </div>
         <div class="cal-inline" data-cal-inline="${escapeHtml(event.id)}"></div>
@@ -4047,6 +4048,14 @@
       }
     });
     $$('[data-cal-attendance]', body).forEach((button) => button.onclick = () => openCalendarAttendance(button.dataset.calAttendance));
+    $$('[data-cal-agenda]', body).forEach((button) => button.onclick = () => {
+      const host = $(`[data-cal-inline="${CSS.escape(button.dataset.calAgenda)}"]`);
+      if (!host) return;
+      if (host.dataset.agendaOpen) { host.innerHTML = ''; delete host.dataset.agendaOpen; return; }
+      host.innerHTML = '';
+      host.dataset.agendaOpen = '1';
+      drawEventAgenda(host, button.dataset.calAgenda);
+    });
     if (calendarFocusId) focusCalendarEvent(calendarFocusId);
   }
 
@@ -4077,6 +4086,99 @@
   }
 
   // The organiser marks who came: present / excused / absent (prefilled).
+  // Agenda u porady: only leadership + the event's creator. Points are
+  // "k projednání" / "na vědomí"; during the meeting they're ticked off with
+  // an outcome; undiscussed ones move on to another meeting; the minutes
+  // (zápis) are built from the outcomes.
+  async function drawEventAgenda(host, eventId) {
+    host.innerHTML = `<div class="ag-panel"><p class="exp-muted">Načítám agendu…</p></div>`;
+    let data;
+    try { data = await fetchJson(`/api/calendar/agenda?eventId=${encodeURIComponent(eventId)}`); } catch (error) { host.innerHTML = `<div class="ag-panel"><p class="exp-muted">${escapeHtml(error.message)}</p></div>`; return; }
+    const again = () => { if (host.isConnected) drawEventAgenda(host, eventId); };
+    const items = data.items;
+    const open = items.filter((item) => !item.done);
+    const minutes = () => {
+      const when = new Date(data.event.startsAt).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const done = items.filter((item) => item.done);
+      return [`Zápis z porady: ${data.event.title} (${when})`, '',
+        done.length ? 'Probráno:' : '', ...done.map((item, i) => `${i + 1}. ${item.title}${item.kind === 'info' ? ' (na vědomí)' : ''}${item.outcome ? `\n   → ${item.outcome.replace(/\n/g, '\n     ')}` : ''}`),
+        open.length ? '\nNeprobráno:' : '', ...open.map((item) => `- ${item.title}`)].filter((line, i, all) => line !== '' || (i > 0 && all[i - 1] !== '')).join('\n').trim();
+    };
+    host.innerHTML = `<div class="ag-panel">
+      <div class="ag-head"><b>Agenda porady</b><small>Vidíš ji jen ty a vedení.</small>
+        <span class="ag-head-actions">${items.some((item) => item.done) ? '<button type="button" class="btn ghost small" data-ag-minutes>Kopírovat zápis</button>' : ''}</span></div>
+      ${items.length ? `<ol class="ag-list">${items.map((item, index) => `<li class="ag-item${item.done ? ' done' : ''}" data-ag-id="${escapeHtml(item.id)}">
+        <div class="ag-item-head">
+          <label class="ag-done"><input type="checkbox" data-ag-done${item.done ? ' checked' : ''}> <span>${item.done ? 'Probráno' : 'Probrat'}</span></label>
+          <span class="ag-kind ${item.kind}">${escapeHtml(data.kinds[item.kind] || item.kind)}</span>
+          <b class="ag-title">${escapeHtml(item.title)}</b>
+          <span class="ag-tools">
+            <button type="button" class="ag-icon" data-ag-move="-1" ${index === 0 ? 'disabled' : ''} aria-label="Posunout výš">↑</button>
+            <button type="button" class="ag-icon" data-ag-move="1" ${index === items.length - 1 ? 'disabled' : ''} aria-label="Posunout níž">↓</button>
+            <button type="button" class="ag-icon" data-ag-edit aria-label="Upravit">✎</button>
+            <button type="button" class="ag-icon danger" data-ag-delete aria-label="Smazat">✕</button>
+          </span>
+        </div>
+        ${item.description ? `<p class="ag-desc">${escapeHtml(item.description).replace(/\n/g, '<br>')}</p>` : ''}
+        <small class="ag-meta">${escapeHtml(item.authorName || '')}${item.movedFrom ? ` · přesunuto z „${escapeHtml(item.movedFrom)}“` : ''}${item.done && item.doneBy ? ` · zaškrtl/a ${escapeHtml(item.doneBy)}` : ''}</small>
+        <label class="ag-outcome"><span>Výsledek / co se dohodlo</span><textarea rows="2" maxlength="3000" data-ag-outcome placeholder="např. Schváleno, zařídí Novák do pátku.">${escapeHtml(item.outcome)}</textarea></label>
+      </li>`).join('')}</ol>` : '<p class="exp-muted">Zatím žádné body.</p>'}
+      <form class="ag-add" onsubmit="return false">
+        <select data-ag-kind aria-label="Typ bodu">${Object.entries(data.kinds).map(([key, label]) => `<option value="${key}">${escapeHtml(label)}</option>`).join('')}</select>
+        <input type="text" data-ag-title maxlength="200" placeholder="Nový bod — o čem se má mluvit">
+        <textarea data-ag-description rows="2" maxlength="3000" placeholder="Podrobnosti (nepovinné)"></textarea>
+        <button type="button" class="btn primary small" data-ag-add>Přidat bod</button>
+      </form>
+      ${open.length && data.moveTargets.length ? `<div class="ag-move"><span>Neprobrané body (${open.length}) přesunout na</span><select data-ag-target>${data.moveTargets.map((target) => `<option value="${escapeHtml(target.id)}">${escapeHtml(target.title)} · ${escapeHtml(eventWhen(target.startsAt))}</option>`).join('')}</select><button type="button" class="btn ghost small" data-ag-move-open>Přesunout</button></div>`
+        : open.length && data.event.past ? '<p class="ag-note">Neprobrané body jde přesunout na jinou poradu s agendou — založ ji v kalendáři a zapni „Chci agendu“.</p>' : ''}
+    </div>`;
+    const panel = $('.ag-panel', host);
+    const itemId = (element) => element.closest('[data-ag-id]').dataset.agId;
+    $('[data-ag-add]', panel).onclick = async (event) => {
+      const pendingButton = event.currentTarget;
+      const title = $('[data-ag-title]', panel).value.trim();
+      if (!title) { $('[data-ag-title]', panel).focus(); return; }
+      pendingButton.disabled = true;
+      try { await postJson('/api/calendar/agenda', { eventId, kind: $('[data-ag-kind]', panel).value, title, description: $('[data-ag-description]', panel).value }); again(); } catch (error) { alert(error.message); pendingButton.disabled = false; }
+    };
+    $$('[data-ag-done]', panel).forEach((input) => input.onchange = async () => {
+      const li = input.closest('[data-ag-id]');
+      try { await postJson('/api/calendar/agenda/done', { id: itemId(input), done: input.checked, outcome: $('[data-ag-outcome]', li).value }); again(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-ag-outcome]', panel).forEach((area) => area.onchange = async () => {
+      const li = area.closest('[data-ag-id]');
+      try { await postJson('/api/calendar/agenda/done', { id: itemId(area), done: $('[data-ag-done]', li).checked, outcome: area.value }); showToast('Výsledek uložen.'); } catch (error) { alert(error.message); }
+    });
+    $$('[data-ag-move]', panel).forEach((button) => button.onclick = async () => {
+      const ids = items.map((item) => item.id);
+      const from = ids.indexOf(itemId(button));
+      const to = from + Number(button.dataset.agMove);
+      [ids[from], ids[to]] = [ids[to], ids[from]];
+      try { await postJson('/api/calendar/agenda/order', { eventId, ids }); again(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-ag-edit]', panel).forEach((button) => button.onclick = async () => {
+      const item = items.find((entry) => entry.id === itemId(button));
+      const title = prompt('Bod agendy:', item.title);
+      if (title === null || !title.trim()) return;
+      const description = prompt('Podrobnosti (nepovinné):', item.description);
+      if (description === null) return;
+      try { await postJson('/api/calendar/agenda', { id: item.id, kind: item.kind, title, description }); again(); } catch (error) { alert(error.message); }
+    });
+    $$('[data-ag-delete]', panel).forEach((button) => button.onclick = async () => {
+      if (!confirm('Smazat bod z agendy?')) return;
+      try { await postJson('/api/calendar/agenda', { id: itemId(button) }, 'DELETE'); again(); } catch (error) { alert(error.message); }
+    });
+    $('[data-ag-move-open]', panel)?.addEventListener('click', async () => {
+      const target = $('[data-ag-target]', panel);
+      if (!confirm(`Přesunout ${czechCount(open.length, 'neprobraný bod', 'neprobrané body', 'neprobraných bodů')} na „${target.selectedOptions[0].textContent}“?`)) return;
+      try { const result = await postJson('/api/calendar/agenda/move', { eventId, toEventId: target.value }); showToast(`Přesunuto: ${result.moved}.`); again(); } catch (error) { alert(error.message); }
+    });
+    $('[data-ag-minutes]', panel)?.addEventListener('click', async () => {
+      const text = minutes();
+      try { await navigator.clipboard.writeText(text); showToast('Zápis zkopírován — můžeš ho vložit do oznámení nebo na Discord.'); } catch { prompt('Zkopíruj zápis:', text); }
+    });
+  }
+
   async function openCalendarAttendance(eventId) {
     const host = $(`[data-cal-inline="${CSS.escape(eventId)}"]`);
     if (!host) return;
@@ -4166,6 +4268,7 @@
           <div class="promo-field"><label for="calCapacityInput">Kapacita <span class="optional">(nepovinné)</span></label><input type="number" id="calCapacityInput" min="1" max="500" value="${event?.capacity || ''}" placeholder="bez omezení"></div>
         </div>
         <label class="cal-mandatory"><input type="checkbox" id="calMandatoryInput"${event?.mandatory ? ' checked' : ''}> <span><b>Povinná účast</b><small>Porada nebo školení. Pozvaní (podle oddělení / vybraných rolí níž) se musí omluvit nejpozději den předem a po začátku akce zapíšeš docházku.</small></span></label>
+        <label class="cal-mandatory"><input type="checkbox" id="calAgendaInput"${event?.agenda ? ' checked' : ''}> <span><b>Chci agendu</b><small>Body k poradě (k projednání / na vědomí), během porady zaškrtáš probrané a zapíšeš výsledek. Agendu vidíš jen ty a vedení.</small></span></label>
         <div class="promo-field"><label for="calDeptInput">Čí je akce <span class="optional">(kdo se může přihlásit)</span></label><select id="calDeptInput">${deptOptions.map((dept) => `<option value="${escapeHtml(dept.id)}"${(event?.departmentId || '') === dept.id ? ' selected' : ''}>${escapeHtml(dept.name)}</option>`).join('')}</select></div>
         <div class="promo-field"><label for="calDescInput">Popis</label><textarea id="calDescInput" maxlength="3000" placeholder="Co si vzít, co se bude probírat…">${escapeHtml(event?.description || '')}</textarea></div>
         <div data-ping-host></div>
@@ -4208,6 +4311,7 @@
         location: $('#calLocationInput').value.trim(),
         capacity: $('#calCapacityInput').value ? Number($('#calCapacityInput').value) : null,
         mandatory: $('#calMandatoryInput').checked,
+        agenda: $('#calAgendaInput').checked,
         departmentId: $('#calDeptInput').value,
         description: $('#calDescInput').value.trim(),
         discordPing: discordPing.value(),
