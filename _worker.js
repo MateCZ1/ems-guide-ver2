@@ -24,7 +24,7 @@ let dutyInstance = null;
 let certificatesInstance = null;
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;

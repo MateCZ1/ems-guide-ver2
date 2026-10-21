@@ -1680,17 +1680,57 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (!access.admin) return h.json({ ok: false, error: 'Jen pro vedení.' }, 403);
       return h.json({ ok: true, roles: (await h.fetchGuildRoles(env)) || [] });
     }
+    // the role itself: super admin (Nastavení → Discord); approval: leadership
     if (p === '/api/newsroom/settings' && m === 'POST') {
       if (!access.admin) return h.json({ ok: false, error: 'Redaktory nastavuje vedení.' }, 403);
       const input = await body(request);
-      const role = String(input.role || '').trim();
-      if (role && !/^\d{5,25}$/.test(role)) return h.json({ ok: false, error: 'Neplatná role.' }, 400);
+      const changes = [];
+      if ('role' in input) {
+        if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Roli redaktorů vybírá super admin.' }, 403);
+        const role = String(input.role || '').trim();
+        if (role && !/^\d{5,25}$/.test(role)) return h.json({ ok: false, error: 'Neplatná role.' }, 400);
+        changes.push(['news_editor_role', role]);
+      }
+      if ('approval' in input) changes.push(['news_editor_approval', input.approval === false ? '0' : '1']);
       const at = nowIso();
-      for (const [key, value] of [['news_editor_role', role], ['news_editor_approval', input.approval === false ? '0' : '1']]) {
+      for (const [key, value] of changes) {
         await env.DB.prepare('INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = ?3, updated_by_name = ?4')
           .bind(key, value, at, session.displayName || null).run();
       }
-      await h.logActivity(env, session, 'public.news.editors', `role ${role || '—'}, schvalování ${input.approval === false ? 'vypnuto' : 'zapnuto'}`, null);
+      await h.logActivity(env, session, 'public.news.editors', changes.map(([key, value]) => `${key}=${value || '—'}`).join(', '), null);
+      return h.json({ ok: true });
+    }
+    // who has the role: leadership adds / removes people — the bot gives or
+    // takes the Discord role (it takes effect at their next session refresh)
+    if (p === '/api/newsroom/editors' && m === 'GET') {
+      if (!access.admin) return h.json({ ok: false, error: 'Jen pro vedení.' }, 403);
+      const role = access.config.role;
+      const { results: roster } = await env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY tag ASC, number ASC').all();
+      const label = (m) => `${m.tag}-${m.number} ${m.full_name}`;
+      const byId = new Map((roster || []).map((m) => [String(m.discord_id), m]));
+      if (!role) return h.json({ ok: true, role: '', editors: [], roster: (roster || []).map((m) => ({ id: String(m.discord_id), name: label(m) })) });
+      const members = await h.fetchAllGuildMembers(env);
+      if (members === null) return h.json({ ok: false, error: 'Seznam lidí z Discordu se nepodařilo načíst (bot nemá přístup ke členům serveru).' }, 502);
+      const editors = members.filter((member) => (member.roles || []).map(String).includes(role)).map((member) => {
+        const id = String(member.user?.id || '');
+        const mine = byId.get(id);
+        return { id, name: mine ? label(mine) : (member.nick || member.user?.global_name || member.user?.username || id), inRoster: Boolean(mine) };
+      }).sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+      const taken = new Set(editors.map((editor) => editor.id));
+      return h.json({ ok: true, role, editors, roster: (roster || []).filter((m) => !taken.has(String(m.discord_id))).map((m) => ({ id: String(m.discord_id), name: label(m) })) });
+    }
+    if (p === '/api/newsroom/editors' && m === 'POST') {
+      if (!access.admin) return h.json({ ok: false, error: 'Redaktory přidává vedení.' }, 403);
+      const role = access.config.role;
+      if (!role) return h.json({ ok: false, error: 'Role redaktorů zatím není nastavená (Nastavení → Discord).' }, 400);
+      const input = await body(request);
+      const discordId = String(input.discordId || '').trim();
+      if (!/^\d{1,25}$/.test(discordId)) return h.json({ ok: false, error: 'Vyber člověka.' }, 400);
+      const add = input.add !== false;
+      const result = await h.changeMemberRole(env, String(env.DISCORD_GUILD_ID || '').trim(), discordId, role, add);
+      if (!result.ok) return h.json({ ok: false, error: result.error || 'Roli se nepodařilo změnit.' }, 502);
+      await h.logActivity(env, session, add ? 'public.news.editor_add' : 'public.news.editor_remove', discordId, { discordId });
+      await h.notify(env, discordId, 'public_news', add ? '📰 Jsi redaktor/ka aktualit na webu nemocnice — v menu najdeš „Aktuality na web“ (objeví se nejpozději do 2 hodin, hned po novém přihlášení).' : '📰 Už nejsi redaktor/ka aktualit na webu nemocnice.', 'newsroom');
       return h.json({ ok: true });
     }
     if (p === '/api/newsroom' && m === 'POST') {

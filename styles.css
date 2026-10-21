@@ -4129,3 +4129,8 @@ html { scrollbar-gutter: stable; }
 .gf-resp-search { margin-bottom: 8px; }
 .pw-search { max-width: 420px; margin: 0 0 12px; }
 .gf-resp-none { padding: 8px 4px; }
+.nr-editors { display: grid; gap: 4px; margin: 0 0 12px; padding: 0; list-style: none; }
+.nr-editors li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-weight: 600; }
+.nr-editors small { color: var(--muted); font-weight: 500; }
+.nr-editors-none { color: var(--muted); font-weight: 500 !important; }
+.nr-settings > .pw-check { margin-top: 12px; }

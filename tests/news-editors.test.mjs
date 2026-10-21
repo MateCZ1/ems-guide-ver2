@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-import { READER, ADMIN, makeEnv, login, call } from './support/real-worker.mjs';
+import { READER, ADMIN, SUPER, makeEnv, login, call } from './support/real-worker.mjs';
 
 const EDITOR_ROLE = '1400000000000000777';
 const publicGet = async (ctx, path) => worker.fetch(new Request(`https://ems.test${path}`), ctx.env, { waitUntil() {} });
@@ -13,7 +13,20 @@ test('redaktor: role nastavená vedením, článek čeká na schválení, veden�
   const outsider = await login(ctx, '4', READER);
   assert.equal((await call(ctx, outsider, 'GET', '/api/newsroom')).status, 403, 'bez role ne');
   assert.equal((await call(ctx, outsider, 'POST', '/api/newsroom/settings', { role: EDITOR_ROLE })).status, 403);
-  assert.equal((await call(ctx, admin, 'POST', '/api/newsroom/settings', { role: EDITOR_ROLE, approval: true })).status, 200);
+  assert.equal((await call(ctx, admin, 'POST', '/api/newsroom/settings', { role: EDITOR_ROLE })).status, 403, 'roli vybírá super admin');
+  const superAdmin = await login(ctx, '101', SUPER);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/newsroom/settings', { role: EDITOR_ROLE })).status, 200);
+  assert.equal((await call(ctx, admin, 'POST', '/api/newsroom/settings', { approval: true })).status, 200, 'schvalování přepíná vedení');
+
+  // leadership adds people: the bot gives them the Discord role
+  const editors = await call(ctx, admin, 'GET', '/api/newsroom/editors');
+  assert.equal(editors.status, 200, JSON.stringify(editors.body));
+  assert.ok(editors.body.roster.some((person) => person.id === '2'));
+  assert.equal((await call(ctx, outsider, 'POST', '/api/newsroom/editors', { discordId: '2', add: true })).status, 403);
+  assert.equal((await call(ctx, admin, 'POST', '/api/newsroom/editors', { discordId: '2', add: true })).status, 200);
+  assert.ok(ctx.sent.some((m) => m.roleChange?.member === '2' && m.roleChange.role === EDITOR_ROLE && m.roleChange.add), 'role přidělena na Discordu');
+  assert.equal((await call(ctx, admin, 'POST', '/api/newsroom/editors', { discordId: '2', add: false })).status, 200);
+  assert.ok(ctx.sent.some((m) => m.roleChange?.member === '2' && m.roleChange.role === EDITOR_ROLE && !m.roleChange.add), 'a zase odebrána');
 
   const editor = await login(ctx, '2', [...READER, EDITOR_ROLE]);
   assert.equal((await call(ctx, editor, 'GET', '/api/session')).body.newsEditor, true);
@@ -43,7 +56,7 @@ test('redaktor: role nastavená vedením, článek čeká na schválení, veden�
   assert.equal((await call(ctx, editor, 'POST', '/api/newsroom/unpublish', { id: sent.body.id })).status, 200);
 
   // approval off: the editor publishes directly
-  await call(ctx, admin, 'POST', '/api/newsroom/settings', { role: EDITOR_ROLE, approval: false });
+  await call(ctx, admin, 'POST', '/api/newsroom/settings', { approval: false });
   const direct = (await call(ctx, editor, 'POST', '/api/newsroom', { title: 'Darujte krev', body: 'Krevní banka hledá dárce všech skupin.', action: 'publish' })).body;
   assert.equal(direct.published, true);
 });

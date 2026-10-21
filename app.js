@@ -9472,12 +9472,9 @@
     host.innerHTML = `
       ${data.admin ? `<section class="pw-card nr-settings" id="nrSettings">
         <h3>Redaktoři</h3>
-        <p class="exp-muted">Lidé s touto rolí na Discordu můžou psát aktuality na web (vidí jen svoje články). Role se načte při přihlášení — po přidělení se redaktor musí na web přihlásit znovu.</p>
-        <div class="nr-settings-row">
-          <label>Discord role<select id="nrRole"><option value="">— nikdo (jen vedení) —</option>${data.role ? `<option value="${escapeHtml(data.role)}" selected>načítám…</option>` : ''}</select></label>
-          <label class="pw-check"><input type="checkbox" id="nrApproval"${data.approval ? ' checked' : ''}> Články redaktorů schvaluje vedení</label>
-          <button type="button" class="btn primary small" id="nrSettingsSave">Uložit</button>
-        </div>
+        <p class="exp-muted">Redaktor píše aktuality na web a vidí jen svoje články. Přidáním mu bot dá roli redaktora na Discordu, odebráním mu ji vezme. Přístup se mu projeví nejpozději do 2 hodin, hned po novém přihlášení.</p>
+        <div id="nrEditors"><div class="empty-card">${skeletonHtml(1)}</div></div>
+        <label class="pw-check"><input type="checkbox" id="nrApproval"${data.approval ? ' checked' : ''}> Články redaktorů schvaluje vedení</label>
       </section>` : ''}
       ${data.admin && pending.length ? `<div class="leave-banner warn"><b>${czechCount(pending.length, 'článek čeká', 'články čekají', 'článků čeká')} na schválení.</b><span>Najdeš ${pending.length === 1 ? 'ho' : 'je'} nahoře v seznamu.</span></div>` : ''}
       ${!data.admin && !data.direct ? '<p class="exp-muted nr-note">Než se tvůj článek objeví na webu, schválí ho vedení. Dostaneš upozornění, až bude venku nebo když ho vrátí k úpravě.</p>' : ''}
@@ -9516,13 +9513,9 @@
       }).join('') : '<div class="empty-card">Zatím žádné články.</div>'}</div>`;
 
     if (data.admin) {
-      fetchJson('/api/newsroom/roles').then((result) => {
-        const select = $('#nrRole');
-        if (!select?.isConnected) return;
-        select.innerHTML = `<option value="">— nikdo (jen vedení) —</option>${result.roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === data.role ? ' selected' : ''}>${escapeHtml(role.name)}</option>`).join('')}`;
-      }).catch(() => {});
-      $('#nrSettingsSave').onclick = async () => {
-        try { await postJson('/api/newsroom/settings', { role: $('#nrRole').value, approval: $('#nrApproval').checked }); showToast('Nastavení redaktorů uloženo.'); again(); } catch (error) { alert(error.message); }
+      drawNewsEditors($('#nrEditors'));
+      $('#nrApproval').onchange = async () => {
+        try { await postJson('/api/newsroom/settings', { approval: $('#nrApproval').checked }); showToast($('#nrApproval').checked ? 'Články redaktorů teď schvaluje vedení.' : 'Redaktoři teď zveřejňují sami.'); again(); } catch (error) { alert(error.message); }
       };
     }
     $('[data-nr-new]', host)?.addEventListener('click', () => { newsEditing = 'new'; again(); });
@@ -9574,6 +9567,53 @@
       if (!confirm('Smazat článek? Nejde to vrátit.')) return;
       try { await postJson('/api/newsroom', { id: button.dataset.nrDelete }, 'DELETE'); showToast('Článek smazán.'); again(); } catch (error) { alert(error.message); }
     });
+  }
+
+  async function drawNewsEditors(box) {
+    let data;
+    try { data = await fetchJson('/api/newsroom/editors'); } catch (error) { box.innerHTML = `<p class="exp-muted">${escapeHtml(error.message)}</p>`; return; }
+    if (!box.isConnected) return;
+    if (!data.role) {
+      box.innerHTML = `<p class="exp-muted">Role redaktorů zatím není vybraná${state.isSuperAdmin ? ' — vyber ji v <a href="#settings/notifications">Nastavení → Discord</a>' : ' — vybere ji super admin v Nastavení → Discord'}.</p>`;
+      return;
+    }
+    box.innerHTML = `
+      <ul class="nr-editors">${data.editors.map((editor) => `<li><span>${escapeHtml(editor.name)}${editor.inRoster ? '' : ' <small>(mimo seznam zaměstnanců)</small>'}</span><button type="button" class="btn ghost small danger" data-nr-editor-remove="${escapeHtml(editor.id)}">Odebrat</button></li>`).join('') || '<li class="nr-editors-none">Zatím žádný redaktor.</li>'}</ul>
+      <div class="nr-settings-row">
+        <label>Přidat redaktora<select id="nrEditorPick"><option value="">— vyber zaměstnance —</option>${data.roster.map((person) => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.name)}</option>`).join('')}</select></label>
+        <button type="button" class="btn primary small" id="nrEditorAdd">Přidat</button>
+      </div>`;
+    $('#nrEditorAdd', box).onclick = async (event) => {
+      const pendingButton = event.currentTarget;
+      const discordId = $('#nrEditorPick', box).value;
+      if (!discordId) return;
+      pendingButton.disabled = true;
+      try { await postJson('/api/newsroom/editors', { discordId, add: true }); showToast('Redaktor přidán — role na Discordu přidělena.'); drawNewsEditors(box); } catch (error) { alert(error.message); pendingButton.disabled = false; }
+    };
+    $$('[data-nr-editor-remove]', box).forEach((button) => button.onclick = async () => {
+      if (!confirm('Odebrat redaktora? Bot mu vezme roli na Discordu.')) return;
+      button.disabled = true;
+      try { await postJson('/api/newsroom/editors', { discordId: button.dataset.nrEditorRemove, add: false }); showToast('Redaktor odebrán.'); drawNewsEditors(box); } catch (error) { alert(error.message); button.disabled = false; }
+    });
+  }
+
+  // Nastavení → Discord: which Discord role makes someone an editor (super admin)
+  async function renderNewsEditorRoleSetting(host) {
+    host.innerHTML = '<h2>Redaktoři aktualit</h2><div class="nr-role-body"><p class="exp-muted">Načítám…</p></div>';
+    const body = $('.nr-role-body', host);
+    try {
+      const [news, roles] = await Promise.all([fetchJson('/api/newsroom'), fetchJson('/api/newsroom/roles')]);
+      body.innerHTML = `<p class="exp-muted">Lidé s touto rolí na hlavním Discord serveru můžou psát aktuality na veřejný web. Konkrétní lidi pak přidává a odebírá vedení na stránce <a href="#newsroom">Aktuality na web</a> — bot jim roli dá nebo vezme.</p>
+        <div class="nr-settings-row">
+          <label>Role redaktora<select id="nrRoleSelect"><option value="">— žádná (píše jen vedení) —</option>${roles.roles.map((role) => `<option value="${escapeHtml(role.id)}"${role.id === news.role ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}</select></label>
+          <button type="button" class="btn primary small" id="nrRoleSave">Uložit</button>
+        </div>`;
+      $('#nrRoleSave', body).onclick = async () => {
+        try { await postJson('/api/newsroom/settings', { role: $('#nrRoleSelect', body).value }); showToast('Role redaktorů uložena.'); } catch (error) { alert(error.message); }
+      };
+    } catch (error) {
+      body.innerHTML = `<p class="exp-muted">${escapeHtml(error.message)}</p>`;
+    }
   }
 
   function renderNewsroomPage() {
@@ -9734,6 +9774,12 @@
       const testBox = document.createElement('section');
       testBox.className = 'bot-settings-group bot-test-group';
       testBox.innerHTML = '<h2>Test bota</h2><div class="bot-test-body"></div>';
+      if (state.isSuperAdmin) {
+        const editorsBox = document.createElement('section');
+        editorsBox.className = 'bot-settings-group';
+        ($('.bot-settings') || $('#adminList')).appendChild(editorsBox);
+        renderNewsEditorRoleSetting(editorsBox);
+      }
       ($('.bot-settings') || $('#adminList')).appendChild(testBox);
       await renderBotTest($('.bot-test-body', testBox));
     }
