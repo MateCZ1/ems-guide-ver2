@@ -4123,3 +4123,9 @@ html { scrollbar-gutter: stable; }
 .nr-returned { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--amber-soft); color: var(--text); font-size: 13.5px; }
 .nr-row-note { display: block; color: var(--amber) !important; }
 .nr-note { margin: 0 0 12px; }
+
+/* forms: search over the responses / applications */
+.gf-resp-search, .pw-search { width: 100%; min-height: 38px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-solid); color: var(--text); font: 600 14px var(--font); }
+.gf-resp-search { margin-bottom: 8px; }
+.pw-search { max-width: 420px; margin: 0 0 12px; }
+.gf-resp-none { padding: 8px 4px; }

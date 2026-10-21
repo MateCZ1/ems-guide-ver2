@@ -347,3 +347,14 @@ test('souhlas: jedno povinné zaškrtávací políčko; bez zaškrtnutí formul�
   const summary = (await call(ctx, chief, 'GET', `/api/department/public-forms/one?departmentId=kardiotest&id=${formId}`)).body.summary;
   assert.deepEqual(summary.find((item) => item.id === 'souhlas').rows, [{ label: 'Souhlasím', count: 1 }]);
 });
+
+test('vyřizující vidí IC jméno z odpovědi, ne Discord jméno', async () => {
+  const ctx = makeEnv();
+  const { chief, formId } = await publicForm(ctx);
+  const path = `/formular/${formId}`;
+  const visitor = await visitorLogin(ctx, path, '777000111222333', 'jana.n');
+  await submit(ctx, path, { ...ANSWERS, q_jmeno: 'Kateřina Svobodová' }, visitor);
+  const response = (await call(ctx, chief, 'GET', `/api/department/public-forms/one?departmentId=kardiotest&id=${formId}`)).body.responses[0];
+  assert.equal(response.icName, 'Kateřina Svobodová');
+  assert.match(response.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/, 'bez jména zbude ID žádosti');
+});

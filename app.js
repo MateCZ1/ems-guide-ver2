@@ -9392,12 +9392,12 @@
     }[kind];
     const item = (row) => {
       const head = kind === 'applications'
-        ? `<b>${escapeHtml(row.name)}</b><span>${escapeHtml(row.position || 'Obecná přihláška')} · ${row.age} let · online ID ${row.discordId ? `@${escapeHtml(row.discord)} <em class="pw-verified">ověřeno</em>` : escapeHtml(row.discord)}${row.interviewResponse === 'confirmed' ? ' · ✅ pohovor potvrzen' : row.interviewResponse === 'reschedule' ? ' · 🔄 chce jiný termín' : ''}</span>`
+        ? `<b>${escapeHtml(row.name)}</b><span>${escapeHtml(row.position || 'Obecná přihláška')} · ${row.age} let${row.discordId ? ' · <em class="pw-verified">ověřeno online ID</em>' : ''}${row.interviewResponse === 'confirmed' ? ' · ✅ pohovor potvrzen' : row.interviewResponse === 'reschedule' ? ' · 🔄 chce jiný termín' : ''}</span>`
         : kind === 'complaints'
           ? `<b>${row.kind === 'praise' ? 'Pochvala' : 'Stížnost'}${row.about ? ` — ${escapeHtml(row.about)}` : ''}</b><span>${escapeHtml(row.author || 'anonymně')}${row.contact ? ` · ${escapeHtml(row.contact)}` : ''}${row.happenedOn ? ` · stalo se ${escapeHtml(czDay(row.happenedOn))}` : ''}${row.discordId ? ' · <em class="pw-verified">přihlášený</em>' : ''}</span>`
           : `<b>${escapeHtml(row.subject)}</b><span>${escapeHtml(row.name)} · ${escapeHtml(row.contact)}${row.discordId ? ' · <em class="pw-verified">přihlášený</em>' : ''}</span>`;
       const text = kind === 'applications'
-        ? `${row.experience ? `<h4>Zkušenosti</h4><p>${escapeHtml(row.experience)}</p>` : ''}<h4>Motivace</h4><p>${escapeHtml(row.motivation)}</p>${row.availability ? `<h4>Čas na službu</h4><p>${escapeHtml(row.availability)}</p>` : ''}${row.phone ? `<h4>Telefon</h4><p>${escapeHtml(row.phone)}</p>` : ''}`
+        ? `${row.discord ? `<h4>Online ID</h4><p>${row.discordId ? '@' : ''}${escapeHtml(row.discord)}</p>` : ''}${row.experience ? `<h4>Zkušenosti</h4><p>${escapeHtml(row.experience)}</p>` : ''}<h4>Motivace</h4><p>${escapeHtml(row.motivation)}</p>${row.availability ? `<h4>Čas na službu</h4><p>${escapeHtml(row.availability)}</p>` : ''}${row.phone ? `<h4>Telefon</h4><p>${escapeHtml(row.phone)}</p>` : ''}`
         : `<p>${escapeHtml(row.body)}</p>`;
       const controls = `<form class="pw-controls pw-form" data-pw-item="${escapeHtml(row.id)}">
             <label>Stav<select name="status">${Object.entries(statuses).map(([key, label]) => `<option value="${key}"${row.status === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
@@ -9419,7 +9419,14 @@
         <div class="pw-body">${text}${controls}</div>
       </details>`;
     };
-    list.innerHTML = `<p class="edit-note">${intro}</p>${data.items.length ? `<div class="pw-list">${data.items.map(item).join('')}</div>` : '<div class="empty-card">Zatím tu nic není.</div>'}`;
+    const searchText = (row) => (kind === 'applications' ? `${row.name} ${row.code} ${row.position}` : kind === 'complaints' ? `${row.author} ${row.about} ${row.code}` : `${row.name} ${row.subject} ${row.code}`).toLocaleLowerCase('cs');
+    list.innerHTML = `<p class="edit-note">${intro}</p>${data.items.length ? `<input type="search" class="pw-search" id="pwInboxSearch" placeholder="${kind === 'applications' ? 'Hledat podle jména, pozice nebo ID…' : 'Hledat podle jména, předmětu nebo ID…'}" aria-label="Hledat"><div class="pw-list">${data.items.map((row) => item(row).replace('<details class="pw-item"', `<details class="pw-item" data-search="${escapeHtml(searchText(row))}"`)).join('')}</div><p class="empty-card" id="pwInboxNone" hidden>Nic nenalezeno.</p>` : '<div class="empty-card">Zatím tu nic není.</div>'}`;
+    $('#pwInboxSearch', list)?.addEventListener('input', (event) => {
+      const query = event.currentTarget.value.trim().toLocaleLowerCase('cs');
+      let visible = 0;
+      $$('.pw-item[data-search]', list).forEach((element) => { element.hidden = Boolean(query) && !element.dataset.search.includes(query); if (!element.hidden) visible += 1; });
+      $('#pwInboxNone', list).hidden = visible > 0;
+    });
     const noun = { applications: 'přihlášku', complaints: 'podání', messages: 'zprávu' }[kind];
     $$('[data-pw-delete-item]', list).forEach((button) => button.onclick = async () => {
       if (!confirm(`Opravdu trvale smazat tuhle ${noun}? Nejde to vrátit a odesílatel ji pak nenajde ani podle ID.`)) return;
@@ -11562,7 +11569,7 @@
         const [formId, view = ''] = sub.split('~');
         const data = await fetchJson(`/api/department/public-forms/one?departmentId=${encodeURIComponent(department.id)}&id=${encodeURIComponent(formId)}`);
         const responseId = view.startsWith('r-') ? view.slice(2) : '';
-        gfState = { departmentId: department.id, data, form: structuredClone(data.form), view: responseId || view === 'odpovedi' || !data.canBuild ? 'responses' : view === 'nastaveni' ? 'settings' : 'questions', active: null, dirty: false, responsesMode: responseId ? 'one' : 'summary', responseId };
+        gfState = { departmentId: department.id, data, form: structuredClone(data.form), view: responseId || view === 'odpovedi' || !data.canBuild ? 'responses' : view === 'nastaveni' ? 'settings' : 'questions', active: null, dirty: false, responsesMode: 'one', responseId };
         return gfDraw(body);
       }
       gfState = null;
@@ -12000,19 +12007,25 @@
     </fieldset>`;
   }
 
+  // the IC name from the answers ("Jméno a příjmení"), never the Discord nick
+  const gfRespName = (r) => r.icName || (r.code ? `Žádost ${r.code}` : 'Bez jména');
   function gfIndividual(host) {
     const { data } = gfState;
+    const searchText = (r) => `${r.icName} ${r.code}`.toLocaleLowerCase('cs');
+    const matches = (r) => !(gfState.respQuery || '').trim() || searchText(r).includes(gfState.respQuery.trim().toLocaleLowerCase('cs'));
     const selected = data.responses.find((r) => r.id === gfState.responseId) || data.responses[0];
     gfState.responseId = selected.id;
     const [label, cls] = GF_STATUS[selected.status] || GF_STATUS.new;
     host.innerHTML = `<div class="gf-resp">
-      <div class="gf-card gf-resp-list">${data.responses.map((r) => {
+      <div class="gf-card gf-resp-list">
+        <input type="search" class="gf-resp-search" id="gfRespSearch" placeholder="Hledat podle jména nebo ID…" value="${escapeHtml(gfState.respQuery || '')}" aria-label="Hledat odpověď">
+        ${data.responses.map((r) => {
         const [l, c] = GF_STATUS[r.status] || GF_STATUS.new;
-        return `<button type="button" class="gf-resp-row${r.id === selected.id ? ' active' : ''}" data-gf-resp="${escapeHtml(r.id)}"><span class="gf-status ${c}">${l}</span><span><b>${escapeHtml(r.name)}</b><small>${r.code ? `${escapeHtml(r.code)} · ` : ''}${escapeHtml(formatEditDate(r.createdAt))}</small></span></button>`;
-      }).join('')}</div>
+        return `<button type="button" class="gf-resp-row${r.id === selected.id ? ' active' : ''}" data-gf-resp="${escapeHtml(r.id)}" data-search="${escapeHtml(searchText(r))}"${matches(r) ? '' : ' hidden'}><span class="gf-status ${c}">${l}</span><span><b>${escapeHtml(gfRespName(r))}</b><small>${r.code && r.icName ? `${escapeHtml(r.code)} · ` : ''}${escapeHtml(formatEditDate(r.createdAt))}</small></span></button>`;
+      }).join('')}<p class="gf-note gf-resp-none" id="gfRespNone"${data.responses.some(matches) ? ' hidden' : ''}>Nic nenalezeno.</p></div>
       <div class="gf-resp-detail">
         <div class="gf-card">
-          <div class="gf-resp-who"><span class="gf-status ${cls}">${label}</span><b>${escapeHtml(selected.name)}</b>${selected.username ? `<span class="gf-note">@${escapeHtml(selected.username)}</span>` : ''}${selected.code ? `<span class="gf-note">ID ${escapeHtml(selected.code)}</span>` : ''}<span class="gf-note">${escapeHtml(formatEditDate(selected.createdAt))}</span></div>
+          <div class="gf-resp-who"><span class="gf-status ${cls}">${label}</span><b>${escapeHtml(gfRespName(selected))}</b>${selected.code ? `<span class="gf-note">ID ${escapeHtml(selected.code)}</span>` : ''}<span class="gf-note">${escapeHtml(formatEditDate(selected.createdAt))}</span></div>
           <dl class="gf-answers">${selected.questions.map((q) => (q.type === 'section'
             ? `<dt class="gf-ans-sec">${escapeHtml(q.title)}</dt>`
             : `<dt>${escapeHtml(q.title)}</dt><dd>${gfAnswerText(q, selected.answers[q.id]) || '<span class="gf-note">bez odpovědi</span>'}</dd>`)).join('')}</dl>
@@ -12029,6 +12042,15 @@
       </div>
     </div>`;
     $$('[data-gf-resp]', host).forEach((button) => button.onclick = () => { gfState.responseId = button.dataset.gfResp; gfIndividual(host); });
+    const search = $('#gfRespSearch', host);
+    // filter in place, so a half-written reply on the right isn't lost
+    search.oninput = () => {
+      gfState.respQuery = search.value;
+      const query = search.value.trim().toLocaleLowerCase('cs');
+      let visible = 0;
+      $$('[data-gf-resp]', host).forEach((row) => { row.hidden = Boolean(query) && !row.dataset.search.includes(query); if (!row.hidden) visible += 1; });
+      $('#gfRespNone', host).hidden = visible > 0;
+    };
     $('#gfMeetingCancel', host)?.addEventListener('click', async () => {
       if (!confirm('Zrušit nabídnuté termíny? Domluvená schůzka zmizí i z kalendáře.')) return;
       try { await postJson('/api/department/public-forms/meeting', { departmentId: gfState.departmentId, id: selected.id, cancel: true }); showToast('Termíny zrušeny.'); await reload(); } catch (error) { showToast(error.message); }
@@ -12048,7 +12070,7 @@
       } catch (error) { showToast(error.message); }
     };
     if ($('#gfRespDelete', host)) $('#gfRespDelete', host).onclick = async () => {
-      if (!confirm(`Smazat odpověď od ${selected.name}?`)) return;
+      if (!confirm(`Smazat odpověď „${gfRespName(selected)}“?`)) return;
       try { await postJson('/api/department/public-forms/response', { departmentId: gfState.departmentId, id: selected.id }, 'DELETE'); gfState.responseId = ''; showToast('Odpověď smazána.'); await reload(); } catch (error) { showToast(error.message); }
     };
   }

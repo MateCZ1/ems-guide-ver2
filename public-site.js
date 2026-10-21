@@ -656,7 +656,9 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     let answers = {};
     try { questions = JSON.parse(row.questions || '[]'); } catch { questions = []; }
     try { answers = JSON.parse(row.answers || '{}'); } catch { answers = {}; }
-    return { id: row.id, code: row.code || '', formId: row.form_id, questions, answers, respondentId: row.respondent_id, name: row.respondent_name || '', username: row.respondent_username || '', status: row.status, reply: row.reply || '', note: row.internal_note || '', dmStatus: row.dm_status || '', createdAt: row.created_at, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '',
+    // the name the person wrote in the form (IC), not their Discord name
+    const nameQuestion = questions.find((q) => ['short', 'paragraph'].includes(q.type) && /jm[eé]no|name/i.test(q.title || '') && typeof answers[q.id] === 'string' && answers[q.id].trim());
+    return { id: row.id, code: row.code || '', formId: row.form_id, questions, answers, respondentId: row.respondent_id, icName: nameQuestion ? answers[nameQuestion.id].trim().slice(0, 80) : '', name: row.respondent_name || '', username: row.respondent_username || '', status: row.status, reply: row.reply || '', note: row.internal_note || '', dmStatus: row.dm_status || '', createdAt: row.created_at, updatedAt: row.updated_at, updatedBy: row.updated_by_name || '',
       meeting: row.meeting_status ? { status: row.meeting_status, slots: meetingSlotsOf(row), place: row.meeting_place || '', byName: row.meeting_by_name || '', at: row.meeting_at || '', note: row.meeting_note || '', eventId: row.meeting_event_id || '' } : null };
   };
   const SUMMARY_MAX = 240;
