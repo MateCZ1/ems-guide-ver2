@@ -6,7 +6,8 @@
    • přepínač vzhledu: tlačítka [data-look-set] přepnou variantu (look.js). */
 (function () {
   'use strict';
-  var LIT = '.g-lit, .g-glass, .g-glass-strong, .g-rim';
+  // the glass pieces plus the shared intranet components that react to the pointer
+  var LIT = '.g-lit, .g-glass, .g-glass-strong, .g-rim, .btn, .admin-subtab';
   var calm = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
   var px = -9999, py = -9999, frame = 0;
 
