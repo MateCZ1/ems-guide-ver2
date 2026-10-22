@@ -769,7 +769,7 @@
     syncMaterialsNav();
     $$('.main-nav .nav-link, .category-nav .nav-link').forEach((link) => link.classList.remove('active'));
     if (type === 'home') $('[data-home].nav-link')?.classList.add('active');
-    if (type === 'special') $(`[data-special="${MY_SUBPAGES.has(key) ? 'me' : key}"]`)?.classList.add('active');
+    if (type === 'special') $(`[data-special="${MY_SUBPAGES.has(key) ? 'me' : REQUEST_PAGES.has(key) ? 'requests' : key}"]`)?.classList.add('active');
     if (type === 'category' || type === 'topic') $(`[data-category-link="${key}"]`)?.classList.add('active');
     if (type === 'department') $(`[data-department-link="${key}"]`)?.classList.add('active');
   }
@@ -2419,6 +2419,7 @@
     else if (type === 'calls') renderCalls(arg);
     else if (type === 'inbox') renderInbox(arg);
     else if (type === 'msu') renderMsu();
+    else if (type === 'requests') renderRequests();
     else if (type === 'leave') renderLeave();
     else if (type === 'vehicles') renderVehicles();
     else if (type === 'me') renderMe();
@@ -5301,6 +5302,8 @@
 
   // ---------- Moje: one page that branches into the personal sub-pages ----------
   const MY_SUBPAGES = new Set(['bookmarks', 'notes', 'mytests', 'myactivity', 'leave', 'mybonuses', 'duty']);
+  // pages reached from Žádosti: the menu keeps Žádosti highlighted there
+  const REQUEST_PAGES = new Set(['promotions', 'inbox', 'msu']);
 
   async function renderMe() {
     document.title = 'Můj profil · EMS Internal System';
@@ -6532,6 +6535,36 @@
 
   function msuLeaderboardHtml(rows) {
     return rows.length ? `<ol class="msu-board">${rows.map((row, index) => `<li><span class="msu-rank">${index + 1}.</span><span class="msu-who"><em>${escapeHtml(row.callsign)}</em> ${escapeHtml(row.name)}${row.certified ? ' <span class="msu-chip ok">MSU</span>' : ''}</span><b>${raceTime(row.bestMs)}</b><small>${czechCount(row.runs, 'jízda', 'jízdy', 'jízd')}</small></li>`).join('')}</ol>` : '<div class="empty-card">Zatím nikdo trať nezajel.</div>';
+  }
+
+  // ---------- Žádosti: podat žádost + kde jsou moje žádosti ----------
+  const REQUEST_STARTS = [
+    ['promotions', 'rankup', 'Povýšení', 'Formální žádost o vyšší pozici, hlasuje o ní vedení.', 'purple'],
+    ['leave', 'clock', 'Omluvenka', 'Nahlas nepřítomnost — vedení ji přijme.', 'teal'],
+    ['msu', 'gauge', 'Zkouška MSU', 'Oprávnění řídit QRV a SUV.', 'orange'],
+    ['board', 'folder', 'Akreditace do oddělení', 'Přihlas se do oddělení přes jeho nábor na Nástěnce.', 'blue'],
+    ['inbox', 'mail', 'Napsat vedení', 'Dotaz, problém nebo návrh — i anonymně.', 'green'],
+  ];
+  const REQUEST_KIND_LABEL = { promotion: 'Povýšení', leave: 'Omluvenka', msu: 'MSU', accreditation: 'Akreditace', message: 'Zpráva' };
+
+  async function renderRequests() {
+    document.title = 'Žádosti · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><h1>Žádosti</h1><p>Tady podáš žádost a uvidíš, jak jsou vyřízené ty, které už jsi poslal/a.</p></header>
+      <section class="request-starts">${REQUEST_STARTS.map(([hash, iconName, title, text, tone]) => `<a class="request-start" href="#${hash}"><span class="request-tile tone-${tone}">${icon(iconName)}</span><span><b>${title}</b><small>${text}</small></span></a>`).join('')}</section>
+      <h2 class="request-heading">Moje žádosti</h2>
+      <div id="requestsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let data;
+    try { data = await fetchJson('/api/requests'); } catch (error) { const body = $('#requestsBody'); if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const body = $('#requestsBody');
+    if (!body) return;
+    const when = (iso) => (iso ? new Date(iso).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric' }) : '');
+    body.innerHTML = data.items.length ? `<section class="pw-card request-list">${data.items.map((item) => `<a class="request-row" href="#${escapeHtml(item.link)}">
+        <span class="chip">${escapeHtml(REQUEST_KIND_LABEL[item.kind] || item.kind)}</span>
+        <span class="request-what"><b>${escapeHtml(item.title)}</b>${item.sub ? `<small>${escapeHtml(item.sub)}</small>` : ''}</span>
+        <span class="request-status tone-${item.tone}">${escapeHtml(item.status)}</span>
+        <small class="request-when">${escapeHtml(when(item.at))}</small>
+      </a>`).join('')}</section>` : '<div class="empty-card">Zatím jsi nic nepodal/a. Žádost začneš jednou z karet nahoře.</div>';
   }
 
   async function renderMsu() {
@@ -9895,6 +9928,7 @@
       }
       const [promotions, vehicles, leaves, inbox, cash, approvals] = navBadgesCache;
       setBadge('inbox', inbox?.waiting ? 'Zprávy čekají na odpověď vedení' : inbox?.unread ? 'Vedení ti odpovědělo' : '');
+      setBadge('requests', inbox?.unread ? 'Vedení ti odpovědělo' : (promotions.awaitingMyVote || 0) ? 'Čeká na tvůj hlas o povýšení' : '');
       const votes = promotions.awaitingMyVote || 0;
       const toExecute = (promotions.awaitingExecution || []).filter((request) => !request.isOwn).length;
       setBadge('promotions', votes ? 'Čeká na tvůj hlas' : toExecute ? 'Povýšení čeká na provedení' : '');
@@ -9926,6 +9960,7 @@
     return `
       <a class="nav-link g-lit${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Domů</a>
       ${myNavHtml()}
+      ${link('requests', 'requests', 'checklist', 'Žádosti', 'requests')}
       <div class="nav-heading">V terénu</div>
       ${link('calls', 'calls', 'clipboard', 'Výjezdy')}
       ${link('meds', 'meds', 'pill', 'Dávkování léků')}
@@ -9941,10 +9976,6 @@
       ${link('rules', 'rules', 'scale', 'Interní předpisy')}
       ${link('uniforms', 'uniforms', 'shirt', 'Oblečení')}
       ${state.isNewsEditor ? link('newsroom', 'newsroom', 'globe', 'Aktuality na web') : ''}
-      <div class="nav-heading">Žádosti a vedení</div>
-      ${link('promotions', 'promotions', 'rankup', 'Povýšení', 'promotions')}
-      ${link('inbox', 'inbox', 'mail', 'Napsat vedení', 'inbox')}
-      ${link('msu', 'msu', 'gauge', 'Oprávnění MSU')}
       <div class="nav-heading">Výcvik</div>
       ${link('library', 'library', 'grid', 'Materiály')}
       ${link('practice', 'practice', 'target', 'Procvičování')}
@@ -17108,7 +17139,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Můj profil', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Výjezdy', 'clipboard'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['requests', 'Žádosti', 'checklist'], ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Výjezdy', 'clipboard'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -17227,7 +17258,7 @@
         syncNavMode();
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'newsroom' || hash === 'costs' || hash === 'duty' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'newsroom' || hash === 'costs' || hash === 'duty' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me' || hash === 'requests') return renderSpecial(hash);
       routeHome();
     };
 

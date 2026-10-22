@@ -591,6 +591,7 @@ async function route(request, env) {
   if (url.pathname === '/api/vehicles/defects/fix' && request.method === 'POST') return fixVehicleDefect(request, env, session);
   if (url.pathname === '/api/me' && request.method === 'GET') return getMe(env, session);
   if (url.pathname === '/api/look') return userLook(request, env, session);
+  if (url.pathname === '/api/requests' && request.method === 'GET') return getMyRequests(env, session);
   if (url.pathname === '/api/search' && request.method === 'GET') return searchEverything(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
@@ -10618,6 +10619,49 @@ async function userLook(request, env, session) {
   await env.DB.prepare(`INSERT INTO users (discord_id, username, display_name, look, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
     ON CONFLICT(discord_id) DO UPDATE SET look = ?4`).bind(session.sub, session.username || null, session.displayName || null, look, new Date().toISOString()).run();
   return json({ ok: true, look: look || 'auto' });
+}
+
+// Žádosti: everything I asked for, with where it stands (members' counterpart of Ke schválení)
+async function getMyRequests(env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const me = session.sub;
+  const since = addDaysYmd(pragueDate(), -30);
+  const safe = (promise) => promise.then((result) => result?.results || []).catch(() => []);
+  const key = await leadershipAnonKey(env, me);
+  const [promotions, leaves, msu, accreditations, threads] = await Promise.all([
+    safe(env.DB.prepare('SELECT id, desired_position, status, executed_at, created_at, decided_at FROM promotion_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 5').bind(me).all()),
+    safe(env.DB.prepare('SELECT id, starts_on, ends_on, reason, acknowledged_at, acknowledged_by_name, created_at FROM leave_notices WHERE discord_id = ?1 AND cancelled_at IS NULL AND ends_on >= ?2 ORDER BY starts_on DESC LIMIT 10').bind(me, since).all()),
+    safe(env.DB.prepare('SELECT id, status, created_at, closed_at FROM msu_requests WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 3').bind(me).all()),
+    safe(env.DB.prepare('SELECT a.id, a.status, a.created_at, a.decided_at, d.name AS department FROM department_accreditation_requests a LEFT JOIN roster_departments d ON d.id = a.department_id WHERE a.discord_id = ?1 ORDER BY a.created_at DESC LIMIT 10').bind(me).all()),
+    safe(env.DB.prepare('SELECT t.id, t.subject, t.status, t.author_unread, t.updated_at, t.department_id, d.name AS department FROM leadership_threads t LEFT JOIN roster_departments d ON d.id = t.department_id WHERE (t.anonymous = 0 AND t.author_id = ?1) OR (t.anonymous = 1 AND t.author_key = ?2) ORDER BY t.updated_at DESC LIMIT 10').bind(me, key).all()),
+  ]);
+  const today = pragueDate();
+  const items = [];
+  for (const row of promotions) {
+    const [status, tone] = row.status === 'pending' ? ['Čeká na hlasování vedení', 'pending']
+      : row.status === 'approved' && !row.executed_at ? ['Schváleno — čeká na provedení', 'info']
+      : row.status === 'approved' ? ['Provedeno', 'ok'] : row.status === 'rejected' ? ['Zamítnuto', 'bad'] : ['Zrušeno', 'muted'];
+    items.push({ kind: 'promotion', id: row.id, title: `Povýšení na ${row.desired_position}`, status, tone, at: row.decided_at || row.created_at, link: 'promotions' });
+  }
+  for (const row of leaves) {
+    const [status, tone] = row.ends_on < today ? ['Proběhla', 'muted'] : row.acknowledged_at ? [`Přijata${row.acknowledged_by_name ? ` (${row.acknowledged_by_name})` : ''}`, 'ok'] : ['Čeká na přijetí vedením', 'pending'];
+    items.push({ kind: 'leave', id: row.id, title: `Omluvenka ${czDay(row.starts_on)} – ${czDay(row.ends_on)}`, sub: row.reason || '', status, tone, at: row.created_at, link: 'leave' });
+  }
+  for (const row of msu) {
+    const [status, tone] = row.status === 'pending' ? ['Čeká na zkoušku', 'pending'] : row.status === 'done' ? ['Zkouška proběhla', 'ok'] : ['Zrušeno', 'muted'];
+    items.push({ kind: 'msu', id: row.id, title: 'Zkouška MSU', status, tone, at: row.closed_at || row.created_at, link: 'msu' });
+  }
+  for (const row of accreditations) {
+    const [status, tone] = row.status === 'pending' ? ['Čeká na Chiefa oddělení', 'pending'] : row.status === 'approved' ? ['Schváleno', 'ok'] : ['Zamítnuto', 'bad'];
+    items.push({ kind: 'accreditation', id: row.id, title: `Akreditace: ${row.department || 'oddělení'}`, status, tone, at: row.decided_at || row.created_at, link: 'board' });
+  }
+  for (const row of threads) {
+    const [status, tone] = row.author_unread ? ['Nová odpověď', 'info'] : row.status === 'open' ? ['Čeká na odpověď', 'pending'] : row.status === 'answered' ? ['Odpovězeno', 'ok'] : ['Uzavřeno', 'muted'];
+    items.push({ kind: 'message', id: row.id, title: row.subject || 'Zpráva', sub: row.department_id ? `Chiefovi: ${row.department || ''}` : 'Vedení', status, tone, at: row.updated_at, link: `inbox/${row.id}` });
+  }
+  const order = { info: 0, pending: 1, bad: 2, ok: 3, muted: 4 };
+  items.sort((a, b) => (order[a.tone] - order[b.tone]) || String(b.at || '').localeCompare(String(a.at || '')));
+  return json({ ok: true, items, waiting: items.filter((item) => item.tone === 'pending' || item.tone === 'info').length });
 }
 
 async function getMe(env, session) {
