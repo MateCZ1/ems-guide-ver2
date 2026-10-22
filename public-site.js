@@ -170,7 +170,7 @@ ${head}</head><body class="ph-site">
     if (Array.isArray(entry)) return link(entry);
     const open = entry.items.some(([href]) => active(href));
     return `<div class="ph-dd${open ? ' is-current' : ''}"><button type="button" class="ph-dd-btn" aria-expanded="false" aria-controls="ph-dd-${index}">${entry.label}<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="ph-dd-menu" id="ph-dd-${index}">${entry.items.map(link).join('')}</div></div>`;
-  }).join('')}<span class="ph-nav-actions"><a class="ph-status-btn" href="/stav"${active('/stav') ? ' aria-current="page"' : ''}>Stav žádosti</a><a class="ph-staff" href="/intranet">Pro zaměstnance</a></span></nav>
+  }).join('')}<span class="ph-nav-actions"><a class="ph-staff-quiet" href="/intranet">Intranet</a><a class="ph-status-btn" href="/ucet"${active('/ucet') || active('/stav') ? ' aria-current="page"' : ''}>${ID_ICON}Můj účet</a></span></nav>
 </div></header>
 <main id="obsah">${body}</main>
 <footer class="ph-footer"><div class="ph-wrap ph-foot-cta">
@@ -180,7 +180,7 @@ ${head}</head><body class="ph-site">
   <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="44" height="44"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
   <div><h3>Kontakt</h3><p>Tísňová linka <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><br>Recepce <a href="tel:${esc(settings.phone.replace(/[^\d+]/g, ''))}">${esc(settings.phone)}</a><br><a href="mailto:${esc(settings.email)}">${esc(settings.email)}</a></p></div>
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
-  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/stav">Stav žádosti</a><br><a href="/smlouvy">Moje smlouvy a certifikáty</a></p></div>
+  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/ucet">Můj účet</a></p></div>
 </div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div>
 <div class="ph-wrap ph-look"><span>Vzhled webu</span><div class="g-look-picker" role="group" aria-label="Vzhled webu"><button type="button" data-look-set="a"><span class="g-look-swatch a"></span>Světlé sklo</button><button type="button" data-look-set="b"><span class="g-look-swatch b"></span>Tmavé sklo</button><button type="button" data-look-set="c"><span class="g-look-swatch c"></span>Noční výjezd</button><button type="button" data-look-set="auto"><span class="g-look-swatch auto"></span>Podle systému</button></div></div></footer>
 </body></html>`;
@@ -232,7 +232,7 @@ ${head}</head><body class="ph-site">
     for (const row of (chiefs || [])) if (!chiefOf.has(row.department_id)) { chiefOf.set(row.department_id, row.full_name); chiefIdOf.set(row.department_id, row.discord_id); }
     const chiefPhotoOf = (id) => (chiefOf.has(id) ? photos(chiefIdOf.get(id), chiefOf.get(id)) : '');
     const countOf = new Map((counts || []).map((row) => [row.department_id, row.n]));
-    return (departments || []).map((d) => ({ id: d.id, name: d.name, visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', chiefPhoto: chiefPhotoOf(d.id), members: countOf.get(d.id) || 0,
+    return (departments || []).map((d) => ({ id: d.id, name: bySetting.get(d.id)?.name_cs || d.name, nameEn: bySetting.get(d.id)?.name_cs ? d.name : '', nameCs: bySetting.get(d.id)?.name_cs || '', visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', chiefPhoto: chiefPhotoOf(d.id), members: countOf.get(d.id) || 0,
       // the logo the Chief set in the intranet; the version in the URL lets browsers keep it for good
       logoUrl: d.logo_key ? `/oddeleni/${encodeURIComponent(d.id)}/logo?v=${encodeURIComponent(d.logo_updated_at || '')}` : '' }));
   }
@@ -248,8 +248,22 @@ ${head}</head><body class="ph-site">
   }
 
   // ---------- pieces ----------
+  // a news item without a photo gets a coloured picture by its category (always the same for one category)
+  const NEWS_ART_ICONS = [
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>',
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>',
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
+  ];
+  const newsArt = (category) => {
+    const name = String(category || '').toLowerCase();
+    if (/záchran|výjezd|vrtul|rzp/.test(name)) return 0;
+    if (/akce|událost|den /.test(name)) return 1;
+    if (/pacient|krev|zdrav/.test(name)) return 2;
+    return name ? [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 4 : 3;
+  };
   const newsCard = (n) => `<article class="ph-card ph-news">
-    <a class="ph-news-img${n.cover_key ? '' : ' empty'}" href="/aktuality/${esc(n.slug)}" tabindex="-1" aria-hidden="true">${n.cover_key ? `<img src="${media(n.cover_key)}" alt="" loading="lazy">` : '<span></span>'}</a>
+    <a class="ph-news-img${n.cover_key ? '' : ` empty art-${newsArt(n.category)}`}" href="/aktuality/${esc(n.slug)}" tabindex="-1" aria-hidden="true">${n.cover_key ? `<img src="${media(n.cover_key)}" alt="" loading="lazy">` : `<span><i>${NEWS_ART_ICONS[newsArt(n.category)]}</i></span>`}</a>
     <div class="ph-news-body">
       <p class="ph-meta">${n.category ? `<span class="ph-tag">${esc(n.category)}</span>` : ''}<time datetime="${esc(n.published_at)}">${esc(czDate(n.published_at))}</time></p>
       <h3><a href="/aktuality/${esc(n.slug)}">${esc(n.title)}</a></h3>
@@ -270,7 +284,7 @@ ${head}</head><body class="ph-site">
   const chiefLine = (d) => `<div class="ph-dept-chief${d.chiefPhoto ? ' has-photo' : ''}">${d.chiefPhoto ? `<img class="ph-chief-photo" src="${esc(d.chiefPhoto)}" alt="" width="64" height="64" loading="lazy">` : ''}<p><span>Vedoucí oddělení</span>${esc(d.chief)}</p></div>`;
   const deptCard = (d, full = false) => `<article class="ph-card ph-dept">
     ${deptMark(d)}
-    <h3><a class="ph-dept-link" href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a></h3>
+    <h3><a class="ph-dept-link" href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a>${d.nameEn ? `<small class="ph-dept-en">${esc(d.nameEn)}</small>` : ''}</h3>
     ${d.summary || d.description ? `<p>${esc(d.summary || plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
     ${full && d.chief ? chiefLine(d) : ''}
     ${!full ? `<p class="ph-dept-meta"><span>${d.members ? `${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}` : ''}</span><span class="ph-dept-more" aria-hidden="true">Více →</span></p>` : ''}
@@ -287,13 +301,15 @@ ${head}</head><body class="ph-site">
   // ---------- pages ----------
   async function home(env) {
     const settings = await loadSettings(env);
-    const [news, departments, { n: staff } = { n: 0 }] = await Promise.all([
+    const monthAgo = new Date(Date.now() - 30 * 86400e3).toISOString();
+    const [news, departments, { n: staff } = { n: 0 }, calls] = await Promise.all([
       publishedNews(env, { limit: 3 }),
       publicDepartments(env),
       env.DB.prepare('SELECT COUNT(*) AS n FROM roster_members WHERE active = 1').first(),
+      env.DB.prepare('SELECT (SELECT COUNT(*) FROM call_records WHERE created_at >= ?1) + (SELECT COUNT(*) FROM agency_treatments WHERE created_at >= ?1) AS n').bind(monthAgo).first().catch(() => null),
     ]);
-    const visible = departments.filter((d) => d.visible);
-    const ecg = '<svg class="ph-ecg" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70 H380 l18 -6 l14 6 H470 l12 -52 l16 96 l14 -66 l10 22 H640 l18 -8 l16 8 H1200"/></svg>';
+    const visible = departments.filter((d) => d.visible && (d.summary || d.description));
+    const ecg = '<div class="ph-ecg-glass" data-g-ecg></div>';
     const body = `
 <section class="ph-hero-wrap"><div class="ph-hero${settings.hero_key ? ' has-photo' : ''}"${settings.hero_key ? ` style="--hero: url('${media(settings.hero_key)}')"` : ''}>
   ${ecg}
@@ -315,9 +331,9 @@ ${head}</head><body class="ph-site">
 </div>
 <div class="ph-wrap"><div class="ph-stats">
   <div><b>24/7</b><span>urgentní příjem a výjezdy</span></div>
-  <div><b>${Number(staff) || 0}</b><span>lékařů, záchranářů a sester</span></div>
+  ${Number(calls?.n) >= 10 ? `<div><b>${Number(calls.n)}</b><span>zásahů za posledních 30 dní</span></div>` : ''}
+  <div><b>${Number(staff) || 0}</b><span>lidí v týmu SAMS</span></div>
   <div><b>${visible.length}</b><span>specializovaných oddělení</span></div>
-  <div><b>1</b><span>traumacentrum v Los Santos</span></div>
 </div></div></section>
 ${news.length ? `<section class="ph-section"><div class="ph-wrap">
   <div class="ph-section-head"><div><p class="ph-eyebrow">Aktuality</p><h2>Co je u nás nového</h2></div><a class="ph-link" href="/aktuality">Všechny aktuality <span aria-hidden="true">→</span></a></div>
@@ -371,7 +387,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const settings = await loadSettings(env);
     const [all, forms] = await Promise.all([publicDepartments(env), publicForms(env)]);
     const formCount = new Map(); for (const f of forms) formCount.set(f.department_id, (formCount.get(f.department_id) || 0) + 1);
-    const departments = all.filter((d) => d.visible).map((d) => ({ ...d, forms: formCount.get(d.id) || 0 }));
+    const departments = all.filter((d) => d.visible && (d.summary || d.description)).map((d) => ({ ...d, forms: formCount.get(d.id) || 0 }));
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Naše péče</p><h1>Oddělení</h1><p class="ph-lead">${esc(settings.about)}</p></div></section>
 <section class="ph-section"><div class="ph-wrap"><div class="ph-grid three">${departments.map((d) => deptCard(d, true)).join('') || '<p class="ph-muted">Oddělení připravujeme.</p>'}</div></div></section>`;
     return respond(page(env, settings, { title: 'Oddělení', path: '/oddeleni', body }));
@@ -383,7 +399,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (!department) return notFound(env);
     const settings = await loadSettings(env);
     const forms = await publicForms(env, id);
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><div class="ph-dept-title">${department.logoUrl ? `<img class="ph-dept-logo" src="${esc(department.logoUrl)}" alt="" width="72" height="72">` : ''}<h1>${esc(department.name)}</h1></div>${department.summary ? `<p class="ph-lead">${esc(department.summary)}</p>` : ''}</div></section>
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><div class="ph-dept-title">${department.logoUrl ? `<img class="ph-dept-logo" src="${esc(department.logoUrl)}" alt="" width="72" height="72">` : ''}<h1>${esc(department.name)}${department.nameEn ? `<small class="ph-dept-en">${esc(department.nameEn)}</small>` : ''}</h1></div>${department.summary ? `<p class="ph-lead">${esc(department.summary)}</p>` : ''}</div></section>
 <section class="ph-section"><div class="ph-wrap ph-split wide-left ph-dept-layout">
   <div class="ph-dept-main">
     ${department.description ? `<div class="ph-prose">${markdown(department.description)}</div>` : '<p class="ph-muted">Podrobný popis oddělení připravujeme.</p>'}
@@ -408,7 +424,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
 
   // ---------- public forms of a department (built like a Google form) ----------
   async function loadPublicForm(env, id) {
-    const form = await env.DB.prepare('SELECT f.*, d.name AS department_name, d.discord_role_id FROM public_forms f JOIN roster_departments d ON d.id = f.department_id WHERE f.id = ?1').bind(id).first();
+    const form = await env.DB.prepare('SELECT f.*, COALESCE(pd.name_cs, d.name) AS department_name, d.discord_role_id FROM public_forms f JOIN roster_departments d ON d.id = f.department_id LEFT JOIN public_departments pd ON pd.department_id = f.department_id WHERE f.id = ?1').bind(id).first();
     if (!form) return null;
     let questions = [];
     try { questions = publicQuestions(JSON.parse(form.questions || '[]')); } catch { questions = []; }
@@ -739,11 +755,12 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (!departmentId || !(await h.canEditDepartment(env, session, departmentId))) return h.json({ ok: false, error: 'Stránku oddělení na webu upravuje Chief oddělení.' }, 403);
     const department = (await publicDepartments(env)).find((d) => d.id === departmentId);
     if (!department) return h.json({ ok: false, error: 'Oddělení nenalezeno.' }, 404);
-    if (request.method === 'GET') return h.json({ ok: true, summary: department.summary, description: department.description, visible: department.visible, chief: department.chief, chiefPhoto: department.chiefPhoto, url: `/oddeleni/${departmentId}`, summaryMax: SUMMARY_MAX });
+    if (request.method === 'GET') return h.json({ ok: true, nameCs: department.nameCs, nameEn: department.nameEn || department.name, summary: department.summary, description: department.description, visible: department.visible, chief: department.chief, chiefPhoto: department.chiefPhoto, url: `/oddeleni/${departmentId}`, summaryMax: SUMMARY_MAX });
     if (request.method !== 'POST') return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
     const description = String(input.description || '').replace(/\r/g, '').trim().slice(0, DESCRIPTION_MAX) || null;
-    await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, summary, description, updated_at) VALUES (?1, 1, ?2, ?3, ?4)
-      ON CONFLICT(department_id) DO UPDATE SET summary = ?2, description = ?3, updated_at = ?4`).bind(departmentId, cleanSummary(input.summary), description, nowIso()).run();
+    const nameCs = String(input.nameCs || '').replace(/\s+/g, ' ').trim().slice(0, 80) || null;
+    await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, summary, description, name_cs, updated_at) VALUES (?1, 1, ?2, ?3, ?5, ?4)
+      ON CONFLICT(department_id) DO UPDATE SET summary = ?2, description = ?3, name_cs = ?5, updated_at = ?4`).bind(departmentId, cleanSummary(input.summary), description, nowIso(), nameCs).run();
     await h.logActivity(env, session, 'department.public_page', department.name, { departmentId });
     return h.json({ ok: true });
   }
@@ -1108,7 +1125,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const updated = found ? (found.updatedAt || row.updated_at) : null;
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro veřejnost</p><h1>Stav žádosti</h1><p class="ph-lead">Zadejte ID požadavku, které jste dostali po odeslání přihlášky, žádosti, stížnosti, pochvaly nebo zprávy.</p></div></section>
 <section class="ph-section"><div class="ph-wrap ph-narrow">
-  <p class="ph-small">Hledáte smlouvu se SAMS? Najdete ji pod svým online ID na stránce <a href="/smlouvy">Moje smlouvy</a>.</p>
+  <p class="ph-small">Hledáte smlouvu se SAMS? Najdete ji pod svým online ID na stránce <a href="/ucet">Můj účet</a>.</p>
   <form method="get" action="/stav" class="ph-card ph-form ph-inline-form">${field('ID požadavku', `<input name="kod" required maxlength="12" value="${esc(code)}" placeholder="ABCD-1234" autocapitalize="characters" autocomplete="off">`)}<button class="ph-btn" type="submit">Zobrazit</button></form>
   ${url.searchParams.get('chyba') ? `<div class="ph-error" role="alert">${esc(url.searchParams.get('chyba').slice(0, 200))}</div>` : ''}
   ${limited ? '<div class="ph-error" role="alert">Zkoušíte to příliš často. Počkejte prosím chvíli a zkuste to znovu.</div>' : ''}
@@ -1131,7 +1148,21 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   async function myContractsPage(request, env) {
     const settings = await loadSettings(env);
     const visitor = await h.readVisitor(request, env);
-    const [contracts, certificates] = visitor ? await Promise.all([h.visitorContracts(env, visitor.id), h.visitorCertificates(env, visitor.id)]) : [[], []];
+    const [contracts, certificates, applications, responses] = visitor ? await Promise.all([
+      h.visitorContracts(env, visitor.id), h.visitorCertificates(env, visitor.id),
+      env.DB.prepare('SELECT code, position_title, status, created_at FROM public_applications WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 10').bind(visitor.id).all().then((r) => r.results || []).catch(() => []),
+      env.DB.prepare('SELECT r.code, r.status, r.created_at, f.title FROM public_form_responses r LEFT JOIN public_forms f ON f.id = r.form_id WHERE r.respondent_id = ?1 ORDER BY r.created_at DESC LIMIT 10').bind(visitor.id).all().then((r) => r.results || []).catch(() => []),
+    ]) : [[], [], [], []];
+    const FORM_STATUS = { new: 'Přijato', progress: 'Řešíme', done: 'Vyřízeno', rejected: 'Zamítnuto' };
+    const requests = [
+      ...applications.map((a) => ({ code: a.code, title: `Přihláška${a.position_title ? ` — ${a.position_title}` : ''}`, label: APPLICATION_STATUS[a.status] || a.status, status: a.status, at: a.created_at })),
+      ...responses.map((r) => ({ code: r.code, title: r.title || 'Formulář oddělení', label: FORM_STATUS[r.status] || r.status, status: r.status, at: r.created_at })),
+    ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const requestList = requests.length ? `<h2 class="ph-mine-heading">Moje žádosti</h2><div class="ph-contracts">${requests.map((r) => `<a class="ph-card ph-contract" href="/stav?kod=${esc(r.code || '')}">
+        <span class="ph-contract-main"><b>${esc(r.title)}</b><small>${r.code ? `ID ${esc(r.code)} · ` : ''}podáno ${esc(czDate(r.at))}</small></span>
+        <span class="ph-pill s-${esc(STATUS_PILL[r.status] || r.status)}">${esc(r.label)}</span>
+      </a>`).join('')}</div>` : '';
+    const lookup = `<form method="get" action="/stav" class="ph-card ph-form ph-inline-form ph-lookup"><p><b>Máte ID požadavku?</b> Stav přihlášky, stížnosti nebo zprávy zjistíte i bez přihlášení.</p>${field('ID požadavku', '<input name="kod" required maxlength="12" placeholder="ABCD-1234" autocapitalize="characters" autocomplete="off">')}<button class="ph-btn" type="submit">Zobrazit stav</button></form>`;
     const CERT_STATE = { valid: ['Platný', 'accepted'], expired: ['Platnost skončila', 'rejected'], revoked: ['Zrušený', 'rejected'] };
     const certList = certificates.length ? `<h2 class="ph-mine-heading">Certifikáty</h2><div class="ph-contracts">${certificates.map((c) => `<a class="ph-card ph-contract" href="${esc(c.path)}">
         <span class="ph-contract-main"><b>${esc(c.courseName)}</b><small>č. ${esc(c.number)} · absolvováno ${esc(czDate(c.completedOn))}${c.validTo ? ` · platí do ${esc(czDate(c.validTo))}` : ''}</small></span>
@@ -1144,12 +1175,13 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         <span class="ph-contract-main"><b>${esc(c.title)}</b><small>č. ${esc(c.number)} · ${esc(c.partyName)} · ${esc(validity(c))}</small></span>
         <span class="ph-pill s-${esc(pill)}">${esc(label)}</span>
       </a>`;
-    }).join('')}</div>` : certificates.length ? '' : `<div class="ph-card"><p><b>Pod tímto online ID u nás nemáte žádnou smlouvu ani certifikát.</b></p><p class="ph-muted">Pokud jste smlouvu podepsali jiným online ID, přihlaste se jím. O odkaz na smlouvu můžete také požádat vedení přes <a href="/kontakt">Kontakt</a>.</p></div>`;
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro veřejnost</p><h1>Moje smlouvy a certifikáty</h1><p class="ph-lead">Smlouvy, které jste se San Andreas Medical Services podepsali svým online ID, smlouvy, které na váš podpis čekají, a certifikáty z kurzů vydané na vaše online ID. Odkazy si tak nemusíte schovávat.</p></div></section>
+    }).join('')}</div>` : certificates.length || requests.length ? '' : `<div class="ph-card"><p><b>Pod tímto online ID u nás nemáte žádnou žádost, smlouvu ani certifikát.</b></p><p class="ph-muted">Pokud jste smlouvu podepsali jiným online ID, přihlaste se jím. O odkaz na smlouvu můžete také požádat vedení přes <a href="/kontakt">Kontakt</a>.</p></div>`;
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><h1>Můj účet</h1><p class="ph-lead">Vaše přihlášky a žádosti, smlouvy se San Andreas Medical Services a certifikáty z kurzů — všechno, co je vedené pod vaším online ID. Odkazy si tak nemusíte schovávat.</p></div></section>
 <section class="ph-section"><div class="ph-wrap ph-narrow">
-  ${visitor ? `${visitorLine(visitor, '/smlouvy')}${contracts.length && certificates.length ? '<h2 class="ph-mine-heading">Smlouvy</h2>' : ''}${list}${certList}` : `<div class="ph-card">${loginGate('/smlouvy', 'Přihlaste se stejným online ID, kterým jste smlouvu podepsali (nebo ji máte podepsat), případně na které vám byl vystaven certifikát. Přihlášení slouží jen k ověření totožnosti.', 'Přihlaste se online ID')}</div>`}
+  ${visitor ? `${visitorLine(visitor, '/ucet')}${requestList}${contracts.length ? '<h2 class="ph-mine-heading">Smlouvy</h2>' : ''}${list}${certList}` : `<div class="ph-card">${loginGate('/ucet', 'Přihlaste se svým online ID. Uvidíte své přihlášky a žádosti, smlouvy (podepsané i ty, které čekají na váš podpis) a certifikáty. Přihlášení slouží jen k ověření totožnosti.', 'Přihlásit se online ID')}</div>`}
+  ${lookup}
 </div></section>`;
-    return privateRespond(page(env, settings, { title: 'Moje smlouvy a certifikáty', path: '/smlouvy', body }));
+    return privateRespond(page(env, settings, { title: 'Můj účet', path: '/ucet', body }));
   }
 
   async function complaintsPage(request, env, { error = '', sent = null, values = {} } = {}) {
@@ -1282,7 +1314,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // ---------- public router ----------
-  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64}(\/logo)?)?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|cenik|smlouvy|stav(\/termin)?)\/?$/;
+  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64}(\/logo)?)?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|cenik|smlouvy|ucet|stav(\/termin)?)\/?$/;
   function isPublic(url) {
     return url.pathname === '/' || PUBLIC_PAGES.test(url.pathname) || url.pathname.startsWith('/media/') || url.pathname === '/public.css' || url.pathname === '/public.js';
   }
@@ -1323,7 +1355,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (path === '/kontakt') return contactPage(request, env);
       if (path === '/kariera') return careersPage(request, env);
       if (path === '/stav') return statusPage(request, env, url);
-      if (path === '/smlouvy') return myContractsPage(request, env);
+      if (path === '/ucet') return myContractsPage(request, env);
+      if (path === '/smlouvy') return Response.redirect(new URL('/ucet', request.url).toString(), 301);
       if (path === '/stav/termin') return new Response(null, { status: 303, headers: { Location: '/stav' } });
       // the old per-kind status pages
       if (path === '/kariera/stav' || path === '/stiznosti/stav') return new Response(null, { status: 301, headers: { Location: `/stav${url.search}` } });
@@ -1357,7 +1390,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       heroUrl: media(settings.hero_key),
       news: (news || []).map((n) => ({ id: n.id, slug: n.slug, title: n.title, perex: n.perex || '', body: n.body, category: n.category || '', published: Boolean(n.published), publishedAt: n.published_at, coverUrl: media(n.cover_key), createdByName: n.created_by_name || '', updatedAt: n.updated_at })),
       leaders: (leadersRows || []).map((l) => ({ id: l.id, discordId: l.discord_id || '', name: l.name, title: l.title, bio: l.bio || '', photoUrl: photos(l.discord_id, l.name) || media(l.photo_key), staffPhoto: Boolean(photos(l.discord_id, l.name)) })),
-      departments: departments.map((d) => ({ id: d.id, name: d.name, visible: d.visible, summary: d.summary, hasDescription: Boolean(d.description), chief: d.chief })),
+      departments: departments.map((d) => ({ id: d.id, name: d.nameEn || d.name, nameCs: d.nameCs, visible: d.visible, summary: d.summary, hasDescription: Boolean(d.description), chief: d.chief })),
       positions: (positions || []).map((p) => ({ id: p.id, title: p.title, description: p.description || '', open: Boolean(p.open) })),
       waiting: counts || { applications: 0, complaints: 0, messages: 0 },
     });
@@ -1490,9 +1523,10 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const input = await body(request);
     const id = String(input.id || '');
     if (!(await env.DB.prepare('SELECT 1 AS x FROM roster_departments WHERE id = ?1').bind(id).first())) return h.json({ ok: false, error: 'Oddělení nenalezeno.' }, 404);
-    await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, summary, updated_at) VALUES (?1, ?2, ?3, ?4)
-      ON CONFLICT(department_id) DO UPDATE SET visible = ?2, summary = ?3, updated_at = ?4`)
-      .bind(id, input.visible === false ? 0 : 1, cleanSummary(input.summary), nowIso()).run();
+    const nameCs = 'nameCs' in input ? (String(input.nameCs || '').replace(/\s+/g, ' ').trim().slice(0, 80) || null) : undefined;
+    await env.DB.prepare(`INSERT INTO public_departments (department_id, visible, summary, name_cs, updated_at) VALUES (?1, ?2, ?3, ?5, ?4)
+      ON CONFLICT(department_id) DO UPDATE SET visible = ?2, summary = ?3, name_cs = ${nameCs === undefined ? 'name_cs' : '?5'}, updated_at = ?4`)
+      .bind(id, input.visible === false ? 0 : 1, cleanSummary(input.summary), nowIso(), nameCs ?? null).run();
     return h.json({ ok: true });
   }
 

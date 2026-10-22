@@ -228,7 +228,7 @@ export function createCertificates(h) {
   // ---------- public ----------
   async function publicPage(request, env, token) {
     const site = h.publicSite();
-    const missing = () => site.shell(env, { title: 'Certifikát nenalezen', status: 404, body: '<section class="ph-section ph-wrap ph-narrow"><h1>Certifikát nenalezen</h1><p>Odkaz je neplatný nebo certifikát už neexistuje. Certifikáty vydané na vaše online ID najdete na stránce <a href="/smlouvy">Moje smlouvy a certifikáty</a>.</p></section>' });
+    const missing = () => site.shell(env, { title: 'Certifikát nenalezen', status: 404, body: '<section class="ph-section ph-wrap ph-narrow"><h1>Certifikát nenalezen</h1><p>Odkaz je neplatný nebo certifikát už neexistuje. Certifikáty vydané na vaše online ID najdete na stránce <a href="/ucet">Můj účet</a>.</p></section>' });
     if (!env.DB || !TOKEN_RE.test(token)) return missing();
     const row = await env.DB.prepare('SELECT * FROM certificates WHERE public_token = ?1').bind(token).first();
     if (!row) return missing();
@@ -242,7 +242,7 @@ export function createCertificates(h) {
 <section class="ph-section ph-cert-doc"><div class="ph-wrap">
   <div class="ph-card ph-contract-state"><span class="ph-pill s-${banner[0]}">${esc(banner[1])}</span><span>${esc(banner[2])}</span></div>
   <div class="ct-cert-wrap">${sheetHtml(c)}</div>
-  <p class="ph-small ph-contract-note">Certifikát je veden elektronicky v systému San Andreas Medical Services; tento odkaz slouží i k ověření jeho pravosti. Certifikáty vydané na vaše online ID najdete také na stránce <a href="/smlouvy">Moje smlouvy a certifikáty</a>.</p>
+  <p class="ph-small ph-contract-note">Certifikát je veden elektronicky v systému San Andreas Medical Services; tento odkaz slouží i k ověření jeho pravosti. Certifikáty vydané na vaše online ID najdete také na stránce <a href="/ucet">Můj účet</a>.</p>
 </div></section>`;
     return site.shell(env, { title: `Certifikát ${c.number}`, body, head: `<link rel="stylesheet" href="/contract.css?v=${site.assetVersion()}"><script src="/contract.js?v=${site.assetVersion()}" defer></script>` });
   }

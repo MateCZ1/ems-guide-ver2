@@ -12068,13 +12068,13 @@ async function contractPublicPage(env, contract, { message = '', error = '', sig
   <div class="ct-sheet-wrap">${renderContractSheet(contract)}</div>
   ${signBox}
   ${state === 'awaiting' && !signer ? '' : receiptBox}
-  <p class="ph-small ph-contract-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online. Smlouvy podepsané vaším online ID najdete také na stránce <a href="/smlouvy">Moje smlouvy</a>.</p>
+  <p class="ph-small ph-contract-note">Smlouva je vedena pouze elektronicky v systému SAMS a je dostupná jen online. Smlouvy podepsané vaším online ID najdete také na stránce <a href="/ucet">Můj účet</a>.</p>
 </div></section>`;
   return site.shell(env, { title: `Smlouva ${contract.number}`, body, status, head: `<link rel="stylesheet" href="/contract.css?v=${site.assetVersion()}"><script src="/contract.js?v=${site.assetVersion()}" defer></script>` });
 }
 
 async function contractNotFound(env) {
-  return publicSite().shell(env, { title: 'Smlouva nenalezena', status: 404, body: '<section class="ph-section ph-wrap ph-narrow"><h1>Smlouva nenalezena</h1><p>Odkaz je neplatný nebo smlouva už neexistuje. Smlouvy podepsané vaším online ID najdete na stránce <a href="/smlouvy">Moje smlouvy</a>.</p><p><a class="ph-btn" href="/smlouvy">Moje smlouvy</a></p></section>' });
+  return publicSite().shell(env, { title: 'Smlouva nenalezena', status: 404, body: '<section class="ph-section ph-wrap ph-narrow"><h1>Smlouva nenalezena</h1><p>Odkaz je neplatný nebo smlouva už neexistuje. Smlouvy podepsané vaším online ID najdete na stránce <a href="/ucet">Můj účet</a>.</p><p><a class="ph-btn" href="/ucet">Můj účet</a></p></section>' });
 }
 
 function htmlPage(html, status = 200) {

@@ -116,7 +116,7 @@ test('aktuality: koncept na webu není, zveřejněný článek ano; vedení a od
   const departments = (await visit(ctx, '/oddeleni')).text;
   assert.match(departments, /Péče o srdce nonstop/);
   assert.match(departments, /Carla Chief/, 'vedoucí oddělení podle Chiefa');
-  assert.equal((departments.match(/>Surgery<\/a><\/h3>/g) || []).length, (await (async () => ctx.db.prepare("SELECT COUNT(*) AS n FROM roster_departments WHERE name = 'Surgery'").get().n - 1)()), 'skryté oddělení na webu není');
+  assert.doesNotMatch(departments, />Surgery<\/a>/, 'skryté oddělení (a oddělení bez popisu) na webu není');
 });
 
 test('staré odkazy z Discordu vedou do intranetu', async () => {
@@ -201,6 +201,7 @@ test('logo oddělení z intranetu je i na veřejném webu; skryté oddělení ho
   const files = new Map([['logos/kardio.webp', 'LOGO']]);
   ctx.env.DEPT_FILES = { get: async (key) => (files.has(key) ? { body: files.get(key), httpMetadata: { contentType: 'image/webp' } } : null) };
   ctx.db.prepare("UPDATE roster_departments SET logo_key = 'logos/kardio.webp', logo_updated_at = '2026-10-01T10:00:00Z' WHERE id = 'kardiotest'").run();
+  ctx.db.prepare("INSERT INTO public_departments (department_id, visible, summary, updated_at) VALUES ('kardiotest', 1, 'Péče o srdce.', 'x')").run();
   const list = await visit(ctx, '/oddeleni');
   const src = list.text.match(/src="(\/oddeleni\/kardiotest\/logo\?v=[^"]+)"/)[1].replace(/&amp;/g, '&');
   assert.match((await visit(ctx, '/')).text, /\/oddeleni\/kardiotest\/logo/, 'i na úvodní stránce');
@@ -209,7 +210,7 @@ test('logo oddělení z intranetu je i na veřejném webu; skryté oddělení ho
   assert.equal(logo.status, 200);
   assert.equal(logo.text, 'LOGO');
   assert.match(logo.headers.get('cache-control'), /immutable/);
-  ctx.db.prepare("INSERT INTO public_departments (department_id, visible, updated_at) VALUES ('kardiotest', 0, 'x')").run();
+  ctx.db.prepare("UPDATE public_departments SET visible = 0 WHERE department_id = 'kardiotest'").run();
   assert.equal((await visit(ctx, src)).status, 404, 'skryté oddělení');
   assert.equal((await visit(ctx, '/oddeleni/chirurgtest/logo')).status, 404, 'bez loga');
 });
@@ -253,4 +254,23 @@ test('ceník z intranetu je na veřejném webu (sekce, položky, poznámky, ceny
   // a change in the intranet shows right away
   ctx.db.prepare("UPDATE price_items SET price = 650 WHERE id = 'i1'").run();
   assert.match((await visit(ctx, '/cenik')).text, /\$650/);
+});
+
+test('veřejný web: český název oddělení (anglický menším pod ním), oddělení bez popisu se v přehledu neukáže, /smlouvy → Můj účet', async () => {
+  const ctx = makeEnv();
+  const chief = await login(ctx, '3', READER);
+  assert.doesNotMatch((await visit(ctx, '/oddeleni')).text, /Cardiology/, 'bez popisu ne');
+  const saved = await call(ctx, chief, 'POST', '/api/department/public-page', { departmentId: 'kardiotest', nameCs: 'Kardiologie', summary: 'Péče o srdce nonstop.', description: '' });
+  assert.equal(saved.status, 200);
+  const list = (await visit(ctx, '/oddeleni')).text;
+  assert.match(list, />Kardiologie<\/a><small class="ph-dept-en">Cardiology<\/small>/);
+  assert.match((await visit(ctx, '/oddeleni/kardiotest')).text, /<h1>Kardiologie/);
+  assert.equal((await call(ctx, chief, 'GET', '/api/department/public-page?departmentId=kardiotest')).body.nameCs, 'Kardiologie');
+  const old = await visit(ctx, '/smlouvy');
+  assert.equal(old.status, 301);
+  assert.match(old.headers.get('location'), /\/ucet$/);
+  const home = (await visit(ctx, '/')).text;
+  assert.match(home, /Můj účet/);
+  assert.doesNotMatch(home, /Pro zaměstnance|Stav žádosti/);
+  assert.match(home, /data-g-ecg/);
 });

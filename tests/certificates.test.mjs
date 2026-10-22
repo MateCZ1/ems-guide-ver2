@@ -53,7 +53,7 @@ test('kurzy zakládá vedení; certifikát vystaví admin i Chief oddělení kur
   assert.equal((await call(ctx, admin, 'POST', '/api/certificate-courses', { name: 'Dlouhý kurz', validityMonths: 24 })).status, 400, 'nejvýš 12 měsíců');
 });
 
-test('veřejný odkaz bez přihlášení, zrušení a Moje smlouvy a certifikáty', async () => {
+test('veřejný odkaz bez přihlášení, zrušení a Můj účet', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
   const course = (await call(ctx, admin, 'POST', '/api/certificate-courses', { name: 'Kurz první pomoci', validityMonths: 0 })).body;
@@ -66,10 +66,10 @@ test('veřejný odkaz bez přihlášení, zrušení a Moje smlouvy a certifikát
   assert.doesNotMatch(page, /Discord|555666777888999/i);
   assert.equal((await publicGet(ctx, '/certifikat/abc')).status, 404);
 
-  const mine = await (await publicGet(ctx, '/smlouvy', { headers: { Cookie: await visitorCookie(ctx, '555666777888999') } })).text();
-  assert.match(mine, /Moje smlouvy a certifikáty/);
+  const mine = await (await publicGet(ctx, '/ucet', { headers: { Cookie: await visitorCookie(ctx, '555666777888999') } })).text();
+  assert.match(mine, /Můj účet/);
   assert.match(mine, new RegExp(path));
-  const other = await (await publicGet(ctx, '/smlouvy', { headers: { Cookie: await visitorCookie(ctx, '111111111111111') } })).text();
+  const other = await (await publicGet(ctx, '/ucet', { headers: { Cookie: await visitorCookie(ctx, '111111111111111') } })).text();
   assert.doesNotMatch(other, /SAMS-CRT-/);
 
   assert.equal((await call(ctx, admin, 'POST', '/api/certificates/revoke', { id: made.id, reason: 'chyba ve jméně' })).status, 200);

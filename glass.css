@@ -624,3 +624,138 @@
   .request-row { grid-template-columns: minmax(0, 1fr) auto; }
   .request-row .chip, .request-when { display: none; }
 }
+
+/* =====================================================================
+   W6 · veřejný web (body.ph-site) — stejné sklo jako intranet
+   ===================================================================== */
+:root[data-look] .ph-site { background: var(--g-base); }
+:root[data-look] .ph-site h1, :root[data-look] .ph-site h2, :root[data-look] .ph-site h3 { color: var(--g-ink); font-family: var(--g-display); letter-spacing: -.03em; }
+:root[data-look] .ph-site .ph-lead, :root[data-look] .ph-site .ph-intro, :root[data-look] .ph-site .ph-muted { color: var(--g-ink-2); }
+:root[data-look] .ph-site a { color: var(--g-accent); }
+:root[data-look] .ph-site .ph-eyebrow { display: inline-block; color: var(--g-accent); font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: lowercase; }
+:root[data-look] .ph-site .ph-eyebrow::first-letter { text-transform: uppercase; }
+:root[data-look] .ph-site .ph-eyebrow a { color: inherit; }
+
+/* společný materiál */
+:root[data-look] .ph-site :is(.ph-header-bar, .ph-card, .ph-er-card, .ph-stats > div, .ph-join, .ph-banner, .ph-footer, .pf-card, .ph-dd-menu, .ph-mini, .ph-alert .ph-wrap) {
+  border: 1px solid transparent;
+  background-color: var(--g-glass);
+  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-low), var(--g-shadow);
+}
+
+/* horní proužek s 911 → malá skleněná kapsle */
+:root[data-look] .ph-site .ph-alert { background: none; padding-top: 10px; color: var(--g-ink-2); }
+:root[data-look] .ph-site .ph-alert .ph-wrap { width: fit-content; min-height: 32px; padding: 4px 16px; border-radius: 999px; }
+:root[data-look] .ph-site .ph-alert b { color: var(--g-ink); }
+:root[data-look] .ph-site .ph-alert a { color: #fff; background: linear-gradient(180deg, #ff6961, #e5372c); }
+
+/* plovoucí lišta */
+:root[data-look] .ph-site .ph-header-bar { border-radius: 999px; }
+:root[data-look] .ph-site .ph-brand, :root[data-look] .ph-site .ph-brand b { color: var(--g-ink); }
+:root[data-look] .ph-site .ph-brand small { color: var(--g-accent); }
+:root[data-look] .ph-site .ph-nav a, :root[data-look] .ph-site .ph-dd-btn { color: var(--g-ink-2); }
+:root[data-look] .ph-site .ph-nav a:hover, :root[data-look] .ph-site .ph-dd-btn:hover { background: var(--g-hover); color: var(--g-ink); }
+:root[data-look] .ph-site .ph-nav a[aria-current="page"], :root[data-look] .ph-site .ph-dd.is-current > .ph-dd-btn { background: var(--g-sel); color: var(--g-sel-ink); }
+:root[data-look] .ph-site .ph-dd-menu { border-radius: 18px; background-color: var(--g-glass-strong); }
+.ph-nav .ph-staff-quiet { padding: 9px 12px; color: var(--g-muted, var(--muted)) !important; font-size: 14px; font-weight: 600; background: none !important; }
+.ph-nav .ph-staff-quiet:hover { color: var(--g-ink, var(--ink)) !important; }
+:root[data-look] .ph-site .ph-nav .ph-status-btn { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border: 0; border-radius: 999px; color: var(--g-accent-ink); background: linear-gradient(180deg, var(--g-accent-2), var(--g-accent)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px color-mix(in srgb, var(--g-accent) 38%, transparent); }
+:root[data-look] .ph-site .ph-nav .ph-status-btn:hover { color: var(--g-accent-ink); filter: brightness(1.06); }
+:root[data-look] .ph-site .ph-menu-btn span, :root[data-look] .ph-site .ph-menu-btn span::before, :root[data-look] .ph-site .ph-menu-btn span::after { background: var(--g-ink); }
+
+/* tlačítka */
+:root[data-look] .ph-site .ph-btn { border: 0; border-radius: 999px; color: var(--g-accent-ink); background: linear-gradient(180deg, var(--g-accent-2), var(--g-accent)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px color-mix(in srgb, var(--g-accent) 38%, transparent); transition: transform .45s var(--g-spring), box-shadow .3s ease, filter .2s ease; }
+:root[data-look] .ph-site .ph-btn:hover { color: var(--g-accent-ink); transform: scale(1.03); filter: brightness(1.05); }
+:root[data-look] .ph-site .ph-btn:active { transform: scale(.97); }
+:root[data-look] .ph-site :is(.ph-btn.ghost, .ph-btn.light, .ph-btn.ghost.light) { color: var(--g-ink); background: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), 0 4px 14px rgba(20, 40, 80, .1); }
+:root[data-look] .ph-site :is(.ph-btn.ghost, .ph-btn.light, .ph-btn.ghost.light):hover { color: var(--g-ink); background: var(--g-glass-strong); }
+:root[data-look] .ph-site .ph-btn.id { color: var(--g-base); background: var(--g-ink); box-shadow: 0 8px 20px -8px rgba(0, 0, 0, .45); }
+
+/* úvod: bez tmavého pozadí, EKG za sklem */
+:root[data-look] .ph-site .ph-hero { color: var(--g-ink); background: none; overflow: visible; }
+:root[data-look] .ph-site .ph-hero::before, :root[data-look] .ph-site .ph-ecg { display: none; }
+:root[data-look] .ph-site .ph-hero.has-photo { background: linear-gradient(100deg, color-mix(in srgb, var(--g-base) 94%, transparent) 0%, color-mix(in srgb, var(--g-base) 70%, transparent) 50%, transparent 100%), var(--hero) center / cover no-repeat; border-radius: var(--g-r-xl); overflow: hidden; }
+:root[data-look] .ph-site .ph-hero h1 { color: var(--g-ink); }
+:root[data-look] .ph-site .ph-hero .ph-lead { color: var(--g-ink-2); }
+:root[data-look] .ph-site .ph-chip { border: 0; color: var(--g-accent); background: var(--g-accent-soft); }
+:root[data-look] .ph-site .ph-chip span { background: var(--g-accent); box-shadow: 0 0 10px var(--g-accent); }
+.ph-ecg-glass { left: -12px; right: -12px; top: 34%; height: 220px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
+:root[data-look] .ph-site .ph-hero-inner { z-index: 1; }
+:root[data-look] .ph-site .ph-er-card { border-radius: 30px; }
+:root[data-look] .ph-site .ph-er-card h2 { color: var(--g-ink); }
+:root[data-look] .ph-site .ph-er-card p { color: var(--g-ink-2); }
+:root[data-look] .ph-site .ph-er-badge { background: var(--g-ok-soft); color: var(--g-ok); letter-spacing: 0; text-transform: none; }
+:root[data-look] .ph-site .ph-er-call { border-radius: 22px; color: #ff3b30; background: color-mix(in srgb, #ff3b30 12%, var(--g-glass-strong)); box-shadow: inset 0 1px 0 var(--g-edge); }
+:root[data-look] .ph-site .ph-er-call small { color: var(--g-muted); letter-spacing: 0; text-transform: none; }
+
+/* čísla: samostatné skleněné dlaždice */
+:root[data-look] .ph-site .ph-stats { gap: 12px; margin-top: 8px; border: 0; background: none; box-shadow: none; overflow: visible; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+:root[data-look] .ph-site .ph-stats > div { border-radius: 22px; }
+:root[data-look] .ph-site .ph-stats > div + div { border-left: 1px solid transparent; }
+:root[data-look] .ph-site .ph-stats b { color: var(--g-ink); background: none; -webkit-text-fill-color: currentColor; font-family: var(--g-rounded); }
+:root[data-look] .ph-site .ph-stats span { color: var(--g-muted); }
+
+/* sekce a hlavičky stránek */
+:root[data-look] .ph-site .ph-soft, :root[data-look] .ph-site .ph-pagehead, :root[data-look] .ph-site .pf-page { background: none; border: 0; }
+:root[data-look] .ph-site .ph-card { border-radius: 26px; }
+:root[data-look] .ph-site a.ph-card:hover, :root[data-look] .ph-site .ph-dept:hover, :root[data-look] .ph-site .ph-news:hover { transform: translateY(-2px); box-shadow: inset 0 1px 0 var(--g-edge), 0 22px 48px rgba(20, 40, 80, .2); }
+:root[data-look] .ph-site .ph-tag { background: var(--g-accent-soft); color: var(--g-accent); }
+:root[data-look] .ph-site .ph-meta, :root[data-look] .ph-site .ph-dept-meta { color: var(--g-muted); }
+.ph-dept-en { display: block; margin-top: 2px; color: var(--g-muted, var(--muted)); font-size: 13px; font-weight: 500; letter-spacing: 0; }
+h1 .ph-dept-en { font-size: 16px; }
+
+/* aktuality bez fotky: barevný obrázek podle kategorie se skleněnou ikonou */
+:root[data-look] .ph-site .ph-news { overflow: hidden; }
+:root[data-look] .ph-site .ph-news-img { margin: 8px; border-radius: 20px; }
+.ph-news-img.empty span { display: grid !important; place-items: center; }
+.ph-news-img.empty span::before, .ph-news-img.empty span::after { display: none !important; }
+.ph-news-img.empty i { display: grid; place-items: center; width: 66px; height: 66px; border-radius: 18px; color: #fff; background: rgba(255, 255, 255, .22); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 8px 24px rgba(0, 0, 0, .18); }
+.ph-news-img.empty i svg { width: 30px; height: 30px; }
+.ph-news-img.art-0 span { background: radial-gradient(80% 90% at 20% 10%, #8ec5ff, transparent 70%), radial-gradient(70% 80% at 90% 90%, #6ee7d3, transparent 70%), #3d8bff !important; }
+.ph-news-img.art-1 span { background: radial-gradient(80% 90% at 20% 10%, #e2c6ff, transparent 70%), radial-gradient(70% 80% at 90% 90%, #ff9ec4, transparent 70%), #8e5cf7 !important; }
+.ph-news-img.art-2 span { background: radial-gradient(80% 90% at 20% 10%, #ffb0a8, transparent 70%), radial-gradient(70% 80% at 90% 90%, #ffd08a, transparent 70%), #e5372c !important; }
+.ph-news-img.art-3 span { background: radial-gradient(80% 90% at 20% 10%, #a6f0c6, transparent 70%), radial-gradient(70% 80% at 90% 90%, #8ec5ff, transparent 70%), #28b463 !important; }
+
+/* kariéra a odkazy */
+:root[data-look] .ph-site .ph-join, :root[data-look] .ph-site .ph-banner { color: var(--g-ink); background-color: color-mix(in srgb, var(--g-accent) 12%, var(--g-glass)); background-image: none; border-radius: 32px; }
+:root[data-look] .ph-site .ph-join h2, :root[data-look] .ph-site .ph-banner h2 { color: var(--g-ink); }
+:root[data-look] .ph-site .ph-join-copy p:not(.ph-eyebrow), :root[data-look] .ph-site .ph-banner p { color: var(--g-ink-2); }
+:root[data-look] .ph-site .ph-join .ph-eyebrow { color: var(--g-accent); }
+:root[data-look] .ph-site .ph-mini { border-radius: 20px; color: var(--g-ink); }
+:root[data-look] .ph-site .ph-mini:hover { color: var(--g-ink); background-color: var(--g-glass-strong); }
+:root[data-look] .ph-site .ph-mini span { color: var(--g-muted); }
+:root[data-look] .ph-site .ph-mini i { color: var(--g-accent); }
+
+/* formuláře */
+:root[data-look] .ph-site :is(.ph-field input, .ph-field select, .ph-field textarea, .pf-select, .pf-line) { border: 1px solid var(--g-hairline); background-color: color-mix(in srgb, var(--g-ink) 5%, transparent); color: var(--g-ink); }
+:root[data-look] .ph-site :is(.ph-field input, .ph-field select, .ph-field textarea):focus { border-color: var(--g-accent); background-color: var(--g-glass-strong); box-shadow: 0 0 0 4px color-mix(in srgb, var(--g-accent) 18%, transparent); }
+:root[data-look] .ph-site .ph-field > span { color: var(--g-ink); }
+:root[data-look] .ph-site .ph-choice label { border-color: var(--g-hairline-strong); }
+:root[data-look] .ph-site .ph-choice label:has(input:checked) { border-color: var(--g-accent); background: var(--g-accent-soft); }
+:root[data-look] .ph-site .pf-card { border-radius: 22px; }
+:root[data-look] .ph-site .pf-submit { border-radius: 999px; background: linear-gradient(180deg, var(--g-accent-2), var(--g-accent)); color: var(--g-accent-ink); }
+
+/* štítky stavů */
+:root[data-look] .ph-site .ph-pill { background: var(--g-accent-soft); color: var(--g-accent); }
+:root[data-look] .ph-site :is(.ph-pill.s-accepted, .ph-pill.s-resolved, .ph-pill.f-done) { background: var(--g-ok-soft); color: var(--g-ok); }
+:root[data-look] .ph-site :is(.ph-pill.s-rejected, .ph-pill.f-rejected) { background: var(--g-bad-soft); color: var(--g-bad); }
+:root[data-look] .ph-site :is(.ph-pill.s-interview, .ph-pill.s-investigating, .ph-pill.f-progress) { background: var(--g-warn-soft); color: var(--g-warn); }
+:root[data-look] .ph-site .ph-error { background: var(--g-bad-soft); color: var(--g-bad); }
+
+/* patička */
+:root[data-look] .ph-site .ph-footer { margin: 0 12px 12px; border-radius: 32px; color: var(--g-ink-2); }
+:root[data-look] .ph-site .ph-footer h2, :root[data-look] .ph-site .ph-footer h3, :root[data-look] .ph-site .ph-foot-brand b { color: var(--g-ink); }
+:root[data-look] .ph-site .ph-footer h3 { letter-spacing: 0; text-transform: none; font-size: 14px; }
+:root[data-look] .ph-site .ph-footer a { color: var(--g-accent); text-decoration-color: color-mix(in srgb, var(--g-accent) 35%, transparent); }
+:root[data-look] .ph-site .ph-foot-cta, :root[data-look] .ph-site .ph-legal { border-color: var(--g-hairline); }
+:root[data-look] .ph-site .ph-legal { color: var(--g-muted); }
+:root[data-look] .ph-site .ph-foot-cta .ph-eyebrow { color: var(--g-accent); }
+
+/* dialogy, smlouvy, Můj účet */
+:root[data-look] .ph-site .ph-dialog { background-color: var(--g-glass-strong); -webkit-backdrop-filter: blur(40px) saturate(190%); backdrop-filter: blur(40px) saturate(190%); color: var(--g-ink); box-shadow: inset 0 1px 0 var(--g-edge), 0 40px 100px rgba(0, 0, 0, .4); }
+:root[data-look] .ph-site :is(.ph-contract-doc .ct-sheet-wrap, .ph-cert-doc .ct-cert-wrap) { border: 0; background: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow); }
+.ph-lookup { margin-top: 22px; }
+.ph-lookup > p { grid-column: 1 / -1; margin: 0; }
+:root[data-look] .ph-site :is(.ph-news h3 a, .ph-dept-link, .ph-contract b, .ph-mini b) { color: var(--g-ink); }
+:root[data-look] .ph-site :is(.ph-news h3 a, .ph-dept-link):hover { color: var(--g-accent); }

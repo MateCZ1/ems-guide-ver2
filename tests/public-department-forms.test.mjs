@@ -99,6 +99,7 @@ test('veřejné formuláře jsou oddělené od interních; jen Chief je staví, 
 test('stránka oddělení ukáže zveřejněné formuláře, vyplnit jde až po přihlášení online ID', async () => {
   const ctx = makeEnv();
   const { chief, formId } = await publicForm(ctx);
+  ctx.db.prepare("INSERT INTO public_departments (department_id, visible, summary, updated_at) VALUES ('kardiotest', 1, 'Péče o srdce.', 'x') ON CONFLICT(department_id) DO UPDATE SET summary = 'Péče o srdce.'").run();
   assert.match((await visit(ctx, '/oddeleni')).text, /Podat žádost online/);
   const detail = await visit(ctx, '/oddeleni/kardiotest');
   assert.match(detail.text, /Žádost o psychotesty/);

@@ -381,25 +381,25 @@ async function visitorCookie(ctx, id) {
   }
 }
 
-test('Moje smlouvy: po přihlášení online ID jen smlouvy tohoto ID (podepsané nebo čekající na jeho podpis)', async () => {
+test('Můj účet: po přihlášení online ID jen smlouvy tohoto ID (podepsané nebo čekající na jeho podpis)', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '101', SUPER);
   const mine = (await issue(ctx, admin, { signerOnlineId: '555666777888999' })).body;
   const cancelled = (await issue(ctx, admin, { signerOnlineId: '555666777888999', partyName: 'Zrušená Firma' })).body;
   await call(ctx, admin, 'POST', '/api/contracts/cancel', { id: cancelled.id, reason: 'x' });
   await issue(ctx, admin, { signerOnlineId: '111111111111111', partyName: 'Cizí Firma' });
-  const anonymous = await (await publicGet(ctx, '/smlouvy')).text();
+  const anonymous = await (await publicGet(ctx, '/ucet')).text();
   assert.match(anonymous, /Přihlásit se online ID/);
   assert.doesNotMatch(anonymous, /SAMS-SM-/);
   assert.doesNotMatch(anonymous, /Discord/i, 'na veřejném webu „online ID“');
   const cookie = await visitorCookie(ctx, '555666777888999');
-  const page = await (await publicGet(ctx, '/smlouvy', { headers: { Cookie: cookie } })).text();
+  const page = await (await publicGet(ctx, '/ucet', { headers: { Cookie: cookie } })).text();
   assert.match(page, new RegExp(mine.number));
   assert.match(page, new RegExp(new URL(mine.publicUrl).pathname));
   assert.match(page, /Čeká na váš podpis/);
   assert.doesNotMatch(page, /Cizí Firma|Zrušená Firma/);
-  const other = await (await publicGet(ctx, '/smlouvy', { headers: { Cookie: await visitorCookie(ctx, '222222222222222') } })).text();
-  assert.match(other, /žádnou smlouvu/);
+  const other = await (await publicGet(ctx, '/ucet', { headers: { Cookie: await visitorCookie(ctx, '222222222222222') } })).text();
+  assert.match(other, /žádnou žádost, smlouvu ani certifikát/);
   assert.doesNotMatch(other, /SAMS-SM-/);
 });
 

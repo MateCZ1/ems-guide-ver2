@@ -10405,6 +10405,7 @@
         <div class="pw-list">${data.departments.map((d) => `
           <form class="pw-dept" data-pw-dept="${escapeHtml(d.id)}">
             <div class="pw-dept-head"><b>${escapeHtml(d.name)}</b><small>${d.chief ? `Chief: ${escapeHtml(d.chief)}` : 'bez Chiefa'}</small><label class="pw-check"><input type="checkbox" name="visible"${d.visible ? ' checked' : ''}> Ukázat na webu</label></div>
+            <input type="text" name="nameCs" maxlength="80" value="${escapeHtml(d.nameCs || '')}" placeholder="Český název na webu (nepovinné), např. Kardiologie">
             <textarea name="summary" maxlength="240" rows="2" placeholder="Krátký popisek na kartu — čím se oddělení zabývá">${escapeHtml(d.summary || '')}</textarea>
             <div class="pw-save"><button type="submit" class="btn ghost small">Uložit</button><a class="btn ghost small" href="#department/${escapeHtml(d.id)}/public-page">${d.hasDescription ? 'Upravit dlouhý popis' : 'Napsat dlouhý popis'}</a></div>
           </form>`).join('')}</div>
@@ -10420,7 +10421,7 @@
     });
     $$('[data-pw-dept]', list).forEach((form) => form.onsubmit = (event) => {
       event.preventDefault();
-      postJson('/api/admin/public/departments', { id: form.dataset.pwDept, visible: form.elements.visible.checked, summary: form.elements.summary.value }).then(() => showToast('Uloženo.')).catch(pwFail);
+      postJson('/api/admin/public/departments', { id: form.dataset.pwDept, visible: form.elements.visible.checked, nameCs: form.elements.nameCs.value, summary: form.elements.summary.value }).then(() => showToast('Uloženo.')).catch(pwFail);
     });
     pwBindUploads(list);
   }
@@ -12309,13 +12310,15 @@
           </div>
         </section>
         <form class="qa-editor dp-public" id="dpForm" onsubmit="return false">
+          <label class="qa-field"><span>Český název na webu <em>(nepovinné — anglický „${escapeHtml(data.nameEn || '')}“ se pak ukáže menším písmem pod ním)</em></span>
+            <input type="text" id="dpNameCs" maxlength="80" value="${escapeHtml(data.nameCs || '')}" placeholder="např. Kardiologie"></label>
           <label class="qa-field"><span>Krátký popisek <em>(karta v přehledu oddělení a úvod stránky oddělení)</em></span>
             <textarea id="dpSummary" rows="2" maxlength="${data.summaryMax}" placeholder="např. Krizová intervence, psychologická vyšetření a psychotesty pro letecký a zbrojní průkaz.">${escapeHtml(data.summary)}</textarea>
             <small class="dp-count" id="dpCount"></small></label>
           <label class="qa-field"><span>Dlouhý popis <em>(stránka oddělení — čím se zabýváte, pro koho jste, jak se k vám dostat…)</em></span>
             <textarea id="dpDescription" class="dp-description" rows="14" maxlength="20000">${escapeHtml(data.description)}</textarea></label>
           <div class="qa-savebar">
-            <span class="qa-status" id="dpStatus">${data.description || data.summary ? '' : 'Zatím bez textů — na webu je „Popis oddělení připravujeme“.'}</span>
+            <span class="qa-status" id="dpStatus">${data.description || data.summary ? '' : 'Zatím bez textů — dokud nenapíšeš aspoň krátký popisek, oddělení se v přehledu na webu neukáže.'}</span>
             <a class="btn ghost" href="${escapeHtml(data.url)}" target="_blank" rel="noopener">Zobrazit na webu ↗</a>
             <button type="button" class="btn primary" id="dpSave">Uložit</button>
           </div>
@@ -12329,7 +12332,7 @@
         const button = $('#dpSave');
         button.disabled = true;
         try {
-          await postJson('/api/department/public-page', { departmentId: department.id, summary: summary.value, description: $('#dpDescription').value });
+          await postJson('/api/department/public-page', { departmentId: department.id, nameCs: $('#dpNameCs').value, summary: summary.value, description: $('#dpDescription').value });
           showToast('Uloženo — na webu je to hned.');
           $('#dpStatus').textContent = '';
         } catch (error) { showToast(error.message); }
