@@ -929,9 +929,10 @@
     const hello = hour < 10 ? 'Dobré ráno' : hour < 18 ? 'Dobré odpoledne' : 'Dobrý večer';
     try {
       const get = (path) => fetch(path, { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({}));
-      const [me, promotions, vehicles, calendar, leaves, roster, cash] = await Promise.all([get('/api/me'), get('/api/promotions'), get('/api/vehicles'), get('/api/calendar'), state.isAdmin ? get('/api/leave') : {}, get('/api/roster'), state.isAdmin ? get('/api/admin/cash/status') : {}]);
+      const [me, promotions, vehicles, calendar, leaves, roster, cash, settlement] = await Promise.all([get('/api/me'), get('/api/promotions'), get('/api/vehicles'), get('/api/calendar'), state.isAdmin ? get('/api/leave') : {}, get('/api/roster'), state.isAdmin ? get('/api/admin/cash/status') : {}, state.isAdmin ? get('/api/admin/gov-settlements/status') : {}]);
       const firstName = (me.profile?.fullName || state.displayName || '').split(' ')[0];
       const todo = [];
+      if (settlement?.missing) todo.push({ icon: 'dollar', text: `Vytvoř vyúčtování pro vládu (${czDay(settlement.from)} – ${czDay(settlement.to)})`, action: 'Vyúčtovat', href: '#admin/govsettlements', urgent: true });
       if (cash?.due) todo.push({ icon: 'dollar', text: `Zapiš nedělní stav kasy EMS (k ${czDay(cash.sunday)})`, action: 'Zapsat', href: '#admin/finance/cash', urgent: true });
       for (const request of (promotions.pendingRequests || []).filter((item) => item.canVote && !item.myVote)) {
         todo.push({ icon: 'rankup', text: `Hlasování o povýšení: ${request.applicantName} → ${request.desiredPosition}`, action: 'Hlasovat', href: '#promotions', urgent: true });
@@ -6429,6 +6430,173 @@
   }
   let agencyAdminRange = {};
 
+  // ---------- Vyúčtování pro vládu ----------
+  // Koncept → vydání (odkaz + „e-mail“ vládě) → vláda potvrdí, nebo vrátí s připomínkami.
+  const GOV_STATUS_CLASS = { draft: 'muted', sent: 'upcoming', returned: 'pending', paid: 'approved', cancelled: 'rejected' };
+  const govCategoryLabels = { vehicles: 'Vozidla', treatments: 'Materiál – ošetření složek', licences: 'Licence', other: 'Ostatní' };
+  let govSettlementOpen = null;
+
+  async function renderGovSettlementsAdmin(section) {
+    const list = $('#adminList');
+    const tab = adminSubTab(section);
+    const reload = () => renderGovSettlementsAdmin(section);
+    let data;
+    try { data = await fetchJson('/api/admin/gov-settlements'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    if (tab === 'settings') {
+      const settings = data.settings;
+      let people = settings.responsible.map((item) => ({ ...item }));
+      if (!people.length) people.push({ name: '', onlineId: '' });
+      const draw = () => {
+        list.innerHTML = `
+          <section class="pw-card"><h3>Odpovědné osoby za vládu</h3>
+            <p class="exp-muted">Jen tyhle osoby smí na odkazu vyúčtování potvrdit proplacení nebo ho vrátit s připomínkami (ověří se online ID); ostatní ho jen čtou. Dostávají i „e-mail“ od účetního systému (soukromou zprávu od bota). Kopírují se do každého nově vydaného vyúčtování.</p>
+            <div class="cost-kinds">${people.map((item, index) => `<div class="cost-kind" data-gov-person="${index}">
+              <input type="text" data-p="name" maxlength="80" value="${escapeHtml(item.name)}" placeholder="Jméno a příjmení" aria-label="Jméno">
+              <input type="text" data-p="onlineId" maxlength="21" inputmode="numeric" value="${escapeHtml(item.onlineId)}" placeholder="Online ID (číslo)" aria-label="Online ID">
+              <button type="button" class="btn ghost small danger" data-gov-person-remove="${index}" aria-label="Odebrat">✕</button>
+            </div>`).join('')}</div>
+            <div class="ct-actions"><button type="button" class="btn ghost small" id="govPersonAdd">+ Přidat osobu</button></div>
+          </section>
+          <section class="pw-card"><h3>Období a upomínky</h3>
+            <div class="nr-settings-row">
+              <label>Interval<select id="govInterval"><option value="7"${settings.intervalDays === 7 ? ' selected' : ''}>1 týden</option><option value="14"${settings.intervalDays === 14 ? ' selected' : ''}>2 týdny</option></select></label>
+              <label>Období se počítají od<input type="date" id="govStartsOn" value="${escapeHtml(settings.startsOn)}"></label>
+              <label>Upomínka vládě po (dnech, 0 = vypnuto)<input type="number" id="govReminder" min="0" max="30" value="${settings.reminderDays}"></label>
+            </div>
+            <p class="exp-muted">Když skončí období a nevykázané položky nikdo nevyúčtoval, objeví se to vedení v „Co na tebe čeká“ a ve 12:00 přijde upozornění na Discord (kanál nastavíš v Discord oznámeních → „Vyúčtování pro vládu“). Upomínka vládě odejde jednou za verzi, když vláda do té doby nerozhodne.</p>
+          </section>
+          <div class="ct-actions"><button type="button" class="btn primary" id="govSettingsSave">Uložit nastavení</button></div>
+          <p class="content-editor-error" id="govSettingsError" role="alert" hidden></p>`;
+        $$('[data-gov-person]', list).forEach((rowEl) => {
+          const item = people[Number(rowEl.dataset.govPerson)];
+          $$('[data-p]', rowEl).forEach((input) => input.oninput = () => { item[input.dataset.p] = input.value.trim(); });
+        });
+        $$('[data-gov-person-remove]', list).forEach((button) => button.onclick = () => { people.splice(Number(button.dataset.govPersonRemove), 1); draw(); });
+        $('#govPersonAdd', list).onclick = () => { people.push({ name: '', onlineId: '' }); draw(); };
+        $('#govSettingsSave', list).onclick = async () => {
+          const error = $('#govSettingsError', list);
+          error.hidden = true;
+          try {
+            const result = await postJson('/api/admin/gov-settlements/settings', { responsible: people, intervalDays: Number($('#govInterval', list).value), startsOn: $('#govStartsOn', list).value, reminderDays: Number($('#govReminder', list).value) });
+            people = result.settings.responsible.map((item) => ({ ...item }));
+            showToast('Nastavení uloženo.');
+          } catch (err) { error.textContent = err.message; error.hidden = false; }
+        };
+      };
+      draw();
+      return;
+    }
+    if (govSettlementOpen) return renderGovSettlementDetail(section, govSettlementOpen);
+    const due = data.due;
+    list.innerHTML = `
+      ${due.missing ? `<div class="leave-banner warn"><b>⚠ Chybí vyúčtování za období ${escapeHtml(costDay(due.from))} – ${escapeHtml(costDay(due.to))}.</b><span>${due.waiting} nevykázaných položek čeká na vyúčtování.</span></div>` : ''}
+      ${data.settings.responsible.length ? '' : '<div class="leave-banner warn"><b>Nejsou nastavené odpovědné osoby za vládu.</b><span>Doplň je v záložce Nastavení — bez nich vyúčtování vydat nejde.</span></div>'}
+      <section class="pw-card"><h3>Nové vyúčtování</h3>
+        <p class="exp-muted">Natáhnou se všechny dosud nevykázané položky do konce období: materiál z ošetření složek a schválené náklady (vozidla, licence, ostatní). Vznikne koncept — před vydáním můžeš položky projít a vyřadit.</p>
+        <div class="cost-filter"><label>Od<input type="date" id="govFrom" value="${escapeHtml(due.from)}"></label><label>Do<input type="date" id="govTo" value="${escapeHtml(due.to)}"></label><button type="button" class="btn primary small" id="govCreate">Vytvořit koncept</button></div>
+        <p class="content-editor-error" id="govCreateError" role="alert" hidden></p>
+      </section>
+      ${data.items.length ? `<div class="cost-list">${data.items.map((item) => `<button type="button" class="cost-row gov-row" data-gov-open="${escapeHtml(item.id)}">
+        <span class="cost-main"><b>${escapeHtml(item.number)}</b><small>${escapeHtml(costDay(item.periodFrom))} – ${escapeHtml(costDay(item.periodTo))}${item.version > 1 ? ` · verze ${item.version}` : ''} · vytvořil/a ${escapeHtml(item.createdBy)}</small></span>
+        <b class="cost-amount">${item.total != null ? formatDollars(item.total) : '—'}</b>
+        <span class="promo-status ${GOV_STATUS_CLASS[item.status] || 'muted'}">${escapeHtml(item.statusLabel)}</span>
+        <span class="cost-tools">Otevřít →</span>
+      </button>`).join('')}</div>` : '<div class="empty-card">Zatím žádné vyúčtování.</div>'}`;
+    $('#govCreate', list).onclick = async (event) => {
+      const button = event.currentTarget;
+      const error = $('#govCreateError', list);
+      error.hidden = true;
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/admin/gov-settlements', { from: $('#govFrom', list).value, to: $('#govTo', list).value });
+        showToast(`Koncept ${result.number} vytvořen (${result.claimed} položek).`);
+        govSettlementOpen = result.id;
+        reload();
+      } catch (err) { error.textContent = err.message; error.hidden = false; button.disabled = false; }
+    };
+    $$('[data-gov-open]', list).forEach((button) => button.onclick = () => { govSettlementOpen = button.dataset.govOpen; reload(); });
+  }
+
+  async function renderGovSettlementDetail(section, id) {
+    const list = $('#adminList');
+    const reload = () => renderGovSettlementsAdmin(section);
+    let data;
+    try { data = await fetchJson(`/api/admin/gov-settlements/${id}`); } catch (error) { govSettlementOpen = null; list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const s = data.settlement;
+    const t = data.totals;
+    const items = [
+      ...data.snapshot.costs.map((item) => ({ id: item.id, date: item.date, what: `${item.kindLabel}${item.vehicle ? ` · ${item.vehicle}` : ''}`, who: item.hospital ? 'z kasy nemocnice' : item.paidBy, note: item.note, amount: item.amount, cat: item.group })),
+      ...data.snapshot.treatments.map((item) => ({ id: item.id, date: item.date, what: `${item.agency} · ${item.patient}`, who: `ošetřil/a ${item.treatedBy}`, note: item.items.map((part) => `${part.name}${part.qty > 1 ? ` ${part.qty}×` : ''}`).join(', '), amount: item.material, cat: 'treatments' })),
+    ].sort((a, b) => a.date.localeCompare(b.date));
+    const returned = data.versions.find((item) => item.version === s.version && item.returnedAt);
+    const mailsHtml = data.mails.length ? `<section class="pw-card"><h3>„E-maily“ vládě</h3><ul class="gov-mails">${data.mails.map((mail) => `<li><span class="promo-status ${mail.ok ? 'approved' : 'rejected'}">${mail.ok ? 'doručeno' : 'nedoručeno'}</span> ${escapeHtml(mail.kindLabel)} (v${mail.version}) → ${escapeHtml(mail.name)} · ${escapeHtml(new Date(mail.sentAt).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }))}${mail.ok ? '' : ` <small class="exp-muted">${escapeHtml(mail.error)}</small>`}</li>`).join('')}</ul></section>` : '';
+    list.innerHTML = `
+      <div class="ct-actions"><button type="button" class="btn ghost small" id="govBack">← Všechna vyúčtování</button></div>
+      <section class="pw-card">
+        <h3>${escapeHtml(s.number)} <span class="promo-status ${GOV_STATUS_CLASS[s.status] || 'muted'}">${escapeHtml(s.statusLabel)}</span></h3>
+        <p class="exp-muted">Období ${escapeHtml(costDay(s.periodFrom))} – ${escapeHtml(costDay(s.periodTo))}${s.version ? ` · vydaná verze ${s.version}` : ''}${s.paidAt ? ` · proplacení potvrdil/a ${escapeHtml(s.paidName)}` : ''}${s.cancelledAt && s.note ? ` · zrušeno: ${escapeHtml(s.note)}` : ''}</p>
+        ${returned ? `<div class="leave-banner warn"><b>Vráceno vládou (${escapeHtml(returned.returnedName)}):</b><span>${escapeHtml(returned.returnNote)}</span></div>` : ''}
+        <div class="cost-totals">
+          ${Object.entries(govCategoryLabels).filter(([key]) => t[key]).map(([key, label]) => `<span><small>${label}</small><b>${formatDollars(t[key])}</b></span>`).join('')}
+          <span class="hi"><small>Celkem k proplacení</small><b>${formatDollars(t.total)}</b></span>
+        </div>
+        <div class="ct-actions">
+          ${data.editable ? `<button type="button" class="btn primary" id="govIssue">${s.version ? `Vydat opravenou verzi ${s.version + 1}` : 'Vydat a poslat vládě'}</button><button type="button" class="btn ghost small" id="govRefresh">Dočíst nové položky</button>` : ''}
+          ${data.publicUrl ? `<a class="btn ghost small" href="${escapeHtml(data.publicUrl)}" target="_blank" rel="noopener">Otevřít odkaz</a><button type="button" class="btn ghost small" id="govCopy">Kopírovat odkaz</button>` : ''}
+          ${s.status === 'sent' ? '<button type="button" class="btn ghost small" id="govResend">Poslat vládě znovu</button>' : ''}
+          ${['paid', 'cancelled'].includes(s.status) ? '' : `<button type="button" class="btn ghost small danger" id="govCancel">${s.version ? 'Zrušit vyúčtování' : 'Smazat koncept'}</button>`}
+        </div>
+        <p class="content-editor-error" id="govError" role="alert" hidden></p>
+      </section>
+      <section class="pw-card"><h3>Položky (${items.length})</h3>
+        ${data.editable ? '<p class="exp-muted">Vyřazená položka se vrátí mezi nevykázané a půjde do dalšího vyúčtování.</p>' : ''}
+        ${items.length ? `<div class="cost-list">${items.map((item) => `<div class="cost-row">
+          <span class="cost-main"><b>${escapeHtml(item.what)}</b><small>${escapeHtml(costDay(item.date))} · ${escapeHtml(govCategoryLabels[item.cat])} · ${escapeHtml(item.who || '')}</small>${item.note ? `<small>${escapeHtml(item.note)}</small>` : ''}</span>
+          <b class="cost-amount">${formatDollars(item.amount)}</b>
+          <span class="cost-tools">${data.editable ? `<button type="button" class="btn ghost small" data-gov-exclude="${escapeHtml(item.id)}">Vyřadit</button>` : ''}</span>
+        </div>`).join('')}</div>` : '<div class="empty-card">Žádné položky. Zkus „Dočíst nové položky“, nebo koncept smaž.</div>'}
+      </section>
+      ${mailsHtml}
+      <section class="pw-card"><h3>${data.editable ? 'Náhled dokumentu' : 'Vydaný dokument'}</h3><div class="ct-sheet-wrap" id="govSheet">${data.html}</div></section>`;
+    fitContractPaper($('#govSheet'));
+    const fail = (err) => { const box = $('#govError', list); box.textContent = err.message; box.hidden = false; };
+    $('#govBack', list).onclick = () => { govSettlementOpen = null; reload(); };
+    $$('[data-gov-exclude]', list).forEach((button) => button.onclick = async () => {
+      try { await postJson(`/api/admin/gov-settlements/${s.id}/exclude`, { id: button.dataset.govExclude }); reload(); } catch (err) { fail(err); }
+    });
+    $('#govRefresh', list)?.addEventListener('click', async () => {
+      try { const result = await postJson(`/api/admin/gov-settlements/${s.id}/refresh`, {}); showToast(result.claimed ? `Přidáno ${result.claimed} položek.` : 'Žádné nové položky.'); reload(); } catch (err) { fail(err); }
+    });
+    $('#govIssue', list)?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      if (!confirm(`${s.version ? 'Vydat opravenou verzi' : 'Vydat vyúčtování'} na ${formatDollars(t.total)} a poslat ho odpovědným osobám za vládu?`)) return;
+      button.disabled = true;
+      try {
+        const result = await postJson(`/api/admin/gov-settlements/${s.id}/issue`, {});
+        showToast(result.mail.failed.length ? `Vydáno, ale ${result.mail.failed.length} zpráv nedošlo — pošli odkaz ručně.` : `Vydáno a posláno (${result.mail.sent}).`);
+        reload();
+      } catch (err) { fail(err); button.disabled = false; }
+    });
+    $('#govCopy', list)?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(data.publicUrl); showToast('Odkaz zkopírován.'); } catch { prompt('Zkopíruj odkaz:', data.publicUrl); }
+    });
+    $('#govResend', list)?.addEventListener('click', async () => {
+      try { const result = await postJson(`/api/admin/gov-settlements/${s.id}/resend`, {}); showToast(result.mail.failed.length ? `${result.mail.failed.length} zpráv nedošlo.` : 'Posláno znovu.'); reload(); } catch (err) { fail(err); }
+    });
+    $('#govCancel', list)?.addEventListener('click', async () => {
+      let reason = '';
+      if (s.version) {
+        reason = prompt('Proč vyúčtování rušíš? (uvidí to i vláda na odkazu; položky se vrátí mezi nevykázané)', '');
+        if (reason === null) return;
+      } else if (!confirm('Smazat koncept? Položky se vrátí mezi nevykázané.')) return;
+      try {
+        const result = await postJson(`/api/admin/gov-settlements/${s.id}/cancel`, { reason });
+        if (result.deleted) govSettlementOpen = null;
+        reload();
+      } catch (err) { fail(err); }
+    });
+  }
+
   // Administrace → Ceník: sections and items edited in place; every field
   // saves itself when you leave it.
   // ---------- MSU certifikace ----------
@@ -9757,6 +9925,7 @@
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['kinds', 'Kategorie', 'super']] },
     { key: 'agencytreatments', label: 'Ošetření složek', desc: 'Ošetření policie, vlády a dalších složek zapsaná z kalkulačky v Ceníku. Složka neplatí nic, vláda proplácí materiál (procento z ceny).', tabs: [['list', 'Přehled'], ['settings', 'Složky a procento']] },
+    { key: 'govsettlements', label: 'Vyúčtování pro vládu', desc: 'Jednou za období vykážeš vládě materiál z ošetření složek a schválené náklady. Vláda vyúčtování otevře na odkazu, ověří se online ID a potvrdí proplacení (příjem se zapíše do Financí), nebo ho vrátí s připomínkami.', tabs: [['list', 'Vyúčtování'], ['settings', 'Nastavení']] },
     { key: 'certificates', label: 'Certifikáty', desc: 'Certifikáty o absolvování kurzu (např. první pomoc pro veřejnost). Vystavuje vedení nebo Chief oddělení, kterému je kurz přiřazený; absolvent ho otevře na odkazu bez přihlášení.', tabs: [['list', 'Vystavené'], ['new', 'Nový certifikát'], ['courses', 'Kurzy']] },
     { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
     { key: 'web', label: 'Veřejný web', desc: 'Veřejné stránky nemocnice (bez přihlášení): přihlášky, stížnosti a zprávy od lidí zvenku, aktuality, vedení, oddělení a texty.', tabs: [['applications', 'Přihlášky'], ['complaints', 'Stížnosti a pochvaly'], ['messages', 'Zprávy'], ['news', 'Aktuality'], ['people', 'Vedení a oddělení'], ['positions', 'Volná místa'], ['texts', 'Texty a kontakty']] },
@@ -9819,7 +9988,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['leaves', 'activitycheck', 'departments', 'staffphotos']],
-    ['Služba', ['duty', 'msu', 'bonuses', 'staffexpenses', 'agencytreatments', 'finance', 'contracts', 'certificates']],
+    ['Služba', ['duty', 'msu', 'bonuses', 'staffexpenses', 'agencytreatments', 'govsettlements', 'finance', 'contracts', 'certificates']],
     ['Veřejnost', ['web']],
     ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
   ];
@@ -10344,6 +10513,7 @@
     else if (state.adminTab === 'staffphotos') await renderStaffPhotosAdmin();
     else if (state.adminTab === 'staffexpenses') await renderStaffExpensesAdmin(section);
     else if (state.adminTab === 'agencytreatments') await renderAgencyTreatmentsAdmin(section);
+    else if (state.adminTab === 'govsettlements') await renderGovSettlementsAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'web') await renderPublicWebAdmin(section);
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());

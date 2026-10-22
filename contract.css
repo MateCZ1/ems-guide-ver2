@@ -172,3 +172,33 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
   body:has(.ph-cert-doc) .ct-cert { position: fixed; top: 0; left: 0; margin: 0; box-shadow: none; zoom: 1 !important; }
   @page { size: A4 landscape; margin: 0; }
 }
+
+/* ---------- vyúčtování pro vládu (stejný A4 list jako smlouvy) ---------- */
+.vy-paper .ct-title { margin-top: 10mm; }
+.vy-sum { margin: 0 0 3mm; border: 1px solid #c5cbd8; font-family: Arial, Helvetica, sans-serif; font-size: 10pt; }
+.vy-sum-line { display: flex; justify-content: space-between; gap: 8mm; padding: 2mm 4mm; border-bottom: 1px solid #e1e5ee; }
+.vy-sum-line:last-child { border-bottom: 0; }
+.vy-sum-line b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vy-sum-total { background: #1b2a55; color: #fff; font-size: 11pt; }
+.vy-group { margin: 4mm 0 1mm; padding: 1.2mm 3mm; background: #eef1f7; color: #1b2a55; font: 700 9.5pt Arial, sans-serif; letter-spacing: .03em; }
+.vy-row { display: grid; grid-template-columns: 22mm 1fr 46mm 24mm; gap: 3mm; padding: 1.4mm 3mm; border-bottom: 1px solid #eceff4; font: 9pt/1.4 Arial, sans-serif; }
+.vy-row > span:last-child { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vy-row small { display: block; color: #666; font-size: 8pt; }
+.vy-head { border-bottom: 1px solid #9aa3b5; color: #555; font-size: 7.5pt; letter-spacing: .06em; text-transform: uppercase; }
+.vy-sub { display: flex; justify-content: space-between; gap: 6mm; padding: 1.6mm 3mm 2mm; font: 9pt Arial, sans-serif; color: #333; }
+.vy-sub b { font-variant-numeric: tabular-nums; white-space: nowrap; color: #111; }
+.vy-cat { margin-top: 2mm; border-top: 2px solid #1b2a55; font-weight: 700; font-size: 10pt; color: #1b2a55; }
+.vy-treat { margin: 0 0 1.5mm; padding: 1.6mm 3mm; border: 1px solid #e1e5ee; font: 9pt/1.4 Arial, sans-serif; break-inside: avoid; }
+.vy-treat-head { display: grid; grid-template-columns: 22mm 1fr auto; gap: 3mm; margin-bottom: 1mm; }
+.vy-treat-head span:last-child { color: #555; }
+.vy-treat-head small { color: #666; font-weight: 400; }
+.vy-treat-line { display: flex; justify-content: space-between; gap: 6mm; padding-left: 25mm; color: #333; }
+.vy-treat-line span:last-child, .vy-treat-line b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vy-treat-sum { margin-top: .8mm; padding-top: .8mm; border-top: 1px dashed #c5cbd8; color: #111; }
+.vy-return { padding-top: 14px; border-top: 1px solid var(--line, #e3e9f0); }
+.ph-contract-sign .ph-form h3, .vy-history h2 { margin: 0; }
+.ph-contract-sign .ph-form { display: grid; gap: 12px; }
+.vy-history { display: grid; gap: 10px; max-width: 720px; width: 100%; justify-self: center; }
+.vy-history ol { display: grid; gap: 8px; margin: 0; padding-left: 20px; }
+.vy-history li.on > a { font-weight: 700; }
+.vy-note { margin-top: 4px; color: var(--ink-2, #33475b); white-space: pre-line; }

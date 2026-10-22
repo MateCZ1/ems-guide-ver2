@@ -69,7 +69,7 @@
       var foot = document.createElement('footer');
       foot.className = 'ct-page-foot';
       foot.innerHTML = '<span></span><span class="ct-page-no"></span>';
-      foot.firstChild.textContent = 'Smlouva č. ' + number + ' · vedeno elektronicky v systému San Andreas Medical Services';
+      foot.firstChild.textContent = (paper.dataset.doc || 'Smlouva') + ' č. ' + number + ' · vedeno elektronicky v systému San Andreas Medical Services';
       page.appendChild(foot);
       book.appendChild(page);
       pages.push(page);
@@ -124,9 +124,10 @@
       if (!onPage.length) { placed.push(block); return; } // taller than a page: leave it
       removeBlock(block);
       // keep an article heading together with what follows it
+      // (and anything marked .ct-keep, e.g. a table's group and column header)
       var carry = [];
-      var prev = onPage[onPage.length - 1];
-      if (prev.kind === 'heading' && onPage.length > 1) { removeBlock(prev); carry.push(prev); }
+      for (var i = onPage.length - 1; i > 0 && (onPage[i].kind === 'heading' || onPage[i].el.classList.contains('ct-keep')); i--) carry.unshift(onPage[i]);
+      carry.forEach(removeBlock);
       newPage();
       carry.concat([block]).forEach(function (item) { containerFor(item).appendChild(item.el); item.page = page; });
       placed.push(block);

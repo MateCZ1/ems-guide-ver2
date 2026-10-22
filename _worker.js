@@ -4,6 +4,7 @@ import { createCertificates } from './certificates.js';
 import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
 import { createAgencyTreatments } from './agency-treatments.js';
+import { createGovSettlements } from './gov-settlements.js';
 import { createDiscordLogging } from './discord-logging.js';
 const API = 'https://discord.com/api/v10';
 const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
@@ -30,6 +31,8 @@ let staffPhotosInstance = null;
 let staffExpensesInstance = null;
 let agencyTreatmentsInstance = null;
 let discordLoggingInstance = null;
+let govSettlementsInstance = null;
+const govSettlements = () => (govSettlementsInstance ||= createGovSettlements({ json, escapeHtml, isAdmin, logActivity, notify, botNotify, sendDiscordDm, rateLimited, siteLink, pragueDate, pragueHour, addDaysYmd, isYmd, czDateLong, czDateTime, formatMoney, issuerName, issuerRole, publicSite, staffExpenses: () => staffExpenses(), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ json, isSuperAdmin, logActivity, botNotify, pragueDate, botToken, discordErrorText, agencyTreatments: () => agencyTreatments(), staffExpenses: () => staffExpenses() }));
 const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd }));
@@ -136,6 +139,19 @@ async function route(request, env) {
   }
   const certificateRoute = url.pathname.match(/^\/certifikat\/([^/]+)$/);
   if (certificateRoute && ['GET', 'HEAD'].includes(request.method)) return certificates().publicPage(request, env, certificateRoute[1]);
+  // vyúčtování pro vládu: čte kdokoli s odkazem, rozhoduje ověřená odpovědná osoba
+  const settlementRoute = url.pathname.match(/^\/vyuctovani\/([^/]+)$/);
+  if (settlementRoute && ['GET', 'HEAD', 'POST'].includes(request.method)) {
+    const raw = cookies(request)[SETTLEMENT_SIGNER_COOKIE];
+    const checked = raw ? await verify(raw, env.SESSION_SECRET, 'signer') : null;
+    return govSettlements().publicPage(request, env, settlementRoute[1], checked && checked.settlement === settlementRoute[1] ? checked : null);
+  }
+  const settlementVerify = url.pathname.match(/^\/vyuctovani\/([a-f0-9]{36})\/overit$/);
+  if (settlementVerify && request.method === 'GET') {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    if (await rateLimited(env, 'LOGIN_LIMITER', ip)) return htmlPage(messagePageHtml('Příliš mnoho pokusů', 'Zkus to znovu za chvíli.'), 429);
+    return beginOnlineIdCheck(request, env, { purpose: 'settlement', settlement: settlementVerify[1] });
+  }
   const contractRoute = url.pathname.match(/^\/smlouva\/([^/]+)$/);
   if (contractRoute && ['GET', 'HEAD', 'POST'].includes(request.method)) return publicContract(request, env, contractRoute[1]);
   const contractVerify = url.pathname.match(/^\/smlouva\/([a-f0-9]{36})\/overit$/);
@@ -385,6 +401,9 @@ async function route(request, env) {
   // panel zápisů na Discordu (ošetření složek, náklady)
   const logPanelResponse = await discordLogging().route(request, env, session, url);
   if (logPanelResponse) return logPanelResponse;
+  // vyúčtování pro vládu
+  const settlementResponse = await govSettlements().route(request, env, session, url);
+  if (settlementResponse) return settlementResponse;
   // aktuality na veřejný web: redaktoři (Discord role) + vedení
   const newsroom = await publicSite().newsroomRoute(request, env, session, url);
   if (newsroom) return newsroom;
@@ -6673,6 +6692,7 @@ const BOT_EVENTS = [
   { key: 'public_message', audience: 'channel', label: 'Veřejný web — zpráva pro vedení', who: 'Když někdo napíše vedení přes kontaktní formulář.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
   { key: 'agency_treatment', audience: 'channel', label: 'Zapsané ošetření složky (přes Discord)', who: 'Krátký řádek, když někdo zapíše ošetření složky přes panel na Discordu. Vyber kanál vedení.' },
+  { key: 'gov_settlement', audience: 'channel', label: 'Vyúčtování pro vládu', who: 'Když chybí vyúčtování za skončené období (ve 12:00), když vláda vyúčtování potvrdí nebo vrátí, a když „e-mail“ vládě nedojde. Vyber kanál vedení.' },
   { key: 'staff_expense', audience: 'channel', label: 'Zapsaný náklad (přes Discord)', who: 'Krátký řádek, když někdo zapíše náklad přes panel na Discordu (čeká na schválení). Vyber kanál vedení.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
@@ -8644,6 +8664,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('cash reminder', () => remindCashBalance(env, now));
   await run('activity check reminder', () => remindActivityCheck(env, now));
   await run('contract expiry', () => remindExpiringContracts(env, now));
+  await run('gov settlements', () => govSettlements().hourly(env, now));
   await run('news editors', () => publicSite().syncNewsEditors(env));
   // a few per run (each sends a DM), spread over 9:00–20:00 so a big batch still goes out the same day
   if (pragueHour(now) >= 9 && pragueHour(now) <= 20) await run('permission expiry', () => remindExpiringPermissions(env, now));
@@ -10785,20 +10806,26 @@ async function personalizedData(request, env, session, activeTestId) {
 }
 
 const SIGNER_COOKIE = 'ems_contract_signer';
+const SETTLEMENT_SIGNER_COOKIE = 'ems_settlement_signer';
 
 // "Ověřit online ID": a Discord sign-in used only to learn who is signing a
 // contract (scope identify). It never creates a site session.
 async function beginContractVerification(request, env, contractToken) {
+  return beginOnlineIdCheck(request, env, { purpose: 'contract', contract: contractToken });
+}
+
+// online ID check for someone outside the intranet (contract signer, government)
+async function beginOnlineIdCheck(request, env, target) {
   const missing = missingConfig(env);
   if (missing.length) return configPage(missing);
-  const state = await sign({ kind: 'oauth', purpose: 'contract', contract: contractToken, nonce: randomValue(), exp: now() + 600 }, env.SESSION_SECRET);
-  const target = new URL(AUTHORIZE_URL);
-  target.searchParams.set('client_id', env.DISCORD_CLIENT_ID.trim());
-  target.searchParams.set('response_type', 'code');
-  target.searchParams.set('redirect_uri', callbackUrl(request, env));
-  target.searchParams.set('scope', 'identify');
-  target.searchParams.set('state', state);
-  return new Response(null, { status: 302, headers: { Location: target.toString(), 'Set-Cookie': cookie(STATE_COOKIE, state, 600, request), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  const state = await sign({ kind: 'oauth', ...target, nonce: randomValue(), exp: now() + 600 }, env.SESSION_SECRET);
+  const authorize = new URL(AUTHORIZE_URL);
+  authorize.searchParams.set('client_id', env.DISCORD_CLIENT_ID.trim());
+  authorize.searchParams.set('response_type', 'code');
+  authorize.searchParams.set('redirect_uri', callbackUrl(request, env));
+  authorize.searchParams.set('scope', 'identify');
+  authorize.searchParams.set('state', state);
+  return new Response(null, { status: 302, headers: { Location: authorize.toString(), 'Set-Cookie': cookie(STATE_COOKIE, state, 600, request), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
 }
 
 // Public website visitors: Discord identity only (scope identify), kept in its
@@ -10906,6 +10933,17 @@ async function finishLogin(request, env) {
     const headers = new Headers({ Location: `/smlouva/${state.contract}#podpis`, 'Cache-Control': 'no-store' });
     headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, request));
     headers.append('Set-Cookie', cookie(SIGNER_COOKIE, signer, 900, request));
+    return new Response(null, { status: 302, headers });
+  }
+  if (state.purpose === 'settlement' && govSettlements().TOKEN_RE.test(String(state.settlement || ''))) {
+    // government decision on a settlement: remember who verified for 15 minutes
+    const userResponse = await fetch(`${API}/users/@me`, { headers: auth });
+    if (!userResponse.ok) return messagePage('Online ID nelze ověřit', 'Nepodařilo se načíst údaje účtu. Zkus to znovu.', 502);
+    const user = await userResponse.json();
+    const signer = await sign({ kind: 'signer', settlement: state.settlement, id: String(user.id), username: String(user.username || ''), exp: now() + 900 }, env.SESSION_SECRET);
+    const headers = new Headers({ Location: `/vyuctovani/${state.settlement}#potvrzeni`, 'Cache-Control': 'no-store' });
+    headers.append('Set-Cookie', cookie(STATE_COOKIE, '', 0, request));
+    headers.append('Set-Cookie', cookie(SETTLEMENT_SIGNER_COOKIE, signer, 900, request));
     return new Response(null, { status: 302, headers });
   }
   if (state.purpose === 'visitor') {
@@ -12574,7 +12612,7 @@ async function deleteCoronerPhoto(request, env, session) {
 // 'finance_week_start', default Monday). Amounts are whole dollars.
 const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', reimbursement: 'Proplacení nákladů zaměstnanci', other: 'Jiné' };
 // money coming in — same ledger, direction 'in'
-const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', donation: 'Dar', income_other: 'Jiný příjem' };
+const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', gov_settlement: 'Proplacení vládou (vyúčtování)', donation: 'Dar', income_other: 'Jiný příjem' };
 const FINANCE_LABELS = { ...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES };
 const financeDirection = (category) => (INCOME_CATEGORIES[category] ? 'in' : 'out');
 const EXPENSE_MAX = 10_000_000;
