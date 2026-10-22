@@ -2709,7 +2709,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Záznam se nepodařilo načíst.');
     } catch (error) {
       const box = $('#callDetail');
-      if (box) box.innerHTML = `<p><a class="back-link" href="#calls">← Záznamy výjezdů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (box) box.innerHTML = `<p><a class="back-link" href="#calls">← Výjezdy</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`;
       return;
     }
     const box = $('#callDetail');
@@ -2719,7 +2719,7 @@
     const medications = record.timeline.filter((item) => item.category === 'Lék');
     document.title = `${record.patientName || 'Neznámá osoba'} · Záznam výjezdu · EMS Internal System`;
     box.innerHTML = `
-      <a class="back-link" href="#calls">← Záznamy výjezdů</a>
+      <a class="back-link" href="#calls">← Výjezdy</a>
       <header class="special-head call-head">
         <div class="eyebrow"><span></span>ZÁZNAM VÝJEZDU · ${escapeHtml(callDateTime(record.createdAt))}</div>
         <h1>${escapeHtml(record.patientName || 'Neznámá osoba')}</h1>
@@ -3390,7 +3390,7 @@
   // same conversation view inside a department page.
   async function renderInboxThread(threadId, ctx = null) {
     const backHref = ctx?.backHref || '#inbox';
-    const backLabel = ctx?.backLabel || 'Zpráva vedení';
+    const backLabel = ctx?.backLabel || 'Napsat vedení';
     const leaderLabel = ctx?.leaderLabel || 'Vedení';
     document.title = `${backLabel} · EMS Internal System`;
     (ctx?.host || $('#specialView')).innerHTML = `<div id="inboxThread"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -5386,8 +5386,8 @@
       { href: '#leave', icon: 'clock', title: 'Omluvenky', text: me.leave.active ? `Omluvenka do ${czDay(me.leave.active.endsOn)}` : me.leave.next ? `Naplánovaná od ${czDay(me.leave.next.startsOn)}` : 'Nic naplánovaného' },
       { href: me.events[0] ? `#calendar/${me.events[0].id}` : '#calendar', icon: 'calendar', title: 'Moje akce', text: me.events[0] ? `${eventWhen(me.events[0].startsAt)} · ${me.events[0].title}` : 'Nikam nejsi přihlášený/á' },
       { href: '#promotions', icon: 'rankup', title: 'Povýšení', text: promotionText },
-      { href: '#msu', icon: 'gauge', title: 'MSU certifikace', text: me.msu?.certified ? `Certifikace od ${czDay(me.msu.certifiedAt.slice(0, 10))} — smíš řídit QRV` : me.msu?.pending ? 'Žádost o zkoušku čeká na termín' : me.msu?.revoked ? 'Certifikace odebrána' : 'Nemáš — QRV zatím řídit nesmíš' },
-      { href: '#inbox', icon: 'mail', title: 'Zpráva vedení', alert: Boolean(me.inbox?.unread), text: me.inbox?.unread ? `Vedení ti odpovědělo (${me.inbox.unread})` : me.inbox?.open ? czechCount(me.inbox.open, 'otevřená konverzace', 'otevřené konverzace', 'otevřených konverzací') : 'Žádná otevřená konverzace' },
+      { href: '#msu', icon: 'gauge', title: 'Oprávnění MSU', text: me.msu?.certified ? `Certifikace od ${czDay(me.msu.certifiedAt.slice(0, 10))} — smíš řídit QRV` : me.msu?.pending ? 'Žádost o zkoušku čeká na termín' : me.msu?.revoked ? 'Certifikace odebrána' : 'Nemáš — QRV zatím řídit nesmíš' },
+      { href: '#inbox', icon: 'mail', title: 'Napsat vedení', alert: Boolean(me.inbox?.unread), text: me.inbox?.unread ? `Vedení ti odpovědělo (${me.inbox.unread})` : me.inbox?.open ? czechCount(me.inbox.open, 'otevřená konverzace', 'otevřené konverzace', 'otevřených konverzací') : 'Žádná otevřená konverzace' },
       { href: '#mytests', icon: 'clipboard', title: 'Moje testy', text: me.tests.inProgress ? 'Máš rozpracovaný test' : me.tests.total ? `${czechCount(me.tests.total, 'test', 'testy', 'testů')}${me.tests.lastGrade ? ` · poslední známka ${me.tests.lastGrade}` : ''}` : 'Zatím žádné', alert: me.tests.inProgress },
       { href: '#bookmarks', icon: 'star', title: 'Uložené', text: state.bookmarks.size ? czechCount(state.bookmarks.size, 'uložené téma', 'uložená témata', 'uložených témat') : 'Nic uloženého' },
       { href: '#notes', icon: 'note', title: 'Poznámky a zvýraznění', text: noteCount ? czechCount(noteCount, 'poznámka', 'poznámky', 'poznámek') : 'Žádné poznámky' },
@@ -9890,8 +9890,8 @@
     { key: 'staffphotos', label: 'Fotky zaměstnanců', desc: 'Fotky, které si zaměstnanci nahráli v Moje. Ukážou se (v horní liště, v profilu a na veřejném webu) až po schválení tady.' },
     { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
     { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
-    { key: 'msu', label: 'MSU zkoušky', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
-    { key: 'duty', label: 'Služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií ze služby.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Prémie ze služby'], ['settings', 'Nastavení', 'super']] },
+    { key: 'msu', label: 'Zkoušky MSU', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
+    { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií ze služby.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Prémie ze služby'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['kinds', 'Kategorie', 'super']] },
@@ -11502,7 +11502,7 @@
       const postings = recruitment?.postings || [];
       const pending = recruitment?.pendingCount;
       return `${postings.length
-        ? `<ul class="dept-widget-list">${postings.map((posting) => `<li><a href="#board">${escapeHtml(posting.title)}</a><small>Nábory</small></li>`).join('')}</ul>`
+        ? `<ul class="dept-widget-list">${postings.map((posting) => `<li><a href="#board">${escapeHtml(posting.title)}</a><small>Nástěnka</small></li>`).join('')}</ul>`
         : '<p class="dept-widget-empty">Oddělení teď nenabírá.</p>'}
         ${pending !== null && pending !== undefined ? `<a class="dept-widget-pending" href="#board">Čekající žádosti o akreditaci <span class="dept-chip">${pending}</span></a>` : ''}`;
     }
@@ -16937,10 +16937,10 @@
     document.title = 'Nápověda · EMS Internal System';
     const groups = [
       ['Přehled a orientace', [
-        ['🏠', 'Přehled', 'Hlavní stránka: vlevo „Co na tebe čeká“ (hlasování, závada na tvém autě, test, tvoje nejbližší akce), vpravo monitor provozu — počet zaměstnanců, kdo dnes chybí a akce tento týden. Majáky sanitky zapneš malým přepínačem v rohu monitoru.'],
+        ['🏠', 'Domů', 'Hlavní stránka: vlevo „Co na tebe čeká“ (hlasování, závada na tvém autě, test, tvoje nejbližší akce), vpravo monitor provozu — počet zaměstnanců, kdo dnes chybí a akce tento týden. Majáky sanitky zapneš malým přepínačem v rohu monitoru.'],
         ['🟡', 'Žlutá tečka v menu', 'Pulzující tečka u položky znamená, že tam na tebe něco čeká — co přesně, ukáže popisek po najetí myší.'],
         ['🔔', 'Zvoneček', 'Všechna upozornění na jednom místě: oznámení od vedení, výsledky, připomínky akcí, přijaté omluvenky… Podle nastavení ti část přijde i na Discord.'],
-        ['👤', 'Moje', 'Tvůj profil (volačka, oddělení, doba u EMS) a rozcestník na tvoje auta, omluvenky, akce, povýšení, testy, uložené a poznámky.'],
+        ['👤', 'Můj profil', 'Tvůj profil (volačka, oddělení, doba u EMS) a rozcestník na tvoje auta, omluvenky, akce, povýšení, testy, uložené a poznámky.'],
         ['◐', 'Motiv a odhlášení', 'Klikni na svůj avatar vpravo nahoře — najdeš tam přepnutí světlého/tmavého vzhledu, profil a odhlášení.'],
         ['📱', 'Na mobilu', 'Dole je lišta s Přehledem, hledáním, Kalendářem, Vozidly a Moje; celé menu otevřeš ikonou ☰ vlevo nahoře.'],
         ['🔎', 'Vyhledávání', 'Lupa nahoře (nebo Ctrl+K) najde témata v materiálech i lidi (jméno nebo volačka, klidně bez diakritiky), tvoje vozidla, akce a stránky oddělení.'],
@@ -16949,17 +16949,17 @@
         ['🔗', 'Související témata', 'Na konci každého tématu najdeš odkazy na pár podobných témat ze stejné kapitoly, ať se snadno dostaneš k navazujícím postupům.'],
       ]],
       ['Služba a tým', [
-        ['🚙', 'MSU certifikace', 'Oprávnění řídit QRV. Zažádáš o zkoušku, zajedeš trať pod časový limit bez nehody a vedení ti certifikaci zapíše. Je tu i žebříček nejlepších časů.'],
-        ['✉️', 'Zpráva vedení', 'Soukromá zpráva vedení — dotaz, problém nebo návrh. Vidíš ji jen ty a vedení, odpověď ti přijde do zvonečku a na Discord.'],
+        ['🚙', 'Oprávnění MSU', 'Oprávnění řídit QRV. Zažádáš o zkoušku, zajedeš trať pod časový limit bez nehody a vedení ti certifikaci zapíše. Je tu i žebříček nejlepších časů.'],
+        ['✉️', 'Napsat vedení', 'Soukromá zpráva vedení — dotaz, problém nebo návrh. Vidíš ji jen ty a vedení, odpověď ti přijde do zvonečku a na Discord.'],
         ['📅', 'Kalendář', 'Školení a akce celé nemocnice i oddělení. Přihlásíš se tlačítkem u akce. Zhruba hodinu předem přijde připomínka — u akce pro celé EMS všem, u akce oddělení přihlášeným.'],
         ['🕒', 'Omluvenky', 'Moje → Omluvenky: vyplň od–do a případně důvod (vidí ho jen vedení). Platí hned; „Jsem zpět“ ji ukončí dřív.'],
         ['🚑', 'Vozidla', 'Vidíš auta, ke kterým jsi přiřazený/á. Závadu nahlásíš tlačítkem „Nahlásit závadu“, kdo ji opraví, klikne na „Opraveno“. Kdo za vůz odpovídá, může všem přiřazeným poslat oznámení.'],
         ['🚑', 'Průvodce XABCDE', 'Tlačítko XABCDE nahoře tě provede vyšetřením krok za krokem: vždy jen jedna otázka nebo zásah, podle odpovědi pokračuje dál. Zapisuje časovou osu, podané léky a úkony, umí resuscitační režim a „Osoba se zhoršila“ (znovu od X). Na konci vygeneruje záznam a uloží ho do Záznamů výjezdů.'],
-        ['📋', 'Záznamy výjezdů', 'Uložené záznamy z průvodce XABCDE. Hledat jde podle pacienta i ošetřujícího (i bez diakritiky), podle data nebo jen tvoje. Uložený záznam už nejde upravit, chybný smaže správce.'],
+        ['📋', 'Výjezdy', 'Uložené záznamy z průvodce XABCDE. Hledat jde podle pacienta i ošetřujícího (i bez diakritiky), podle data nebo jen tvoje. Uložený záznam už nejde upravit, chybný smaže správce.'],
         ['🧾', 'Ceník a faktura', 'Ceny ošetření a úkonů po sekcích. Tlačítky + a − přidáš, co jsi pacientovi poskytl/a, případně zadáš slevu v %; kalkulačka spočítá celkovou částku a „Kopírovat fakturu“ ji zkopíruje jako text na Discord nebo do hry.'],
         ['👕', 'Oblečení', 'Uniformy pro tvoji hodnost — zvlášť pro ženy a pro muže, s fotkami. Oddělení může mít navíc vlastní uniformy v sekci „Oblečení“ na své stránce (zapíná ji Chief v „Upravit hlavní stranu“).'],
         ['👥', 'Zaměstnanci', 'Seznam všech s volačkou a oddělením. Volačka a jméno se berou z přezdívky na Discordu, telefon si vyplníš sám/sama u svého řádku.'],
-        ['📌', 'Nábory', 'Oddělení tu vyvěšují nábory; o přijetí požádáš tlačítkem „Žádost o akreditaci“ a výsledek ti přijde do zvonečku.'],
+        ['📌', 'Nástěnka', 'Oddělení tu vyvěšují nábory; o přijetí požádáš tlačítkem „Žádost o akreditaci“ a výsledek ti přijde do zvonečku.'],
         ['🏥', 'Stránky oddělení', 'Každé oddělení, kam patříš, má v menu vlastní stránku s informacemi a postupy, kterou spravuje jeho Chief.'],
         ['⬆', 'Povýšení', 'Vyber požadovanou pozici a napiš zdůvodnění. Hlasují všichni správci, nejdéle 4 dny; vidíš, kolik jich už hlasovalo, a po skončení výsledek. Schválené povýšení pak provede správce a změní ti volačku.'],
         ['💊', 'Dávkování', 'Dávky léků podle indikace; po zadání váhy pacienta se dávky na kilogram dopočítají samy (s hlídáním maximálních dávek).'],
@@ -17120,8 +17120,8 @@
 
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
-    ['me', 'Moje', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nábory', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Záznamy výjezdů', 'clipboard'], ['inbox', 'Zpráva vedení', 'mail'], ['msu', 'MSU certifikace', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['me', 'Můj profil', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
+    ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Výjezdy', 'clipboard'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };

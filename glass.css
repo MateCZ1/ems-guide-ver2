@@ -274,8 +274,33 @@
 /* mobil: menu vyjíždí jako skleněný panel, dole plovoucí kapsle */
 @media (max-width: 860px) {
   :root[data-look] .shell { margin-left: 0; }
-  :root[data-look] .sidebar { transform: translateX(-115%); }
+  :root[data-look] .sidebar { transform: translateX(-115%); bottom: calc(86px + env(safe-area-inset-bottom, 0px)); width: min(300px, calc(100vw - 24px)); }
+  :root[data-look] .topbar { margin: 10px 12px 0; gap: 8px; }
+  :root[data-look] .topbar .search-trigger { flex: 0 0 42px; width: 42px; max-width: 42px; padding: 0; justify-content: center; }
+  :root[data-look] .topbar-icons { margin-left: auto; }
+  :root[data-look] .duty-pill { min-width: 0; padding: 0 12px; }
+  :root[data-look] .duty-pill > span { display: inline !important; max-width: 92px; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
   :root[data-look] .sidebar.open { transform: translateX(0); }
   :root[data-look] .mobile-tabbar { left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 6px; border: 0; border-radius: var(--g-pill); }
   :root[data-look] .mobile-tabbar a, :root[data-look] .mobile-tabbar button { border-radius: var(--g-pill); }
 }
+:root[data-look] .sidebar .sidebar-search { height: 38px; border: 0; border-radius: var(--g-pill); background-color: color-mix(in srgb, var(--g-ink) 6%, transparent); color: var(--g-muted); }
+:root[data-look] .sidebar .sidebar-search-icon { color: var(--g-muted); }
+:root[data-look] .sidebar kbd, :root[data-look] .topbar kbd { border: 0; background: color-mix(in srgb, var(--g-ink) 8%, transparent); color: var(--g-muted); }
+
+/* rozbalovací panely v horní liště: silnější sklo (menu avataru sedí uvnitř skleněné kapsle,
+   kde by rozmazání nevidělo stránku, proto je skoro plné) */
+:root[data-look] .notifications-panel, :root[data-look] .duty-pop {
+  border: 0; border-radius: var(--g-r-lg); background-color: var(--g-glass-strong);
+  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 24px 60px rgba(0, 0, 0, .28);
+}
+:root[data-look] .user-menu {
+  min-width: 310px; padding: 8px; border: 0; border-radius: var(--g-r-lg);
+  background: color-mix(in srgb, var(--g-solid) 96%, transparent);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 24px 60px rgba(0, 0, 0, .28);
+}
+:root[data-look] .user-menu a, :root[data-look] .user-menu > button { border-radius: var(--g-r-sm); font-size: 13.5px; }
+:root[data-look] .user-menu a:hover, :root[data-look] .user-menu > button:hover { background: var(--g-hover); }
+:root[data-look] .user-menu-look { border-bottom-color: var(--g-hairline); }
+:root[data-look] .user-menu-viewas small { color: var(--g-muted); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; }
