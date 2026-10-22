@@ -4,6 +4,7 @@ import { createCertificates } from './certificates.js';
 import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
 import { createAgencyTreatments } from './agency-treatments.js';
+import { createDiscordLogging } from './discord-logging.js';
 const API = 'https://discord.com/api/v10';
 const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -28,6 +29,8 @@ let certificatesInstance = null;
 let staffPhotosInstance = null;
 let staffExpensesInstance = null;
 let agencyTreatmentsInstance = null;
+let discordLoggingInstance = null;
+const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ json, isSuperAdmin, logActivity, botNotify, pragueDate, botToken, discordErrorText, agencyTreatments: () => agencyTreatments(), staffExpenses: () => staffExpenses() }));
 const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
@@ -379,6 +382,9 @@ async function route(request, env) {
   // ošetření složek (PD, GOV…) — materiál k proplacení vládou
   const agencyResponse = await agencyTreatments().route(request, env, session, url);
   if (agencyResponse) return agencyResponse;
+  // panel zápisů na Discordu (ošetření složek, náklady)
+  const logPanelResponse = await discordLogging().route(request, env, session, url);
+  if (logPanelResponse) return logPanelResponse;
   // aktuality na veřejný web: redaktoři (Discord role) + vedení
   const newsroom = await publicSite().newsroomRoute(request, env, session, url);
   if (newsroom) return newsroom;
@@ -6666,6 +6672,8 @@ const BOT_EVENTS = [
   { key: 'public_form', audience: 'channel', label: 'Veřejný web — vyplněný formulář oddělení', who: 'Když někdo na veřejném webu vyplní veřejný formulář oddělení (např. žádost o psychotesty). Označí roli daného oddělení; bez role jeho Chiefy.' },
   { key: 'public_message', audience: 'channel', label: 'Veřejný web — zpráva pro vedení', who: 'Když někdo napíše vedení přes kontaktní formulář.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
+  { key: 'agency_treatment', audience: 'channel', label: 'Zapsané ošetření složky (přes Discord)', who: 'Krátký řádek, když někdo zapíše ošetření složky přes panel na Discordu. Vyber kanál vedení.' },
+  { key: 'staff_expense', audience: 'channel', label: 'Zapsaný náklad (přes Discord)', who: 'Krátký řádek, když někdo zapíše náklad přes panel na Discordu (čeká na schválení). Vyber kanál vedení.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
 
@@ -10538,6 +10546,8 @@ async function handleDiscordInteraction(request, env) {
     return reply(await publicSite().meetingInteraction(env, interaction));
   }
   if ((interaction.type === 3 || interaction.type === 5) && duty().isDutyInteraction(customId)) return reply(await duty().interaction(env, interaction));
+  // treatments of agencies and employee costs, recorded straight from Discord
+  if ((interaction.type === 3 || interaction.type === 5) && discordLogging().isLogInteraction(customId)) return reply(await discordLogging().interaction(env, interaction));
   if (interaction.type === 3 && customId.startsWith(ROLE_BUTTON_PREFIX)) return reply(await roleButtonClick(env, interaction));
   if (interaction.type !== 3 || !customId.startsWith(DEFECT_FIX_PREFIX)) return whisper('Tohle tlačítko už nefunguje.');
   if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');

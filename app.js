@@ -10145,6 +10145,37 @@
     });
   }
 
+  // Nastavení → Discord: the panel with "Zapsat ošetření složky" / "Zapsat náklad"
+  async function renderLogPanelSetting(host) {
+    host.innerHTML = '<h2>Panel zápisů (ošetření složek a náklady)</h2><div class="nr-role-body"><p class="bot-group-note">Načítám…</p></div>';
+    const body = $('.nr-role-body', host);
+    let panel = null;
+    try { panel = (await fetchJson('/api/admin/log-panel')).panel; } catch (error) { body.innerHTML = `<p class="bot-group-note">${escapeHtml(error.message)}</p>`; return; }
+    const channels = botSettingsCache?.channels || [];
+    let lastCategory = null;
+    const options = channels.map((channel) => {
+      const head = channel.category !== lastCategory ? `${lastCategory !== null ? '</optgroup>' : ''}<optgroup label="${escapeHtml(channel.category || 'Bez kategorie')}">` : '';
+      lastCategory = channel.category;
+      return `${head}<option value="${escapeHtml(channel.id)}"${channel.id === panel?.channelId ? ' selected' : ''}>#${escapeHtml(channel.name)}</option>`;
+    }).join('') + (channels.length ? '</optgroup>' : '');
+    body.innerHTML = `<p class="bot-group-note">Zpráva se dvěma tlačítky: <b>🩺 Zapsat ošetření složky</b> a <b>⛽ Zapsat náklad</b>. Zaměstnanec pak zápis udělá krok za krokem přímo v Discordu (průvodce vidí jen on) a na web chodit nemusí. Krátký záznam o zápisu může bot posílat do kanálu vedení — nastavíš výš u „Zapsané ošetření složky“ a „Zapsaný náklad“.</p>
+      <div class="bot-server-row">
+        <select id="logPanelChannel" class="bot-setting-target" aria-label="Kanál pro panel"><option value="">— vyber kanál —</option>${options}</select>
+        <span class="log-panel-actions"><button type="button" class="btn primary small" id="logPanelSend">${panel?.messageId ? 'Upravit / přesunout zprávu' : 'Poslat zprávu s tlačítky'}</button>${panel?.messageId ? '<button type="button" class="btn ghost small danger" id="logPanelDelete">Smazat zprávu</button>' : ''}</span>
+      </div>
+      ${panel?.messageId ? '<p class="bot-group-note log-panel-state">✅ Panel je na Discordu.</p>' : ''}`;
+    $('#logPanelSend', body).onclick = async (event) => {
+      const pendingButton = event.currentTarget;
+      if (!$('#logPanelChannel', body).value) { alert('Vyber kanál.'); return; }
+      pendingButton.disabled = true;
+      try { await postJson('/api/admin/log-panel', { channelId: $('#logPanelChannel', body).value }); showToast('Panel zápisů je na Discordu.'); renderLogPanelSetting(host); } catch (error) { alert(error.message); pendingButton.disabled = false; }
+    };
+    $('#logPanelDelete', body)?.addEventListener('click', async () => {
+      if (!confirm('Smazat panel zápisů z Discordu?')) return;
+      try { await postJson('/api/admin/log-panel', {}, 'DELETE'); showToast('Panel smazán.'); renderLogPanelSetting(host); } catch (error) { alert(error.message); }
+    });
+  }
+
   // Nastavení → Discord: which Discord role makes someone an editor (super admin)
   async function renderNewsEditorRoleSetting(host) {
     host.innerHTML = '<h2>Redaktoři aktualit</h2><div class="nr-role-body"><p class="bot-group-note">Načítám…</p></div>';
@@ -10326,6 +10357,10 @@
       testBox.className = 'bot-settings-group bot-test-group';
       testBox.innerHTML = '<h2>Test bota</h2><div class="bot-test-body"></div>';
       if (state.isSuperAdmin) {
+        const logBox = document.createElement('section');
+        logBox.className = 'bot-settings-group';
+        ($('.bot-settings') || $('#adminList')).appendChild(logBox);
+        renderLogPanelSetting(logBox);
         const editorsBox = document.createElement('section');
         editorsBox.className = 'bot-settings-group';
         ($('.bot-settings') || $('#adminList')).appendChild(editorsBox);

@@ -81,6 +81,31 @@ export function createStaffExpenses(h) {
     return id;
   }
 
+  // an employee records (or edits) a cost they paid — shared by the web and the Discord bot
+  async function recordMemberCost(env, actor, input, session = null) {
+    const me = String(actor.id);
+    if (!(await env.DB.prepare('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(me).first())) return { error: 'Náklady zapisují zaměstnanci ze seznamu zaměstnanců.', status: 403 };
+    const cost = await readCost(env, input, { leadership: false });
+    if (cost.error) return { error: cost.error };
+    const at = nowIso();
+    if (input.id) {
+      const row = await env.DB.prepare('SELECT * FROM staff_expenses WHERE id = ?1 AND discord_id = ?2').bind(String(input.id), me).first();
+      if (!row) return { error: 'Náklad nenalezen.', status: 404 };
+      if (!['pending', 'rejected'].includes(row.status)) return { error: 'Schválený náklad už upravit nejde.' };
+      await env.DB.prepare("UPDATE staff_expenses SET kind = ?2, vehicle_id = ?3, vehicle_label = ?4, amount = ?5, spent_on = ?6, note = ?7, status = 'pending', reject_note = NULL, updated_at = ?8 WHERE id = ?1")
+        .bind(row.id, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, at).run();
+      return { ok: true, id: row.id, cost };
+    }
+    const id = crypto.randomUUID();
+    const name = await memberLabel(env, me) || actor.name || '';
+    await env.DB.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, vehicle_id, vehicle_label, amount, spent_on, note, status, created_by_id, created_by_name, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?2, ?10, ?11, ?11)`)
+      .bind(id, me, name, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, actor.name || name || null, at).run();
+    if (session) await h.logActivity(env, session, 'staff_expense.create', `${cost.label} ${money(cost.amount)}${cost.vehicleLabel ? ` · ${cost.vehicleLabel}` : ''}`, { id });
+    for (const discordId of await h.adminDiscordIds(env)) await h.notify(env, discordId, 'staff_expense', `🧾 ${name || 'Zaměstnanec'} zapsal/a náklad ${money(cost.amount)} (${cost.label}${cost.vehicleLabel ? `, ${cost.vehicleLabel}` : ''}) — čeká na schválení.`, 'admin/staffexpenses');
+    return { ok: true, id, cost, name };
+  }
+
   async function route(request, env, session, url) {
     const p = url.pathname; const m = request.method;
     if (!p.startsWith('/api/staff-expenses') && !p.startsWith('/api/admin/staff-expenses')) return null;
@@ -97,26 +122,9 @@ export function createStaffExpenses(h) {
         totals: { waiting: sum(['pending']), onTheWay: sum(['approved', 'claimed']), toPay: sum(['reimbursed']), paid: sum(['paid']) } });
     }
     if (p === '/api/staff-expenses' && m === 'POST') {
-      if (!(await env.DB.prepare('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(me).first())) return h.json({ ok: false, error: 'Náklady zapisují zaměstnanci ze seznamu zaměstnanců.' }, 403);
-      const cost = await readCost(env, input, { leadership: false });
-      if (cost.error) return h.json({ ok: false, error: cost.error }, 400);
-      const at = nowIso();
-      if (input.id) {
-        const row = await env.DB.prepare('SELECT * FROM staff_expenses WHERE id = ?1 AND discord_id = ?2').bind(String(input.id), me).first();
-        if (!row) return h.json({ ok: false, error: 'Náklad nenalezen.' }, 404);
-        if (!['pending', 'rejected'].includes(row.status)) return h.json({ ok: false, error: 'Schválený náklad už upravit nejde.' }, 400);
-        await env.DB.prepare("UPDATE staff_expenses SET kind = ?2, vehicle_id = ?3, vehicle_label = ?4, amount = ?5, spent_on = ?6, note = ?7, status = 'pending', reject_note = NULL, updated_at = ?8 WHERE id = ?1")
-          .bind(row.id, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, at).run();
-        return h.json({ ok: true, id: row.id });
-      }
-      const id = crypto.randomUUID();
-      const name = await memberLabel(env, me) || session.displayName || '';
-      await env.DB.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, vehicle_id, vehicle_label, amount, spent_on, note, status, created_by_id, created_by_name, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?2, ?10, ?11, ?11)`)
-        .bind(id, me, name, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, session.displayName || null, at).run();
-      await h.logActivity(env, session, 'staff_expense.create', `${cost.label} ${money(cost.amount)}${cost.vehicleLabel ? ` · ${cost.vehicleLabel}` : ''}`, { id });
-      for (const discordId of await h.adminDiscordIds(env)) await h.notify(env, discordId, 'staff_expense', `🧾 ${name || 'Zaměstnanec'} zapsal/a náklad ${money(cost.amount)} (${cost.label}${cost.vehicleLabel ? `, ${cost.vehicleLabel}` : ''}) — čeká na schválení.`, 'admin/staffexpenses');
-      return h.json({ ok: true, id });
+      const result = await recordMemberCost(env, { id: me, name: session.displayName }, input, session);
+      if (result.error) return h.json({ ok: false, error: result.error }, result.status || 400);
+      return h.json({ ok: true, id: result.id });
     }
     if (p === '/api/staff-expenses' && m === 'DELETE') {
       const row = await env.DB.prepare('SELECT * FROM staff_expenses WHERE id = ?1 AND discord_id = ?2').bind(String(input.id || ''), me).first();
@@ -246,5 +254,5 @@ export function createStaffExpenses(h) {
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
-  return { route };
+  return { route, recordMemberCost, loadKinds, vehicles };
 }
