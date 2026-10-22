@@ -793,38 +793,9 @@
       ? categories.filter((category) => category.realm === selectedRealm.key)
       : [];
 
-    $('#mainNav').innerHTML = `
-      <a class="nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Přehled</a>
-      ${myNavHtml()}
-      <div class="nav-heading">Služba</div>
-      <a class="nav-link" href="#calendar" data-special="calendar"><span>${icon('calendar')}</span>Kalendář</a>
-      <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla<em class="nav-badge" data-nav-badge="vehicles" hidden></em></a>
-      <a class="nav-link" href="#costs" data-special="costs"><span>${icon('dollar')}</span>Moje náklady</a>
-      <a class="nav-link" href="#msu" data-special="msu"><span>${icon('gauge')}</span>MSU certifikace</a>
-      <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
-      <a class="nav-link" href="#pricing" data-special="pricing"><span>${icon('receipt')}</span>Ceník a faktura</a>
-      <a class="nav-link" href="#calls" data-special="calls"><span>${icon('clipboard')}</span>Záznamy výjezdů</a>
-      <a class="nav-link" href="#board" data-special="board"><span>${icon('megaphone')}</span>Nábory</a>
-      <div class="nav-heading">Tým</div>
-      <a class="nav-link" href="#staff" data-special="staff"><span>${icon('users')}</span>Zaměstnanci</a>
-      <a class="nav-link" href="#rules" data-special="rules"><span>${icon('scale')}</span>Interní předpisy</a>
-      <a class="nav-link" href="#promotions" data-special="promotions"><span>${icon('rankup')}</span>Povýšení<em class="nav-badge" data-nav-badge="promotions" hidden></em></a>
-      <a class="nav-link" href="#inbox" data-special="inbox"><span>${icon('mail')}</span>Zpráva vedení<em class="nav-badge" data-nav-badge="inbox" hidden></em></a>
-      ${state.myDepartments.length ? departmentsNavHtml() : ''}
-      <div class="nav-heading">Znalosti a výcvik</div>
-      <a class="nav-link" href="#library" data-special="library"><span>${icon('grid')}</span>Materiály</a>
-      <a class="nav-link" href="#meds" data-special="meds"><span>${icon('pill')}</span>Dávkování léků</a>
-      ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
-      <a class="nav-link" href="#practice" data-special="practice"><span>${icon('target')}</span>Procvičování</a>
-      <a class="nav-link" href="#scenarios" data-special="scenarios"><span>${icon('compass')}</span>Modelové situace</a>
-      <a class="nav-link" href="#badges" data-special="badges"><span>${icon('award')}</span>Odznaky</a>
-      <div class="nav-heading">Ostatní</div>
-      ${state.isNewsEditor ? `<a class="nav-link" href="#newsroom" data-special="newsroom"><span>${icon('megaphone')}</span>Aktuality na web</a>` : ''}
-      <a class="nav-link" href="#changelog" data-special="changelog"><span>${icon('star')}</span>Co je nového</a>
-      <a class="nav-link" href="#help" data-special="help"><span>${icon('help')}</span>Nápověda</a>
-      <a class="nav-link" href="/" target="_blank" rel="noopener"><span>${icon('home')}</span>Web nemocnice ↗</a>
-      ${state.isAdmin ? adminNavHtml() : ''}
-    `;
+    state.navMode = navMode();
+    $('#mainNav').innerHTML = `${state.isAdmin ? navModeSwitchHtml() : ''}${state.navMode === 'admin' ? adminModeNavHtml() : intranetNavHtml(selectedRealm)}`;
+    $('#sideFoot').hidden = state.navMode === 'admin';
     loadNavBadges();
     [['admin', 'adminNavOpen'], ['settings', 'settingsNavOpen']].forEach(([id, stateKey]) => {
       $(`#${id}NavToggle`)?.addEventListener('click', () => {
@@ -2658,9 +2629,9 @@
 
   function renderCalls(recordId) {
     if (recordId) { renderCallDetail(recordId); return; }
-    document.title = 'Záznamy výjezdů · EMS Internal System';
+    document.title = 'Výjezdy · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Záznamy výjezdů</h1><p>Uložené závěrečné záznamy z průvodce XABCDE. Hledej podle pacienta i ošetřujícího.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Výjezdy</h1><p>Uložené závěrečné záznamy z průvodce XABCDE. Hledej podle pacienta i ošetřujícího.</p></header>
       <div class="calls-toolbar">
         <div class="calls-toolbar-main">
           <input type="search" class="admin-search" id="callsSearch" placeholder="Jméno pacienta nebo ošetřujícího, volačka…" value="${escapeHtml(callsFilter.q)}">
@@ -3341,9 +3312,9 @@
 
   async function renderInbox(threadId) {
     if (threadId) { renderInboxThread(threadId); return; }
-    document.title = 'Zpráva vedení · EMS Internal System';
+    document.title = 'Napsat vedení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Zpráva vedení</h1><p>Napiš vedení soukromou zprávu — dotaz, problém nebo návrh. Uvidíš ji jen ty a vedení, odpověď ti přijde do zvonečku i na Discord.</p><p class="special-note">Stížnost nebo citlivou věc můžeš poslat i anonymně — vedení pak neuvidí, kdo ji psal.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Napsat vedení</h1><p>Napiš vedení soukromou zprávu — dotaz, problém nebo návrh. Uvidíš ji jen ty a vedení, odpověď ti přijde do zvonečku i na Discord.</p><p class="special-note">Stížnost nebo citlivou věc můžeš poslat i anonymně — vedení pak neuvidí, kdo ji psal.</p></header>
       <div id="inboxBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let data;
     try {
@@ -5384,7 +5355,7 @@
   const MY_SUBPAGES = new Set(['bookmarks', 'notes', 'mytests', 'myactivity', 'leave', 'mybonuses', 'duty']);
 
   async function renderMe() {
-    document.title = 'Moje · EMS Internal System';
+    document.title = 'Můj profil · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Můj profil</h1><p>Všechno o tobě na jednom místě — a odkazy dál na uložené, poznámky, testy a omluvenky.</p></header>
       <div id="meBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -6616,9 +6587,9 @@
   }
 
   async function renderMsu() {
-    document.title = 'MSU certifikace · EMS Internal System';
+    document.title = 'Oprávnění MSU · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>MSU certifikace</h1><p>Oprávnění řídit QRV a SUV (Medical Support Unit).</p><p class="special-note">Získáš ho zkouškou na čas: zajeď trať pod časový limit a auto nevybourej. Bez certifikace ti QRV nejde přidělit. Žádost můžeš mít podanou jen jednu; po jejím vyhodnocení můžeš podat další až za 24 hodin.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Oprávnění MSU</h1><p>Oprávnění řídit QRV a SUV (Medical Support Unit).</p><p class="special-note">Získáš ho zkouškou na čas: zajeď trať pod časový limit a auto nevybourej. Bez certifikace ti QRV nejde přidělit. Žádost můžeš mít podanou jen jednu; po jejím vyhodnocení můžeš podat další až za 24 hodin.</p></header>
       <div id="msuBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let data;
     try {
@@ -9998,6 +9969,80 @@
     ['', ['guide']],
   ];
 
+  // ---------- postranní menu: dva režimy ----------
+  // Intranet = everyday work grouped by purpose; Správa (leadership only) swaps
+  // the whole menu for the administration and settings.
+  const ADMIN_ROUTE = /^#\/?(admin|settings)(\/|$)/;
+  const navMode = () => (state.isAdmin && ADMIN_ROUTE.test(location.hash) ? 'admin' : 'intranet');
+
+  function navModeSwitchHtml() {
+    const admin = state.navMode === 'admin';
+    return `<div class="nav-mode" role="group" aria-label="Režim menu">
+      <a href="#home" aria-pressed="${!admin}">Intranet</a>
+      <a href="#admin" aria-pressed="${admin}">Správa<em class="nav-badge" data-nav-badge="admin" hidden></em></a>
+    </div>`;
+  }
+
+  function intranetNavHtml(selectedRealm) {
+    const link = (hash, special, iconName, label, badge = '') => `<a class="nav-link g-lit" href="#${hash}" data-special="${special}"><span>${icon(iconName)}</span>${label}${badge ? `<em class="nav-badge" data-nav-badge="${badge}" hidden></em>` : ''}</a>`;
+    return `
+      <a class="nav-link g-lit${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Domů</a>
+      ${myNavHtml()}
+      <div class="nav-heading">V terénu</div>
+      ${link('calls', 'calls', 'clipboard', 'Výjezdy')}
+      ${link('meds', 'meds', 'pill', 'Dávkování léků')}
+      ${link('pricing', 'pricing', 'receipt', 'Ceník a faktura')}
+      ${link('vehicles', 'vehicles', 'car', 'Vozidla', 'vehicles')}
+      ${link('costs', 'costs', 'dollar', 'Moje náklady')}
+      ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
+      <div class="nav-heading">Tým</div>
+      ${link('calendar', 'calendar', 'calendar', 'Kalendář')}
+      ${link('staff', 'staff', 'users', 'Zaměstnanci')}
+      ${state.myDepartments.length ? departmentsNavHtml() : ''}
+      ${link('board', 'board', 'megaphone', 'Nástěnka')}
+      ${link('rules', 'rules', 'scale', 'Interní předpisy')}
+      ${link('uniforms', 'uniforms', 'shirt', 'Oblečení')}
+      ${state.isNewsEditor ? link('newsroom', 'newsroom', 'globe', 'Aktuality na web') : ''}
+      <div class="nav-heading">Žádosti a vedení</div>
+      ${link('promotions', 'promotions', 'rankup', 'Povýšení', 'promotions')}
+      ${link('inbox', 'inbox', 'mail', 'Napsat vedení', 'inbox')}
+      ${link('msu', 'msu', 'gauge', 'Oprávnění MSU')}
+      <div class="nav-heading">Výcvik</div>
+      ${link('library', 'library', 'grid', 'Materiály')}
+      ${link('practice', 'practice', 'target', 'Procvičování')}
+      ${link('scenarios', 'scenarios', 'compass', 'Modelové situace')}
+      ${link('badges', 'badges', 'award', 'Odznaky')}`;
+  }
+
+  // Správa: the same sections as before, grouped by what they are about
+  const ADMIN_MODE_GROUPS = [
+    ['', [['admin', 'overview', 'checklist']]],
+    ['Lidé', [['admin', 'leaves', 'clock'], ['admin', 'activitycheck', 'users'], ['admin', 'departments', 'folder'], ['admin', 'staffphotos', 'user']]],
+    ['Služba', [['admin', 'duty', 'clock'], ['admin', 'msu', 'gauge'], ['admin', 'bonuses', 'star']]],
+    ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
+    ['Dokumenty a web', [['admin', 'contracts', 'note'], ['admin', 'certificates', 'award'], ['admin', 'web', 'globe']]],
+    ['Výuka', [['admin', 'tests', 'clipboard'], ['admin', 'questions', 'help'], ['admin', 'scenarios', 'compass'], ['admin', 'reports', 'bell'], ['admin', 'stats', 'gauge']]],
+    ['Nastavení', [['settings', 'provoz', 'sliders'], ['settings', 'pricing', 'receipt'], ['settings', 'notifications', 'megaphone'], ['settings', 'security', 'lock'], ['settings', 'backups', 'layers'], ['settings', 'guide', 'book']]],
+  ];
+  function adminModeNavHtml() {
+    const onTab = ADMIN_ROUTE.test(location.hash) ? state.adminTab : null;
+    return ADMIN_MODE_GROUPS.map(([title, entries]) => {
+      const links = entries.map(([area, key, iconName]) => {
+        const section = ADMIN_SECTIONS.find((item) => item.key === key && (item.area || 'admin') === area);
+        if (!section || (section.superOnly && !state.isSuperAdmin)) return '';
+        const badge = key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : key === 'overview' ? '<em class="nav-badge" data-nav-badge="admin" hidden></em>' : '';
+        return `<a class="nav-link g-lit${onTab === key ? ' active' : ''}" href="${adminSectionHref(section)}" data-admin-link="${key}"><span>${icon(iconName)}</span>${escapeHtml(section.label)}${badge}</a>`;
+      }).join('');
+      return links ? `${title ? `<div class="nav-heading">${title}</div>` : ''}${links}` : '';
+    }).join('');
+  }
+  // the menu follows the page: switch modes and move the highlight
+  function syncNavMode() {
+    if (navMode() !== state.navMode) { renderSidebarNavigation(); return; }
+    if (state.navMode !== 'admin') return;
+    $$('[data-admin-link]', $('#mainNav')).forEach((link) => link.classList.toggle('active', link.dataset.adminLink === state.adminTab));
+  }
+
   function adminNavHtml() {
     const onAdmin = /^#\/?admin(\/|$)/.test(location.hash);
     const onSettings = /^#\/?settings(\/|$)/.test(location.hash);
@@ -10027,7 +10072,7 @@
 
   function myNavHtml() {
     const onMe = /^#\/?(me|bookmarks|notes|mytests|myactivity|leave|mybonuses|duty)(\/|$)/.test(location.hash);
-    return `<a class="nav-link${onMe ? ' active' : ''}" href="#me" data-special="me"><span>${icon('user')}</span>Moje</a>`;
+    return `<a class="nav-link g-lit${onMe ? ' active' : ''}" href="#me" data-special="me"><span>${icon('user')}</span>Můj profil</a>`;
   }
 
   function fieldToolsNavHtml() {
@@ -14147,9 +14192,9 @@
   let departmentBoardCache = null;
 
   async function renderDepartmentBoard() {
-    document.title = 'Nábory · EMS Internal System';
+    document.title = 'Nástěnka · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Nábory</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Nástěnka</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
       <div id="departmentBoardBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -17161,6 +17206,7 @@
     document.body.classList.toggle('dept-mode', hash.startsWith('department/'));
 
     const dispatch = () => {
+      syncNavMode();
       if (hash === 'home') {
         setView('home');
         setActiveNav('home');
@@ -17191,6 +17237,7 @@
         if (moved[key]) [key, sub] = moved[key];
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         state.adminSub = sub;
+        syncNavMode();
         return renderSpecial('admin');
       }
       if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'newsroom' || hash === 'costs' || hash === 'duty' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
@@ -17241,7 +17288,7 @@
     $('#sidebarSearchTrigger').onclick = openSearch;
     $('#dashboardSettingsBtn').onclick = openDashboardSettings;
     $('#quickBtn').onclick = () => { location.hash = 'xabcde'; };
-    $('#tabbarSearch')?.addEventListener('click', openSearch);
+    $('#tabbarMenu')?.addEventListener('click', () => $('#menuBtn').click());
     $$('[data-home]').forEach((link) => link.addEventListener('click', closeSidebar));
     $$('[data-back-home]').forEach((button) => button.onclick = () => { location.hash = 'library'; });
 
