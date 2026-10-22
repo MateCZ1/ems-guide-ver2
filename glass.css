@@ -744,3 +744,10 @@ h1 .ph-dept-en { font-size: 16px; }
    (jinak „odjíždí“ s položkami); stačí vnitřní stín */
 :root[data-look] .sidebar.g-glass::after { display: none; }
 :root[data-look] .sidebar.g-glass { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-edge) 55%, transparent), inset 0 1px 0 var(--g-edge), var(--g-shadow); }
+
+/* dokumenty (smlouva, certifikát, potvrzení, vyúčtování) jsou bílý papír v každém vzhledu:
+   nadpisy a text na nich zůstávají tmavé, i když je zbytek webu v tmavém režimu */
+:root[data-look] :is(.ct-paper, .ct-cert, .ct-receipt) :is(h1, h2, h3, h4, h5, b, strong) { color: inherit; }
+:root[data-look] .ph-site :is(.ct-paper, .ct-cert, .ct-receipt) :is(h1, h2, h3, h4) { color: inherit; }
+:root[data-look] :is(.ct-paper, .ct-cert, .ct-receipt) { color: #161616; }
+:root[data-look] :is(.ct-paper, .ct-cert, .ct-receipt) a { color: #1b3a8a; }
