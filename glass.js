@@ -39,20 +39,22 @@
   // ---------- EKG ----------
   var NS = 'http://www.w3.org/2000/svg';
   function beat(x) { return [[x, 70], [x + 60, 70], [x + 72, 64], [x + 84, 70], [x + 104, 70], [x + 112, 77], [x + 122, 12], [x + 132, 100], [x + 140, 70], [x + 170, 70], [x + 186, 58], [x + 204, 70], [x + 240, 70]]; }
-  var POINTS = [];
-  for (var b = 0; b < 6; b++) POINTS = POINTS.concat(beat(b * 240));
-  var POINT_TEXT = POINTS.map(function (p) { return p[0] + ',' + p[1]; }).join(' ');
+  // one beat every ~240 px, so a phone gets a calm trace instead of a squeezed one
   function drawEcg(host) {
     if (host.querySelector('svg')) return;
     host.classList.add('g-ecg');
     host.setAttribute('aria-hidden', 'true');
+    var beats = Math.max(2, Math.min(8, Math.round((host.clientWidth || 1440) / 240)));
+    var points = [];
+    for (var b = 0; b < beats; b++) points = points.concat(beat(b * 240));
+    var text = points.map(function (p) { return p[0] + ',' + p[1]; }).join(' ');
     var svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 1440 120');
+    svg.setAttribute('viewBox', '0 0 ' + (beats * 240) + ' 120');
     svg.setAttribute('preserveAspectRatio', 'none');
     ['g-ecg-base', 'g-ecg-trace'].forEach(function (cls) {
       var line = document.createElementNS(NS, 'polyline');
       line.setAttribute('class', cls);
-      line.setAttribute('points', POINT_TEXT);
+      line.setAttribute('points', text);
       if (cls === 'g-ecg-trace') line.setAttribute('pathLength', '2600');
       svg.appendChild(line);
     });

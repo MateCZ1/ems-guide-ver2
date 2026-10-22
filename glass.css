@@ -462,3 +462,70 @@
 :root[data-look] .back-link { color: var(--g-accent); }
 :root[data-look] .exp-muted, :root[data-look] .edit-note { color: var(--g-muted); }
 :root[data-look] ::selection { background: color-mix(in srgb, var(--g-accent) 26%, transparent); }
+
+/* =====================================================================
+   W3 · stránky intranetu
+   ===================================================================== */
+
+/* ---------- Domů: pozdrav s EKG za sklem místo tmavého banneru ---------- */
+:root[data-look] .home-today {
+  margin: 18px auto 10px; padding: 8px 0 0; border-radius: 0; overflow: visible;
+  background: none; color: var(--g-ink); box-shadow: none;
+}
+:root[data-look] .home-today::before { display: none; }
+:root[data-look] .home-today .today-ecg {
+  top: -6px; left: -40px; right: -40px; height: 150px; z-index: 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+:root[data-look] .today-hello h1 { color: var(--g-ink); font-size: clamp(28px, 3.4vw, 36px); letter-spacing: -.025em; }
+:root[data-look] .today-hello p { margin-top: 6px; color: var(--g-ink-2); font-size: 14.5px; }
+:root[data-look] .home-today .today-grid { margin-top: 24px; gap: 16px; }
+:root[data-look] .home-today .today-card:not(.today-monitor) {
+  --text: var(--g-ink); --muted: var(--g-muted); --line: var(--g-hairline); --panel-soft: color-mix(in srgb, var(--g-ink) 5%, transparent); --accent: var(--g-accent);
+  padding: 18px 12px 12px; color: var(--g-ink);
+}
+:root[data-look] .home-today .today-card > b { padding: 0 8px 6px; font-size: 17px; }
+:root[data-look] .home-today .today-row { gap: 13px; padding: 9px 8px; border-top: 0; border-radius: var(--g-r); color: var(--g-ink); transition: background-color .15s; }
+:root[data-look] .home-today .today-row + .today-row { margin-top: 2px; }
+:root[data-look] .home-today .today-row:hover { background: var(--g-hover); }
+:root[data-look] .home-today .today-icon { width: 38px; height: 38px; border-radius: 11px; color: #fff; background: linear-gradient(160deg, #5ac8fa, #0a84ff); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 3px 8px rgba(0, 0, 0, .14); }
+:root[data-look] .home-today .today-row[data-kind="car"] .today-icon, :root[data-look] .home-today .today-row.urgent .today-icon { background: linear-gradient(160deg, #ff6961, #e5372c); }
+:root[data-look] .home-today .today-row[data-kind="rankup"] .today-icon { background: linear-gradient(160deg, #c49bff, #8e5cf7); }
+:root[data-look] .home-today .today-row[data-kind="calendar"] .today-icon { background: linear-gradient(160deg, #c49bff, #6e5cf7); }
+:root[data-look] .home-today .today-row[data-kind="clipboard"] .today-icon { background: linear-gradient(160deg, #6ee7a0, #28b463); }
+:root[data-look] .home-today .today-row[data-kind="dollar"] .today-icon { background: linear-gradient(160deg, #ffc46b, #ff9f0a); }
+:root[data-look] .home-today .today-row[data-kind="clock"] .today-icon { background: linear-gradient(160deg, #64d2ff, #30b0c7); }
+:root[data-look] .home-today .today-text { font-size: 14.5px; font-weight: 600; }
+:root[data-look] .home-today .today-action { color: var(--g-accent); font-weight: 600; }
+:root[data-look] .home-today .today-empty { padding: 4px 8px 8px; color: var(--g-muted); }
+/* monitor provozu zůstává „přístrojem“ — jen dostane skleněnou hranu a zaoblení */
+:root[data-look] .home-today .today-monitor { border: 0; border-radius: var(--g-r-lg); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), var(--g-shadow); }
+/* šampioni: skleněné kapsle */
+:root[data-look] .home-today .champion-banner-inner { border: 0; color: var(--g-ink); background-color: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow); }
+:root[data-look] .home-today .champion-banner-label { color: var(--g-ink-2); }
+:root[data-look] .home-today .champion-banner:hover .champion-banner-inner { background-color: var(--g-glass-strong); }
+
+/* malé popisky: bez VELKÝCH PÍSMEN a prostrkání (XABCDE si nechává vlastní styl záznamu) */
+:root[data-look] :is(.perm-table thead th, .howto-table thead th, .perm-table .perm-group th, .you-pill, .roster-meta .meta-field .k, .roster-edit .edit-field label,
+  .dept-widget h3, .promo-field label, .announcement-preview-label, .daily-question-topic, .level-pill, .toc-card > b, .related-topics > b, .pager small,
+  .practice-progress-label, .status-pill, .ticket-note-block small, .ticket-field > small, .badge-toast-label, .profile-gate-label, .duty-label, .discipline-kind,
+  .cal-weekday, .cal-event-date span, .ping-label, .vehicle-photo-empty small, .vehicle-scope, .notification-item .notification-tag, .announce-subhead,
+  .bot-dept-head small, .nav-sub-heading, .uniform-parts thead th, .uniform-part-head, .uniform-notes-label, .admin-group-title, .pricing-section h2,
+  .invoice-field span, .call-meta span, .exp-total span, .board-request-letter span, .cash-table thead th, .fin-total span, .rules-toc b, .rules-gate-summary b,
+  .activity-missing-title, .ct-form legend, .qa-card-no, .dt-assign legend, .dept-side-switch, .dh-card-label, .dc-assign-pick > small, .pw-body h4,
+  .gf-sec-band, .gf-answers .gf-ans-sec, .duty-summary small) {
+  text-transform: none; letter-spacing: 0;
+}
+:root[data-look] :is(.dept-widget h3, .pricing-section h2, .admin-group-title, .dh-card-label, .promo-field label, .invoice-field span, .duty-label, .uniform-part-head) { color: var(--g-muted); font-weight: 600; }
+/* štítky nad nadpisy psané v kódu VELKÝMI PÍSMENY → normální věta */
+:root[data-look] :is(.kicker, .eyebrow, .continue-label, .sidebar .nav-label) { display: inline-block; text-transform: lowercase; letter-spacing: 0; font-size: 12.5px; font-weight: 600; }
+:root[data-look] :is(.kicker, .eyebrow, .continue-label, .sidebar .nav-label)::first-letter { text-transform: uppercase; }
+:root[data-look] .sidebar .nav-label { display: block; margin: 14px 10px 4px; color: var(--g-muted); }
+/* rozbalovací skupiny v menu (Oddělení, Pomůcky v terénu, oblasti materiálů) */
+:root[data-look] .sidebar .nav-sub { margin-left: 21px; padding-left: 10px; border-left-color: var(--g-hairline-strong); }
+:root[data-look] .sidebar .nav-sublink { min-height: 30px; padding: 5px 10px; border-radius: var(--g-r-sm); color: var(--g-ink-2); font-size: 13.5px; font-weight: 500; }
+:root[data-look] .sidebar .nav-sublink:hover { background: var(--g-hover); color: var(--g-ink); }
+:root[data-look] .sidebar .nav-sublink.active { background: var(--g-sel); color: var(--g-sel-ink); font-weight: 600; }
+:root[data-look] .sidebar .nav-chevron { border-radius: var(--g-r-sm); color: var(--g-muted); background: none; }
+:root[data-look] .special-head .eyebrow { display: none !important; }
+@media (max-width: 480px) { :root[data-look] .topbar .announce-btn { display: none; } }

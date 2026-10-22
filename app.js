@@ -961,11 +961,9 @@
           </div>
           <div class="monitor-status"><span>● EMS V PROVOZU</span><span>${new Date().toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>
         </div>`;
-      // Faint ECG trace behind the greeting: a normal sinus beat repeated across the width.
-      const beat = (x) => [[x, 70], [x + 60, 70], [x + 72, 64], [x + 84, 70], [x + 104, 70], [x + 112, 76], [x + 122, 18], [x + 132, 96], [x + 140, 70], [x + 170, 70], [x + 186, 60], [x + 202, 70], [x + 240, 70]];
-      const ecgPoints = Array.from({ length: 6 }, (_, i) => beat(i * 240)).flat().map(([x, y]) => `${x},${y}`).join(' ');
+      // faint ECG behind the greeting (drawn by glass.js)
       box.innerHTML = `
-        <div class="today-ecg" aria-hidden="true"><svg viewBox="0 0 1440 120" preserveAspectRatio="none"><polyline class="today-ecg-base" points="${ecgPoints}"/><polyline class="today-ecg-trace" points="${ecgPoints}"/></svg></div>
+        <div class="today-ecg" data-g-ecg></div>
         <div class="today-hello">
           <h1>${hello}${firstName ? `, ${escapeHtml(firstName)}` : ''}</h1>
           <p>${[me.profile?.callsign, me.profile?.positionName, me.leave?.active ? `omluvenka do ${czDay(me.leave.active.endsOn)}` : 'k dispozici'].filter(Boolean).map(escapeHtml).join(' · ')}</p>
@@ -973,10 +971,11 @@
         <div class="today-grid">
         <div class="today-card">
           <b>Co na tebe čeká</b>
-          ${todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo. 👌</p>'}
+          ${todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" data-kind="${item.icon}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo. 👌</p>'}
         </div>
         ${monitorHtml}
         </div></div>`;
+      window.emsGlass?.drawEcg(box);
     } catch { box.innerHTML = ''; }
   }
 
@@ -1466,7 +1465,7 @@
     $('#realmCards').innerHTML = data.realms.filter((realm) => realm.key !== 'all').map((realm) => {
       const count = categories.filter((category) => category.realm === realm.key).reduce((sum, category) => sum + categoryCount(category), 0);
       return `<button class="realm-card tilt-card${state.realm === realm.key ? ' active' : ''}" data-realm="${realm.key}" data-icon="${realm.icon}" data-tilt-strength="11" data-tilt-lift="14" data-tilt-scale="1.03" style="--realm-color:${realmColors[realm.key]}">
-        <small>${count} TÉMAT</small><b>${escapeHtml(realm.title)}</b><span>${escapeHtml(realmDescriptions[realm.key])}</span>
+        <small>${czechCount(count, 'téma', 'témata', 'témat')}</small><b>${escapeHtml(realm.title)}</b><span>${escapeHtml(realmDescriptions[realm.key])}</span>
       </button>`;
     }).join('');
     $$('.realm-card').forEach((button) => {
