@@ -877,21 +877,6 @@
     applyDashboardLayout();
   }
 
-  // Ambulance emergency lights on the home monitor: off by default, and the
-  // choice is remembered in this browser.
-  const AMBULANCE_LIGHTS_KEY = 'ems-ambulance-lights';
-  function ambulanceLightsOn() {
-    try { return localStorage.getItem(AMBULANCE_LIGHTS_KEY) === 'on'; } catch { return false; }
-  }
-  document.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-amb-toggle]');
-    if (!button) return;
-    const on = !ambulanceLightsOn();
-    try { localStorage.setItem(AMBULANCE_LIGHTS_KEY, on ? 'on' : 'off'); } catch { /* private mode: just this page view */ }
-    button.closest('.today-monitor')?.querySelector('.ambulance-stage')?.classList.toggle('lights-off', !on);
-    button.setAttribute('aria-pressed', String(on));
-    button.title = on ? 'Vypnout majáky' : 'Zapnout majáky';
-  });
 
   async function renderHomeToday() {
     const box = $('#homeTodayBody');
@@ -900,7 +885,7 @@
     const hello = hour < 10 ? 'Dobré ráno' : hour < 18 ? 'Dobré odpoledne' : 'Dobrý večer';
     try {
       const get = (path) => fetch(path, { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({}));
-      const [me, promotions, vehicles, calendar, leaves, roster, cash, settlement] = await Promise.all([get('/api/me'), get('/api/promotions'), get('/api/vehicles'), get('/api/calendar'), state.isAdmin ? get('/api/leave') : {}, get('/api/roster'), state.isAdmin ? get('/api/admin/cash/status') : {}, state.isAdmin ? get('/api/admin/gov-settlements/status') : {}]);
+      const [me, promotions, vehicles, calendar, leaves, roster, cash, settlement, duty] = await Promise.all([get('/api/me'), get('/api/promotions'), get('/api/vehicles'), get('/api/calendar'), state.isAdmin ? get('/api/leave') : {}, get('/api/roster'), state.isAdmin ? get('/api/admin/cash/status') : {}, state.isAdmin ? get('/api/admin/gov-settlements/status') : {}, get('/api/duty')]);
       const firstName = (me.profile?.fullName || state.displayName || '').split(' ')[0];
       const todo = [];
       if (settlement?.missing) todo.push({ icon: 'dollar', text: `Vytvoř vyúčtování pro vládu (${czDay(settlement.from)} – ${czDay(settlement.to)})`, action: 'Vyúčtovat', href: '#admin/govsettlements', urgent: true });
@@ -918,48 +903,21 @@
       if (state.activeTest) todo.push({ icon: 'clipboard', text: 'Máš rozpracovaný test', action: 'Pokračovat', href: '#mytests', urgent: true });
       const nextEvent = (calendar.upcoming || []).find((event) => event.signedUp);
       if (nextEvent) todo.push({ icon: 'calendar', text: `${nextEvent.title} · ${eventWhen(nextEvent.startsAt)}`, action: 'Kalendář', href: `#calendar/${nextEvent.id}` });
-      // Operations "monitor": the old patient-monitor look, with live EMS numbers.
-      const today = localYmd();
+      // "Dnes v nemocnici" + "Tento týden": who is on duty, who is away, what's coming
       const weekAhead = Date.now() + 7 * 86400e3;
-      const staffCount = (roster.members || []).length;
+      const onDuty = Array.isArray(duty?.live) ? duty.live.length : null;
       const absentToday = leaves?.overview ? leaves.overview.current.filter((leave) => leave.state === 'active').length : null;
-      const eventsThisWeek = (calendar.upcoming || []).filter((event) => new Date(event.startsAt).getTime() <= weekAhead).length;
-      const monitorHtml = `<div class="pulse-card today-monitor" aria-label="Přehled provozu">
-          <div class="monitor-top"><span>EMS · PROVOZ LIVE</span><span class="monitor-top-right"><button type="button" class="amb-switch" data-amb-toggle role="switch" aria-pressed="${ambulanceLightsOn()}" aria-label="Majáky sanitky" title="${ambulanceLightsOn() ? 'Vypnout majáky' : 'Zapnout majáky'}"><span class="amb-switch-icon" aria-hidden="true">🚨</span><span class="amb-switch-track" aria-hidden="true"><span class="amb-switch-knob"></span></span></button><i></i></span></div>
-          <div class="today-ambulance" aria-hidden="true">
-            <div class="ambulance-stage code3${ambulanceLightsOn() ? '' : ' lights-off'}">
-              <span class="spill blue qa"></span><span class="spill red qb"></span>
-              <img src="assets/ambulance-off.webp" alt="" width="960" height="639">
-              <span class="lamp white w2" style="left:3.44%;top:27.86%;width:1.25%;height:2.19%"></span>
-              <span class="lamp white w1" style="left:48.65%;top:24.26%;width:1.35%;height:2.35%"></span>
-              <span class="lamp red qb" style="left:3.23%;top:20.50%;width:2.50%;height:5.63%"></span>
-              <span class="lamp blue qa" style="left:7.40%;top:19.56%;width:2.92%;height:5.48%"></span>
-              <span class="lamp white w1" style="left:18.85%;top:17.37%;width:2.50%;height:5.01%"></span>
-              <span class="lamp red qb" style="left:31.56%;top:14.08%;width:3.44%;height:6.89%"></span>
-              <span class="lamp white w2" style="left:32.40%;top:21.91%;width:1.88%;height:2.97%"></span>
-              <span class="lamp red qb" style="left:38.65%;top:13.62%;width:5.83%;height:6.10%"></span>
-              <span class="lamp blue qa" style="left:45.94%;top:14.40%;width:5.42%;height:5.95%"></span>
-              <span class="lamp white w1" style="left:52.19%;top:15.34%;width:3.23%;height:5.01%"></span>
-              <span class="lamp white w2" style="left:60.00%;top:16.12%;width:3.33%;height:5.32%"></span>
-              <span class="lamp blue qa2" style="left:63.96%;top:16.43%;width:5.10%;height:5.79%"></span>
-              <span class="lamp red qb2" style="left:70.31%;top:17.06%;width:5.21%;height:5.95%"></span>
-              <span class="lamp blue qa" style="left:50.00%;top:23.94%;width:5.10%;height:4.54%"></span>
-              <span class="lamp blue qa2" style="left:55.21%;top:23.94%;width:5.10%;height:4.69%"></span>
-              <span class="lamp white w1" style="left:60.42%;top:24.26%;width:3.02%;height:4.54%"></span>
-              <span class="lamp red qb" style="left:63.54%;top:24.57%;width:4.79%;height:4.38%"></span>
-              <span class="lamp red qb2" style="left:68.44%;top:24.73%;width:4.79%;height:4.38%"></span>
-              <span class="lamp blue fa" style="left:74.48%;top:64.01%;width:3.33%;height:1.56%"></span>
-              <span class="lamp red fb" style="left:90.62%;top:64.01%;width:2.08%;height:1.56%"></span>
-              <span class="lamp head h1" style="left:65.62%;top:54.77%;width:3.12%;height:4.69%"></span>
-              <span class="lamp head h2" style="left:95.52%;top:55.09%;width:1.56%;height:4.38%"></span>
-            </div>
+      const weekEvents = (calendar.upcoming || []).filter((event) => new Date(event.startsAt).getTime() <= weekAhead);
+      const stat = (href, label, value) => `<a href="${href}"><small>${label}</small><b class="num">${value ?? '—'}</b></a>`;
+      const sideHtml = `<div class="today-side">
+          <div class="today-card today-stats-card">
+            <b>Dnes v nemocnici</b>
+            <div class="today-stats">${stat('#staff', 'Ve službě', onDuty)}${stat(state.isAdmin ? '#admin/leaves' : '#staff', 'Chybí', absentToday)}${stat('#calendar', 'Akce', weekEvents.length)}</div>
           </div>
-          <div class="vitals">
-            <a href="#staff"><small>ZAMĚSTNANCI</small><b>${staffCount}</b><span>celkem</span></a>
-            <a href="${state.isAdmin ? '#admin/leaves' : '#staff'}"><small>NEPŘÍTOMNÍ</small><b>${absentToday ?? '—'}</b><span>dnes</span></a>
-            <a href="#calendar"><small>AKCE</small><b>${eventsThisWeek}</b><span>tento týden</span></a>
+          <div class="today-card today-week">
+            <div class="today-card-head"><b>Tento týden</b><a href="#calendar">Kalendář</a></div>
+            ${weekEvents.length ? `<ul>${weekEvents.slice(0, 4).map((event) => `<li><a href="#calendar/${escapeHtml(event.id)}"><span class="today-when">${escapeHtml(eventWhen(event.startsAt))}</span><span><b>${escapeHtml(event.title)}</b><small>${escapeHtml(event.departmentName || 'Celé EMS')}${event.signedUp ? ' · přihlášen/a' : ''}</small></span></a></li>`).join('')}</ul>` : '<p class="today-empty">Tento týden nejsou žádné akce.</p>'}
           </div>
-          <div class="monitor-status"><span>● EMS V PROVOZU</span><span>${new Date().toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>
         </div>`;
       // faint ECG behind the greeting (drawn by glass.js)
       box.innerHTML = `
@@ -973,7 +931,7 @@
           <b>Co na tebe čeká</b>
           ${todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" data-kind="${item.icon}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo. 👌</p>'}
         </div>
-        ${monitorHtml}
+        ${sideHtml}
         </div></div>`;
       window.emsGlass?.drawEcg(box);
     } catch { box.innerHTML = ''; }
@@ -16936,7 +16894,7 @@
     document.title = 'Nápověda · EMS Internal System';
     const groups = [
       ['Přehled a orientace', [
-        ['🏠', 'Domů', 'Hlavní stránka: vlevo „Co na tebe čeká“ (hlasování, závada na tvém autě, test, tvoje nejbližší akce), vpravo monitor provozu — počet zaměstnanců, kdo dnes chybí a akce tento týden. Majáky sanitky zapneš malým přepínačem v rohu monitoru.'],
+        ['🏠', 'Domů', 'Hlavní stránka: vlevo „Co na tebe čeká“ (hlasování, závada na tvém autě, test, tvoje nejbližší akce), vpravo „Dnes v nemocnici“ (kdo je ve službě, kdo chybí, kolik je akcí) a akce na tento týden.'],
         ['🟡', 'Žlutá tečka v menu', 'Pulzující tečka u položky znamená, že tam na tebe něco čeká — co přesně, ukáže popisek po najetí myší.'],
         ['🔔', 'Zvoneček', 'Všechna upozornění na jednom místě: oznámení od vedení, výsledky, připomínky akcí, přijaté omluvenky… Podle nastavení ti část přijde i na Discord.'],
         ['👤', 'Můj profil', 'Tvůj profil (volačka, oddělení, doba u EMS) a rozcestník na tvoje auta, omluvenky, akce, povýšení, testy, uložené a poznámky.'],
