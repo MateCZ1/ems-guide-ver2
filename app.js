@@ -17252,15 +17252,20 @@
     });
     document.addEventListener('click', () => { if ($('#userMenu')) $('#userMenu').hidden = true; });
     $$('[data-view-as]').forEach((button) => button.onclick = () => chooseViewAs(button.dataset.viewAs));
-    $('#userMenuTheme').onclick = () => {
-      // without a choice the look follows the system (dark when it says nothing);
-      // switching back to what the system wants forgets the choice again
-      const system = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-      const current = document.documentElement.dataset.theme || system;
-      const next = current === 'dark' ? 'light' : 'dark';
-      if (next === system) { delete document.documentElement.dataset.theme; localStorage.removeItem('ems-theme'); }
-      else { document.documentElement.dataset.theme = next; localStorage.setItem('ems-theme', next); }
-    };
+    // Vzhled webu (A/B/C): picked in the avatar menu (glass.js switches it), kept on
+    // the server too so it follows the person to another device
+    $('.user-menu-look')?.addEventListener('click', (event) => event.stopPropagation());
+    let lookFromServer = false;
+    document.addEventListener('ems-look', (event) => {
+      if (lookFromServer) return;
+      fetch('/api/look', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ look: event.detail.choice }) }).catch(() => {});
+    });
+    fetch('/api/look', { credentials: 'same-origin' }).then((response) => response.json()).then((data) => {
+      if (!data?.ok || !window.emsLook || !data.look || data.look === window.emsLook.choice()) return;
+      lookFromServer = true;
+      window.emsLook.set(data.look);
+      lookFromServer = false;
+    }).catch(() => {});
     $('#userMenuLogout').onclick = async (event) => {
       event.currentTarget.disabled = true;
       try {
@@ -17269,8 +17274,6 @@
         location.assign('/');
       }
     };
-    const savedTheme = localStorage.getItem('ems-theme');
-    if (savedTheme) document.documentElement.dataset.theme = savedTheme;
 
     $('#notificationsBtn').onclick = (event) => {
       event.stopPropagation();

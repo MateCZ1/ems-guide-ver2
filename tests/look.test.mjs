@@ -1,0 +1,28 @@
+// Vzhled webu (Liquid Glass A/B/C): volba se ukládá zaměstnanci na server.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+import { READER, makeEnv, login, call } from './support/real-worker.mjs';
+
+test('vzhled: výchozí podle systému, uloží se A/B/C, neznámá hodnota = podle systému', async () => {
+  const ctx = makeEnv();
+  const diego = await login(ctx, '2', READER);
+  assert.equal((await call(ctx, diego, 'GET', '/api/look')).body.look, 'auto');
+  assert.equal((await call(ctx, diego, 'POST', '/api/look', { look: 'c' })).body.look, 'c');
+  assert.equal((await call(ctx, diego, 'GET', '/api/look')).body.look, 'c');
+  assert.equal(ctx.db.prepare("SELECT look FROM users WHERE discord_id = '2'").get().look, 'c');
+  assert.equal((await call(ctx, diego, 'POST', '/api/look', { look: 'neon' })).body.look, 'auto');
+  assert.equal(ctx.db.prepare("SELECT look FROM users WHERE discord_id = '2'").get().look, null);
+  // only for logged-in people
+  const anonymous = await worker.fetch(new Request('https://ems.test/api/look'), ctx.env, { waitUntil() {} });
+  assert.equal(anonymous.status, 401);
+});
+
+test('vzhled: look.js, glass.css a glass.js jsou veřejné (i pro veřejný web)', async () => {
+  const ctx = makeEnv();
+  for (const path of ['/look.js', '/glass.css', '/glass.js']) {
+    const response = await worker.fetch(new Request(`https://ems.test${path}`), ctx.env, { waitUntil() {} });
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get('Cache-Control'), 'public, no-cache');
+  }
+});

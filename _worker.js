@@ -131,7 +131,7 @@ async function route(request, env) {
   if (publicResponse) return publicResponse;
   if (url.pathname === '/assets/server-icon.png') return secure(await env.ASSETS.fetch(request), false);
   // contracts are readable (and signable) by the other party without a login
-  if (url.pathname === '/contract.css' || url.pathname === '/contract.js') {
+  if (['/contract.css', '/contract.js', '/look.js', '/glass.css', '/glass.js'].includes(url.pathname)) {
     // revalidated every time (ETag), so a deploy never leaves an old pager in the browser
     const asset = secure(await env.ASSETS.fetch(request), false);
     asset.headers.set('Cache-Control', 'public, no-cache');
@@ -589,6 +589,7 @@ async function route(request, env) {
   if (url.pathname === '/api/vehicles/defects' && request.method === 'POST') return reportVehicleDefect(request, env, session);
   if (url.pathname === '/api/vehicles/defects/fix' && request.method === 'POST') return fixVehicleDefect(request, env, session);
   if (url.pathname === '/api/me' && request.method === 'GET') return getMe(env, session);
+  if (url.pathname === '/api/look') return userLook(request, env, session);
   if (url.pathname === '/api/search' && request.method === 'GET') return searchEverything(request, env, session);
   if (url.pathname === '/api/notifications' && request.method === 'GET') return listNotifications(env, session);
   if (url.pathname === '/api/notifications/read' && request.method === 'POST') return markNotificationsRead(request, env, session);
@@ -4319,7 +4320,7 @@ async function testDiscordBot(request, env, session) {
 // pick a starting callsign, the bot sets their Discord nickname to
 // "[TAG] Name", and the roster picks it up exactly like a normal login would.
 // Newcomers may only start as EMT — higher ranks come through promotions.
-const PROFILE_GATE_ALLOWED_PATHS = new Set(['/api/session', '/api/session/refresh', '/api/profile/options', '/api/profile/setup']);
+const PROFILE_GATE_ALLOWED_PATHS = new Set(['/api/session', '/api/session/refresh', '/api/profile/options', '/api/profile/setup', '/api/look']);
 const PROFILE_NAME_PATTERN = /^[\p{L}][\p{L}\p{M} .'-]*$/u;
 const PROFILE_STARTING_TAGS = ['EMT'];
 
@@ -10602,6 +10603,22 @@ async function handleDiscordInteraction(request, env) {
 }
 
 // ---------- Moje: personal overview ----------
+// Vzhled webu (A/B/C, nebo podle systému) — follows the person across devices
+const LOOKS = new Set(['a', 'b', 'c']);
+async function userLook(request, env, session) {
+  if (!env.DB) return json({ ok: true, look: null });
+  if (request.method === 'GET') {
+    const row = await env.DB.prepare('SELECT look FROM users WHERE discord_id = ?1').bind(session.sub).first().catch(() => null);
+    return json({ ok: true, look: LOOKS.has(row?.look) ? row.look : 'auto' });
+  }
+  if (request.method !== 'POST') return json({ ok: false, error: 'Neznámý požadavek.' }, 405);
+  const body = await request.json().catch(() => ({}));
+  const look = LOOKS.has(body?.look) ? body.look : null;
+  await env.DB.prepare(`INSERT INTO users (discord_id, username, display_name, look, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+    ON CONFLICT(discord_id) DO UPDATE SET look = ?4`).bind(session.sub, session.username || null, session.displayName || null, look, new Date().toISOString()).run();
+  return json({ ok: true, look: look || 'auto' });
+}
+
 async function getMe(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const nowIso = new Date().toISOString();

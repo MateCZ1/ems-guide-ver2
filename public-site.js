@@ -151,12 +151,15 @@ export function createPublicSite(h) {
 <title>${esc(fullTitle)}</title>
 <meta name="description" content="${esc(description || plain(settings.hero_text, 155))}">
 <link rel="icon" type="image/png" href="/assets/server-icon.png">
+<script src="/look.js?v=${ASSET_VERSION}"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/public.css?v=${ASSET_VERSION}">
+<link rel="stylesheet" href="/glass.css?v=${ASSET_VERSION}">
 <script src="/public.js?v=${ASSET_VERSION}" defer></script>
+<script src="/glass.js?v=${ASSET_VERSION}" defer></script>
 ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
-${head}</head><body>
+${head}</head><body class="ph-site">
 <a class="ph-skip" href="#obsah">Přeskočit na obsah</a>
 <div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-dot" aria-hidden="true"></span><span><b>Ohrožení života?</b> Volejte <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><span class="ph-hide-sm"> — urgentní příjem je otevřený nonstop</span></span></div></div>
 <header class="ph-header"><div class="ph-wrap ph-header-bar">
@@ -178,7 +181,8 @@ ${head}</head><body>
   <div><h3>Kontakt</h3><p>Tísňová linka <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><br>Recepce <a href="tel:${esc(settings.phone.replace(/[^\d+]/g, ''))}">${esc(settings.phone)}</a><br><a href="mailto:${esc(settings.email)}">${esc(settings.email)}</a></p></div>
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
   <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/stav">Stav žádosti</a><br><a href="/smlouvy">Moje smlouvy a certifikáty</a></p></div>
-</div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div></footer>
+</div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div>
+<div class="ph-wrap ph-look"><span>Vzhled webu</span><div class="g-look-picker" role="group" aria-label="Vzhled webu"><button type="button" data-look-set="a"><span class="g-look-swatch a"></span>Světlé sklo</button><button type="button" data-look-set="b"><span class="g-look-swatch b"></span>Tmavé sklo</button><button type="button" data-look-set="c"><span class="g-look-swatch c"></span>Noční výjezd</button><button type="button" data-look-set="auto"><span class="g-look-swatch auto"></span>Podle systému</button></div></div></footer>
 </body></html>`;
     return html;
   }
