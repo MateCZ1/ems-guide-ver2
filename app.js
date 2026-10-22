@@ -1254,7 +1254,7 @@
       card.innerHTML = `
         <div class="daily-question-box">
           <div class="daily-question-head">
-            <span class="eyebrow"><span></span>OTÁZKA DNE</span>
+            <span class="eyebrow"><span></span>Otázka dne</span>
             <span class="daily-question-streak">🔥 <span class="reel-num"></span> <span class="streak-unit">${streakUnitText(streak, bestStreak)}</span></span>
           </div>
           ${!answeredToday && streak > 0 ? `<p class="daily-question-streak-warning">🔥 Dnes ještě neztrácej svou sérii (${streak} ${streak === 1 ? 'den' : streak >= 2 && streak <= 4 ? 'dny' : 'dní'}) — zodpověz otázku níž.</p>` : ''}
@@ -1528,7 +1528,7 @@
     $('#topicHeader').dataset.icon = topicIcon(topic);
     $('#topicHeader').innerHTML = `
       <div class="topic-title-row">
-        <div><div class="eyebrow"><span></span>${escapeHtml(category.title.toLocaleUpperCase('cs'))}</div><h1>${escapeHtml(topic.title)}</h1></div>
+        <div><div class="eyebrow"><span></span>${escapeHtml(category.title)}</div><h1>${escapeHtml(topic.title)}</h1></div>
         <div class="topic-actions">
           <button class="bookmark-btn${saved ? ' saved' : ''}" data-bookmark="${topic.id}">${saved ? '★ Uloženo' : '☆ Uložit'}</button>
           <button class="bookmark-btn" data-report="${topic.id}">🚩 Nahlásit</button>
@@ -2454,7 +2454,7 @@
     }
     testScenarioState = {};
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>OVĚŘENÍ ZNALOSTÍ</div><h1>Test znalostí</h1><p>Odpověz vlastními slovy na všechny otázky a dokonči případnou modelovou situaci. Dokud test neodešleš, nejde procházet materiály.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Ověření znalostí</div><h1>Test znalostí</h1><p>Odpověz vlastními slovy na všechny otázky a dokonči případnou modelovou situaci. Dokud test neodešleš, nejde procházet materiály.</p></header>
       <form class="test-form" id="testForm">
         ${test.questions.map((item, index) => renderTestItem(item, index)).join('')}
         <button type="submit" class="btn primary">Odeslat test</button>
@@ -2580,7 +2580,7 @@
     if (recordId) { renderCallDetail(recordId); return; }
     document.title = 'Výjezdy · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Výjezdy</h1><p>Uložené závěrečné záznamy z průvodce XABCDE. Hledej podle pacienta i ošetřujícího.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Služba</div><h1>Výjezdy</h1><p>Uložené závěrečné záznamy z průvodce XABCDE. Hledej podle pacienta i ošetřujícího.</p></header>
       <div class="calls-toolbar">
         <div class="calls-toolbar-main">
           <input type="search" class="admin-search" id="callsSearch" placeholder="Jméno pacienta nebo ošetřujícího, volačka…" value="${escapeHtml(callsFilter.q)}">
@@ -2670,7 +2670,7 @@
     box.innerHTML = `
       <a class="back-link" href="#calls">← Výjezdy</a>
       <header class="special-head call-head">
-        <div class="eyebrow"><span></span>ZÁZNAM VÝJEZDU · ${escapeHtml(callDateTime(record.createdAt))}</div>
+        <div class="eyebrow"><span></span>Záznam výjezdu · ${escapeHtml(callDateTime(record.createdAt))}</div>
         <h1>${escapeHtml(record.patientName || 'Neznámá osoba')}</h1>
         <p>${escapeHtml([record.sex, record.location].filter(Boolean).join(' · '))}${record.startedAt ? ` · výjezd zahájen ${escapeHtml(callDateTime(record.startedAt))}` : ''}</p>
       </header>
@@ -2768,7 +2768,7 @@
       ['🫁', 'ETCO2 a kvalita KPR', 'Kapnografie potvrzuje polohu pomůcky a ukazuje kvalitu komprese i případný ROSC.', 'acute/resuscitace'],
     ];
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>POMŮCKY V TERÉNU</div><h1>ALS tahák</h1><p>Rychlá připomínka pokročilých zákroků — používej vedle XABCDE, ne místo něj. XABCDE zůstává hlavním postupem prvotního vyšetření.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Pomůcky v terénu</div><h1>ALS tahák</h1><p>Rychlá připomínka pokročilých zákroků — používej vedle XABCDE, ne místo něj. XABCDE zůstává hlavním postupem prvotního vyšetření.</p></header>
       <div class="xabcde-grid">${steps.map(([icon, title, text, id]) => `
         <a class="xabcde-step" href="#topic/${id}"><strong>${icon}</strong><div><h2>${title}</h2><p>${text}</p></div></a>
       `).join('')}</div>`;
@@ -2857,7 +2857,7 @@
   function renderMedications() {
     document.title = 'Dávkování léků · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Dávkování léků</h1><p>Základní dávkovací karty podle indikace. Zadej váhu pacienta a dávky počítané na kilogram se dopočítají samy.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Znalosti a výcvik</div><h1>Dávkování léků</h1><p>Základní dávkovací karty podle indikace. Zadej váhu pacienta a dávky počítané na kilogram se dopočítají samy.</p></header>
       <div class="med-weight-card">
         <label for="medWeightInput">Váha pacienta (kg)</label>
         <input type="number" id="medWeightInput" min="1" max="300" inputmode="numeric" placeholder="např. 80" value="${state.medWeight || ''}">
@@ -2925,7 +2925,7 @@
   async function renderPromotions() {
     document.title = 'Povýšení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. O každé žádosti hlasují všichni správci a rozhodne většina.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Tým</div><h1>Povýšení</h1><p>Formální žádost o povýšení v rámci celé nemocnice. O každé žádosti hlasují všichni správci a rozhodne většina.</p></header>
       <div id="promotionsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -3263,7 +3263,7 @@
     if (threadId) { renderInboxThread(threadId); return; }
     document.title = 'Napsat vedení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Napsat vedení</h1><p>Napiš vedení soukromou zprávu — dotaz, problém nebo návrh. Uvidíš ji jen ty a vedení, odpověď ti přijde do zvonečku i na Discord.</p><p class="special-note">Stížnost nebo citlivou věc můžeš poslat i anonymně — vedení pak neuvidí, kdo ji psal.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Tým</div><h1>Napsat vedení</h1><p>Napiš vedení soukromou zprávu — dotaz, problém nebo návrh. Uvidíš ji jen ty a vedení, odpověď ti přijde do zvonečku i na Discord.</p><p class="special-note">Stížnost nebo citlivou věc můžeš poslat i anonymně — vedení pak neuvidí, kdo ji psal.</p></header>
       <div id="inboxBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let data;
     try {
@@ -3363,7 +3363,7 @@
     box.innerHTML = `
       <a class="back-link" href="${backHref}">← ${escapeHtml(backLabel)}</a>
       <header class="special-head inbox-head">
-        <div class="eyebrow"><span></span>${escapeHtml(backLabel.toUpperCase())}${data.isAuthor ? '' : ` · OD ${escapeHtml(thread.author.name.toUpperCase())}`}</div>
+        <div class="eyebrow"><span></span>${escapeHtml(backLabel)}${data.isAuthor ? '' : ` · od ${escapeHtml(thread.author.name)}`}</div>
         <h1>${escapeHtml(thread.subject)}</h1>
         <p><span class="inbox-chip ${cls}">${label}</span> Založeno ${escapeHtml(inboxWhen(thread.createdAt))}${thread.anonymous ? ` · <span class="inbox-anon-note">🕶 ${data.isAuthor ? 'Posláno anonymně — vedení nevidí, kdo jsi. Odpověď se ukáže jen tady.' : 'Anonymní zpráva — autor není známý ani webu. Odpověď uvidí jen tady.'}</span>` : ''}</p>
       </header>
@@ -3435,7 +3435,7 @@
   async function renderLeave() {
     document.title = 'Omluvenky · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Omluvenky</h1><p>Když nebudeš nějakou dobu k dispozici, dej vedení vědět.</p><p class="special-note">Omluvenka platí hned po odeslání, správce ji jen vezme na vědomí. Důvod vidí jen vedení — ostatní v Zaměstnancích uvidí jen „nepřítomen do“.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Omluvenky</h1><p>Když nebudeš nějakou dobu k dispozici, dej vedení vědět.</p><p class="special-note">Omluvenka platí hned po odeslání, správce ji jen vezme na vědomí. Důvod vidí jen vedení — ostatní v Zaměstnancích uvidí jen „nepřítomen do“.</p></header>
       <div id="leaveBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     try {
       await fetchLeaves();
@@ -3827,7 +3827,7 @@
       calendarMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     }
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení.</p><p class="special-note">Zhruba hodinu před začátkem pošle bot připomínku — u akce pro celé EMS všem (u akce jen pro vybrané role jen jim), u akce oddělení přihlášeným. Akci jen pro vybrané role nebo lidi ostatní v kalendáři nevidí.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Služba</div><h1>Kalendář</h1><p>Školení, porady a akce celé nemocnice i jednotlivých oddělení.</p><p class="special-note">Zhruba hodinu před začátkem pošle bot připomínku — u akce pro celé EMS všem (u akce jen pro vybrané role jen jim), u akce oddělení přihlášeným. Akci jen pro vybrané role nebo lidi ostatní v kalendáři nevidí.</p></header>
       <div id="calendarBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadCalendar();
   }
@@ -4870,7 +4870,7 @@
   async function renderVehicles() {
     document.title = 'Vozidla · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Vozidla</h1><p id="vehiclesIntro">Auta, se kterými jezdíš, a kdo za ně odpovídá.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Služba</div><h1>Vozidla</h1><p id="vehiclesIntro">Auta, se kterými jezdíš, a kdo za ně odpovídá.</p></header>
       <div id="vehiclesBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadVehicles();
   }
@@ -5308,7 +5308,7 @@
   async function renderMe() {
     document.title = 'Můj profil · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Můj profil</h1><p>Všechno o tobě na jednom místě — a odkazy dál na uložené, poznámky, testy a omluvenky.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Můj profil</h1><p>Všechno o tobě na jednom místě — a odkazy dál na uložené, poznámky, testy a omluvenky.</p></header>
       <div id="meBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let me;
     try {
@@ -5384,7 +5384,7 @@
   async function renderMyCosts() {
     document.title = 'Moje náklady · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Moje náklady</h1><p>Náklady, které jsi při službě zaplatil/a ze svého. Vedení náklad schválí, vykáže ho vládě a po proplacení ti ho vyplatí.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Služba</div><h1>Moje náklady</h1><p>Náklady, které jsi při službě zaplatil/a ze svého. Vedení náklad schválí, vykáže ho vládě a po proplacení ti ho vyplatí.</p></header>
       <div id="costsBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#costsBody');
     let data;
@@ -5748,7 +5748,7 @@
     rulesScope = { departmentId: null, reload: () => renderRules() };
     document.title = 'Interní předpisy · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Interní předpisy</h1><p>Pravidla, povinnosti a práva zaměstnanců San Andreas Medical Services.</p><p class="special-note">Předpisy vydává vedení nemocnice. Platí vždy v souladu se zákoníkem státu San Andreas.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Tým</div><h1>Interní předpisy</h1><p>Pravidla, povinnosti a práva zaměstnanců San Andreas Medical Services.</p><p class="special-note">Předpisy vydává vedení nemocnice. Platí vždy v souladu se zákoníkem státu San Andreas.</p></header>
       <div id="rulesBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -5921,7 +5921,7 @@
   async function renderChangelog() {
     document.title = 'Co je nového · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>OSTATNÍ</div><h1>Co je nového</h1><p>Přehled nových materiálů a funkcí na webu.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Ostatní</div><h1>Co je nového</h1><p>Přehled nových materiálů a funkcí na webu.</p></header>
       <div id="changelogBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -6070,7 +6070,7 @@
   async function renderPricing() {
     document.title = 'Ceník a faktura · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Ceník a faktura</h1><p>Vyber úkony, které jsi pacientovi poskytl/a, a kalkulačka spočítá, kolik zaplatí.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Služba</div><h1>Ceník a faktura</h1><p>Vyber úkony, které jsi pacientovi poskytl/a, a kalkulačka spočítá, kolik zaplatí.</p></header>
       <div id="pricingBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     try {
       await loadPricing();
@@ -6570,7 +6570,7 @@
   async function renderMsu() {
     document.title = 'Oprávnění MSU · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Oprávnění MSU</h1><p>Oprávnění řídit QRV a SUV (Medical Support Unit).</p><p class="special-note">Získáš ho zkouškou na čas: zajeď trať pod časový limit a auto nevybourej. Bez certifikace ti QRV nejde přidělit. Žádost můžeš mít podanou jen jednu; po jejím vyhodnocení můžeš podat další až za 24 hodin.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Služba</div><h1>Oprávnění MSU</h1><p>Oprávnění řídit QRV a SUV (Medical Support Unit).</p><p class="special-note">Získáš ho zkouškou na čas: zajeď trať pod časový limit a auto nevybourej. Bez certifikace ti QRV nejde přidělit. Žádost můžeš mít podanou jen jednu; po jejím vyhodnocení můžeš podat další až za 24 hodin.</p></header>
       <div id="msuBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let data;
     try {
@@ -8268,7 +8268,7 @@
     uniformsDepartmentId = null;
     document.title = 'Oblečení · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Oblečení</h1><p id="uniformsIntro">Předepsané oblečení pro tvou hodnost.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Služba</div><h1>Oblečení</h1><p id="uniformsIntro">Předepsané oblečení pro tvou hodnost.</p></header>
       <div id="uniformsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadUniforms();
   }
@@ -8629,7 +8629,7 @@
   async function renderScenariosList() {
     document.title = 'Modelové situace · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p>
+      <header class="special-head"><div class="eyebrow"><span></span>Znalosti a výcvik</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p>
       <button type="button" class="btn primary" id="scenarioRandomBtn" style="display:none">🎲 Náhodná situace</button></header>
       <div id="scenarioRealmFilter"></div>
       <div id="scenarioListBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
@@ -8732,7 +8732,7 @@
     const { scenario } = scenarioPlayState;
     $('#specialView').innerHTML = `
       <header class="special-head">
-        <div class="eyebrow"><span></span>MODELOVÁ SITUACE · <span id="scenarioStepLabel">KROK 1</span></div>
+        <div class="eyebrow"><span></span>Modelová situace · <span id="scenarioStepLabel">KROK 1</span></div>
         <h1>${escapeHtml(scenario.title)}</h1>
         <p>${escapeHtml(scenario.intro || '')}</p>
       </header>
@@ -9158,7 +9158,7 @@
   async function renderMyDuty() {
     document.title = 'Moje služby · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje služby</h1><p>Kdy jsi byl/a ve službě. Odsloužené hodiny jsou podklad pro prémie.</p><p class="special-note">Zapomněl/a jsi službu ukončit? Do 24 hodin si u ní můžeš konec sám/sama posunout dřív. Služba ukončená automaticky se započítá až po schválení vedením.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Moje služby</h1><p>Kdy jsi byl/a ve službě. Odsloužené hodiny jsou podklad pro prémie.</p><p class="special-note">Zapomněl/a jsi službu ukončit? Do 24 hodin si u ní můžeš konec sám/sama posunout dřív. Služba ukončená automaticky se započítá až po schválení vedením.</p></header>
       <div id="myDutyBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     const box = $('#myDutyBody');
     try {
@@ -9348,7 +9348,7 @@
   async function renderMyBonuses() {
     document.title = 'Moje prémie · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje prémie</h1><p>Prémie, které ti vedení udělilo, a jestli už jsou vyplacené. Prémie se vyplácejí jednou týdně.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Moje prémie</h1><p>Prémie, které ti vedení udělilo, a jestli už jsou vyplacené. Prémie se vyplácejí jednou týdně.</p></header>
       <div id="myBonusList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     const box = $('#myBonusList');
     try {
@@ -9380,7 +9380,7 @@
   async function renderMyActivity() {
     document.title = 'Moje historie · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje historie</h1><p>Přehled toho, co jsi četl/a a jaké testy jsi dostal/a, v čase.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Moje historie</h1><p>Přehled toho, co jsi četl/a a jaké testy jsi dostal/a, v čase.</p></header>
       <div id="myActivityList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     const list = $('#myActivityList');
     try {
@@ -9435,7 +9435,7 @@
     document.title = 'Odznaky · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head">
-        <div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Odznaky</h1>
+        <div class="eyebrow"><span></span>Znalosti a výcvik</div><h1>Odznaky</h1>
         <p>Sbírej odznaky za to, co na webu projdeš.</p>
         <ul class="special-points"><li><b>Kapitola</b> — dočti všechna její témata.</li><li><b>Modelová situace</b> — dohraj ji do konce.</li><li><b>Tajné odznaky</b> — odemykají se za neobvyklé věci.</li></ul>
         <button type="button" class="btn ghost" id="badgesShareBtn" style="margin-top:14px"><span aria-hidden="true">📤</span> Sdílet vizitku</button>
@@ -9728,7 +9728,7 @@
     document.title = 'Síň slávy · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head">
-        <div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Síň slávy</h1>
+        <div class="eyebrow"><span></span>Znalosti a výcvik</div><h1>Síň slávy</h1>
         <p>Přehled vítězů každé skončené sezóny — žebříček odznaků i žebříček přesnosti testů.</p>
       </header>
       <div id="hallOfFameBody" class="empty-card">${skeletonHtml()}</div>
@@ -9803,7 +9803,7 @@
         <span class="level-pill">Otevřít</span>
       </button>`;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Uložené materiály</h1><p>Oblíbená témata jsou uložená u tvého účtu.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Uložené materiály</h1><p>Oblíbená témata jsou uložená u tvého účtu.</p></header>
       <div class="admin-list">${saved.length ? groupedTopicsHtml(saved, rowHtml) : '<div class="empty-card">Zatím tu nic není. U tématu klikni na „☆ Uložit“.</div>'}</div>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
   }
@@ -9818,7 +9818,7 @@
         <span class="level-pill">Otevřít</span>
       </button>`;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje poznámky</h1><p>Poznámky a zvýraznění vidíš jen ty, jsou vázané na tvůj Discord účet.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Moje poznámky</h1><p>Poznámky a zvýraznění vidíš jen ty, jsou vázané na tvůj Discord účet.</p></header>
       <div class="admin-list">${noted.length ? groupedTopicsHtml(noted, rowHtml) : '<div class="empty-card">Zatím žádné poznámky. U tématu napiš text do „📝 Moje poznámka“, uloží se automaticky.</div>'}</div>
       <section class="hl-saved" id="hlSaved" hidden></section>`;
     $$('[data-topic-id]', $('#specialView')).forEach((button) => button.onclick = () => { location.hash = `topic/${button.dataset.topicId}`; });
@@ -10367,7 +10367,7 @@
   function renderNewsroomPage() {
     document.title = 'Aktuality na web · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>OSTATNÍ</div><h1>Aktuality na web</h1><p>Články na veřejném webu nemocnice. ${state.isAdmin ? 'Schvaluješ tu články redaktorů a nastavuješ, kdo redaktorem je.' : 'Napiš článek, přidej titulní fotku a odešli ho.'}</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Ostatní</div><h1>Aktuality na web</h1><p>Články na veřejném webu nemocnice. ${state.isAdmin ? 'Schvaluješ tu články redaktorů a nastavuješ, kdo redaktorem je.' : 'Napiš článek, přidej titulní fotku a odešli ho.'}</p></header>
       <div id="newsroomBody"></div>`;
     renderNewsroom($('#newsroomBody'));
   }
@@ -10750,7 +10750,7 @@
   async function renderStaffRoster() {
     document.title = 'Zaměstnanci · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>TÝM</div><h1>Zaměstnanci</h1><p>Kdo v EMS slouží, v jaké hodnosti a jak ho zastihnout.</p><p class="special-note">Volačka, jméno a e-mail (Discord) se doplní samy podle přezdívky na Discordu ve tvaru „[EMT] Jméno“. Telefon si každý vyplní sám u svého řádku.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Tým</div><h1>Zaměstnanci</h1><p>Kdo v EMS slouží, v jaké hodnosti a jak ho zastihnout.</p><p class="special-note">Volačka, jméno a e-mail (Discord) se doplní samy podle přezdívky na Discordu ve tvaru „[EMT] Jméno“. Telefon si každý vyplní sám u svého řádku.</p></header>
       <div id="adminList"><div class="empty-card">${skeletonHtml()}</div></div>`;
     await loadStaffRoster();
   }
@@ -11384,7 +11384,7 @@
     if (!sameDepartment) {
       document.title = 'Oddělení · EMS Internal System';
       $('#specialView').innerHTML = `
-        <header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1>Oddělení</h1></header>
+        <header class="special-head"><div class="eyebrow"><span></span>Oddělení</div><h1>Oddělení</h1></header>
         <div class="empty-card">${skeletonHtml()}</div>`;
     }
     if (!sameDepartment || departmentPageCache.nodeId !== nodeId || departmentPageCache.subId !== subId) scrollTo({ top: 0, behavior: 'smooth' });
@@ -11396,7 +11396,7 @@
       renderDepartmentView();
     } catch (error) {
       departmentPageCache = null;
-      $('#specialView').innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1>Oddělení</h1></header>
+      $('#specialView').innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Oddělení</div><h1>Oddělení</h1></header>
         <div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst stránku oddělení.')}</div>`;
     }
   }
@@ -11430,7 +11430,7 @@
     const node = sections.find((item) => item.id === nodeId);
     if (!node) {
       document.title = `${department.name} · EMS Internal System`;
-      $('#specialView').innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>ODDĚLENÍ</div><h1>${escapeHtml(department.name)}</h1></header>
+      $('#specialView').innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Oddělení</div><h1>${escapeHtml(department.name)}</h1></header>
         <div class="empty-card">Tahle sekce nebo stránka už neexistuje. <a href="${departmentHref(null)}">Zpět na oddělení</a></div>`;
       return;
     }
@@ -11512,7 +11512,7 @@
       <header class="dh-hero">
         ${departmentMarkHtml(department, 'dh-mark')}
         <div class="dh-hero-text">
-          <div class="eyebrow"><span></span>ODDĚLENÍ</div>
+          <div class="eyebrow"><span></span>Oddělení</div>
           <h1>${escapeHtml(department.name)}</h1>
           ${department.announcement ? `<div class="dh-pinned">${markdownToHtml(department.announcement, 'dept-announcement')}</div>` : ''}
         </div>
@@ -14153,7 +14153,7 @@
   async function renderDepartmentBoard() {
     document.title = 'Nástěnka · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Nástěnka</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Služba</div><h1>Nástěnka</h1><p>Oznámení o náboru do oddělení od jejich Chiefů. Zažádej si tady rovnou o akreditaci.</p></header>
       <div id="departmentBoardBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     scrollTo({ top: 0, behavior: 'smooth' });
     try {
@@ -16596,7 +16596,7 @@
   async function renderMyTests() {
     document.title = 'Moje testy · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>MOJE</div><h1>Moje testy</h1><p>Testy, které ti zadal správce, a jejich výsledky.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Moje testy</h1><p>Testy, které ti zadal správce, a jejich výsledky.</p></header>
       <div id="myWeakTopics"></div>
       <div id="mySeasonTrend"></div>
       <div class="admin-toolbar" id="myTestsToolbar" hidden>
@@ -16651,7 +16651,7 @@
         <span class="practice-pick-title">${escapeHtml(category.title)}</span>
       </button>`).join('');
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>ZNALOSTI A VÝCVIK</div><h1>Procvičování</h1><p>Vyber si kapitolu a projdi si náhodné otázky z její otázkové banky — vybíráš ze čtyř odpovědí a hned vidíš, jestli správně.</p><p class="special-note">Nejde o test: výsledek se nikam neukládá ani nehlásí správcům.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Znalosti a výcvik</div><h1>Procvičování</h1><p>Vyber si kapitolu a projdi si náhodné otázky z její otázkové banky — vybíráš ze čtyř odpovědí a hned vidíš, jestli správně.</p><p class="special-note">Nejde o test: výsledek se nikam neukládá ani nehlásí správcům.</p></header>
       <button class="practice-pick practice-pick-weak tilt-card" type="button" data-practice-category="weak">
         <span class="practice-pick-icon">🎯</span>
         <span class="practice-pick-title">Nejslabší témata</span>
@@ -16695,7 +16695,7 @@
     const q = st.questions[st.index];
     const total = st.questions.length;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>${escapeHtml(st.categoryTitle.toUpperCase())}</div><h1>Procvičování</h1></header>
+      <header class="special-head"><div class="eyebrow"><span></span>${escapeHtml(st.categoryTitle)}</div><h1>Procvičování</h1></header>
       <div class="progress-bar"><span data-target="${Math.round((st.index / total) * 100)}%"></span></div>
       <small class="practice-progress-label">Otázka ${st.index + 1} / ${total}</small>
       <div class="practice-card">
@@ -16772,7 +16772,7 @@
     const total = st.questions.length;
     const pct = total ? Math.round((st.score / total) * 100) : 0;
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>${escapeHtml(st.categoryTitle.toUpperCase())}</div><h1>Hotovo!</h1><p>Zvládl/a jsi ${st.score} z ${total} otázek (${pct} %).</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>${escapeHtml(st.categoryTitle)}</div><h1>Hotovo!</h1><p>Zvládl/a jsi ${st.score} z ${total} otázek (${pct} %).</p></header>
       <div class="practice-actions">
         <button class="btn primary" type="button" id="practiceRetryBtn">Zkusit znovu</button>
         <button class="btn ghost" type="button" id="practiceBackBtn2">← Zpět na výběr</button>
@@ -16945,7 +16945,7 @@
     ];
     $('#librarySources').innerHTML = `
       <div class="section-intro">
-        <div><span class="kicker">VĚCNÁ KONTROLA</span><h2>Ověřovací zdroje</h2></div>
+        <div><span class="kicker">Věcná kontrola</span><h2>Ověřovací zdroje</h2></div>
         <p>Materiály jsou zjednodušené pro FiveM roleplay. Níže jsou hlavní oficiální zdroje použité při kontrole rozšířených kapitol. Stav ověření: ${escapeHtml(data.updated)}.</p>
       </div>
       <div class="source-grid">${groups.map(([title, links]) => `
@@ -17027,7 +17027,7 @@
       ]],
     ];
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>OSTATNÍ</div><h1>Nápověda</h1><p>Jak EMS Internal System funguje — rychlý přehled všeho, co na webu najdeš — od Přehledu a služby přes materiály až po testy a odznaky.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Ostatní</div><h1>Nápověda</h1><p>Jak EMS Internal System funguje — rychlý přehled všeho, co na webu najdeš — od Přehledu a služby přes materiály až po testy a odznaky.</p></header>
       <div class="help-groups">${groups.map(([title, items]) => `
         <section class="help-group">
           <h2>${escapeHtml(title)}</h2>
@@ -17708,7 +17708,7 @@
       return;
     }
     card.innerHTML = `
-      <div class="eyebrow"><span></span>INTERNÍ PŘEDPISY</div>
+      <div class="eyebrow"><span></span>Interní předpisy</div>
       <h2 id="rulesGateTitle">Nové znění interních předpisů</h2>
       <p>Vedení zveřejnilo ${escapeHtml(formatEditDate(pending.publishedAt))}${pending.publishedBy ? ` (${escapeHtml(pending.publishedBy)})` : ''} novou verzi předpisů. Než budeš web dál používat, přečti si je a potvrď.</p>
       <div class="rules-gate-summary"><b>Co se změnilo</b><p>${escapeHtml(pending.summary).replace(/\n/g, '<br>')}</p></div>
@@ -17767,7 +17767,7 @@
     }
     const maxLength = options.maxNickLength || 32;
     card.innerHTML = `
-      <div class="eyebrow"><span></span>PRVNÍ PŘIHLÁŠENÍ</div>
+      <div class="eyebrow"><span></span>První přihlášení</div>
       <h2 id="profileGateTitle">Nastav si IC jméno a volačku</h2>
       <p>Na webu i na Discordu vystupuješ pod přezdívkou ve tvaru <b>[volačka] Jméno</b>. Vyplň obojí a přezdívku ti na Discordu nastavíme sami.</p>
       <label class="profile-gate-label" for="profileName">IC jméno</label>

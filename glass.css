@@ -304,22 +304,6 @@
 :root[data-look] .user-menu a:hover, :root[data-look] .user-menu > button:hover { background: var(--g-hover); }
 :root[data-look] .user-menu-look { border-bottom-color: var(--g-hairline); }
 :root[data-look] .user-menu-viewas small { color: var(--g-muted); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; }
-
-/* =====================================================================
-   W2 · společné prvky intranetu (karty, tlačítka, pole, tabulky, záložky,
-   štítky, pruhy, dialogy, oznámení, editor). Vše přes tokeny skla.
-   ===================================================================== */
-
-/* ---------- panely a karty: skutečné sklo jen u větších ploch ---------- */
-:root[data-look] :is(.content-block, .pw-card, .gf-card, .exp-card, .bot-settings-group, .dept-settings-group, .empty-card, .dh-card,
-  .home-card, .dash-card, .dept-card, .vehicle-card, .calendar-event, .admin-card, .stat-card, .widget, .dept-widget, .profile-card,
-  .category-card, .realm-card, .bookmark-card, .duty-card, .today-card:not(.today-monitor)) {
-  border: 1px solid transparent;
-  border-radius: var(--g-r-lg);
-  background-color: var(--g-glass);
-  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
-  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-low), var(--g-shadow);
-}
 /* karta v kartě: už bez dalšího rozmazání a stínu, jen jemně podložená */
 :root[data-look] :is(.content-block, .pw-card, .gf-card, .exp-card, .bot-settings-group, .dept-settings-group, .dh-card, .dept-widget, .widget, .profile-card, .today-card)
   :is(.content-block, .pw-card, .gf-card, .exp-card, .bot-settings-group, .dept-settings-group, .empty-card, .dh-card, .dept-widget, .widget, .stat-card, .vehicle-card, .duty-card, .calendar-event) {
@@ -480,10 +464,6 @@
 :root[data-look] .today-hello h1 { color: var(--g-ink); font-size: clamp(28px, 3.4vw, 36px); letter-spacing: -.025em; }
 :root[data-look] .today-hello p { margin-top: 6px; color: var(--g-ink-2); font-size: 14.5px; }
 :root[data-look] .home-today .today-grid { margin-top: 24px; gap: 16px; }
-:root[data-look] .home-today .today-card:not(.today-monitor) {
-  --text: var(--g-ink); --muted: var(--g-muted); --line: var(--g-hairline); --panel-soft: color-mix(in srgb, var(--g-ink) 5%, transparent); --accent: var(--g-accent);
-  padding: 18px 12px 12px; color: var(--g-ink);
-}
 :root[data-look] .home-today .today-card > b { padding: 0 8px 6px; font-size: 17px; }
 :root[data-look] .home-today .today-row { gap: 13px; padding: 9px 8px; border-top: 0; border-radius: var(--g-r); color: var(--g-ink); transition: background-color .15s; }
 :root[data-look] .home-today .today-row + .today-row { margin-top: 2px; }
@@ -498,8 +478,6 @@
 :root[data-look] .home-today .today-text { font-size: 14.5px; font-weight: 600; }
 :root[data-look] .home-today .today-action { color: var(--g-accent); font-weight: 600; }
 :root[data-look] .home-today .today-empty { padding: 4px 8px 8px; color: var(--g-muted); }
-/* monitor provozu zůstává „přístrojem“ — jen dostane skleněnou hranu a zaoblení */
-:root[data-look] .home-today .today-monitor { border: 0; border-radius: var(--g-r-lg); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), var(--g-shadow); }
 /* šampioni: skleněné kapsle */
 :root[data-look] .home-today .champion-banner-inner { border: 0; color: var(--g-ink); background-color: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow); }
 :root[data-look] .home-today .champion-banner-label { color: var(--g-ink-2); }
@@ -518,8 +496,7 @@
 }
 :root[data-look] :is(.dept-widget h3, .pricing-section h2, .admin-group-title, .dh-card-label, .promo-field label, .invoice-field span, .duty-label, .uniform-part-head) { color: var(--g-muted); font-weight: 600; }
 /* štítky nad nadpisy psané v kódu VELKÝMI PÍSMENY → normální věta */
-:root[data-look] :is(.kicker, .eyebrow, .continue-label, .sidebar .nav-label) { display: inline-block; text-transform: lowercase; letter-spacing: 0; font-size: 12.5px; font-weight: 600; }
-:root[data-look] :is(.kicker, .eyebrow, .continue-label, .sidebar .nav-label)::first-letter { text-transform: uppercase; }
+:root[data-look] :is(.kicker, .eyebrow, .continue-label, .sidebar .nav-label) { display: inline-block; text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; }
 :root[data-look] .sidebar .nav-label { display: block; margin: 14px 10px 4px; color: var(--g-muted); }
 /* rozbalovací skupiny v menu (Oddělení, Pomůcky v terénu, oblasti materiálů) */
 :root[data-look] .sidebar .nav-sub { margin-left: 21px; padding-left: 10px; border-left-color: var(--g-hairline-strong); }
@@ -632,8 +609,7 @@
 :root[data-look] .ph-site h1, :root[data-look] .ph-site h2, :root[data-look] .ph-site h3 { color: var(--g-ink); font-family: var(--g-display); letter-spacing: -.03em; }
 :root[data-look] .ph-site .ph-lead, :root[data-look] .ph-site .ph-intro, :root[data-look] .ph-site .ph-muted { color: var(--g-ink-2); }
 :root[data-look] .ph-site a { color: var(--g-accent); }
-:root[data-look] .ph-site .ph-eyebrow { display: inline-block; color: var(--g-accent); font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: lowercase; }
-:root[data-look] .ph-site .ph-eyebrow::first-letter { text-transform: uppercase; }
+:root[data-look] .ph-site .ph-eyebrow { display: inline-block; color: var(--g-accent); font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
 :root[data-look] .ph-site .ph-eyebrow a { color: inherit; }
 
 /* společný materiál */
@@ -759,3 +735,7 @@ h1 .ph-dept-en { font-size: 16px; }
 .ph-lookup > p { grid-column: 1 / -1; margin: 0; }
 :root[data-look] .ph-site :is(.ph-news h3 a, .ph-dept-link, .ph-contract b, .ph-mini b) { color: var(--g-ink); }
 :root[data-look] .ph-site :is(.ph-news h3 a, .ph-dept-link):hover { color: var(--g-accent); }
+
+/* téma v Materiálech: hlavička a obsah stránky jako sklo */
+:root[data-look] .topic-header { border: 1px solid transparent; border-radius: var(--g-r-xl); background: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow); }
+:root[data-look] .toc-card { border: 1px solid transparent; border-radius: var(--g-r-lg); background: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow); }

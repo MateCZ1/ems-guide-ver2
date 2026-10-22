@@ -253,11 +253,9 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
 .today-hello h1 { color: #fff; font-size: clamp(32px, 4.4vw, 52px); }
 .today-hello p { color: rgba(255, 255, 255, .72); font-size: 15px; }
 .home-today .today-grid { margin-top: 22px; gap: 18px; }
-.home-today .today-card:not(.today-monitor) { --text: #fff; --muted: rgba(255, 255, 255, .7); --line: rgba(255, 255, 255, .1); --panel-soft: rgba(255, 255, 255, .08); --accent: #7fe3d8; color: #fff; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .07); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: none; }
 .home-today .today-row { color: #fff; }
 .home-today .today-row:hover { background: rgba(255, 255, 255, .08); }
 .home-today .today-icon { background: rgba(255, 255, 255, .1); color: #7fe3d8; }
-.home-today .today-monitor { border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 30px 60px -30px rgba(0, 0, 0, .7); }
 .dashboard-settings-trigger { margin-top: 6px; }
 .duty-strip { padding-top: 18px; border-top: 0; }
 .duty-card { border-radius: 20px; box-shadow: var(--u-card-shadow); transition: transform .2s, box-shadow .2s; }
@@ -322,7 +320,6 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
 .today-hello h1 { line-height: 1.08; letter-spacing: -.02em; }
 .today-hello p { margin-top: 12px; }
 .home-today .today-grid { margin-top: 34px; gap: 22px; }
-.home-today .today-card:not(.today-monitor) { padding: 24px 26px; }
 @media (max-width: 720px) {
   .home-today { padding: 26px 20px; }
   .home-today .home-champions { justify-content: flex-start; margin: 0 0 14px; }
