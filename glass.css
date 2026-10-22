@@ -752,3 +752,8 @@ h1 .ph-dept-en { font-size: 16px; }
 :root[data-look] :is(.ct-paper, .ct-cert, .ct-receipt) { color: #161616; }
 :root[data-look] :is(.ct-paper, .ct-cert, .ct-receipt) a { color: #1b3a8a; }
 :root[data-look] .btn-save.danger { color: #fff; background-image: linear-gradient(180deg, color-mix(in srgb, var(--g-bad) 80%, white), var(--g-bad)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 6px 16px color-mix(in srgb, var(--g-bad) 35%, transparent); }
+/* formuláře oddělení: kdo formulář poslal (Discord) — drobně pod odpověďmi */
+.gf-sender { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--g-hairline, var(--line)); color: var(--g-muted, var(--muted)); font-size: 13px; }
+.gf-sender b { color: var(--g-ink-2, var(--text)); font-weight: 600; }
+.gf-sender-id { padding: 1px 8px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--g-ink, var(--text)) 7%, transparent); color: inherit; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: copy; }
+.gf-sender-id:hover { background: var(--g-accent-soft, var(--accent-soft)); color: var(--g-accent, var(--accent)); }

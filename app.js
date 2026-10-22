@@ -12813,6 +12813,7 @@
           <dl class="gf-answers">${selected.questions.map((q) => (q.type === 'section'
             ? `<dt class="gf-ans-sec">${escapeHtml(q.title)}</dt>`
             : `<dt>${escapeHtml(q.title)}</dt><dd>${gfAnswerText(q, selected.answers[q.id]) || '<span class="gf-note">bez odpovědi</span>'}</dd>`)).join('')}</dl>
+          ${selected.respondentId ? `<p class="gf-sender">Odesláno přes Discord: <b>${escapeHtml(selected.name || '—')}</b>${selected.username ? ` (@${escapeHtml(selected.username)})` : ''} · ID <button type="button" class="gf-sender-id" data-copy-id="${escapeHtml(selected.respondentId)}" title="Zkopírovat ID">${escapeHtml(selected.respondentId)}</button></p>` : ''}
         </div>
         <form class="gf-card gf-handle" id="gfHandle">
           <h3>Vyřízení</h3>
@@ -12826,6 +12827,10 @@
       </div>
     </div>`;
     $$('[data-gf-resp]', host).forEach((button) => button.onclick = () => { gfState.responseId = button.dataset.gfResp; gfIndividual(host); });
+    $('[data-copy-id]', host)?.addEventListener('click', async (event) => {
+      const id = event.currentTarget.dataset.copyId;
+      try { await navigator.clipboard.writeText(id); showToast('ID zkopírováno.'); } catch { prompt('Zkopíruj ID:', id); }
+    });
     const search = $('#gfRespSearch', host);
     // filter in place, so a half-written reply on the right isn't lost
     search.oninput = () => {
