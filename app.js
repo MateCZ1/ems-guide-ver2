@@ -12318,7 +12318,7 @@
           <label class="qa-field"><span>Dlouhý popis <em>(stránka oddělení — čím se zabýváte, pro koho jste, jak se k vám dostat…)</em></span>
             <textarea id="dpDescription" class="dp-description" rows="14" maxlength="20000">${escapeHtml(data.description)}</textarea></label>
           <div class="qa-savebar">
-            <span class="qa-status" id="dpStatus">${data.description || data.summary ? '' : 'Zatím bez textů — dokud nenapíšeš aspoň krátký popisek, oddělení se v přehledu na webu neukáže.'}</span>
+            <span class="qa-status" id="dpStatus">${data.description || data.summary ? '' : 'Zatím bez textů — na webu je „Popis oddělení připravujeme“.'}</span>
             <a class="btn ghost" href="${escapeHtml(data.url)}" target="_blank" rel="noopener">Zobrazit na webu ↗</a>
             <button type="button" class="btn primary" id="dpSave">Uložit</button>
           </div>

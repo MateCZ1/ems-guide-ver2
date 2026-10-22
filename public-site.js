@@ -308,7 +308,7 @@ ${head}</head><body class="ph-site">
       env.DB.prepare('SELECT COUNT(*) AS n FROM roster_members WHERE active = 1').first(),
       env.DB.prepare('SELECT (SELECT COUNT(*) FROM call_records WHERE created_at >= ?1) + (SELECT COUNT(*) FROM agency_treatments WHERE created_at >= ?1) AS n').bind(monthAgo).first().catch(() => null),
     ]);
-    const visible = departments.filter((d) => d.visible && (d.summary || d.description));
+    const visible = departments.filter((d) => d.visible);
     const ecg = '<div class="ph-ecg-glass" data-g-ecg></div>';
     const body = `
 <section class="ph-hero-wrap"><div class="ph-hero${settings.hero_key ? ' has-photo' : ''}"${settings.hero_key ? ` style="--hero: url('${media(settings.hero_key)}')"` : ''}>
@@ -387,7 +387,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const settings = await loadSettings(env);
     const [all, forms] = await Promise.all([publicDepartments(env), publicForms(env)]);
     const formCount = new Map(); for (const f of forms) formCount.set(f.department_id, (formCount.get(f.department_id) || 0) + 1);
-    const departments = all.filter((d) => d.visible && (d.summary || d.description)).map((d) => ({ ...d, forms: formCount.get(d.id) || 0 }));
+    const departments = all.filter((d) => d.visible).map((d) => ({ ...d, forms: formCount.get(d.id) || 0 }));
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Naše péče</p><h1>Oddělení</h1><p class="ph-lead">${esc(settings.about)}</p></div></section>
 <section class="ph-section"><div class="ph-wrap"><div class="ph-grid three">${departments.map((d) => deptCard(d, true)).join('') || '<p class="ph-muted">Oddělení připravujeme.</p>'}</div></div></section>`;
     return respond(page(env, settings, { title: 'Oddělení', path: '/oddeleni', body }));

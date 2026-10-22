@@ -116,7 +116,7 @@ test('aktuality: koncept na webu není, zveřejněný článek ano; vedení a od
   const departments = (await visit(ctx, '/oddeleni')).text;
   assert.match(departments, /Péče o srdce nonstop/);
   assert.match(departments, /Carla Chief/, 'vedoucí oddělení podle Chiefa');
-  assert.doesNotMatch(departments, />Surgery<\/a>/, 'skryté oddělení (a oddělení bez popisu) na webu není');
+  assert.equal((departments.match(/>Surgery<\/a><\/h3>/g) || []).length, (await (async () => ctx.db.prepare("SELECT COUNT(*) AS n FROM roster_departments WHERE name = 'Surgery'").get().n - 1)()), 'skryté oddělení na webu není');
 });
 
 test('staré odkazy z Discordu vedou do intranetu', async () => {
@@ -256,10 +256,10 @@ test('ceník z intranetu je na veřejném webu (sekce, položky, poznámky, ceny
   assert.match((await visit(ctx, '/cenik')).text, /\$650/);
 });
 
-test('veřejný web: český název oddělení (anglický menším pod ním), oddělení bez popisu se v přehledu neukáže, /smlouvy → Můj účet', async () => {
+test('veřejný web: český název oddělení (anglický menším pod ním), oddělení bez popisu se ukáže s „připravujeme“, /smlouvy → Můj účet', async () => {
   const ctx = makeEnv();
   const chief = await login(ctx, '3', READER);
-  assert.doesNotMatch((await visit(ctx, '/oddeleni')).text, /Cardiology/, 'bez popisu ne');
+  assert.match((await visit(ctx, '/oddeleni')).text, />Cardiology<\/a>[\s\S]*?Popis oddělení připravujeme/, 'bez popisu taky, s „připravujeme“');
   const saved = await call(ctx, chief, 'POST', '/api/department/public-page', { departmentId: 'kardiotest', nameCs: 'Kardiologie', summary: 'Péče o srdce nonstop.', description: '' });
   assert.equal(saved.status, 200);
   const list = (await visit(ctx, '/oddeleni')).text;
