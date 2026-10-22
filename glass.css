@@ -352,13 +352,13 @@
 :root[data-look] .btn.small { min-height: 32px; padding: 0 13px; font-size: 13px; }
 :root[data-look] .btn.ghost { background-color: color-mix(in srgb, var(--g-ink) 5%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--g-hairline); }
 :root[data-look] .btn.ghost:hover { background-color: var(--g-hover); }
-:root[data-look] :is(.btn.primary, .btn-save, .pw-save) {
+:root[data-look] :is(.btn.primary, .btn-save) {
   color: var(--g-accent-ink); border: 0;
   background-color: var(--g-accent);
   background-image: radial-gradient(circle 90px at var(--mx, -999px) var(--my, -999px), rgba(255, 255, 255, calc(var(--ga, 0) * .5)) 0%, transparent 70%), linear-gradient(180deg, var(--g-accent-2), var(--g-accent));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px color-mix(in srgb, var(--g-accent) 38%, transparent);
 }
-:root[data-look] :is(.btn.primary, .btn-save, .pw-save):hover { background-color: var(--g-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 10px 26px color-mix(in srgb, var(--g-accent) 52%, transparent); }
+:root[data-look] :is(.btn.primary, .btn-save):hover { background-color: var(--g-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 10px 26px color-mix(in srgb, var(--g-accent) 52%, transparent); }
 :root[data-look] .btn.danger, :root[data-look] .btn.ghost.danger { color: var(--g-bad); }
 :root[data-look] .btn.primary.danger { color: #fff; background-image: linear-gradient(180deg, color-mix(in srgb, var(--g-bad) 80%, white), var(--g-bad)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 6px 16px color-mix(in srgb, var(--g-bad) 35%, transparent); }
 :root[data-look] .btn:disabled { opacity: .55; --s: 1; cursor: not-allowed; }
@@ -751,3 +751,4 @@ h1 .ph-dept-en { font-size: 16px; }
 :root[data-look] .ph-site :is(.ct-paper, .ct-cert, .ct-receipt) :is(h1, h2, h3, h4) { color: inherit; }
 :root[data-look] :is(.ct-paper, .ct-cert, .ct-receipt) { color: #161616; }
 :root[data-look] :is(.ct-paper, .ct-cert, .ct-receipt) a { color: #1b3a8a; }
+:root[data-look] .btn-save.danger { color: #fff; background-image: linear-gradient(180deg, color-mix(in srgb, var(--g-bad) 80%, white), var(--g-bad)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 6px 16px color-mix(in srgb, var(--g-bad) 35%, transparent); }
