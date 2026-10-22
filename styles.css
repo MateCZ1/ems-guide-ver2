@@ -4207,3 +4207,31 @@ html { scrollbar-gutter: stable; }
 .pw-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 12px; margin: 0; padding: 0; border: 0; }
 .pw-slots legend { grid-column: 1 / -1; margin-bottom: 6px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
 .pw-slots legend small { display: block; font-weight: 500; color: var(--subtle); }
+
+/* Náklady zaměstnanců */
+.cost-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; max-width: 900px; margin-bottom: 16px; }
+.cost-totals span { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.cost-totals span.hi { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-soft); }
+.cost-totals small { color: var(--muted); font-size: 12px; }
+.cost-totals b { font-size: 19px; font-variant-numeric: tabular-nums; }
+.cost-form { display: grid; gap: 10px; max-width: 900px; margin-bottom: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.cost-form label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.cost-form input, .cost-form select { width: 100%; min-height: 38px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-solid); color: var(--text); font: 600 14px var(--font); }
+.cost-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.cost-list, .cost-people { display: grid; gap: 8px; max-width: 900px; }
+.cost-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 6px 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.cost-row:not(:has(.cost-check)) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+.cost-main { display: grid; gap: 2px; min-width: 0; }
+.cost-main small { color: var(--muted); font-size: 12px; }
+.cost-main .cost-reject { color: var(--red); }
+.cost-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cost-tools { display: flex; gap: 6px; justify-content: flex-end; }
+.cost-check { width: 18px; height: 18px; accent-color: var(--accent); }
+.cost-person { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-soft); }
+.cost-person .cost-row { background: var(--panel); }
+.cost-person-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.cost-person-head span { color: var(--muted); font-size: 13px; }
+.cost-person-head button { margin-left: auto; }
+.cost-heading { margin: 18px 0 10px; font-size: 16px; }
+.cost-review-actions { margin-top: 12px; }
+@media (max-width: 640px) { .cost-row, .cost-row:not(:has(.cost-check)) { grid-template-columns: minmax(0, 1fr) auto; } .cost-row .promo-status, .cost-tools { grid-column: 1 / -1; justify-self: start; } }

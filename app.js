@@ -799,6 +799,7 @@
       <div class="nav-heading">Služba</div>
       <a class="nav-link" href="#calendar" data-special="calendar"><span>${icon('calendar')}</span>Kalendář</a>
       <a class="nav-link" href="#vehicles" data-special="vehicles"><span>${icon('car')}</span>Vozidla<em class="nav-badge" data-nav-badge="vehicles" hidden></em></a>
+      <a class="nav-link" href="#costs" data-special="costs"><span>${icon('dollar')}</span>Moje náklady</a>
       <a class="nav-link" href="#msu" data-special="msu"><span>${icon('gauge')}</span>MSU certifikace</a>
       <a class="nav-link" href="#uniforms" data-special="uniforms"><span>${icon('shirt')}</span>Oblečení</a>
       <a class="nav-link" href="#pricing" data-special="pricing"><span>${icon('receipt')}</span>Ceník a faktura</a>
@@ -2485,6 +2486,7 @@
     else if (type === 'myactivity') renderMyActivity();
     else if (type === 'mybonuses') renderMyBonuses();
     else if (type === 'newsroom') renderNewsroomPage();
+    else if (type === 'costs') renderMyCosts();
     else if (type === 'duty') renderMyDuty();
     else if (type === 'scenarios') renderScenariosList();
     else if (type === 'board') renderDepartmentBoard();
@@ -5417,6 +5419,7 @@
       { href: '#mytests', icon: 'clipboard', title: 'Moje testy', text: me.tests.inProgress ? 'Máš rozpracovaný test' : me.tests.total ? `${czechCount(me.tests.total, 'test', 'testy', 'testů')}${me.tests.lastGrade ? ` · poslední známka ${me.tests.lastGrade}` : ''}` : 'Zatím žádné', alert: me.tests.inProgress },
       { href: '#bookmarks', icon: 'star', title: 'Uložené', text: state.bookmarks.size ? czechCount(state.bookmarks.size, 'uložené téma', 'uložená témata', 'uložených témat') : 'Nic uloženého' },
       { href: '#notes', icon: 'note', title: 'Poznámky a zvýraznění', text: noteCount ? czechCount(noteCount, 'poznámka', 'poznámky', 'poznámek') : 'Žádné poznámky' },
+      { href: '#costs', icon: 'receipt', title: 'Moje náklady', text: 'Opravy a tankování k proplacení' },
       { href: '#mybonuses', icon: 'dollar', title: 'Moje prémie', text: !me.bonuses?.total ? 'Zatím žádná prémie' : me.bonuses.unpaid ? `Čeká na vyplacení ${formatDollars(me.bonuses.unpaid)}` : `${czechCount(me.bonuses.total, 'prémie', 'prémie', 'prémií')}, vše vyplacené` },
       { href: '#badges', icon: 'award', title: 'Odznaky', text: 'Tvoje odznaky a série' },
       { href: '#myactivity', icon: 'book', title: 'Moje historie', text: `Přečteno ${czechCount(readCount, 'téma', 'témata', 'témat')}` },
@@ -5446,6 +5449,192 @@
     photoBox.className = 'me-photo';
     $('.me-card', body).after(photoBox);
     drawMyPhoto(photoBox);
+  }
+
+  // ---------- Náklady zaměstnanců ----------
+  const COST_STATUS_CLASS = { pending: 'pending', approved: 'approved', rejected: 'rejected', claimed: 'pending', reimbursed: 'approved', paid: 'approved' };
+  const costMoney = (amount) => `${Number(amount || 0).toLocaleString('cs-CZ')} $`;
+  const costDay = (ymd) => (ymd ? ymd.split('-').map(Number).reverse().join('. ') : '');
+  let costEditing = null;
+
+  // Moje náklady: an employee records repairs and fuel they paid themselves
+  async function renderMyCosts() {
+    document.title = 'Moje náklady · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Moje náklady</h1><p>Opravy auta mimo smluvní dílnu a tankování, které jsi zaplatil/a ze svého. Vedení náklad schválí, vykáže ho vládě a po proplacení ti ho vyplatí.</p></header>
+      <div id="costsBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
+    const body = $('#costsBody');
+    let data;
+    try { data = await fetchJson('/api/staff-expenses'); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    if (!body.isConnected) return;
+    const editing = costEditing ? data.items.find((item) => item.id === costEditing) : null;
+    const kind = editing?.kind || 'fuel';
+    body.innerHTML = `
+      <div class="cost-totals">
+        <span><small>Čeká na schválení</small><b>${costMoney(data.totals.waiting)}</b></span>
+        <span><small>Schváleno, čeká na proplacení vládou</small><b>${costMoney(data.totals.onTheWay)}</b></span>
+        <span class="hi"><small>K vyplacení</small><b>${costMoney(data.totals.toPay)}</b></span>
+        <span><small>Vyplaceno celkem</small><b>${costMoney(data.totals.paid)}</b></span>
+      </div>
+      <form class="cost-form" id="costForm" onsubmit="return false">
+        <b>${editing ? 'Upravit náklad' : 'Zapsat náklad'}</b>
+        <div class="cost-grid">
+          <label>Co<select id="costKind">${Object.entries(data.kinds).map(([key, label]) => `<option value="${key}"${key === kind ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
+          <label>Vozidlo<select id="costVehicle"><option value="">— vyber —</option>${data.vehicles.map((vehicle) => `<option value="${escapeHtml(vehicle.id)}"${vehicle.id === editing?.vehicleId ? ' selected' : ''}>${escapeHtml(vehicle.label)}</option>`).join('')}</select></label>
+          <label>Částka ($)<input type="number" id="costAmount" min="1" step="1" value="${escapeHtml(String(editing?.amount || ''))}"></label>
+          <label>Datum<input type="date" id="costDate" value="${escapeHtml(editing?.spentOn || todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
+        </div>
+        <label>Poznámka <span class="optional" id="costNoteHint"></span><input type="text" id="costNote" maxlength="500" value="${escapeHtml(editing?.note || '')}" placeholder="např. výměna pneumatiky, servis Burton"></label>
+        <p class="content-editor-error" id="costError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary small" id="costSave">${editing ? 'Uložit změny' : 'Zapsat náklad'}</button>${editing ? '<button type="button" class="btn ghost small" data-cost-cancel>Zrušit</button>' : ''}</div>
+      </form>
+      ${data.items.length ? `<div class="cost-list">${data.items.map((item) => `<div class="cost-row">
+        <span class="cost-main"><b>${escapeHtml(item.kindLabel)}${item.vehicle ? ` · ${escapeHtml(item.vehicle)}` : ''}</b><small>${escapeHtml(costDay(item.spentOn))}${item.note ? ` · ${escapeHtml(item.note)}` : ''}</small>${item.rejectNote && item.status === 'rejected' ? `<small class="cost-reject">Neschváleno: ${escapeHtml(item.rejectNote)}</small>` : ''}</span>
+        <b class="cost-amount">${costMoney(item.amount)}</b>
+        <span class="promo-status ${COST_STATUS_CLASS[item.status] || ''}">${escapeHtml(item.statusLabel)}</span>
+        <span class="cost-tools">${['pending', 'rejected'].includes(item.status) ? `<button type="button" class="btn ghost small" data-cost-edit="${escapeHtml(item.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-cost-delete="${escapeHtml(item.id)}">Smazat</button>` : ''}</span>
+      </div>`).join('')}</div>` : '<div class="empty-card">Zatím žádný náklad.</div>'}`;
+    const syncKind = () => {
+      const repair = $('#costKind').value === 'repair';
+      $('#costNoteHint').textContent = repair ? '(povinné — co se opravovalo)' : '(nepovinné)';
+    };
+    $('#costKind').onchange = syncKind;
+    syncKind();
+    $('#costSave').onclick = async (event) => {
+      const pendingButton = event.currentTarget;
+      const error = $('#costError');
+      error.hidden = true;
+      pendingButton.disabled = true;
+      try {
+        await postJson('/api/staff-expenses', { id: editing?.id, kind: $('#costKind').value, vehicleId: $('#costVehicle').value, amount: Number($('#costAmount').value), spentOn: $('#costDate').value, note: $('#costNote').value });
+        showToast(editing ? 'Náklad upraven — znovu čeká na schválení.' : 'Náklad zapsán — čeká na schválení vedením.');
+        costEditing = null;
+        renderMyCosts();
+      } catch (err) { error.textContent = err.message; error.hidden = false; pendingButton.disabled = false; }
+    };
+    $('[data-cost-cancel]', body)?.addEventListener('click', () => { costEditing = null; renderMyCosts(); });
+    $$('[data-cost-edit]', body).forEach((button) => button.onclick = () => { costEditing = button.dataset.costEdit; renderMyCosts(); });
+    $$('[data-cost-delete]', body).forEach((button) => button.onclick = async () => {
+      if (!confirm('Smazat náklad?')) return;
+      try { await postJson('/api/staff-expenses', { id: button.dataset.costDelete }, 'DELETE'); renderMyCosts(); } catch (error) { alert(error.message); }
+    });
+  }
+
+  // Administrace → Náklady zaměstnanců
+  async function renderStaffExpensesAdmin(section) {
+    const list = $('#adminList');
+    const tab = adminSubTab(section);
+    let data;
+    try { data = await fetchJson('/api/admin/staff-expenses'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const reload = () => renderStaffExpensesAdmin(section);
+    const byPerson = (items) => {
+      const groups = new Map();
+      for (const item of items) {
+        const key = item.discordId || 'hospital';
+        if (!groups.has(key)) groups.set(key, { key, name: item.hospital ? 'Nemocnice (z kasy)' : (item.memberName || item.discordId), items: [] });
+        groups.get(key).items.push(item);
+      }
+      return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+    };
+    const row = (item, check = false) => `<div class="cost-row">
+      ${check ? `<input type="checkbox" class="cost-check" value="${escapeHtml(item.id)}" aria-label="Vybrat">` : ''}
+      <span class="cost-main"><b>${escapeHtml(item.kindLabel)}${item.vehicle ? ` · ${escapeHtml(item.vehicle)}` : ''}</b><small>${escapeHtml(costDay(item.spentOn))}${item.note ? ` · ${escapeHtml(item.note)}` : ''} · zapsal/a ${escapeHtml(item.createdBy)}</small>${item.rejectNote && item.status === 'rejected' ? `<small class="cost-reject">Neschváleno: ${escapeHtml(item.rejectNote)}</small>` : ''}</span>
+      <b class="cost-amount">${costMoney(item.amount)}</b>
+      <span class="promo-status ${COST_STATUS_CLASS[item.status] || ''}">${escapeHtml(item.statusLabel)}</span>
+    </div>`;
+    const sum = (items) => items.reduce((total, item) => total + item.amount, 0);
+
+    if (tab === 'new') {
+      list.innerHTML = `<form class="cost-form" id="costAdminForm" onsubmit="return false">
+        <b>Zapsat náklad</b>
+        <small class="exp-muted">Letecký průkaz, oprava, tankování nebo jiný náklad k proplacení vládou. Když ho zaplatil zaměstnanec, dostane ho po proplacení zpátky. Když ho zaplatila nemocnice z kasy, zapíše se rovnou jako výdaj do Financí.</small>
+        <div class="cost-grid">
+          <label>Kdo zaplatil<select id="caPayer"><option value="">Nemocnice (z kasy)</option>${data.roster.map((person) => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.name)}</option>`).join('')}</select></label>
+          <label>Co<select id="caKind">${Object.entries(data.kinds).map(([key, label]) => `<option value="${key}"${key === 'license' ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
+          <label>Vozidlo<select id="caVehicle"><option value="">— vyber —</option>${data.vehicles.map((vehicle) => `<option value="${escapeHtml(vehicle.id)}">${escapeHtml(vehicle.label)}</option>`).join('')}</select></label>
+          <label>Částka ($)<input type="number" id="caAmount" min="1" step="1"></label>
+          <label>Datum<input type="date" id="caDate" value="${escapeHtml(todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
+        </div>
+        <label>Poznámka<input type="text" id="caNote" maxlength="500" placeholder="např. průkaz pro pilota, číslo faktury"></label>
+        <p class="content-editor-error" id="caError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary small" id="caSave">Zapsat</button></div>
+      </form>`;
+      const syncVehicle = () => { $('#caVehicle').closest('label').hidden = !['repair', 'fuel'].includes($('#caKind').value); };
+      $('#caKind').onchange = syncVehicle;
+      syncVehicle();
+      $('#caSave').onclick = async (event) => {
+        const pendingButton = event.currentTarget;
+        const error = $('#caError');
+        error.hidden = true;
+        pendingButton.disabled = true;
+        try {
+          await postJson('/api/admin/staff-expenses', { discordId: $('#caPayer').value, kind: $('#caKind').value, vehicleId: $('#caVehicle').value, amount: Number($('#caAmount').value), spentOn: $('#caDate').value, note: $('#caNote').value });
+          showToast('Náklad zapsán.');
+          state.adminSub = 'all';
+          location.hash = 'admin/staffexpenses/all';
+        } catch (err) { error.textContent = err.message; error.hidden = false; pendingButton.disabled = false; }
+      };
+      return;
+    }
+
+    if (tab === 'payout') {
+      const toPay = byPerson(data.items.filter((item) => item.status === 'reimbursed' && !item.hospital));
+      const waiting = data.items.filter((item) => item.status === 'approved' || item.status === 'claimed');
+      list.innerHTML = `
+        <h2 class="cost-heading">K vyplacení zaměstnancům (proplaceno vládou)</h2>
+        ${toPay.length ? `<div class="cost-people">${toPay.map((group) => `<section class="cost-person">
+          <div class="cost-person-head"><b>${escapeHtml(group.name)}</b><span>${czechCount(group.items.length, 'položka', 'položky', 'položek')} · <b>${costMoney(sum(group.items))}</b></span>
+            <button type="button" class="btn primary small" data-cost-payout="${escapeHtml(group.key)}" data-total="${sum(group.items)}" data-name="${escapeHtml(group.name)}">Vyplaceno</button></div>
+          ${group.items.map((item) => row(item)).join('')}
+        </section>`).join('')}</div>` : '<div class="empty-card">Nikomu teď nic nedlužíme.</div>'}
+        <h2 class="cost-heading">Schváleno, čeká na proplacení vládou (${costMoney(sum(waiting))})</h2>
+        <p class="exp-muted">Až vláda náklady proplatí, označ je tady (po zavedení vyúčtování pro vládu se to bude dít samo).</p>
+        ${waiting.length ? `<div class="cost-list">${waiting.map((item) => row({ ...item, kindLabel: `${item.hospital ? 'Nemocnice' : item.memberName} — ${item.kindLabel}` }, true)).join('')}</div>
+          <div class="ct-actions"><button type="button" class="btn ghost small" id="costReimbursed">Označit vybrané jako proplacené vládou</button></div>` : '<div class="empty-card">Nic nečeká.</div>'}`;
+      $$('[data-cost-payout]', list).forEach((button) => button.onclick = async () => {
+        if (!confirm(`Vyplatit ${button.dataset.name} ${costMoney(button.dataset.total)}? Zapíše se jako výdaj do Financí nemocnice.`)) return;
+        button.disabled = true;
+        try { await postJson('/api/admin/staff-expenses/payout', { discordId: button.dataset.costPayout }); showToast('Vyplaceno a zapsáno do Financí.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+      });
+      $('#costReimbursed', list)?.addEventListener('click', async () => {
+        const ids = $$('.cost-check:checked', list).map((input) => input.value);
+        if (!ids.length) { alert('Vyber položky.'); return; }
+        try { await postJson('/api/admin/staff-expenses/reimbursed', { ids }); showToast('Označeno jako proplacené vládou.'); reload(); } catch (error) { alert(error.message); }
+      });
+      return;
+    }
+
+    if (tab === 'all') {
+      const groups = byPerson(data.items);
+      list.innerHTML = groups.length ? `<div class="cost-people">${groups.map((group) => `<section class="cost-person">
+        <div class="cost-person-head"><b>${escapeHtml(group.name)}</b><span>${czechCount(group.items.length, 'položka', 'položky', 'položek')} · ${costMoney(sum(group.items.filter((item) => item.status !== 'rejected')))}</span></div>
+        ${group.items.map((item) => row(item).replace('</div>', `<span class="cost-tools">${['paid', 'claimed'].includes(item.status) ? '' : `<button type="button" class="btn ghost small danger" data-cost-admin-delete="${escapeHtml(item.id)}">Smazat</button>`}</span></div>`)).join('')}
+      </section>`).join('')}</div>` : '<div class="empty-card">Zatím žádné náklady.</div>';
+      $$('[data-cost-admin-delete]', list).forEach((button) => button.onclick = async () => {
+        if (!confirm('Smazat náklad?')) return;
+        try { await postJson('/api/admin/staff-expenses', { id: button.dataset.costAdminDelete }, 'DELETE'); reload(); } catch (error) { alert(error.message); }
+      });
+      return;
+    }
+
+    // review (default)
+    const pending = byPerson(data.items.filter((item) => item.status === 'pending'));
+    list.innerHTML = pending.length ? `<div class="cost-people">${pending.map((group) => `<section class="cost-person">
+      <div class="cost-person-head"><b>${escapeHtml(group.name)}</b><span>${czechCount(group.items.length, 'položka', 'položky', 'položek')} · <b>${costMoney(sum(group.items))}</b></span>
+        <button type="button" class="btn primary small" data-cost-approve-all="${escapeHtml(group.items.map((item) => item.id).join(','))}">Schválit vše</button></div>
+      ${group.items.map((item) => row(item, true)).join('')}
+    </section>`).join('')}</div>
+      <div class="ct-actions cost-review-actions"><button type="button" class="btn primary small" id="costApprove">Schválit vybrané</button><button type="button" class="btn ghost small danger" id="costReject">Zamítnout vybrané</button></div>`
+      : '<div class="empty-card">Nic nečeká na schválení.</div>';
+    const review = async (ids, decision) => {
+      if (!ids.length) { alert('Vyber položky.'); return; }
+      let note = '';
+      if (decision === 'reject') { note = prompt('Proč náklady neschvaluješ? (zaměstnanec to uvidí)', ''); if (note === null) return; }
+      try { await postJson('/api/admin/staff-expenses/review', { ids, decision, note }); showToast(decision === 'reject' ? 'Zamítnuto.' : 'Schváleno.'); reload(); } catch (error) { alert(error.message); }
+    };
+    $$('[data-cost-approve-all]', list).forEach((button) => button.onclick = () => review(button.dataset.costApproveAll.split(','), 'approve'));
+    $('#costApprove', list)?.addEventListener('click', () => review($$('.cost-check:checked', list).map((input) => input.value), 'approve'));
+    $('#costReject', list)?.addEventListener('click', () => review($$('.cost-check:checked', list).map((input) => input.value), 'reject'));
   }
 
   // Moje fotka: one photo per employee, approved by leadership before it shows anywhere
@@ -9395,6 +9584,7 @@
     { key: 'duty', label: 'Služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií ze služby.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Prémie ze služby'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
+    { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Opravy aut, tankování a letecké průkazy, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy). Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad']] },
     { key: 'certificates', label: 'Certifikáty', desc: 'Certifikáty o absolvování kurzu (např. první pomoc pro veřejnost). Vystavuje vedení nebo Chief oddělení, kterému je kurz přiřazený; absolvent ho otevře na odkazu bez přihlášení.', tabs: [['list', 'Vystavené'], ['new', 'Nový certifikát'], ['courses', 'Kurzy']] },
     { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
     { key: 'web', label: 'Veřejný web', desc: 'Veřejné stránky nemocnice (bez přihlášení): přihlášky, stížnosti a zprávy od lidí zvenku, aktuality, vedení, oddělení a texty.', tabs: [['applications', 'Přihlášky'], ['complaints', 'Stížnosti a pochvaly'], ['messages', 'Zprávy'], ['news', 'Aktuality'], ['people', 'Vedení a oddělení'], ['positions', 'Volná místa'], ['texts', 'Texty a kontakty']] },
@@ -9457,7 +9647,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['leaves', 'activitycheck', 'departments', 'staffphotos']],
-    ['Služba', ['duty', 'msu', 'bonuses', 'finance', 'contracts', 'certificates']],
+    ['Služba', ['duty', 'msu', 'bonuses', 'staffexpenses', 'finance', 'contracts', 'certificates']],
     ['Veřejnost', ['web']],
     ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
   ];
@@ -9949,6 +10139,7 @@
     else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
     else if (state.adminTab === 'certificates') await renderCertificatesAdmin(section);
     else if (state.adminTab === 'staffphotos') await renderStaffPhotosAdmin();
+    else if (state.adminTab === 'staffexpenses') await renderStaffExpensesAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'web') await renderPublicWebAdmin(section);
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
@@ -16624,7 +16815,7 @@
         state.adminSub = sub;
         return renderSpecial('admin');
       }
-      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'newsroom' || hash === 'duty' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
+      if (hash === 'xabcde' || hash === 'als' || hash === 'meds' || hash === 'badges' || hash === 'halloffame' || hash === 'bookmarks' || hash === 'notes' || hash === 'sources' || hash === 'help' || hash === 'admin' || hash === 'settings' || hash === 'staff' || hash === 'board' || hash === 'promotions' || hash === 'changelog' || hash === 'rules' || hash === 'uniforms' || hash === 'mytests' || hash === 'scenarios' || hash === 'myactivity' || hash === 'mybonuses' || hash === 'newsroom' || hash === 'costs' || hash === 'duty' || hash === 'practice' || hash === 'leave' || hash === 'vehicles' || hash === 'pricing' || hash === 'msu' || hash === 'me') return renderSpecial(hash);
       routeHome();
     };
 

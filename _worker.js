@@ -2,6 +2,7 @@ import { createPublicSite } from './public-site.js';
 import { createDuty } from './duty.js';
 import { createCertificates } from './certificates.js';
 import { createStaffPhotos } from './staff-photos.js';
+import { createStaffExpenses } from './staff-expenses.js';
 const API = 'https://discord.com/api/v10';
 const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -24,6 +25,8 @@ let dutyInstance = null;
 // Zápis do služby (duty.js)
 let certificatesInstance = null;
 let staffPhotosInstance = null;
+let staffExpensesInstance = null;
+const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
@@ -367,6 +370,9 @@ async function route(request, env) {
   // fotky zaměstnanců (nahraje každý sám, schvaluje vedení)
   const staffPhotoResponse = await staffPhotos().route(request, env, session, url);
   if (staffPhotoResponse) return staffPhotoResponse;
+  // náklady zaměstnanců (opravy, tankování, průkazy)
+  const staffExpenseResponse = await staffExpenses().route(request, env, session, url);
+  if (staffExpenseResponse) return staffExpenseResponse;
   // aktuality na veřejný web: redaktoři (Discord role) + vedení
   const newsroom = await publicSite().newsroomRoute(request, env, session, url);
   if (newsroom) return newsroom;
@@ -12550,7 +12556,7 @@ async function deleteCoronerPhoto(request, env, session) {
 // Admin-only ledger of money in and out on top of the automatic in-game
 // salary. The week starts on a day the super admin picks (bot_config
 // 'finance_week_start', default Monday). Amounts are whole dollars.
-const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', other: 'Jiné' };
+const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', reimbursement: 'Proplacení nákladů zaměstnanci', other: 'Jiné' };
 // money coming in — same ledger, direction 'in'
 const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', donation: 'Dar', income_other: 'Jiný příjem' };
 const FINANCE_LABELS = { ...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES };
@@ -12698,8 +12704,14 @@ async function deleteExpense(request, env, session) {
   if (!isSuperAdmin(session) && await env.DB.prepare('SELECT 1 AS x FROM bonuses WHERE expense_id = ?1').bind(row.id).first()) {
     return json({ ok: false, error: 'Tenhle výdaj je vyplacená prémie — smazat ho (a zrušit vyplacení) může jen super admin.' }, 403);
   }
+  if (!isSuperAdmin(session) && await env.DB.prepare("SELECT 1 AS x FROM staff_expenses WHERE expense_id = ?1 AND status = 'paid'").bind(row.id).first()) {
+    return json({ ok: false, error: 'Tenhle výdaj je výplata nákladů zaměstnanci — smazat ho (a vrátit náklady mezi nevyplacené) může jen super admin.' }, 403);
+  }
   await env.DB.batch([
     env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.id),
+    // employee costs paid out through this expense go back to "to pay"
+    env.DB.prepare("UPDATE staff_expenses SET status = 'reimbursed', paid_at = NULL, paid_by_name = NULL, expense_id = NULL, updated_at = ?2 WHERE expense_id = ?1 AND status = 'paid'").bind(row.id, new Date().toISOString()),
+    env.DB.prepare("UPDATE staff_expenses SET expense_id = NULL WHERE expense_id = ?1").bind(row.id),
     // a bonus paid through this expense goes back to "not paid"
     env.DB.prepare('UPDATE bonuses SET paid_on = NULL, paid_by_name = NULL, expense_id = NULL, updated_at = ?2 WHERE expense_id = ?1').bind(row.id, new Date().toISOString()),
   ]);
