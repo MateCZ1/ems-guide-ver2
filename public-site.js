@@ -668,6 +668,51 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return result.ok ? done(`✅ **Termín je domluvený: ${interviewWhen(result.slot)}.** Těšíme se na vás.`) : whisper(result.error);
   }
 
+  // ---------- interview slots for EMS applications (like the meeting slots above) ----------
+  const interviewSlotsOf = (app) => { try { return (JSON.parse(app.interview_slots || '[]') || []).filter((slot) => MEETING_RE.test(slot)); } catch { return []; } };
+  // slots offered and none picked yet
+  const interviewOpen = (app) => app.status === 'interview' && interviewSlotsOf(app).length > 0 && !app.interview_at;
+  const INTERVIEW_PICK = 'interview:pick:';
+  async function removeInterviewEvent(env, app) {
+    if (!app.interview_event_id) return;
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM calendar_signups WHERE event_id = ?1').bind(app.interview_event_id),
+      env.DB.prepare('DELETE FROM calendar_events WHERE id = ?1').bind(app.interview_event_id),
+    ]);
+  }
+  // the applicant picked slot `index`: into the interviewer's calendar, tell leadership
+  async function confirmInterviewSlot(env, app, index) {
+    const slot = interviewSlotsOf(app)[index];
+    if (!interviewOpen(app) || !slot) return { ok: false, error: 'Tenhle termín už vybrat nejde.' };
+    const startsAt = pragueToIso(slot);
+    if (startsAt <= nowIso()) return { ok: false, error: 'Tenhle termín už proběhl.' };
+    const at = nowIso();
+    const interviewer = app.interview_by_id ? String(app.interview_by_id) : null;
+    const eventId = interviewer ? crypto.randomUUID() : null;
+    const statements = [env.DB.prepare("UPDATE public_applications SET interview_at = ?2, interview_response = 'confirmed', interview_response_note = NULL, interview_response_at = ?3, interview_event_id = ?4 WHERE id = ?1").bind(app.id, slot, at, eventId)];
+    if (interviewer) {
+      statements.unshift(
+        env.DB.prepare(`INSERT INTO calendar_events (id, title, description, location, starts_at, ends_at, department_id, capacity, created_by_id, created_by_name, created_at, audience, audience_label, mandatory)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, ?7, ?8, ?9, ?10, ?11, 0)`).bind(eventId, `Pohovor: ${app.name}${app.position_title ? ` (${app.position_title})` : ''}`.slice(0, 120),
+          `Pohovor s uchazečem z webu. ID přihlášky ${app.code}.\nPřihláška: ${h.siteLink(env, 'admin/web/applications')}`, app.interview_place, startsAt, new Date(Date.parse(startsAt) + 3600e3).toISOString(),
+          interviewer, app.interview_by_name, at, JSON.stringify({ tags: [], departments: [], chiefs: [], people: [interviewer] }), app.interview_by_name || 'vedení'),
+        env.DB.prepare('INSERT OR IGNORE INTO calendar_signups (event_id, discord_id, member_name, created_at) VALUES (?1, ?2, ?3, ?4)').bind(eventId, interviewer, app.interview_by_name, at),
+      );
+    }
+    await env.DB.batch(statements);
+    await tellAdmins(env, 'public_application', `${app.name} si vybral/a termín pohovoru: ${interviewWhen(slot)}.`, 'admin/web/applications', `✅ **${app.name}** si vybral/a termín pohovoru: ${interviewWhen(slot)}`);
+    if (interviewer) await h.notify(env, interviewer, 'public_application', `📅 Pohovor s ${app.name}: ${interviewWhen(slot)} — je v tvém kalendáři.`, `calendar/${eventId}`);
+    return { ok: true, slot };
+  }
+  async function declineInterviewSlots(env, app, note) {
+    if (!interviewOpen(app)) return { ok: false, error: 'Termíny už nejsou aktuální.' };
+    const text = String(note || '').trim().slice(0, 300);
+    if (text.length < 3) return { ok: false, error: 'Napište prosím, kdy byste mohli.' };
+    await env.DB.prepare("UPDATE public_applications SET interview_response = 'reschedule', interview_response_note = ?2, interview_response_at = ?3 WHERE id = ?1").bind(app.id, text, nowIso()).run();
+    await tellAdmins(env, 'public_application', `${app.name} nemůže v žádném z navržených termínů pohovoru: ${text}`, 'admin/web/applications', `🔄 **${app.name}** nemůže v žádném z navržených termínů pohovoru: „${text}“`);
+    return { ok: true };
+  }
+
   // ---------- intranet API: a department's public forms ----------
   const formSummaryRow = (row, counts) => ({ id: row.id, title: row.title, description: row.description || '', accepting: Boolean(row.accepting), questions: (() => { try { return publicQuestions(JSON.parse(row.questions || '[]')).filter((q) => q.type !== 'section').length; } catch { return 0; } })(), responses: counts?.n || 0, waiting: counts?.waiting || 0, updatedAt: row.updated_at, updatedBy: row.updated_by_name || row.created_by_name || '' });
   const responseView = (row) => {
@@ -957,6 +1002,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const open = (mine || []).find((a) => ['new', 'review', 'interview'].includes(a.status));
     const v = (k) => esc(values[k] || '');
     const history = (mine || []).length ? `<div class="ph-card ph-my-entries"><h3>Vaše přihlášky</h3><ul>${mine.map((a) => `<li><p class="ph-status-line"><span class="ph-pill s-${esc(a.status)}">${esc(APPLICATION_STATUS[a.status] || a.status)}</span><span>${esc(a.position_title || 'Obecná přihláška')} · podáno ${esc(czDate(a.created_at))} · ID ${esc(a.code)}</span></p>
+      ${interviewOpen(a) && a.interview_response !== 'reschedule' ? `<p class="ph-reply"><a class="ph-link" href="/stav?kod=${encodeURIComponent(a.code)}">📅 Navrhli jsme vám termíny pohovoru — vyberte jeden →</a></p>` : ''}
       ${a.status === 'interview' && a.interview_at ? `<p class="ph-reply"><b>Pohovor:</b> ${esc(interviewWhen(a.interview_at))}${a.interview_place ? `, ${esc(a.interview_place)}` : ''}${a.interview_response === 'confirmed' ? ' — potvrzeno' : a.interview_response === 'reschedule' ? ' — požádali jste o jiný termín' : ''}</p>` : ''}
       ${a.reply ? `<p class="ph-reply"><b>Odpověď nemocnice:</b> ${nl2br(a.reply)}</p>` : ''}</li>`).join('')}</ul></div>` : '';
     const formHtml = sent ? `<div class="ph-success" role="status"><h2>Přihláška odeslána</h2><p>Děkujeme za zájem. Termín pohovoru i výsledek najdete pod svým ID.</p>${requestIdBox(sent, 'přihlášky')}</div>`
@@ -1016,13 +1062,30 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       <div class="ph-slots">${slots.map((slot, i) => `<form method="post" action="/stav/termin"><input type="hidden" name="kod" value="${esc(row.code)}"><input type="hidden" name="slot" value="${i}">${token}<button class="ph-btn ghost" type="submit">${esc(interviewWhen(slot))}</button></form>`).join('')}</div>
       <details class="ph-none"><summary>Žádný z termínů se mi nehodí</summary><form method="post" action="/stav/termin" class="ph-form"><input type="hidden" name="kod" value="${esc(row.code)}"><input type="hidden" name="slot" value="none">${field('Kdy byste mohli?', '<input name="note" maxlength="300" required placeholder="např. všední dny po 18:00">')}${token}<button class="ph-btn small" type="submit">Odeslat</button></form></details></div>`;
   }
+  async function interviewBlock(env, app) {
+    if (interviewOpen(app)) {
+      if (app.interview_response === 'reschedule') return `<div class="ph-meeting"><h3>Pohovor</h3><p>Napsali jste, že se vám navržené termíny nehodí${app.interview_response_note ? ` („${esc(app.interview_response_note)}“)` : ''}. Navrhneme nové — objeví se tady.</p></div>`;
+      const token = await protectFields(env, 'meeting');
+      return `<div class="ph-meeting"><h3>Vyberte termín pohovoru</h3>${app.interview_place ? `<p>📍 ${esc(app.interview_place)}</p>` : ''}
+        <div class="ph-slots">${interviewSlotsOf(app).map((slot, i) => `<form method="post" action="/stav/termin"><input type="hidden" name="kod" value="${esc(app.code)}"><input type="hidden" name="slot" value="${i}">${token}<button class="ph-btn ghost" type="submit">${esc(interviewWhen(slot))}</button></form>`).join('')}</div>
+        <details class="ph-none"><summary>Žádný z termínů se mi nehodí</summary><form method="post" action="/stav/termin" class="ph-form"><input type="hidden" name="kod" value="${esc(app.code)}"><input type="hidden" name="slot" value="none">${field('Kdy byste mohli?', '<input name="note" maxlength="300" required placeholder="např. všední dny po 18:00">')}${token}<button class="ph-btn small" type="submit">Odeslat</button></form></details></div>`;
+    }
+    if (!app.interview_at) return '';
+    return `<div class="ph-meeting done"><h3>Pohovor</h3><p><b>${esc(interviewWhen(app.interview_at))}</b>${app.interview_place ? `, ${esc(app.interview_place)}` : ''}</p>${app.interview_response === 'confirmed' ? '<p class="ph-muted">Termín je domluvený.</p>' : ''}</div>`;
+  }
   async function postMeetingPick(request, env) {
     const data = await readForm(request);
     const code = String(data.get('kod') || '').trim().toUpperCase().slice(0, 12);
     const url = new URL(`/stav?kod=${encodeURIComponent(code)}`, request.url);
     const guard = await guardForm(request, env, 'meeting', data);
-    const row = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code) ? await env.DB.prepare('SELECT * FROM public_form_responses WHERE code = ?1').bind(code).first() : null;
-    if (!guard && row) {
+    const valid = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code);
+    const app = valid ? await env.DB.prepare('SELECT * FROM public_applications WHERE code = ?1').bind(code).first() : null;
+    const row = valid && !app ? await env.DB.prepare('SELECT * FROM public_form_responses WHERE code = ?1').bind(code).first() : null;
+    if (!guard && app) {
+      const slot = String(data.get('slot') || '');
+      const result = slot === 'none' ? await declineInterviewSlots(env, app, data.get('note')) : await confirmInterviewSlot(env, app, Number(slot));
+      if (!result.ok) url.searchParams.set('chyba', result.error);
+    } else if (!guard && row) {
       const slot = String(data.get('slot') || '');
       const result = slot === 'none' ? await declineMeeting(env, row, data.get('note')) : await confirmMeeting(env, row, Number(slot));
       if (!result.ok) url.searchParams.set('chyba', result.error);
@@ -1050,7 +1113,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     <p class="ph-status-kind">${esc(found.what)}${found.detail ? ` <span>· ${esc(found.detail)}</span>` : ''}</p>
     <p class="ph-status-line"><span class="ph-pill s-${esc(STATUS_PILL[found.status] || found.status)}">${esc(found.label || found.status)}</span><span>podáno ${esc(czDate(row.created_at))}${updated && updated !== row.created_at ? ` · aktualizováno ${esc(czDate(updated))}` : ''}</span></p>
     ${found.kind === 'form' && row.meeting_status ? await meetingBlock(env, row) : ''}
-    ${found.kind === 'career' && row.status === 'interview' && row.interview_at ? `<p><b>Pohovor:</b> ${esc(interviewWhen(row.interview_at))}${row.interview_place ? `, ${esc(row.interview_place)}` : ''}</p>` : ''}
+    ${found.kind === 'career' && row.status === 'interview' ? await interviewBlock(env, row) : ''}
     ${row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : '<p class="ph-muted">Zatím bez odpovědi. Jakmile ji napíšeme, objeví se tady.</p>'}</div>` : ''}
 </div></section>`;
     return privateRespond(page(env, settings, { title: 'Stav žádosti', path: '/stav', body }));
@@ -1454,7 +1517,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       return h.json({
         ok: true, statuses: APPLICATION_STATUS,
         items: (results || []).map((r) => ({ id: r.id, code: r.code, position: r.position_title || '', name: r.name, age: r.age, discord: r.discord, discordId: r.discord_id || '', phone: r.phone || '', experience: r.experience || '', motivation: r.motivation, availability: r.availability || '', status: r.status, reply: r.reply || '', note: r.internal_note || '', createdAt: r.created_at, updatedAt: r.updated_at, updatedBy: r.updated_by_name || '',
-          interviewAt: r.interview_at || '', interviewPlace: r.interview_place || '', interviewResponse: r.interview_response || '', interviewResponseNote: r.interview_response_note || '', interviewResponseAt: r.interview_response_at || '', dmStatus: r.dm_status || '' })),
+          interviewAt: r.interview_at || '', interviewSlots: interviewSlotsOf(r), interviewBy: r.interview_by_name || '', interviewPlace: r.interview_place || '', interviewResponse: r.interview_response || '', interviewResponseNote: r.interview_response_note || '', interviewResponseAt: r.interview_response_at || '', dmStatus: r.dm_status || '' })),
       });
     }
     if (kind === 'complaints') {
@@ -1501,14 +1564,26 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     }
     let dm = null;
     if (kind === 'applications') {
-      const interviewAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(input.interviewAt || '')) ? String(input.interviewAt) : null;
+      // up to 3 interview slots (Prague time); the applicant picks one
+      const slots = [...new Set((Array.isArray(input.slots) ? input.slots : []).map(String).filter((slot) => MEETING_RE.test(slot)))].slice(0, 3);
       const interviewPlace = String(input.interviewPlace || '').trim().slice(0, 200) || null;
-      if (status === 'interview' && input.sendDm && !interviewAt) return h.json({ ok: false, error: 'Vyplň datum a čas pohovoru.' }, 400);
-      const moved = interviewAt !== (row.interview_at || null) || interviewPlace !== (row.interview_place || null);
-      await env.DB.prepare(`UPDATE public_applications SET interview_at = ?2, interview_place = ?3${moved ? ', interview_response = NULL, interview_response_note = NULL, interview_response_at = NULL' : ''} WHERE id = ?1`).bind(row.id, interviewAt, interviewPlace).run();
+      const oldSlots = interviewSlotsOf(row);
+      // an older application with one agreed time and no slots: unchanged form = keep it
+      const legacy = !oldSlots.length && row.interview_at && slots.length === 1 && slots[0] === row.interview_at;
+      const changed = !legacy && (JSON.stringify(slots) !== JSON.stringify(oldSlots) || interviewPlace !== (row.interview_place || null));
+      if (changed && slots.some((slot) => pragueToIso(slot) <= nowIso())) return h.json({ ok: false, error: 'Termíny pohovoru musí být v budoucnu.' }, 400);
+      if (status === 'interview' && input.sendDm && !slots.length) return h.json({ ok: false, error: 'Zadej aspoň jeden termín pohovoru.' }, 400);
+      let current = row;
+      if (changed) {
+        await removeInterviewEvent(env, row);
+        await env.DB.prepare(`UPDATE public_applications SET interview_slots = ?2, interview_place = ?3, interview_by_id = ?4, interview_by_name = ?5, interview_at = NULL, interview_event_id = NULL,
+            interview_response = NULL, interview_response_note = NULL, interview_response_at = NULL WHERE id = ?1`)
+          .bind(row.id, slots.length ? JSON.stringify(slots) : null, interviewPlace, slots.length ? String(session.sub) : null, slots.length ? who : null).run();
+        current = { ...row, interview_slots: slots.length ? JSON.stringify(slots) : null, interview_place: interviewPlace, interview_at: null, interview_by_id: String(session.sub), interview_by_name: who };
+      }
       if (input.sendDm) {
         if (!row.discord_id) return h.json({ ok: false, error: 'Přihláška nemá ověřené online ID — ozvi se uchazeči ručně.' }, 400);
-        dm = await sendApplicationDm(env, { ...row, status, reply, interview_at: interviewAt, interview_place: interviewPlace });
+        dm = await sendApplicationDm(env, { ...current, status, reply });
         await env.DB.prepare('UPDATE public_applications SET dm_status = ?2 WHERE id = ?1').bind(row.id, dm.ok ? 'sent' : String(dm.error || 'nedoručeno').slice(0, 200)).run();
       }
     }
@@ -1536,7 +1611,34 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   async function sendApplicationDm(env, app) {
     const greeting = `Dobrý den, ${app.name},`;
     const job = app.position_title ? ` na pozici **${app.position_title}**` : '';
-    if (app.status === 'interview') {
+    const slots = interviewSlotsOf(app);
+    if (app.status === 'interview' && slots.length && !app.interview_at) {
+      const numbers = ['1️⃣', '2️⃣', '3️⃣'];
+      const text = [
+        `🏥 **${SITE_NAME} — pozvánka na pohovor**`,
+        `${greeting} děkujeme za vaši přihlášku${job}. Rádi bychom vás pozvali na osobní pohovor. Vyberte prosím jeden z termínů:`,
+        ...slots.map((slot, i) => `${numbers[i]} **${interviewWhen(slot)}**`),
+        app.interview_place ? `📍 ${app.interview_place}` : '',
+        app.reply ? `\n${app.reply}` : '',
+        statusLine(env, app.code),
+      ].filter(Boolean).join('\n');
+      const buttons = [{ type: 1, components: [
+        ...slots.map((slot, i) => ({ type: 2, style: 1, label: interviewWhen(slot).slice(0, 80), custom_id: `${INTERVIEW_PICK}${app.id}:${i}` })),
+        { type: 2, style: 2, label: 'Nehodí se mi', custom_id: `${INTERVIEW_OTHER}${app.id}` },
+      ] }];
+      return h.sendDiscordDm(env, app.discord_id, text, buttons);
+    }
+    if (app.status === 'interview' && app.interview_at && app.interview_response === 'confirmed') {
+      const text = [
+        `🏥 **${SITE_NAME} — pohovor**`,
+        `${greeting} termín vašeho pohovoru${job} je domluvený:`,
+        `📅 **${interviewWhen(app.interview_at)}**${app.interview_place ? `\n📍 ${app.interview_place}` : ''}`,
+        app.reply ? `\n${app.reply}` : '',
+        statusLine(env, app.code),
+      ].filter(Boolean).join('\n');
+      return h.sendDiscordDm(env, app.discord_id, text);
+    }
+    if (app.status === 'interview' && app.interview_at) {
       const text = [
         `🏥 **${SITE_NAME} — pozvánka na pohovor**`,
         `${greeting} děkujeme za vaši přihlášku${job}. Rádi bychom vás pozvali na osobní pohovor:`,
@@ -1564,10 +1666,27 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   async function interviewInteraction(env, interaction) {
     const customId = String(interaction.data?.custom_id || '');
     const whisper = (content) => ({ type: 4, data: { content, flags: 64 } });
-    const id = customId.replace(/^interview:(ok|other|note):/, '');
+    const id = customId.replace(/^interview:(ok|other|note|pick):/, '').split(':')[0];
     const user = interaction.user || interaction.member?.user || {};
     const app = await env.DB.prepare('SELECT * FROM public_applications WHERE id = ?1').bind(id).first();
     if (!app || String(app.discord_id) !== String(user.id || '')) return whisper('Tahle pozvánka už neplatí.');
+    const base0 = String(interaction.message?.content || '');
+    const done = (line) => ({ type: 7, data: { content: `${base0}\n\n${line}`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } } });
+    // slots: pick one, or say none fits
+    if (interviewSlotsOf(app).length && (customId.startsWith(INTERVIEW_PICK) || !app.interview_at)) {
+      if (!interviewOpen(app)) return done(app.interview_at ? `✅ Termín pohovoru je domluvený: **${interviewWhen(app.interview_at)}**.` : 'Termíny už nejsou aktuální.');
+      if (customId.startsWith(INTERVIEW_PICK)) {
+        const result = await confirmInterviewSlot(env, app, Number(customId.split(':').pop()));
+        return result.ok ? done(`✅ **Termín pohovoru je domluvený: ${interviewWhen(result.slot)}.** Těšíme se na vás.`) : whisper(result.error);
+      }
+      if (customId.startsWith(INTERVIEW_OTHER)) {
+        return { type: 9, data: { custom_id: `${INTERVIEW_NOTE}${app.id}`, title: 'Žádný termín se mi nehodí', components: [{ type: 1, components: [
+          { type: 4, custom_id: 'times', style: 2, label: 'Kdy byste mohli?', placeholder: 'např. čtvrtek po 19:00 nebo víkend odpoledne', min_length: 3, max_length: 300, required: true },
+        ] }] } };
+      }
+      const result = await declineInterviewSlots(env, app, interaction.data?.components?.[0]?.components?.[0]?.value);
+      return result.ok ? done('🔄 **Napsali jste, že se vám termíny nehodí.** Ozveme se s novými.') : whisper(result.error);
+    }
     if (app.status !== 'interview' || !app.interview_at) return { type: 7, data: { components: [] } };
     const when = interviewWhen(app.interview_at);
     const base = String(interaction.message?.content || '');
@@ -1596,6 +1715,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const table = { applications: 'public_applications', complaints: 'public_complaints', messages: 'public_messages' }[kind];
     const row = await env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?1`).bind(String((await body(request)).id || '')).first();
     if (!row) return h.json({ ok: false, error: 'Nenalezeno.' }, 404);
+    if (kind === 'applications') await removeInterviewEvent(env, row);
     await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?1`).bind(row.id).run();
     const what = kind === 'applications' ? `přihláška ${row.name}` : kind === 'complaints' ? `${row.kind === 'praise' ? 'pochvala' : 'stížnost'}${row.about_text ? ` (${row.about_text})` : ''}` : `zpráva ${row.name}: ${row.subject}`;
     await h.logActivity(env, session, `public.${kind}_delete`, `${row.code || ''} ${what}`.trim(), null);

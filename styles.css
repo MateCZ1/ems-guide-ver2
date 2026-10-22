@@ -4202,3 +4202,8 @@ html { scrollbar-gutter: stable; }
 .viewas-dialog p { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; }
 .viewas-dialog select { width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); color: var(--text); font: 600 14px var(--font); }
 .viewas-dialog-actions { display: flex; gap: 8px; margin-top: 14px; }
+
+/* přihlášky: termíny pohovoru */
+.pw-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 12px; margin: 0; padding: 0; border: 0; }
+.pw-slots legend { grid-column: 1 / -1; margin-bottom: 6px; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.pw-slots legend small { display: block; font-weight: 500; color: var(--subtle); }

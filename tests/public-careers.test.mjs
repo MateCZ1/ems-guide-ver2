@@ -109,48 +109,88 @@ test('Kariéra: bez přihlášení jen výzva k přihlášení online ID; přihl
   assert.equal(ctx.db.prepare(`SELECT COUNT(*) AS n FROM public_applications WHERE discord_id = '${APPLICANT}'`).get().n, 1);
 });
 
-test('pozvánka na pohovor: bot pošle DM s tlačítky, uchazeč potvrdí nebo si řekne o jiný termín, správci se to dozví', async () => {
+test('pozvánka na pohovor: až 3 termíny, uchazeč jeden vybere (tlačítkem i na webu) a pohovor se zapíše do kalendáře; správci se to dozví', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
   const { cookie } = await applicantLogin(ctx);
   await submit(ctx, '/kariera', APPLY, cookie);
-  const { id } = ctx.db.prepare('SELECT id FROM public_applications').get();
+  const { id, code } = ctx.db.prepare('SELECT id, code FROM public_applications').get();
+  const day = (offset) => new Date(Date.now() + offset * 86400e3).toISOString().slice(0, 10);
+  const slots = [`${day(2)}T18:00`, `${day(3)}T19:30`, `${day(4)}T17:00`];
 
   assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'interview', sendDm: true })).status, 400, 'bez termínu ne');
-  const invited = await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'interview', interviewAt: '2026-10-23T18:00', interviewPlace: 'recepce Pillbox Hill', reply: 'Vezměte si občanku.', sendDm: true });
-  assert.equal(invited.status, 200);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'interview', slots: ['2020-01-01T10:00'], sendDm: true })).status, 400, 'ne v minulosti');
+  const invited = await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'interview', slots, interviewPlace: 'recepce Pillbox Hill', reply: 'Vezměte si občanku.', sendDm: true });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
   assert.equal(invited.body.dm.ok, true);
   const dm = ctx.sent.find((m) => m.channel === `dm-${APPLICANT}`);
   assert.match(dm.content, /pozvánka na pohovor/);
-  assert.match(dm.content, /pátek 23\. října v 18:00/);
+  assert.match(dm.content, /Vyberte prosím jeden z termínů/);
+  assert.match(dm.content, /recepce Pillbox Hill/);
   assert.match(dm.content, /Vezměte si občanku/);
-  assert.match(dm.content, /ID požadavku \*\*[A-Z0-9]{4}-[A-Z0-9]{4}\*\*/);
   const buttons = dm.components[0].components.map((b) => b.custom_id);
-  assert.deepEqual(buttons, [`interview:ok:${id}`, `interview:other:${id}`]);
-  assert.match((await visit(ctx, '/kariera', { cookie })).text, /Pohovor:<\/b> pátek 23\. října v 18:00, recepce Pillbox Hill/);
+  assert.deepEqual(buttons, [`interview:pick:${id}:0`, `interview:pick:${id}:1`, `interview:pick:${id}:2`, `interview:other:${id}`]);
+  assert.match((await visit(ctx, '/kariera', { cookie })).text, /vyberte jeden/);
+  assert.match((await visit(ctx, `/stav?kod=${code}`)).text, /Vyberte termín pohovoru/);
 
   const click = await interactions(ctx);
   const message = { content: dm.content };
-  const stranger = await click({ type: 3, user: { id: '999999999999' }, message, data: { custom_id: `interview:ok:${id}` } });
+  const stranger = await click({ type: 3, user: { id: '999999999999' }, message, data: { custom_id: `interview:pick:${id}:1` } });
   assert.match(stranger.data.content, /už neplatí/);
-  const ok = await click({ type: 3, user: { id: APPLICANT }, message, data: { custom_id: `interview:ok:${id}` } });
-  assert.equal(ok.type, 7);
-  assert.match(ok.data.content, /Termín jste potvrdili/);
-  assert.deepEqual(ok.data.components, []);
-  assert.equal(ctx.db.prepare('SELECT interview_response FROM public_applications').get().interview_response, 'confirmed');
-  assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '100' AND message LIKE '%potvrdil%'").get());
-
+  // none fits → leadership hears what would
   const modal = await click({ type: 3, user: { id: APPLICANT }, message, data: { custom_id: `interview:other:${id}` } });
   assert.equal(modal.type, 9);
   const other = await click({ type: 5, user: { id: APPLICANT }, message, data: { custom_id: `interview:note:${id}`, components: [{ type: 1, components: [{ type: 4, custom_id: 'times', value: 'čtvrtek po 19:00' }] }] } });
-  assert.match(other.data.content, /jiný termín:\*\* čtvrtek po 19:00/);
-  const list = (await call(ctx, admin, 'GET', '/api/admin/public/applications')).body.items[0];
+  assert.match(other.data.content, /termíny nehodí/);
+  let list = (await call(ctx, admin, 'GET', '/api/admin/public/applications')).body.items[0];
   assert.equal(list.interviewResponse, 'reschedule');
   assert.equal(list.interviewResponseNote, 'čtvrtek po 19:00');
-  // a new date clears the old answer
-  await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'interview', interviewAt: '2026-10-22T19:30', sendDm: true });
+  assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '100' AND message LIKE '%nemůže%'").get());
+
+  // new slots clear the old answer; the applicant picks the second one
+  await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'interview', slots: slots.slice(1), interviewPlace: 'recepce Pillbox Hill', sendDm: true });
   assert.equal(ctx.db.prepare('SELECT interview_response FROM public_applications').get().interview_response, null);
+  const picked = await click({ type: 3, user: { id: APPLICANT }, message, data: { custom_id: `interview:pick:${id}:1` } });
+  assert.equal(picked.type, 7);
+  assert.match(picked.data.content, /Termín pohovoru je domluvený/);
+  assert.deepEqual(picked.data.components, []);
+  const row = ctx.db.prepare('SELECT interview_at, interview_response, interview_event_id FROM public_applications').get();
+  assert.equal(row.interview_at, slots[2]);
+  assert.equal(row.interview_response, 'confirmed');
+  const event = ctx.db.prepare('SELECT title, created_by_id FROM calendar_events WHERE id = ?').get(row.interview_event_id);
+  assert.match(event.title, /^Pohovor: /);
+  assert.equal(event.created_by_id, '100', 'v kalendáři toho, kdo termíny navrhl');
+  assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '100' AND message LIKE '%vybral%'").get());
+  list = (await call(ctx, admin, 'GET', '/api/admin/public/applications')).body.items[0];
+  assert.equal(list.interviewAt, slots[2]);
+  assert.match((await visit(ctx, `/stav?kod=${code}`)).text, /Termín je domluvený/);
+  const again = await click({ type: 3, user: { id: APPLICANT }, message, data: { custom_id: `interview:pick:${id}:0` } });
+  assert.match(again.data.content, /je domluvený/, 'druhý výběr už nic nemění');
+  assert.equal(ctx.db.prepare('SELECT interview_at FROM public_applications').get().interview_at, slots[2]);
+
   // accepted with a message
-  await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'accepted', reply: 'Vítejte v týmu!', sendDm: true });
+  await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'accepted', reply: 'Vítejte v týmu!', slots: [slots[2]], sendDm: true });
   assert.ok(ctx.sent.some((m) => m.channel === `dm-${APPLICANT}` && /Přijat\/a/.test(m.content) && /Vítejte v týmu/.test(m.content)));
+});
+
+test('termín pohovoru jde vybrat i na webu pod ID přihlášky', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const { cookie } = await applicantLogin(ctx);
+  await submit(ctx, '/kariera', APPLY, cookie);
+  const { id, code } = ctx.db.prepare('SELECT id, code FROM public_applications').get();
+  const slot = `${new Date(Date.now() + 2 * 86400e3).toISOString().slice(0, 10)}T18:00`;
+  await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'interview', slots: [slot] });
+  const page = await visit(ctx, `/stav?kod=${code}`);
+  const token = page.text.match(/name="t" value="([^"]+)"/)?.[1];
+  assert.ok(token, 'formulář výběru termínu');
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10000;
+  try {
+    const sent = await visit(ctx, '/stav/termin', { method: 'POST', form: { kod: code, slot: '0', t: token, website: '' } });
+    assert.equal(sent.status, 303);
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(ctx.db.prepare('SELECT interview_at FROM public_applications').get().interview_at, slot);
 });

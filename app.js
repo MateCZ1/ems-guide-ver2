@@ -9568,7 +9568,7 @@
     }
     const statuses = data.statuses || { new: 'Nová', done: 'Vyřízená' };
     const intro = {
-      applications: 'Přihlášky ze stránky <b>Kariéra</b> (uchazeč je přihlášený svým online ID). Stav, termín pohovoru a odpověď uvidí na webu pod ID požadavku. Kdo se dobrovolně připojil na server s oznámeními, dostane od bota i soukromou zprávu — u pozvánky s tlačítky pro potvrzení termínu. Interní poznámka zůstává jen tady.',
+      applications: 'Přihlášky ze stránky <b>Kariéra</b> (uchazeč je přihlášený svým online ID). Stav, termín pohovoru a odpověď uvidí na webu pod ID požadavku. Kdo se dobrovolně připojil na server s oznámeními, dostane od bota i soukromou zprávu — u pozvánky na pohovor s tlačítky pro výběr z navržených termínů (vybrat jde i na webu pod ID přihlášky). Interní poznámka zůstává jen tady.',
       complaints: 'Stížnosti a pochvaly z veřejného webu. Stav a odpověď uvidí autor pod ID požadavku; přihlášenému autorovi jde poslat i oznámení. Stížnost na konkrétního zaměstnance jde jedním klikem zapsat do disciplinárky.',
       messages: 'Zprávy pro vedení z kontaktního formuláře. Odpověď uvidí autor na webu pod ID požadavku; přihlášenému autorovi jde poslat i oznámení. Jinak odpovídej na kontakt, který uvedl.',
     }[kind];
@@ -9583,9 +9583,13 @@
         : `<p>${escapeHtml(row.body)}</p>`;
       const controls = `<form class="pw-controls pw-form" data-pw-item="${escapeHtml(row.id)}">
             <label>Stav<select name="status">${Object.entries(statuses).map(([key, label]) => `<option value="${key}"${row.status === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
-            ${kind === 'applications' ? `<label>Termín pohovoru<input type="datetime-local" name="interviewAt" value="${escapeHtml(row.interviewAt)}"></label>
+            ${kind === 'applications' ? `<fieldset class="wide pw-slots"><legend>Termíny pohovoru <small>až 3 — uchazeč si jeden vybere (ve zprávě od bota nebo na webu pod ID přihlášky) a pohovor se ti zapíše do kalendáře</small></legend>
+              ${[0, 1, 2].map((i) => `<label>Termín ${i + 1}<input type="datetime-local" name="slot" value="${escapeHtml((row.interviewSlots.length ? row.interviewSlots : row.interviewAt ? [row.interviewAt] : [])[i] || '')}"></label>`).join('')}
+            </fieldset>
             <label>Místo <small>nepovinné</small><input name="interviewPlace" maxlength="200" value="${escapeHtml(row.interviewPlace)}" placeholder="např. recepce Pillbox Hill"></label>
-            ${row.interviewResponse ? `<p class="wide pw-linked">${row.interviewResponse === 'confirmed' ? '✅ Uchazeč termín potvrdil' : `🔄 Uchazeč potřebuje jiný termín: „${escapeHtml(row.interviewResponseNote)}“`} (${escapeHtml(pwDate(row.interviewResponseAt))})</p>` : ''}` : ''}
+            ${row.interviewAt && row.interviewResponse === 'confirmed' ? `<p class="wide pw-linked">✅ Domluveno: <b>${escapeHtml(`${czDay(row.interviewAt.slice(0, 10))} ${row.interviewAt.slice(11, 16)}`)}</b>${row.interviewBy ? ` · navrhl/a ${escapeHtml(row.interviewBy)} (je v jeho/jejím kalendáři)` : ''} (${escapeHtml(pwDate(row.interviewResponseAt))})</p>`
+              : row.interviewResponse === 'reschedule' ? `<p class="wide pw-linked">🔄 Uchazeči se termíny nehodí: „${escapeHtml(row.interviewResponseNote)}“ (${escapeHtml(pwDate(row.interviewResponseAt))}) — navrhni nové.</p>`
+                : row.interviewSlots.length ? `<p class="wide pw-linked">⏳ Čeká se, až si uchazeč vybere termín${row.interviewBy ? ` (navrhl/a ${escapeHtml(row.interviewBy)})` : ''}.</p>` : ''}` : ''}
             <label class="wide">${kind === 'applications' ? 'Zpráva uchazeči' : 'Odpověď'} <small>uvidí ji na webu pod ID ${escapeHtml(row.code)}, s oznámením i v soukromé zprávě</small><textarea name="reply" maxlength="2000" rows="3">${escapeHtml(row.reply)}</textarea></label>
             ${kind === 'messages' ? '' : `<label class="wide">Interní poznámka <small>jen pro vedení</small><textarea name="note" maxlength="2000" rows="2">${escapeHtml(row.note)}</textarea></label>`}
             ${kind === 'complaints' && row.kind === 'complaint' ? (row.disciplineId
@@ -9593,7 +9597,7 @@
               : `<div class="wide pw-discipline"><span>Zapsat do disciplinárky:</span>
                   <select name="discordId" aria-label="Zaměstnanec"><option value="">— vyber zaměstnance —</option>${roster.map((m) => `<option value="${escapeHtml(m.discordId)}"${m.discordId === row.aboutDiscordId ? ' selected' : ''}>${escapeHtml(m.callsign)} ${escapeHtml(m.fullName)}</option>`).join('')}</select>
                   <select name="toDiscipline" aria-label="Typ záznamu"><option value="">nezapisovat</option><option value="note">jako poznámku</option><option value="reprimand">jako napomenutí</option><option value="warning">jako písemné varování</option></select></div>`) : ''}
-            <label class="wide pw-check"><input type="checkbox" name="sendDm"${row.discordId ? ' checked' : ' disabled'}> Poslat oznámení <small>${row.discordId ? `soukromá zpráva od bota — dojde jen tomu, kdo se připojil na server s oznámeními${kind === 'applications' ? '; u stavu „Pozvánka na pohovor“ s termínem a tlačítky pro potvrzení' : ''}` : 'odesílatel nebyl přihlášený online ID — stav uvidí jen podle ID'}${row.dmStatus ? ` · poslední: ${row.dmStatus === 'sent' ? 'doručeno' : `<b class="pw-dm-fail">nedoručeno</b>`}` : ''}</small></label>
+            <label class="wide pw-check"><input type="checkbox" name="sendDm"${row.discordId ? ' checked' : ' disabled'}> Poslat oznámení <small>${row.discordId ? `soukromá zpráva od bota — dojde jen tomu, kdo se připojil na server s oznámeními${kind === 'applications' ? '; u stavu „Pozvánka na pohovor“ s termíny a tlačítky pro výběr' : ''}` : 'odesílatel nebyl přihlášený online ID — stav uvidí jen podle ID'}${row.dmStatus ? ` · poslední: ${row.dmStatus === 'sent' ? 'doručeno' : `<b class="pw-dm-fail">nedoručeno</b>`}` : ''}</small></label>
             <div class="wide pw-save"><button type="submit" class="btn primary small">Uložit</button>${state.isSuperAdmin ? `<button type="button" class="btn ghost small danger" data-pw-delete-item="${escapeHtml(row.id)}">Smazat</button>` : ''}${row.updatedBy ? `<small>Naposledy upravil/a ${escapeHtml(row.updatedBy)} ${escapeHtml(pwDate(row.updatedAt))}</small>` : ''}</div>
           </form>`;
       return `<details class="pw-item"${row.status === 'new' ? ' open' : ''}>
@@ -9618,7 +9622,7 @@
       event.preventDefault();
       const f = event.currentTarget.elements;
       const payload = { id: form.dataset.pwItem, status: f.status.value, reply: f.reply.value, note: f.note?.value, sendDm: f.sendDm.checked };
-      if (kind === 'applications') Object.assign(payload, { interviewAt: f.interviewAt.value, interviewPlace: f.interviewPlace.value });
+      if (kind === 'applications') Object.assign(payload, { slots: [...form.querySelectorAll('[name="slot"]')].map((input) => input.value).filter(Boolean), interviewPlace: f.interviewPlace.value });
       if (f.toDiscipline?.value) {
         if (!f.discordId.value) { alert('Vyber zaměstnance, kterého se stížnost týká.'); return; }
         if (!confirm('Zapsat stížnost do disciplinárky vybraného zaměstnance?')) return;
