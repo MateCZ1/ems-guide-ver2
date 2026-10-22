@@ -6200,7 +6200,9 @@
             <button type="button" class="btn primary" id="invoiceCopy">Kopírovat fakturu</button>
             <button type="button" class="btn ghost" id="invoiceClear">Vymazat</button>
           </div>
+          <button type="button" class="btn ghost agency-record-btn" id="invoiceAgency">🛡 Zapsat jako ošetření složky</button>
           <small class="invoice-copied" id="invoiceCopied" role="status"></small>
+          <div id="agencyMine"></div>
         </aside>
         <button type="button" class="invoice-jump" id="invoiceJump" hidden></button>
       </div>`;
@@ -6236,6 +6238,7 @@
         renderInvoice();
       };
       $('#invoiceCopy').disabled = !lines.length;
+      $('#invoiceAgency').disabled = !lines.length;
       // On a phone the invoice sits under the whole list: keep the total in reach.
       const jump = $('#invoiceJump');
       jump.hidden = !lines.length;
@@ -6289,8 +6292,142 @@
         prompt('Zkopíruj fakturu (Ctrl+C):', text);
       }
     };
+    $('#invoiceAgency').onclick = () => openAgencyTreatmentDialog(renderInvoice());
     renderInvoice();
+    drawAgencyMine();
   }
+
+  // ---------- Ošetření složek (PD, GOV…) ----------
+  // The agency pays nothing; the government reimburses the material = a % of
+  // the price. Recorded from the invoice calculator; prices are taken from
+  // the price list on the server.
+  let agencyOptions = null;
+  async function loadAgencyOptions() {
+    agencyOptions = await fetchJson('/api/agency-treatments');
+    return agencyOptions;
+  }
+  async function drawAgencyMine() {
+    const box = $('#agencyMine');
+    if (!box) return;
+    let data;
+    try { data = await loadAgencyOptions(); } catch { box.innerHTML = ''; return; }
+    if (!box.isConnected || !data.mine.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<details class="agency-mine"><summary>Moje poslední zápisy ošetření složek (${data.mine.length})</summary>
+      <ul>${data.mine.map((item) => `<li><span><b>${escapeHtml(item.agencyLabel)} · ${escapeHtml(item.patientName)}</b><small>${escapeHtml(costDay(item.treatedOn))} · ${formatDollars(item.total)} · materiál ${formatDollars(item.material)} · ${escapeHtml(item.statusLabel)}</small></span>${item.canDelete ? `<button type="button" class="btn ghost small danger" data-agency-delete="${escapeHtml(item.id)}">Smazat</button>` : ''}</li>`).join('')}</ul>
+      <small>Svůj zápis smažeš do 24 hodin, později jen vedení.</small></details>`;
+    $$('[data-agency-delete]', box).forEach((button) => button.onclick = async () => {
+      if (!confirm('Smazat zápis ošetření?')) return;
+      try { await postJson('/api/agency-treatments', { id: button.dataset.agencyDelete }, 'DELETE'); showToast('Zápis smazán.'); drawAgencyMine(); } catch (error) { alert(error.message); }
+    });
+  }
+  async function openAgencyTreatmentDialog({ lines, subtotal }) {
+    if (!lines.length) return;
+    let data;
+    try { data = agencyOptions || await loadAgencyOptions(); } catch (error) { alert(error.message); return; }
+    if (!data.agencies.length) { alert('Vedení zatím nenastavilo žádnou složku.'); return; }
+    const material = Math.round(subtotal * data.percent / 100);
+    const dialog = document.createElement('dialog');
+    dialog.className = 'viewas-dialog agency-dialog';
+    dialog.innerHTML = `<form method="dialog" onsubmit="return false">
+      <h2>Zapsat ošetření složky</h2>
+      <p>Složka neplatí nic. Vládě se vykáže materiál <b>${data.percent} %</b> z ceny ošetření.</p>
+      <ul class="agency-lines">${lines.map(({ item, qty }) => `<li><span>${escapeHtml(item.name)}${qty > 1 ? ` <small>${qty}×</small>` : ''}</span><b>${formatDollars(item.price * qty)}</b></li>`).join('')}</ul>
+      <div class="agency-sum"><span>Cena ošetření <b>${formatDollars(subtotal)}</b></span><span>Materiál k proplacení <b>${formatDollars(material)}</b></span><span>Složka platí <b>$0</b></span></div>
+      <label>Složka<select id="agencyPick">${data.agencies.map((agency) => `<option value="${escapeHtml(agency.key)}">${escapeHtml(agency.label)}</option>`).join('')}</select></label>
+      <div class="cost-grid"><label>Pacient<input type="text" id="agencyPatient" maxlength="80" value="${escapeHtml(invoiceDraft.patient)}" placeholder="Jméno a příjmení"></label><label>Číslo odznaku <span class="optional">(nepovinné)</span><input type="text" id="agencyBadge" maxlength="40"></label></div>
+      <label>Poznámka <span class="optional">(nepovinné)</span><input type="text" id="agencyNote" maxlength="500"></label>
+      <p class="content-editor-error" id="agencyError" role="alert" hidden></p>
+      <div class="viewas-dialog-actions"><button type="button" class="btn primary" id="agencySave">Zapsat</button><button type="button" class="btn ghost" id="agencyCancel">Zrušit</button></div>
+    </form>`;
+    document.body.appendChild(dialog);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.showModal();
+    $('#agencyCancel', dialog).onclick = () => dialog.close();
+    $('#agencySave', dialog).onclick = async (event) => {
+      const pendingButton = event.currentTarget;
+      const error = $('#agencyError', dialog);
+      error.hidden = true;
+      pendingButton.disabled = true;
+      try {
+        const result = await postJson('/api/agency-treatments', { agency: $('#agencyPick', dialog).value, patientName: $('#agencyPatient', dialog).value, patientBadge: $('#agencyBadge', dialog).value, note: $('#agencyNote', dialog).value,
+          items: lines.map(({ item, qty }) => ({ id: item.id, qty })) });
+        dialog.close();
+        showToast(`Zapsáno: ${result.agency} · materiál ${formatDollars(result.material)} k proplacení.`);
+        invoiceDraft.qty.clear();
+        invoiceDraft.discount = 0;
+        invoiceDraft.patient = '';
+        renderPricingBody();
+      } catch (err) { error.textContent = err.message; error.hidden = false; pendingButton.disabled = false; }
+    };
+  }
+
+  // Administrace → Ošetření složek
+  async function renderAgencyTreatmentsAdmin(section) {
+    const list = $('#adminList');
+    const tab = adminSubTab(section);
+    const params = new URLSearchParams(agencyAdminRange);
+    let data;
+    try { data = await fetchJson(`/api/admin/agency-treatments?${params}`); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const reload = () => renderAgencyTreatmentsAdmin(section);
+    if (tab === 'settings') {
+      let agencies = data.settings.agencies.map((item) => ({ ...item }));
+      const draw = () => {
+        list.innerHTML = `
+          <section class="pw-card"><h3>Procento materiálu</h3>
+            <p class="exp-muted">Kolik z ceny ošetření se vykazuje vládě jako materiál. Změna platí pro nové zápisy, starší si drží své procento.</p>
+            <div class="nr-settings-row"><label>Procento<input type="number" id="agencyPercent" min="0" max="100" step="1" value="${data.settings.percent}"${data.canEditPercent ? '' : ' disabled'}></label>${data.canEditPercent ? '<button type="button" class="btn primary small" id="agencyPercentSave">Uložit</button>' : '<small class="exp-muted">Mění super admin.</small>'}</div>
+          </section>
+          <section class="pw-card"><h3>Složky</h3>
+            <p class="exp-muted">Složky, které mají ošetření zdarma a za které proplácí materiál vláda. Vyřazená složka se už nenabízí, ale u starších zápisů zůstane její název.</p>
+            <div class="cost-kinds">${agencies.map((item, index) => `<div class="cost-kind${item.active ? '' : ' archived'}" data-agency-index="${index}">
+              <input type="text" data-a="label" maxlength="60" value="${escapeHtml(item.label)}" aria-label="Název složky" placeholder="např. LSPD">
+              <label><input type="checkbox" data-a="active"${item.active ? ' checked' : ''}> Aktivní</label>
+            </div>`).join('')}</div>
+            <div class="ct-actions"><button type="button" class="btn ghost small" id="agencyAdd">+ Přidat složku</button><button type="button" class="btn primary small" id="agencySaveList">Uložit složky</button></div>
+            <p class="content-editor-error" id="agencyListError" role="alert" hidden></p>
+          </section>`;
+        $$('[data-agency-index]', list).forEach((rowEl) => {
+          const item = agencies[Number(rowEl.dataset.agencyIndex)];
+          $$('[data-a]', rowEl).forEach((input) => input.oninput = input.onchange = () => { item[input.dataset.a] = input.type === 'checkbox' ? input.checked : input.value; });
+        });
+        $('#agencyAdd', list).onclick = () => { agencies.push({ key: '', label: '', active: true }); draw(); $$('[data-a="label"]', list).at(-1).focus(); };
+        $('#agencySaveList', list).onclick = async () => {
+          const error = $('#agencyListError', list);
+          error.hidden = true;
+          try { const result = await postJson('/api/admin/agency-treatments/settings', { agencies }); agencies = result.settings.agencies.map((item) => ({ ...item })); showToast('Složky uloženy.'); draw(); } catch (err) { error.textContent = err.message; error.hidden = false; }
+        };
+        $('#agencyPercentSave', list)?.addEventListener('click', async () => {
+          try { await postJson('/api/admin/agency-treatments/settings', { percent: Number($('#agencyPercent', list).value) }); showToast('Procento uloženo.'); } catch (err) { alert(err.message); }
+        });
+      };
+      draw();
+      return;
+    }
+    list.innerHTML = `
+      <div class="cost-filter"><label>Od<input type="date" id="agencyFrom" value="${escapeHtml(data.from)}"></label><label>Do<input type="date" id="agencyTo" value="${escapeHtml(data.to)}"></label><button type="button" class="btn ghost small" id="agencyFilter">Zobrazit</button></div>
+      <div class="cost-totals">
+        <span><small>Ošetření</small><b>${data.totals.count}</b></span>
+        <span><small>Cena ošetření celkem</small><b>${formatDollars(data.totals.total)}</b></span>
+        <span class="hi"><small>Materiál k proplacení vládou</small><b>${formatDollars(data.totals.material)}</b></span>
+      </div>
+      ${data.byAgency.length ? `<div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Složka</th><th>Ošetření</th><th>Cena</th><th>Materiál</th></tr></thead><tbody>
+        ${data.byAgency.map((row) => `<tr><td>${escapeHtml(row.label)}</td><td>${row.count}</td><td>${formatDollars(row.total)}</td><td><b>${formatDollars(row.material)}</b></td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+      ${data.items.length ? `<div class="cost-list agency-list">${data.items.map((item) => `<div class="cost-row">
+        <span class="cost-main"><b>${escapeHtml(item.agencyLabel)} · ${escapeHtml(item.patientName)}${item.patientBadge ? ` <small>(${escapeHtml(item.patientBadge)})</small>` : ''}</b>
+          <small>${escapeHtml(costDay(item.treatedOn))} · ošetřil/a ${escapeHtml(item.treatedBy)}${item.source === 'discord' ? ' · přes Discord' : ''}</small>
+          <small>${item.items.map((line) => `${escapeHtml(line.name)}${line.qty > 1 ? ` ${line.qty}×` : ''} ${formatDollars(line.price * line.qty)}`).join(' · ')}</small></span>
+        <b class="cost-amount">${formatDollars(item.material)}<small> z ${formatDollars(item.total)}</small></b>
+        <span class="promo-status ${item.status === 'recorded' ? 'pending' : 'approved'}">${escapeHtml(item.statusLabel)}</span>
+        <span class="cost-tools">${item.status === 'recorded' ? `<button type="button" class="btn ghost small danger" data-agency-admin-delete="${escapeHtml(item.id)}">Smazat</button>` : ''}</span>
+      </div>`).join('')}</div>` : '<div class="empty-card">V tomhle období žádné ošetření složek.</div>'}`;
+    $('#agencyFilter', list).onclick = () => { agencyAdminRange = { from: $('#agencyFrom', list).value, to: $('#agencyTo', list).value }; reload(); };
+    $$('[data-agency-admin-delete]', list).forEach((button) => button.onclick = async () => {
+      if (!confirm('Smazat zápis ošetření?')) return;
+      try { await postJson('/api/agency-treatments', { id: button.dataset.agencyAdminDelete }, 'DELETE'); reload(); } catch (error) { alert(error.message); }
+    });
+  }
+  let agencyAdminRange = {};
 
   // Administrace → Ceník: sections and items edited in place; every field
   // saves itself when you leave it.
@@ -9619,6 +9756,7 @@
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['kinds', 'Kategorie', 'super']] },
+    { key: 'agencytreatments', label: 'Ošetření složek', desc: 'Ošetření policie, vlády a dalších složek zapsaná z kalkulačky v Ceníku. Složka neplatí nic, vláda proplácí materiál (procento z ceny).', tabs: [['list', 'Přehled'], ['settings', 'Složky a procento']] },
     { key: 'certificates', label: 'Certifikáty', desc: 'Certifikáty o absolvování kurzu (např. první pomoc pro veřejnost). Vystavuje vedení nebo Chief oddělení, kterému je kurz přiřazený; absolvent ho otevře na odkazu bez přihlášení.', tabs: [['list', 'Vystavené'], ['new', 'Nový certifikát'], ['courses', 'Kurzy']] },
     { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
     { key: 'web', label: 'Veřejný web', desc: 'Veřejné stránky nemocnice (bez přihlášení): přihlášky, stížnosti a zprávy od lidí zvenku, aktuality, vedení, oddělení a texty.', tabs: [['applications', 'Přihlášky'], ['complaints', 'Stížnosti a pochvaly'], ['messages', 'Zprávy'], ['news', 'Aktuality'], ['people', 'Vedení a oddělení'], ['positions', 'Volná místa'], ['texts', 'Texty a kontakty']] },
@@ -9681,7 +9819,7 @@
   const ADMIN_NAV_BLOCKS = [
     ['', ['overview']],
     ['Lidé', ['leaves', 'activitycheck', 'departments', 'staffphotos']],
-    ['Služba', ['duty', 'msu', 'bonuses', 'staffexpenses', 'finance', 'contracts', 'certificates']],
+    ['Služba', ['duty', 'msu', 'bonuses', 'staffexpenses', 'agencytreatments', 'finance', 'contracts', 'certificates']],
     ['Veřejnost', ['web']],
     ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
   ];
@@ -10174,6 +10312,7 @@
     else if (state.adminTab === 'certificates') await renderCertificatesAdmin(section);
     else if (state.adminTab === 'staffphotos') await renderStaffPhotosAdmin();
     else if (state.adminTab === 'staffexpenses') await renderStaffExpensesAdmin(section);
+    else if (state.adminTab === 'agencytreatments') await renderAgencyTreatmentsAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'web') await renderPublicWebAdmin(section);
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());

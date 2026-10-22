@@ -3,6 +3,7 @@ import { createDuty } from './duty.js';
 import { createCertificates } from './certificates.js';
 import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
+import { createAgencyTreatments } from './agency-treatments.js';
 const API = 'https://discord.com/api/v10';
 const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const TOKEN_URL = 'https://discord.com/api/oauth2/token';
@@ -26,6 +27,8 @@ let dutyInstance = null;
 let certificatesInstance = null;
 let staffPhotosInstance = null;
 let staffExpensesInstance = null;
+let agencyTreatmentsInstance = null;
+const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
@@ -373,6 +376,9 @@ async function route(request, env) {
   // náklady zaměstnanců (opravy, tankování, průkazy)
   const staffExpenseResponse = await staffExpenses().route(request, env, session, url);
   if (staffExpenseResponse) return staffExpenseResponse;
+  // ošetření složek (PD, GOV…) — materiál k proplacení vládou
+  const agencyResponse = await agencyTreatments().route(request, env, session, url);
+  if (agencyResponse) return agencyResponse;
   // aktuality na veřejný web: redaktoři (Discord role) + vedení
   const newsroom = await publicSite().newsroomRoute(request, env, session, url);
   if (newsroom) return newsroom;
