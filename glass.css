@@ -739,3 +739,8 @@ h1 .ph-dept-en { font-size: 16px; }
 /* téma v Materiálech: hlavička a obsah stránky jako sklo */
 :root[data-look] .topic-header { border: 1px solid transparent; border-radius: var(--g-r-xl); background: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow); }
 :root[data-look] .toc-card { border: 1px solid transparent; border-radius: var(--g-r-lg); background: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow); }
+
+/* postranní menu se samo posouvá — světelný okraj nesmí být uvnitř posouvaného obsahu
+   (jinak „odjíždí“ s položkami); stačí vnitřní stín */
+:root[data-look] .sidebar.g-glass::after { display: none; }
+:root[data-look] .sidebar.g-glass { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-edge) 55%, transparent), inset 0 1px 0 var(--g-edge), var(--g-shadow); }

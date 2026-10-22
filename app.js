@@ -17318,11 +17318,10 @@
       event.stopPropagation();
       $('#userMenu').hidden = !$('#userMenu').hidden;
     });
-    document.addEventListener('click', () => { if ($('#userMenu')) $('#userMenu').hidden = true; });
+    document.addEventListener('click', (event) => { if ($('#userMenu') && !event.target.closest?.('.user-menu-look')) $('#userMenu').hidden = true; });
     $$('[data-view-as]').forEach((button) => button.onclick = () => chooseViewAs(button.dataset.viewAs));
     // Vzhled webu (A/B/C): picked in the avatar menu (glass.js switches it), kept on
     // the server too so it follows the person to another device
-    $('.user-menu-look')?.addEventListener('click', (event) => event.stopPropagation());
     let lookFromServer = false;
     document.addEventListener('ems-look', (event) => {
       if (lookFromServer) return;
