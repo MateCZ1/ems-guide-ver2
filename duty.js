@@ -354,6 +354,17 @@ export function createDuty(h) {
       const input = await readJson(request);
       const row = await env.DB.prepare('SELECT * FROM duty_shifts WHERE id = ?1 AND discord_id = ?2').bind(String(input.id || ''), me).first();
       if (!row || !row.ended_at) return h.json({ ok: false, error: 'Služba nenalezena.' }, 404);
+      // a super admin may fix their own shift any time (start and end, also longer)
+      if (h.isSuperAdmin(session)) {
+        const started = new Date(String(input.startedAt || row.started_at));
+        const ended = new Date(String(input.endedAt || ''));
+        if (Number.isNaN(started.getTime()) || Number.isNaN(ended.getTime()) || ended <= started) return h.json({ ok: false, error: 'Konec musí být po začátku služby.' }, 400);
+        if (ended.toISOString() > nowIso()) return h.json({ ok: false, error: 'Čas nemůže být v budoucnu.' }, 400);
+        await env.DB.prepare('UPDATE duty_shifts SET started_at = ?2, original_ended_at = COALESCE(original_ended_at, ended_at), ended_at = ?3, edited_by_name = ?4, edited_at = ?5 WHERE id = ?1')
+          .bind(row.id, started.toISOString(), ended.toISOString(), session.displayName || null, nowIso()).run();
+        await h.logActivity(env, session, 'duty.edit', `${row.member_name}: ${pragueDay(started.toISOString())} (vlastní služba)`, { id: row.id });
+        return h.json({ ok: true });
+      }
       if (Date.now() - Date.parse(row.ended_at) > 24 * HOUR && !row.review) return h.json({ ok: false, error: 'Službu jde opravit jen do 24 hodin od jejího konce. Napiš vedení.' }, 400);
       if (row.review === 'approved' || row.review === 'rejected') return h.json({ ok: false, error: 'Tuhle službu už vedení posoudilo.' }, 400);
       const at = new Date(String(input.endedAt || ''));

@@ -209,3 +209,21 @@ test('Služba oddělení: Chief vidí hodiny a jednotlivé služby svých lidí,
   const admin = await login(ctx, '100', ADMIN);
   assert.equal((await call(ctx, admin, 'GET', '/api/duty/department?id=chirurgtest')).status, 200, 'vedení vidí všechna oddělení');
 });
+
+test('super admin opraví svou službu kdykoli (začátek i konec, i prodloužit); zaměstnanec jen do 24 h a jen zkrátit', async () => {
+  const ctx = makeEnv();
+  const insert = ctx.db.prepare('INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, review, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const weekAgo = Date.now() - 7 * 86400e3;
+  const at = (ms) => new Date(ms).toISOString();
+  insert.run('old-super', '101', 'Ben Super', at(weekAgo), at(weekAgo + 2 * 3600e3), at(weekAgo), 'approved', at(weekAgo));
+  insert.run('old-reader', '2', 'Diego Ramirez', at(weekAgo), at(weekAgo + 2 * 3600e3), at(weekAgo), null, at(weekAgo));
+  const ben = await login(ctx, '101', SUPER);
+  const diego = await login(ctx, '2', READER);
+  const fixed = await call(ctx, ben, 'POST', '/api/duty/correct', { id: 'old-super', startedAt: at(weekAgo - 3600e3), endedAt: at(weekAgo + 4 * 3600e3) });
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+  const row = ctx.db.prepare("SELECT started_at, ended_at FROM duty_shifts WHERE id = 'old-super'").get();
+  assert.equal(row.started_at, at(weekAgo - 3600e3));
+  assert.equal(row.ended_at, at(weekAgo + 4 * 3600e3), 'prodloužit může');
+  assert.equal((await call(ctx, ben, 'POST', '/api/duty/correct', { id: 'old-super', endedAt: at(Date.now() + 3600e3) })).status, 400, 'ne do budoucna');
+  assert.equal((await call(ctx, diego, 'POST', '/api/duty/correct', { id: 'old-reader', endedAt: at(weekAgo + 3600e3) })).status, 400, 'zaměstnanec po 24 h ne');
+});

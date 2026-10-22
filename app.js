@@ -9167,7 +9167,8 @@
       renderDutyPill();
       if (!box?.isConnected) return;
       const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'UTC' });
-      const canFix = (shift) => shift.endedAt && shift.review !== 'approved' && shift.review !== 'rejected' && (shift.review === 'pending' || Date.now() - Date.parse(shift.endedAt) < 24 * 3600e3);
+      // a super admin may fix any of their finished shifts at any time (start and end)
+      const canFix = (shift) => shift.endedAt && (state.isSuperAdmin || (shift.review !== 'approved' && shift.review !== 'rejected' && (shift.review === 'pending' || Date.now() - Date.parse(shift.endedAt) < 24 * 3600e3)));
       box.innerHTML = `
         <div class="duty-summary">
           <section class="duty-now ${data.open ? 'on' : ''}">
@@ -9181,11 +9182,14 @@
             <span class="duty-when"><b>${escapeHtml(dutyDate(shift.startedAt))}</b> ${dutyClock(shift.startedAt)}–${shift.endedAt ? dutyClock(shift.endedAt) : '…'}</span>
             <span class="duty-len">${dutyHours(shift.endedAt ? shift.minutes : dutyElapsed(shift.startedAt))}</span>
             <span class="duty-meta">${dutyStatusChip(shift)}${shift.endReason && shift.endReason !== 'manual' ? `<small>${escapeHtml(DUTY_REASON[shift.endReason] || shift.endReason)}</small>` : ''}${shift.originalEndedAt ? `<small>původně do ${dutyClock(shift.originalEndedAt)}</small>` : ''}</span>
-            ${canFix(shift) ? `<details class="duty-fix"><summary>Opravit konec</summary><input type="datetime-local" value="${toLocalInput(shift.endedAt)}" max="${toLocalInput(shift.endedAt)}" min="${toLocalInput(shift.startedAt)}"><button type="button" class="btn ghost small" data-duty-fix="${escapeHtml(shift.id)}">Uložit</button></details>` : '<span></span>'}
+            ${!canFix(shift) ? '<span></span>' : state.isSuperAdmin
+              ? `<details class="duty-fix"><summary>Upravit</summary><input type="datetime-local" data-fix-start value="${toLocalInput(shift.startedAt)}" aria-label="Začátek">–<input type="datetime-local" data-fix-end value="${toLocalInput(shift.endedAt)}" aria-label="Konec"><button type="button" class="btn ghost small" data-duty-fix="${escapeHtml(shift.id)}">Uložit</button></details>`
+              : `<details class="duty-fix"><summary>Opravit konec</summary><input type="datetime-local" data-fix-end value="${toLocalInput(shift.endedAt)}" max="${toLocalInput(shift.endedAt)}" min="${toLocalInput(shift.startedAt)}"><button type="button" class="btn ghost small" data-duty-fix="${escapeHtml(shift.id)}">Uložit</button></details>`}
           </div>`).join('')}</div>` : '<div class="empty-card">Zatím žádná služba. Do služby se zapíšeš tlačítkem nahoře v liště nebo na Discordu.</div>'}`;
       $$('[data-duty-fix]', box).forEach((button) => button.onclick = async () => {
-        const value = button.previousElementSibling.value;
-        try { await postJson('/api/duty/correct', { id: button.dataset.dutyFix, endedAt: fromLocalInput(value) }); showToast('Konec služby opraven.'); renderMyDuty(); } catch (error) { showToast(error.message); }
+        const fix = button.closest('.duty-fix');
+        const start = $('[data-fix-start]', fix);
+        try { await postJson('/api/duty/correct', { id: button.dataset.dutyFix, endedAt: fromLocalInput($('[data-fix-end]', fix).value), ...(start ? { startedAt: fromLocalInput(start.value) } : {}) }); showToast('Služba opravena.'); renderMyDuty(); } catch (error) { showToast(error.message); }
       });
     } catch (error) {
       box.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
@@ -9319,17 +9323,28 @@
         ${data.live.length ? `<div class="duty-list">${data.live.map((shift) => `<div class="duty-row"><span class="duty-when"><b>${escapeHtml(shift.name)}</b> od ${escapeHtml(dutyDate(shift.startedAt))} ${dutyClock(shift.startedAt)}</span><span class="duty-len">${dutyHours(shift.minutes)}</span><span class="duty-meta">${dutyStatusChip(shift)}</span><button type="button" class="btn ghost small" data-admin-end="${escapeHtml(shift.id)}">Ukončit</button></div>`).join('')}</div>` : '<p class="edit-note">Teď nikdo neslouží.</p>'}
       </section>
       <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Započítané hodiny</th><th>Služby</th><th>Ke schválení</th></tr></thead><tbody>
-        ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td><b>${dutyHours(row.minutes)}</b></td><td>${row.shifts}</td><td>${row.pending ? `<span class="duty-chip warn">${row.pending}</span>` : '—'}</td></tr>`).join('') : '<tr><td colspan="4">V tomhle období nikdo nesloužil.</td></tr>'}
+        ${data.rows.length ? data.rows.map((row) => `<tr class="duty-person" data-duty-person="${escapeHtml(row.name)}" title="Zobrazit a upravit služby"><td>${escapeHtml(row.name)}</td><td><b>${dutyHours(row.minutes)}</b></td><td>${row.shifts}</td><td>${row.pending ? `<span class="duty-chip warn">${row.pending}</span>` : '—'}</td></tr>`).join('') : '<tr><td colspan="4">V tomhle období nikdo nesloužil.</td></tr>'}
       </tbody></table></div>
       <details class="duty-all"><summary>Všechny služby v období (${data.shifts.length})</summary>
         <div class="duty-list">${data.shifts.map((shift) => `
-          <div class="duty-row" data-edit="${escapeHtml(shift.id)}">
+          <div class="duty-row" data-edit="${escapeHtml(shift.id)}" data-person="${escapeHtml(shift.name)}">
             <span class="duty-when"><b>${escapeHtml(shift.name)}</b> ${escapeHtml(dutyDate(shift.startedAt))}</span>
             <span class="duty-edit"><input type="datetime-local" data-field="start" value="${toLocalInput(shift.startedAt)}" aria-label="Začátek">–<input type="datetime-local" data-field="end" value="${shift.endedAt ? toLocalInput(shift.endedAt) : ''}" aria-label="Konec"${shift.endedAt ? '' : ' disabled'}></span>
             <span class="duty-meta">${dutyStatusChip(shift)}${shift.editedBy ? `<small>upravil/a ${escapeHtml(shift.editedBy)}</small>` : ''}</span>
             <span class="duty-review-actions"><button type="button" class="btn ghost small" data-save>Uložit</button><button type="button" class="btn ghost small danger" data-remove>Smazat</button></span>
           </div>`).join('')}</div></details>`;
     bindPeriod();
+    $$('[data-duty-person]', list).forEach((tr) => tr.onclick = () => {
+      const all = $('.duty-all', list);
+      const name = tr.dataset.dutyPerson;
+      const same = all.dataset.person === name;
+      all.dataset.person = same ? '' : name;
+      $$('[data-person]', all).forEach((row) => { row.hidden = !same && row.dataset.person !== name; });
+      $$('[data-duty-person]', list).forEach((other) => other.classList.toggle('on', !same && other === tr));
+      $('summary', all).textContent = same ? `Všechny služby v období (${data.shifts.length})` : `Služby: ${name} — klikni na jméno znovu pro všechny`;
+      all.open = true;
+      all.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     $$('[data-admin-end]', list).forEach((button) => button.onclick = async () => {
       if (!confirm('Ukončit službu teď?')) return;
       try { await postJson('/api/admin/duty/edit', { id: button.dataset.adminEnd, end: true }); showToast('Služba ukončena.'); reload(); } catch (error) { showToast(error.message); }
