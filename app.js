@@ -162,7 +162,7 @@
     isSuperAdmin: false,
     myDepartments: [],
     userId: null,
-    adminTab: 'overview',
+    adminTab: 'approvals',
     scenarioRealm: 'all',
     scenariosCache: [],
     myTestsCache: [],
@@ -797,15 +797,6 @@
     $('#mainNav').innerHTML = `${state.isAdmin ? navModeSwitchHtml() : ''}${state.navMode === 'admin' ? adminModeNavHtml() : intranetNavHtml(selectedRealm)}`;
     $('#sideFoot').hidden = state.navMode === 'admin';
     loadNavBadges();
-    [['admin', 'adminNavOpen'], ['settings', 'settingsNavOpen']].forEach(([id, stateKey]) => {
-      $(`#${id}NavToggle`)?.addEventListener('click', () => {
-        const group = $(`#${id}NavGroup`);
-        const open = !group.classList.contains('open');
-        group.classList.toggle('open', open);
-        $(`#${id}NavToggle`).setAttribute('aria-expanded', String(open));
-        state[stateKey] = open;
-      });
-    });
     const bindNavGroupToggle = (idPrefix, stateKey) => {
       const toggleFn = (event) => {
         event.preventDefault();
@@ -9842,7 +9833,8 @@
   // Smlouvy: admins get the released templates (so far the employment contract); the Předlohy tab is super-admin only.
   // area 'settings' = shown under Nastavení instead of Administrace.
   const ADMIN_SECTIONS = [
-    { key: 'overview', label: 'Co čeká na vyřízení', desc: 'Co právě čeká na vyřízení.' },
+    { key: 'approvals', label: 'Ke schválení', desc: 'Všechno, co čeká na rozhodnutí vedení, na jednom místě. Nejstarší nahoře; jednoduché věci vyřídíš rovnou v řádku.' },
+    { key: 'overview', label: 'Přehled správy', desc: 'Výuka v číslech: nevyřešená hlášení, běžící testy a testy k obodování.' },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
     { key: 'staffphotos', label: 'Fotky zaměstnanců', desc: 'Fotky, které si zaměstnanci nahráli v Moje. Ukážou se (v horní liště, v profilu a na veřejném webu) až po schválení tady.' },
     { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
@@ -9898,9 +9890,10 @@
           state.isAdmin ? fetch('/api/leave', { credentials: 'same-origin' }).then((r) => r.json()) : null,
           fetch('/api/leadership', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null),
           state.isAdmin ? fetch('/api/admin/cash/status', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null) : null,
+          state.isAdmin ? fetch('/api/admin/approvals', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null) : null,
         ]);
       }
-      const [promotions, vehicles, leaves, inbox, cash] = navBadgesCache;
+      const [promotions, vehicles, leaves, inbox, cash, approvals] = navBadgesCache;
       setBadge('inbox', inbox?.waiting ? 'Zprávy čekají na odpověď vedení' : inbox?.unread ? 'Vedení ti odpovědělo' : '');
       const votes = promotions.awaitingMyVote || 0;
       const toExecute = (promotions.awaitingExecution || []).filter((request) => !request.isOwn).length;
@@ -9909,22 +9902,10 @@
       setBadge('vehicles', defects ? 'Nahlášená závada na tvém vozidle' : '');
       setBadge('leaves', leaves?.overview?.unacknowledged ? 'Omluvenky čekají na přijetí' : '');
       setBadge('admin', cash?.due ? 'Chybí nedělní stav kasy' : leaves?.overview?.unacknowledged || toExecute ? 'V administraci něco čeká' : '');
+      const approvalsTotal = approvals?.total || 0;
+      $$('[data-nav-count="approvals"]').forEach((badge) => { badge.textContent = approvalsTotal > 99 ? '99+' : String(approvalsTotal); badge.hidden = !approvalsTotal; });
     } catch { /* badges are a nicety */ }
   }
-
-  // Admin menu split into three blocks instead of 15 items in a row.
-  const ADMIN_NAV_BLOCKS = [
-    ['', ['overview']],
-    ['Lidé', ['leaves', 'activitycheck', 'departments', 'staffphotos']],
-    ['Služba', ['duty', 'msu', 'bonuses', 'staffexpenses', 'agencytreatments', 'govsettlements', 'finance', 'contracts', 'certificates']],
-    ['Veřejnost', ['web']],
-    ['Výuka', ['tests', 'questions', 'scenarios', 'reports', 'stats']],
-  ];
-  const SETTINGS_NAV_BLOCKS = [
-    ['', ['provoz', 'pricing']],
-    ['Systém', ['notifications', 'security', 'backups']],
-    ['', ['guide']],
-  ];
 
   // ---------- postranní menu: dva režimy ----------
   // Intranet = everyday work grouped by purpose; Správa (leadership only) swaps
@@ -9973,7 +9954,7 @@
 
   // Správa: the same sections as before, grouped by what they are about
   const ADMIN_MODE_GROUPS = [
-    ['', [['admin', 'overview', 'checklist']]],
+    ['', [['admin', 'approvals', 'checklist'], ['admin', 'overview', 'gauge']]],
     ['Lidé', [['admin', 'leaves', 'clock'], ['admin', 'activitycheck', 'users'], ['admin', 'departments', 'folder'], ['admin', 'staffphotos', 'user']]],
     ['Služba', [['admin', 'duty', 'clock'], ['admin', 'msu', 'gauge'], ['admin', 'bonuses', 'star']]],
     ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
@@ -9987,7 +9968,7 @@
       const links = entries.map(([area, key, iconName]) => {
         const section = ADMIN_SECTIONS.find((item) => item.key === key && (item.area || 'admin') === area);
         if (!section || (section.superOnly && !state.isSuperAdmin)) return '';
-        const badge = key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : key === 'overview' ? '<em class="nav-badge" data-nav-badge="admin" hidden></em>' : '';
+        const badge = key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : key === 'approvals' ? '<em class="nav-count" data-nav-count="approvals" hidden></em>' : '';
         return `<a class="nav-link g-lit${onTab === key ? ' active' : ''}" href="${adminSectionHref(section)}" data-admin-link="${key}"><span>${icon(iconName)}</span>${escapeHtml(section.label)}${badge}</a>`;
       }).join('');
       return links ? `${title ? `<div class="nav-heading">${title}</div>` : ''}${links}` : '';
@@ -10000,20 +9981,6 @@
     $$('[data-admin-link]', $('#mainNav')).forEach((link) => link.classList.toggle('active', link.dataset.adminLink === state.adminTab));
   }
 
-  function adminNavHtml() {
-    const onAdmin = /^#\/?admin(\/|$)/.test(location.hash);
-    const onSettings = /^#\/?settings(\/|$)/.test(location.hash);
-    const items = ADMIN_SECTIONS.filter((section) => !section.superOnly || state.isSuperAdmin);
-    const group = (id, label, iconName, href, blocks, open, active, badge) => `<div class="nav-group${open ? ' open' : ''}" id="${id}NavGroup">
-      <div class="nav-group-head">
-        <a class="nav-link" href="${href}" data-special="${id}"><span>${icon(iconName)}</span>${label}${badge}</a>
-        <button class="nav-chevron" type="button" id="${id}NavToggle" aria-label="Rozbalit nebo sbalit: ${label}" aria-expanded="${open}">${icon('chevron')}</button>
-      </div>
-      <div class="nav-sub">${blocks.map(([title, keys]) => { const inBlock = items.filter((section) => keys.includes(section.key)); return inBlock.length ? `${title ? `<small class="nav-sub-heading">${title}</small>` : ''}${inBlock.map((section) => `<a class="nav-sublink${active && state.adminTab === section.key ? ' active' : ''}" href="${adminSectionHref(section)}" data-admin-link="${section.key}">${escapeHtml(section.label)}${section.key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : ''}</a>`).join('')}` : ''; }).join('')}</div>
-    </div>`;
-    return group('admin', 'Administrace', 'sliders', '#admin', ADMIN_NAV_BLOCKS, onAdmin || Boolean(state.adminNavOpen), onAdmin, '<em class="nav-badge" data-nav-badge="admin" hidden></em>')
-      + group('settings', 'Nastavení', 'gear', '#settings/provoz', SETTINGS_NAV_BLOCKS, onSettings || Boolean(state.settingsNavOpen), onSettings, '');
-  }
 
   function departmentsNavHtml() {
     const onDepartments = /^#\/?department\//.test(location.hash);
@@ -10541,6 +10508,7 @@
       ($('.bot-settings') || $('#adminList')).appendChild(testBox);
       await renderBotTest($('.bot-test-body', testBox));
     }
+    else if (state.adminTab === 'approvals') await renderApprovals();
     else await loadAdminOverview();
   }
 
@@ -14849,6 +14817,68 @@
     }
   }
 
+  // ---------- Ke schválení: one queue of everything waiting for leadership ----------
+  const APPROVAL_KINDS = {
+    leave: ['Omluvenka', 'warn'], cost: ['Náklad', 'acc'], photo: ['Fotka', ''], accreditation: ['Akreditace', ''], msu: ['Zkouška MSU', 'warn'],
+    shift: ['Služba', ''], promotion: ['Povýšení', 'acc'], news: ['Článek', ''], message: ['Zpráva vedení', ''], web: ['Veřejný web', ''],
+  };
+  let approvalsFilter = 'all';
+
+  async function renderApprovals() {
+    const list = $('#adminList');
+    let data;
+    try { data = await fetchJson('/api/admin/approvals'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const counts = data.items.reduce((map, item) => map.set(item.kind, (map.get(item.kind) || 0) + 1), new Map());
+    if (approvalsFilter !== 'all' && !counts.has(approvalsFilter)) approvalsFilter = 'all';
+    const shown = data.items.filter((item) => approvalsFilter === 'all' || item.kind === approvalsFilter);
+    const age = (iso) => {
+      if (!iso) return '';
+      const days = Math.floor((Date.now() - new Date(iso)) / 86400e3);
+      return days >= 1 ? `čeká ${czechCount(days, 'den', 'dny', 'dní')}` : 'dnes';
+    };
+    const actions = (item) => {
+      if (item.link) return `<a class="btn small" href="#${escapeHtml(item.link)}">${escapeHtml(item.linkLabel || 'Otevřít')}</a>`;
+      return item.actions.map((action) => action === 'reject'
+        ? `<button type="button" class="btn small ghost" data-approval="reject" data-kind="${item.kind}" data-id="${escapeHtml(item.id)}">Zamítnout</button>`
+        : `<button type="button" class="btn small ok-btn" data-approval="${action}" data-kind="${item.kind}" data-id="${escapeHtml(item.id)}">${action === 'ack' ? 'Přijmout' : 'Schválit'}</button>`).join('');
+    };
+    list.innerHTML = `
+      ${data.alerts.map((alert) => `<a class="leave-banner warn" href="#${escapeHtml(alert.link)}"><b>⚠ ${escapeHtml(alert.title)}</b><span>${escapeHtml(alert.linkLabel)} →</span></a>`).join('')}
+      ${data.items.length ? `<div class="approval-filters" role="group" aria-label="Filtr">
+        <button type="button" data-approval-filter="all" aria-pressed="${approvalsFilter === 'all'}">Vše <span>${data.items.length}</span></button>
+        ${[...counts].map(([kind, count]) => `<button type="button" data-approval-filter="${kind}" aria-pressed="${approvalsFilter === kind}">${escapeHtml(APPROVAL_KINDS[kind]?.[0] || kind)} <span>${count}</span></button>`).join('')}
+      </div>
+      <section class="pw-card approval-list">${shown.map((item) => `<div class="approval-row" data-row="${item.kind}:${escapeHtml(item.id)}">
+        <span class="approval-kind"><span class="chip ${APPROVAL_KINDS[item.kind]?.[1] || ''}">${escapeHtml(APPROVAL_KINDS[item.kind]?.[0] || item.kind)}</span><small>${escapeHtml(age(item.at))}</small></span>
+        ${item.image ? `<img class="approval-photo" src="${escapeHtml(item.image)}" alt="" loading="lazy">` : ''}
+        <span class="approval-what"><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.sub || '')}</small></span>
+        <span class="approval-actions">${actions(item)}</span>
+      </div>`).join('')}</section>` : '<div class="empty-card">Nic nečeká na vedení. 👌</div>'}`;
+    $$('[data-approval-filter]', list).forEach((button) => button.onclick = () => { approvalsFilter = button.dataset.approvalFilter; renderApprovals(); });
+    $$('[data-approval]', list).forEach((button) => button.onclick = async () => {
+      const { kind, id } = button.dataset;
+      const reject = button.dataset.approval === 'reject';
+      let note = '';
+      if (reject && kind !== 'accreditation') {
+        note = prompt(kind === 'cost' ? 'Proč náklad neschvaluješ? (zaměstnanec to uvidí)' : 'Důvod zamítnutí (uvidí ho zaměstnanec):', '');
+        if (note === null) return;
+        if (kind === 'cost' && !note.trim()) { alert('U zamítnutého nákladu napiš důvod.'); return; }
+      }
+      button.disabled = true;
+      try {
+        if (kind === 'leave') await postJson('/api/leave/acknowledge', { id });
+        else if (kind === 'cost') await postJson('/api/admin/staff-expenses/review', { ids: [id], decision: reject ? 'reject' : 'approve', note });
+        else if (kind === 'photo') await postJson('/api/admin/staff-photos/review', { discordId: id, decision: reject ? 'reject' : 'approve', note });
+        else if (kind === 'accreditation') await postJson('/api/department-board/requests/decide', { id, approve: !reject });
+        const row = button.closest('.approval-row');
+        row?.classList.add('done');
+        showToast(reject ? 'Zamítnuto.' : kind === 'leave' ? 'Omluvenka přijata.' : 'Schváleno.');
+        navBadgesCache = null;
+        setTimeout(() => { renderApprovals(); loadNavBadges(); }, 350);
+      } catch (error) { alert(error.message); button.disabled = false; }
+    });
+  }
+
   async function loadAdminOverview() {
     const container = $('#adminList');
     try {
@@ -17189,10 +17219,10 @@
           inactive: ['activitycheck', 'inactive'], progress: ['stats', 'progress'], accuracy: ['stats', 'accuracy'], bot: ['notifications', null],
           expenses: ['finance', 'moves'], cash: ['finance', 'cash'], sessions: ['security', 'sessions'], activity: ['security', 'log'],
         };
-        let [area, key = area === 'settings' ? 'provoz' : 'overview', sub = null] = hash.split('/');
+        let [area, key = area === 'settings' ? 'provoz' : 'approvals', sub = null] = hash.split('/');
         if (key === 'users') [key, sub] = sub === 'inactive' ? ['activitycheck', 'inactive'] : ['stats', 'readers'];
         if (moved[key]) [key, sub] = moved[key];
-        state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
+        state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'approvals';
         state.adminSub = sub;
         syncNavMode();
         return renderSpecial('admin');

@@ -338,6 +338,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/tests' && request.method === 'DELETE') return deleteTestRecord(request, env, session);
   if (url.pathname === '/api/admin/tests/bulk' && request.method === 'POST') return bulkDeleteTests(request, env, session);
   if (url.pathname === '/api/admin/overview' && request.method === 'GET') return getAdminOverview(env, session);
+  if (url.pathname === '/api/admin/approvals' && request.method === 'GET') return getApprovals(env, session);
   if (url.pathname === '/api/mytests' && request.method === 'GET') {
     const id = url.searchParams.get('id');
     return id ? getMyTest(env, session, id) : listMyTests(env, session);
@@ -13003,6 +13004,51 @@ const lastSunday = (ymd = pragueDate()) => addDaysYmd(ymd, -new Date(`${ymd}T12:
 
 // bot_config 'cash_required_from' (YYYY-MM-DD): Sundays before it are never
 // reported as missing — set when the requirement started.
+// ---------- Ke schválení: everything that waits for leadership, in one queue ----------
+// Simple decisions (leave, cost, photo, accreditation) are taken right in the row
+// through the endpoints those sections already use; the rest link to their page.
+async function getApprovals(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro vedení.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const today = pragueDate();
+  const safe = (promise) => promise.then((result) => result?.results || []).catch(() => []);
+  const [leaves, costs, photos, msu, accreditations, news, promotions, shifts, threads, kinds, waiting, cash, settlement] = await Promise.all([
+    safe(env.DB.prepare('SELECT id, member_name, starts_on, ends_on, reason, created_at FROM leave_notices WHERE acknowledged_at IS NULL AND cancelled_at IS NULL AND ends_on >= ?1 ORDER BY created_at ASC LIMIT 100').bind(today).all()),
+    safe(env.DB.prepare("SELECT id, member_name, kind, vehicle_label, amount, spent_on, note, created_at FROM staff_expenses WHERE status = 'pending' ORDER BY created_at ASC LIMIT 100").all()),
+    safe(env.DB.prepare('SELECT s.discord_id, s.pending_at, m.tag, m.number, m.full_name FROM staff_photos s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.pending_key IS NOT NULL ORDER BY s.pending_at ASC LIMIT 100').all()),
+    safe(env.DB.prepare("SELECT id, member_name, note, created_at FROM msu_requests WHERE status = 'pending' ORDER BY created_at ASC LIMIT 100").all()),
+    safe(env.DB.prepare("SELECT a.id, a.applicant_name, a.message, a.created_at, d.name AS department FROM department_accreditation_requests a LEFT JOIN roster_departments d ON d.id = a.department_id WHERE a.status = 'pending' ORDER BY a.created_at ASC LIMIT 100").all()),
+    safe(env.DB.prepare("SELECT id, title, created_by_name, updated_at FROM public_news WHERE review_status = 'pending' ORDER BY updated_at ASC LIMIT 50").all()),
+    safe(env.DB.prepare("SELECT id, applicant_name, desired_position, decided_at FROM promotion_requests WHERE status = 'approved' AND executed_at IS NULL ORDER BY decided_at ASC LIMIT 50").all()),
+    safe(env.DB.prepare("SELECT id, member_name, started_at FROM duty_shifts WHERE review = 'pending' ORDER BY started_at ASC LIMIT 100").all()),
+    safe(env.DB.prepare("SELECT id, subject, updated_at FROM leadership_threads WHERE department_id IS NULL AND status = 'open' ORDER BY updated_at ASC LIMIT 50").all()),
+    staffExpenses().loadKinds(env).catch(() => []),
+    publicSite().waitingCounts(env),
+    cashDue(env).catch(() => null),
+    govSettlements().dueStatus(env).catch(() => null),
+  ]);
+  const kindLabel = new Map((kinds || []).map((kind) => [kind.key, kind.label]));
+  const items = [];
+  const push = (item) => items.push(item);
+  for (const row of leaves) push({ kind: 'leave', id: row.id, at: row.created_at, title: `${row.member_name || 'Zaměstnanec'} · ${czDay(row.starts_on)} – ${czDay(row.ends_on)}`, sub: row.reason || 'Bez udaného důvodu', actions: ['ack'] });
+  for (const row of costs) push({ kind: 'cost', id: row.id, at: row.created_at, title: `${row.member_name || 'Zaměstnanec'} · ${kindLabel.get(row.kind) || row.kind} ${formatMoney(row.amount)}`, sub: [row.vehicle_label, row.note, czDay(row.spent_on)].filter(Boolean).join(' · '), actions: ['approve', 'reject'] });
+  for (const row of photos) push({ kind: 'photo', id: row.discord_id, at: row.pending_at, title: `${row.tag ? `${row.tag}-${row.number} ` : ''}${row.full_name || 'Zaměstnanec'} · nová fotka`, sub: 'Ukáže se v horní liště, v profilu a na veřejném webu', image: `/api/staff-photos/pending?id=${encodeURIComponent(row.discord_id)}&v=${encodeURIComponent(row.pending_at || '')}`, actions: ['approve', 'reject'] });
+  for (const row of accreditations) push({ kind: 'accreditation', id: row.id, at: row.created_at, title: `${row.applicant_name || 'Zaměstnanec'} → ${row.department || 'oddělení'}`, sub: row.message || 'Žádost o akreditaci z Nástěnky', actions: ['approve', 'reject'] });
+  for (const row of msu) push({ kind: 'msu', id: row.id, at: row.created_at, title: `${row.member_name || 'Zaměstnanec'} žádá o zkoušku MSU`, sub: row.note ? `„${row.note}“` : 'Bez poznámky', link: 'admin/msu', linkLabel: 'Zapsat jízdu' });
+  for (const row of shifts) push({ kind: 'shift', id: row.id, at: row.started_at, title: `${row.member_name || 'Zaměstnanec'} · automaticky ukončená služba`, sub: `Začátek ${czDateTime(row.started_at)}`, link: 'admin/duty/review', linkLabel: 'Posoudit' });
+  for (const row of promotions) push({ kind: 'promotion', id: row.id, at: row.decided_at, title: `Povýšení k provedení: ${row.applicant_name} → ${row.desired_position}`, sub: 'Schváleno hlasováním vedení', link: 'promotions', linkLabel: 'Provést' });
+  for (const row of news) push({ kind: 'news', id: row.id, at: row.updated_at, title: `„${row.title}“`, sub: `Článek od ${row.created_by_name || 'redaktora'} čeká na zveřejnění`, link: 'admin/web/news', linkLabel: 'Náhled' });
+  for (const row of threads) push({ kind: 'message', id: row.id, at: row.updated_at, title: row.subject || 'Zpráva pro vedení', sub: 'Čeká na odpověď vedení', link: `inbox/${row.id}`, linkLabel: 'Odpovědět' });
+  if (waiting?.applications) push({ kind: 'web', id: 'applications', at: null, title: `Nové přihlášky z webu: ${waiting.applications}`, sub: 'Kariéra na veřejném webu', link: 'admin/web/applications', linkLabel: 'Otevřít' });
+  if (waiting?.complaints) push({ kind: 'web', id: 'complaints', at: null, title: `Nové stížnosti a pochvaly: ${waiting.complaints}`, sub: 'Veřejný web', link: 'admin/web/complaints', linkLabel: 'Otevřít' });
+  if (waiting?.messages) push({ kind: 'web', id: 'messages', at: null, title: `Nové zprávy z webu: ${waiting.messages}`, sub: 'Kontaktní formulář veřejného webu', link: 'admin/web/messages', linkLabel: 'Otevřít' });
+  items.sort((a, b) => String(a.at || '9').localeCompare(String(b.at || '9')));
+  const alerts = [];
+  if (cash?.due) alerts.push({ title: `Chybí nedělní stav kasy (k ${czDay(cash.sunday)})`, link: 'admin/finance/cash', linkLabel: 'Zapsat' });
+  if (settlement?.missing) alerts.push({ title: `Chybí vyúčtování pro vládu (${czDay(settlement.from)} – ${czDay(settlement.to)})`, link: 'admin/govsettlements', linkLabel: 'Vyúčtovat' });
+  return json({ ok: true, items, alerts, total: items.length + alerts.length });
+}
+
 async function cashDue(env, today = pragueDate()) {
   const sunday = lastSunday(today);
   const [row, from] = await Promise.all([
