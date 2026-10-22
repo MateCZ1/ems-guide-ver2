@@ -5419,7 +5419,7 @@
       { href: '#mytests', icon: 'clipboard', title: 'Moje testy', text: me.tests.inProgress ? 'Máš rozpracovaný test' : me.tests.total ? `${czechCount(me.tests.total, 'test', 'testy', 'testů')}${me.tests.lastGrade ? ` · poslední známka ${me.tests.lastGrade}` : ''}` : 'Zatím žádné', alert: me.tests.inProgress },
       { href: '#bookmarks', icon: 'star', title: 'Uložené', text: state.bookmarks.size ? czechCount(state.bookmarks.size, 'uložené téma', 'uložená témata', 'uložených témat') : 'Nic uloženého' },
       { href: '#notes', icon: 'note', title: 'Poznámky a zvýraznění', text: noteCount ? czechCount(noteCount, 'poznámka', 'poznámky', 'poznámek') : 'Žádné poznámky' },
-      { href: '#costs', icon: 'receipt', title: 'Moje náklady', text: 'Opravy a tankování k proplacení' },
+      { href: '#costs', icon: 'receipt', title: 'Moje náklady', text: 'Náklady k proplacení' },
       { href: '#mybonuses', icon: 'dollar', title: 'Moje prémie', text: !me.bonuses?.total ? 'Zatím žádná prémie' : me.bonuses.unpaid ? `Čeká na vyplacení ${formatDollars(me.bonuses.unpaid)}` : `${czechCount(me.bonuses.total, 'prémie', 'prémie', 'prémií')}, vše vyplacené` },
       { href: '#badges', icon: 'award', title: 'Odznaky', text: 'Tvoje odznaky a série' },
       { href: '#myactivity', icon: 'book', title: 'Moje historie', text: `Přečteno ${czechCount(readCount, 'téma', 'témata', 'témat')}` },
@@ -5461,14 +5461,14 @@
   async function renderMyCosts() {
     document.title = 'Moje náklady · EMS Internal System';
     $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Moje náklady</h1><p>Opravy auta mimo smluvní dílnu a tankování, které jsi zaplatil/a ze svého. Vedení náklad schválí, vykáže ho vládě a po proplacení ti ho vyplatí.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>SLUŽBA</div><h1>Moje náklady</h1><p>Náklady, které jsi při službě zaplatil/a ze svého. Vedení náklad schválí, vykáže ho vládě a po proplacení ti ho vyplatí.</p></header>
       <div id="costsBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#costsBody');
     let data;
     try { data = await fetchJson('/api/staff-expenses'); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     if (!body.isConnected) return;
     const editing = costEditing ? data.items.find((item) => item.id === costEditing) : null;
-    const kind = editing?.kind || 'fuel';
+    const kind = editing?.kind || data.kinds[0]?.key || '';
     body.innerHTML = `
       <div class="cost-totals">
         <span><small>Čeká na schválení</small><b>${costMoney(data.totals.waiting)}</b></span>
@@ -5479,15 +5479,16 @@
       <form class="cost-form" id="costForm" onsubmit="return false">
         <b>${editing ? 'Upravit náklad' : 'Zapsat náklad'}</b>
         <div class="cost-grid">
-          <label>Co<select id="costKind">${Object.entries(data.kinds).map(([key, label]) => `<option value="${key}"${key === kind ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
+          <label>Co<select id="costKind">${data.kinds.map((item) => `<option value="${escapeHtml(item.key)}"${item.key === kind ? ' selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}</select></label>
           <label>Vozidlo<select id="costVehicle"><option value="">— vyber —</option>${data.vehicles.map((vehicle) => `<option value="${escapeHtml(vehicle.id)}"${vehicle.id === editing?.vehicleId ? ' selected' : ''}>${escapeHtml(vehicle.label)}</option>`).join('')}</select></label>
           <label>Částka ($)<input type="number" id="costAmount" min="1" step="1" value="${escapeHtml(String(editing?.amount || ''))}"></label>
           <label>Datum<input type="date" id="costDate" value="${escapeHtml(editing?.spentOn || todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
         </div>
-        <label>Poznámka <span class="optional" id="costNoteHint"></span><input type="text" id="costNote" maxlength="500" value="${escapeHtml(editing?.note || '')}" placeholder="např. výměna pneumatiky, servis Burton"></label>
+        <label>Poznámka <span class="optional" id="costNoteHint"></span><input type="text" id="costNote" maxlength="500" value="${escapeHtml(editing?.note || '')}" placeholder="za co náklad byl — např. výměna pneumatiky, servis Burton"></label>
         <p class="content-editor-error" id="costError" role="alert" hidden></p>
         <div class="ct-actions"><button type="button" class="btn primary small" id="costSave">${editing ? 'Uložit změny' : 'Zapsat náklad'}</button>${editing ? '<button type="button" class="btn ghost small" data-cost-cancel>Zrušit</button>' : ''}</div>
       </form>
+      ${!data.kinds.length ? '<div class="empty-card">Vedení zatím nenastavilo žádnou kategorii nákladů, kterou můžou zapisovat zaměstnanci.</div>' : ''}
       ${data.items.length ? `<div class="cost-list">${data.items.map((item) => `<div class="cost-row">
         <span class="cost-main"><b>${escapeHtml(item.kindLabel)}${item.vehicle ? ` · ${escapeHtml(item.vehicle)}` : ''}</b><small>${escapeHtml(costDay(item.spentOn))}${item.note ? ` · ${escapeHtml(item.note)}` : ''}</small>${item.rejectNote && item.status === 'rejected' ? `<small class="cost-reject">Neschváleno: ${escapeHtml(item.rejectNote)}</small>` : ''}</span>
         <b class="cost-amount">${costMoney(item.amount)}</b>
@@ -5495,8 +5496,9 @@
         <span class="cost-tools">${['pending', 'rejected'].includes(item.status) ? `<button type="button" class="btn ghost small" data-cost-edit="${escapeHtml(item.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-cost-delete="${escapeHtml(item.id)}">Smazat</button>` : ''}</span>
       </div>`).join('')}</div>` : '<div class="empty-card">Zatím žádný náklad.</div>'}`;
     const syncKind = () => {
-      const repair = $('#costKind').value === 'repair';
-      $('#costNoteHint').textContent = repair ? '(povinné — co se opravovalo)' : '(nepovinné)';
+      const config = data.kinds.find((item) => item.key === $('#costKind').value) || {};
+      $('#costVehicle').closest('label').hidden = !config.vehicle;
+      $('#costNoteHint').textContent = config.note ? '(povinné)' : '(nepovinné)';
     };
     $('#costKind').onchange = syncKind;
     syncKind();
@@ -5547,19 +5549,19 @@
     if (tab === 'new') {
       list.innerHTML = `<form class="cost-form" id="costAdminForm" onsubmit="return false">
         <b>Zapsat náklad</b>
-        <small class="exp-muted">Letecký průkaz, oprava, tankování nebo jiný náklad k proplacení vládou. Když ho zaplatil zaměstnanec, dostane ho po proplacení zpátky. Když ho zaplatila nemocnice z kasy, zapíše se rovnou jako výdaj do Financí.</small>
+        <small class="exp-muted">Jakýkoli náklad k proplacení vládou. Když ho zaplatil zaměstnanec, dostane ho po proplacení zpátky. Když ho zaplatila nemocnice z kasy, zapíše se rovnou jako výdaj do Financí.</small>
         <div class="cost-grid">
           <label>Kdo zaplatil<select id="caPayer"><option value="">Nemocnice (z kasy)</option>${data.roster.map((person) => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.name)}</option>`).join('')}</select></label>
-          <label>Co<select id="caKind">${Object.entries(data.kinds).map(([key, label]) => `<option value="${key}"${key === 'license' ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>
+          <label>Co<select id="caKind">${data.kinds.filter((item) => item.active).map((item) => `<option value="${escapeHtml(item.key)}">${escapeHtml(item.label)}</option>`).join('')}</select></label>
           <label>Vozidlo<select id="caVehicle"><option value="">— vyber —</option>${data.vehicles.map((vehicle) => `<option value="${escapeHtml(vehicle.id)}">${escapeHtml(vehicle.label)}</option>`).join('')}</select></label>
           <label>Částka ($)<input type="number" id="caAmount" min="1" step="1"></label>
           <label>Datum<input type="date" id="caDate" value="${escapeHtml(todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
         </div>
-        <label>Poznámka<input type="text" id="caNote" maxlength="500" placeholder="např. průkaz pro pilota, číslo faktury"></label>
+        <label>Poznámka<input type="text" id="caNote" maxlength="500" placeholder="za co náklad byl — např. průkaz pro pilota, číslo faktury"></label>
         <p class="content-editor-error" id="caError" role="alert" hidden></p>
         <div class="ct-actions"><button type="button" class="btn primary small" id="caSave">Zapsat</button></div>
       </form>`;
-      const syncVehicle = () => { $('#caVehicle').closest('label').hidden = !['repair', 'fuel'].includes($('#caKind').value); };
+      const syncVehicle = () => { $('#caVehicle').closest('label').hidden = !data.kinds.find((item) => item.key === $('#caKind').value)?.vehicle; };
       $('#caKind').onchange = syncVehicle;
       syncVehicle();
       $('#caSave').onclick = async (event) => {
@@ -5574,6 +5576,38 @@
           location.hash = 'admin/staffexpenses/all';
         } catch (err) { error.textContent = err.message; error.hidden = false; pendingButton.disabled = false; }
       };
+      return;
+    }
+
+    if (tab === 'kinds') {
+      if (!data.canEditKinds) { list.innerHTML = '<div class="empty-card">Kategorie nákladů upravuje super admin.</div>'; return; }
+      let kinds = data.kinds.map((item) => ({ ...item }));
+      const draw = () => {
+        list.innerHTML = `<p class="exp-muted">Kategorie, ze kterých se při zápisu nákladu vybírá. Vyřazená kategorie se už nenabízí, ale u starších nákladů zůstane její název.</p>
+          <div class="cost-kinds">${kinds.map((item, index) => `<div class="cost-kind${item.active ? '' : ' archived'}" data-kind-index="${index}">
+            <input type="text" data-k="label" maxlength="60" value="${escapeHtml(item.label)}" aria-label="Název kategorie" placeholder="Název, např. Tankování">
+            <label><input type="checkbox" data-k="employees"${item.employees ? ' checked' : ''}> Zapisují zaměstnanci</label>
+            <label><input type="checkbox" data-k="vehicle"${item.vehicle ? ' checked' : ''}> Vyžaduje vozidlo</label>
+            <label><input type="checkbox" data-k="note"${item.note ? ' checked' : ''}> Povinná poznámka</label>
+            <label><input type="checkbox" data-k="active"${item.active ? ' checked' : ''}> Aktivní</label>
+          </div>`).join('')}</div>
+          <div class="ct-actions"><button type="button" class="btn ghost small" id="kindAdd">+ Přidat kategorii</button><button type="button" class="btn primary small" id="kindSave">Uložit kategorie</button></div>
+          <p class="content-editor-error" id="kindError" role="alert" hidden></p>
+          <p class="exp-muted">Bez „Zapisují zaměstnanci“ ji zapisuje jen vedení (třeba letecké průkazy). Nemocniční náklady z kasy se zapisují do Financí jako „Proplacení leteckého průkazu“ u kategorie Letecký průkaz, jinak jako „Jiné“.</p>`;
+        $$('[data-kind-index]', list).forEach((rowEl) => {
+          const item = kinds[Number(rowEl.dataset.kindIndex)];
+          $$('[data-k]', rowEl).forEach((input) => input.oninput = input.onchange = () => { item[input.dataset.k] = input.type === 'checkbox' ? input.checked : input.value; });
+        });
+        $('#kindAdd', list).onclick = () => { kinds.push({ key: '', label: '', employees: true, vehicle: false, note: false, active: true }); draw(); $$('[data-k="label"]', list).at(-1).focus(); };
+        $('#kindSave', list).onclick = async (event) => {
+          const pendingButton = event.currentTarget;
+          const error = $('#kindError', list);
+          error.hidden = true;
+          pendingButton.disabled = true;
+          try { const result = await postJson('/api/admin/staff-expenses/kinds', { kinds }); kinds = result.kinds.map((item) => ({ ...item })); showToast('Kategorie nákladů uloženy.'); draw(); } catch (err) { error.textContent = err.message; error.hidden = false; pendingButton.disabled = false; }
+        };
+      };
+      draw();
       return;
     }
 
@@ -9584,7 +9618,7 @@
     { key: 'duty', label: 'Služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií ze služby.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Prémie ze služby'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
-    { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Opravy aut, tankování a letecké průkazy, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy). Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad']] },
+    { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['kinds', 'Kategorie', 'super']] },
     { key: 'certificates', label: 'Certifikáty', desc: 'Certifikáty o absolvování kurzu (např. první pomoc pro veřejnost). Vystavuje vedení nebo Chief oddělení, kterému je kurz přiřazený; absolvent ho otevře na odkazu bez přihlášení.', tabs: [['list', 'Vystavené'], ['new', 'Nový certifikát'], ['courses', 'Kurzy']] },
     { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
     { key: 'web', label: 'Veřejný web', desc: 'Veřejné stránky nemocnice (bez přihlášení): přihlášky, stížnosti a zprávy od lidí zvenku, aktuality, vedení, oddělení a texty.', tabs: [['applications', 'Přihlášky'], ['complaints', 'Stížnosti a pochvaly'], ['messages', 'Zprávy'], ['news', 'Aktuality'], ['people', 'Vedení a oddělení'], ['positions', 'Volná místa'], ['texts', 'Texty a kontakty']] },

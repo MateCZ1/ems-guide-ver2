@@ -70,3 +70,28 @@ test('vedení zapíše průkaz za člověka (dostane ho zpátky) nebo za nemocni
   assert.equal((await call(ctx, admin, 'DELETE', '/api/admin/staff-expenses', { id: hospital.body.id })).status, 200);
   assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM expenses WHERE category = 'license'").get().n, 0, 'smazání vezme i výdaj z kasy');
 });
+
+test('kategorie nákladů upravuje super admin na webu: nová jde zapsat, vyřazená se nenabízí, ale staré náklady si název drží', async () => {
+  const ctx = makeEnv();
+  vehicle(ctx);
+  const diego = await login(ctx, '2', READER);
+  const admin = await login(ctx, '100', ADMIN);
+  const superAdmin = await login(ctx, '101', SUPER);
+  const fuel = (await call(ctx, diego, 'POST', '/api/staff-expenses', { kind: 'fuel', vehicleId: 'v1', amount: 100, spentOn: pragueToday() })).body.id;
+  const kinds = (await call(ctx, admin, 'GET', '/api/admin/staff-expenses')).body.kinds;
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/staff-expenses/kinds', { kinds })).status, 403, 'jen super admin');
+
+  const edited = kinds.filter((kind) => kind.key !== 'fuel').concat([{ label: 'Zdravotnický materiál', employees: true, vehicle: false, note: true }]);
+  const saved = await call(ctx, superAdmin, 'POST', '/api/admin/staff-expenses/kinds', { kinds: edited });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const material = saved.body.kinds.find((kind) => kind.label === 'Zdravotnický materiál');
+  assert.ok(material.key);
+  assert.equal(saved.body.kinds.find((kind) => kind.key === 'fuel').active, false, 'vyřazená, ne smazaná');
+
+  const offered = (await call(ctx, diego, 'GET', '/api/staff-expenses')).body;
+  assert.deepEqual(offered.kinds.map((kind) => kind.label), ['Oprava vozidla', 'Zdravotnický materiál']);
+  assert.equal(offered.items.find((item) => item.id === fuel).kindLabel, 'Tankování', 'starý náklad si název drží');
+  assert.equal((await call(ctx, diego, 'POST', '/api/staff-expenses', { kind: 'fuel', vehicleId: 'v1', amount: 100, spentOn: pragueToday() })).status, 400, 'vyřazená nejde');
+  assert.equal((await call(ctx, diego, 'POST', '/api/staff-expenses', { kind: material.key, amount: 300, spentOn: pragueToday() })).status, 400, 'povinná poznámka');
+  assert.equal((await call(ctx, diego, 'POST', '/api/staff-expenses', { kind: material.key, amount: 300, spentOn: pragueToday(), note: 'obvazy' })).status, 200, 'bez vozidla');
+});

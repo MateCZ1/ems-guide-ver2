@@ -4235,3 +4235,10 @@ html { scrollbar-gutter: stable; }
 .cost-heading { margin: 18px 0 10px; font-size: 16px; }
 .cost-review-actions { margin-top: 12px; }
 @media (max-width: 640px) { .cost-row, .cost-row:not(:has(.cost-check)) { grid-template-columns: minmax(0, 1fr) auto; } .cost-row .promo-status, .cost-tools { grid-column: 1 / -1; justify-self: start; } }
+
+.cost-kinds { display: grid; gap: 8px; max-width: 900px; margin: 10px 0 12px; }
+.cost-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.cost-kind.archived { opacity: .6; }
+.cost-kind input[type="text"] { flex: 1 1 220px; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-solid); color: var(--text); font: 600 14px var(--font); }
+.cost-kind label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.cost-kind input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent); }
