@@ -760,3 +760,34 @@ h1 .ph-dept-en { font-size: 16px; }
 /* Docházka: kliknutím na člověka se rozbalí jeho služby k úpravě */
 .duty-person { cursor: pointer; }
 .duty-person.on td { background: var(--g-sel, var(--accent-soft)); }
+
+/* veřejný web, úvod: pás oddělení, který pomalu jede do strany (zastaví se pod myší) */
+.ph-dept-strip { position: relative; overflow: hidden; margin: 0 -24px; padding: 14px 0 22px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); }
+.ph-dept-track { display: flex; gap: 14px; width: max-content; padding-inline: 24px; animation: ph-strip var(--strip-duration, 40s) linear infinite; }
+.ph-dept-strip:hover .ph-dept-track, .ph-dept-strip:focus-within .ph-dept-track { animation-play-state: paused; }
+@keyframes ph-strip { to { transform: translateX(-50%); } }
+.ph-dept-tile {
+  display: flex; align-items: center; gap: 14px; width: 270px; padding: 14px 18px 14px 14px; border-radius: 22px;
+  color: var(--g-ink, var(--ink)); text-decoration: none;
+  background-color: var(--g-glass, #fff); -webkit-backdrop-filter: var(--g-blur, none); backdrop-filter: var(--g-blur, none);
+  box-shadow: inset 0 1px 0 var(--g-edge, transparent), var(--g-shadow, 0 10px 30px -12px rgba(11, 23, 38, .18));
+  transition: transform .45s cubic-bezier(.34, 1.56, .64, 1), box-shadow .3s ease, background-color .2s ease;
+}
+.ph-dept-tile:hover, .ph-dept-tile:focus-visible { transform: translateY(-3px) scale(1.03); background-color: var(--g-glass-strong, #fff); color: var(--g-ink, var(--ink)); box-shadow: inset 0 1px 0 var(--g-edge, transparent), 0 22px 44px rgba(20, 40, 80, .22); }
+.ph-dept-tile .ph-dept-ico { flex: none; width: 56px; height: 56px; margin: 0; }
+.ph-dept-tile .ph-dept-ico img { width: 56px; height: 56px; }
+.ph-dept-tile span:last-child { display: grid; min-width: 0; }
+.ph-dept-tile b { font-size: 16px; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; }
+.ph-dept-tile small { margin-top: 2px; color: var(--g-muted, var(--muted)); font-size: 12.5px; }
+/* dotyk a „omezit pohyb“: pás stojí a posouvá se prstem / kolečkem */
+@media (hover: none), (prefers-reduced-motion: reduce) {
+  .ph-dept-strip { overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .ph-dept-strip::-webkit-scrollbar { display: none; }
+  .ph-dept-track { animation: none; }
+  .ph-dept-tile { scroll-snap-align: start; }
+  .ph-dept-tile[aria-hidden="true"] { display: none; }
+}
+@media (max-width: 760px) { .ph-dept-strip { margin-inline: -18px; } .ph-dept-tile { width: 230px; } }
+:root[data-look] .ph-site .ph-dept-tile, :root[data-look] .ph-site .ph-dept-tile:hover { color: var(--g-ink); }
+.ph-section:has(.ph-dept-strip) { padding-bottom: 56px; }

@@ -290,6 +290,16 @@ ${head}</head><body class="ph-site">
     ${!full ? `<p class="ph-dept-meta"><span>${d.members ? `${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}` : ''}</span><span class="ph-dept-more" aria-hidden="true">Více →</span></p>` : ''}
     ${full && d.forms ? `<p class="ph-dept-forms"><a class="ph-btn small" href="/oddeleni/${esc(d.id)}#zadosti">Podat žádost online</a></p>` : ''}
   </article>`;
+  // home page: a slowly moving strip of department tiles (sign + name); it loops,
+  // so the set is repeated until it is wide enough, then once more for the seam
+  const deptTile = (d, copy) => `<a class="ph-dept-tile" href="/oddeleni/${esc(d.id)}"${copy ? ' tabindex="-1" aria-hidden="true"' : ''}>${deptMark(d)}<span><b>${esc(d.name)}</b>${d.nameEn ? `<small>${esc(d.nameEn)}</small>` : ''}</span></a>`;
+  const deptStrip = (list) => {
+    const base = [];
+    while (base.length < Math.max(8, list.length)) base.push(...list);
+    const once = base.map((d, i) => deptTile(d, i >= list.length)).join('');
+    const again = base.map((d) => deptTile(d, true)).join('');
+    return `<div class="ph-dept-strip" style="--strip-duration: ${base.length * 5}s"><div class="ph-dept-track">${once}${again}</div></div>`;
+  };
   const person = (l) => `<article class="ph-card ph-person">
     <div class="ph-avatar">${l.photoUrl ? `<img src="${esc(l.photoUrl)}" alt="" loading="lazy">` : `<span>${esc(initials(l.name))}</span>`}</div>
     <h3>${esc(l.name)}</h3><p class="ph-role">${esc(l.title)}</p>
@@ -341,7 +351,7 @@ ${news.length ? `<section class="ph-section"><div class="ph-wrap">
 </div></section>` : ''}
 <section class="ph-section ph-soft"><div class="ph-wrap">
   <div class="ph-section-head"><div><p class="ph-eyebrow">Naše péče</p><h2>Oddělení</h2><p class="ph-intro">${esc(settings.about)}</p></div><a class="ph-link" href="/oddeleni">Všechna oddělení <span aria-hidden="true">→</span></a></div>
-  <div class="ph-grid four">${visible.slice(0, 8).map((d) => deptCard(d)).join('') || '<p class="ph-muted">Oddělení připravujeme.</p>'}</div>
+  ${visible.length ? deptStrip(visible) : '<p class="ph-muted">Oddělení připravujeme.</p>'}
 </div></section>
 <section class="ph-section"><div class="ph-wrap">
   <div class="ph-join">
