@@ -2072,7 +2072,7 @@ async function getAdminDashboard(env, session) {
   const isoFrom = `${addDaysYmd(from, -1)}T00:00:00.000Z`;
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
   const one = (sql, ...args) => env.DB.prepare(sql).bind(...args).first().catch(() => null);
-  const [dutyStats, money, calls, treatments, applications, positions, staff, absent, owed, approvals] = await Promise.all([
+  const [dutyStats, money, calls, treatments, applications, positions, staff, absent, owed, approvals, medical] = await Promise.all([
     duty().dashboard(env).catch(() => null),
     all("SELECT spent_on, COALESCE(direction, 'out') AS direction, amount, category FROM expenses WHERE spent_on >= ?1", from),
     all('SELECT started_at, created_at FROM call_records WHERE created_at >= ?1', isoFrom),
@@ -2083,10 +2083,12 @@ async function getAdminDashboard(env, session) {
     one('SELECT COUNT(*) AS n FROM leave_notices WHERE cancelled_at IS NULL AND starts_on <= ?1 AND ends_on >= ?1', today),
     one("SELECT (SELECT COALESCE(SUM(amount), 0) FROM staff_expenses WHERE status = 'claimed') + (SELECT COALESCE(SUM(total), 0) FROM agency_treatments WHERE status = 'claimed') AS n"),
     getApprovals(env, session).then((r) => r.json()).catch(() => null),
+    all('SELECT kind, created_at FROM medical_records WHERE created_at >= ?1 AND cancelled_at IS NULL', isoFrom),
   ]);
 
   const bucket = () => new Map(weeks.map((w) => [w, 0]));
-  const income = bucket(); const spent = bucket(); const callCount = bucket(); const treatCount = bucket(); const appCount = bucket();
+  const income = bucket(); const spent = bucket(); const callCount = bucket(); const treatCount = bucket(); const appCount = bucket(); const recordCount = bucket();
+  const recordKinds = {};
   const add = (map, ymd, value = 1) => { const w = weekOf(ymd); if (map.has(w)) map.set(w, map.get(w) + value); };
   for (const row of money) add(row.direction === 'in' ? income : spent, row.spent_on, Number(row.amount) || 0);
   const byCategory = (direction) => {
@@ -2097,6 +2099,11 @@ async function getAdminDashboard(env, session) {
   for (const row of calls) add(callCount, pragueDate(new Date(row.started_at || row.created_at)));
   for (const row of treatments) add(treatCount, row.treated_on);
   for (const row of applications) add(appCount, pragueDate(new Date(row.created_at)));
+  for (const row of medical) {
+    const day = pragueDate(new Date(row.created_at));
+    add(recordCount, day);
+    if (weekOf(day) === thisWeek) recordKinds[row.kind] = (recordKinds[row.kind] || 0) + 1;
+  }
   const series = (map) => weeks.map((w) => map.get(w));
 
   // members carry only a tag (several positions can share one), so count per tag in position order
@@ -2112,7 +2119,7 @@ async function getAdminDashboard(env, session) {
     duty: dutyStats,
     staff: { active: staff.reduce((sum, row) => sum + row.n, 0), absentToday: absent?.n || 0, ranks },
     finance: { income: series(income), expenses: series(spent), govOwed: owed?.n || 0, incomeByCategory: byCategory('in'), expensesByCategory: byCategory('out') },
-    activity: { calls: series(callCount), treatments: series(treatCount), applications: series(appCount) },
+    activity: { calls: series(callCount), treatments: series(treatCount), applications: series(appCount), records: series(recordCount), recordKinds },
     approvals: { total: approvals?.total || 0, alerts: approvals?.alerts || [], byKind: (approvals?.items || []).reduce((acc, item) => { acc[item.kind] = (acc[item.kind] || 0) + 1; return acc; }, {}) },
   });
 }

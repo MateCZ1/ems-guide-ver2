@@ -592,6 +592,15 @@ export function createDuty(h) {
       daily: [...perDay].map(([day, value]) => ({ day, minutes: value })),
       heat: heat.map((day) => day.map(Math.round)),
       onDuty: live?.[0]?.n || 0, pendingReview: current.pending,
+      // what Prémie → Výpočet za období would pay out if the period ended today
+      bonuses: {
+        total: current.rows.reduce((sum, row) => sum + row.amount, 0),
+        duty: current.rows.reduce((sum, row) => sum + row.dutyAmount, 0),
+        records: current.rows.reduce((sum, row) => sum + row.recordAmount, 0),
+        people: current.rows.filter((row) => row.amount > 0).length,
+        previous: before.rows.reduce((sum, row) => sum + row.amount, 0),
+        configured: Number(settings.rate || 0) > 0 || Number(settings.recordRate || 0) > 0,
+      },
     };
   }
 

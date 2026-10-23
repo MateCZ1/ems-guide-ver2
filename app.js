@@ -15811,16 +15811,18 @@
       const duty = d.duty || { minutes: 0, previousMinutes: 0, people: 0, top: [], daily: [], onDuty: 0, pendingReview: 0 };
       const last = d.weeks.length - 1;
       const weekLabel = (i) => `${dashDay(d.weeks[i])} – ${dashDay(shiftYmd(d.weeks[i], 6))}`;
-      const balance = d.finance.income[last] - d.finance.expenses[last];
       const waitingKinds = Object.entries(d.approvals.byKind).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([kind, n]) => `${n} ${dashPlural(n, DASH_KINDS[kind] || ['', '', ''])}`).join(' · ');
       const tile = (href, label, value, sub, tone = '', visual = '') => `<a class="dash-kpi g-lit${tone ? ` ${tone}` : ''}${visual.includes('dash-ring') ? ' has-ring' : ''}" href="#${href}"><span class="dash-kpi-label">${label}</span><span class="dash-kpi-value">${value}</span><span class="dash-kpi-sub">${sub}</span>${visual}</a>`;
-      const weeklyBalance = d.finance.income.map((v, i) => v - d.finance.expenses[i]);
+      const bonus = duty.bonuses || { total: 0, duty: 0, records: 0, people: 0, previous: 0, configured: false };
+      const records = d.activity.records || d.weeks.map(() => 0);
+      const RECORD_KIND_WORDS = { report: ['zpráva', 'zprávy', 'zpráv'], discharge: ['propouštěcí', 'propouštěcí', 'propouštěcích'], sickleave: ['neschopenka', 'neschopenky', 'neschopenek'], surgery: ['protokol', 'protokoly', 'protokolů'] };
+      const recordKindsText = Object.entries(d.activity.recordKinds || {}).sort((a, b) => b[1] - a[1]).map(([kind, n]) => `${n} ${dashPlural(n, RECORD_KIND_WORDS[kind] || ['', '', ''])}`).join(' · ');
       const kpis = [
         tile('admin/duty', `${duty.onDuty ? '<i class="dash-live"></i>' : ''}Ve službě teď`, dashCount(duty.onDuty), `${dashCount(d.staff.absentToday)} ${dashPlural(d.staff.absentToday, ['omluvený', 'omluvení', 'omluvených'])} dnes · ${dashCount(d.staff.active)} v sestavě`, '', dashRing(duty.onDuty, d.staff.active)),
         tile('admin/approvals', 'Čeká na rozhodnutí', dashCount(d.approvals.total), d.approvals.total ? escapeHtml(waitingKinds || 'upozornění') : 'Vše vyřízeno', d.approvals.total ? 'warn' : 'ok', dashSegments(Object.entries(d.approvals.byKind).sort((a, b) => b[1] - a[1]).map(([, n]) => n))),
         tile('admin/duty', 'Hodiny služby v období', dashHours(duty.minutes), `${dashTrend(duty.minutes, duty.previousSoFar)} proti minulému období ve stejný den · ${dashCount(duty.people)} ${dashPlural(duty.people, ['člověk', 'lidé', 'lidí'])}`, '', dashSpark((duty.daily || []).map((p) => p.minutes))),
-        tile('admin/finance', 'Saldo tento týden', `${balance < 0 ? '−' : ''}${dashMoney(Math.abs(balance))}`, `příjmy ${dashMoney(d.finance.income[last])} · výdaje ${dashMoney(d.finance.expenses[last])}`, balance < 0 ? 'bad' : '', dashSpark(weeklyBalance)),
-        tile('calls', 'Výjezdy tento týden', dashCount(d.activity.calls[last]), `minulý týden ${dashCount(d.activity.calls[last - 1])} · ${dashCount(d.activity.treatments[last])} ošetření složek`, '', dashSpark(d.activity.calls)),
+        tile('admin/bonuses/calc', 'Odhad prémií za období', bonus.configured ? dashMoney(bonus.total) : '—', bonus.configured ? `${bonus.duty && bonus.records ? `služba ${dashMoney(bonus.duty)} · zprávy ${dashMoney(bonus.records)}` : `${dashCount(bonus.people)} ${dashPlural(bonus.people, ['člověk', 'lidé', 'lidí'])}`} · do ${dashDay(duty.period?.end)} · minule ${dashMoney(bonus.previous)}` : 'sazby nejsou nastavené'),
+        tile('records', 'Zápisy tento týden', dashCount(records[last]), `minulý týden ${dashCount(records[last - 1])}${recordKindsText ? ` · ${recordKindsText}` : ''}`, '', dashSpark(records)),
         tile('admin/govsettlements', 'Vláda dluží', dashMoney(d.finance.govOwed), d.finance.govOwed ? 'odeslaná, nezaplacená vyúčtování' : 'nic nevyřízeného'),
       ];
       const alerts = (d.approvals.alerts || []).map((a) => `<a class="leave-banner warn dash-alert" href="#${escapeHtml(a.link)}"><b>⚠ ${escapeHtml(a.title)}</b><span>${escapeHtml(a.linkLabel || 'Otevřít')} →</span></a>`).join('');
