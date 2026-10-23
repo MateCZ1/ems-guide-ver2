@@ -325,6 +325,60 @@
   const fractureCode = (f, p, c) => { const code = `${f.code}${p.open === 'open' ? '1' : '0'}`; return c.has(code) ? code : f.code; };
   const OPEN = { key: 'open', label: 'Typ', options: [['closed', 'zavřená'], ['open', 'otevřená']] };
 
+  // ---------- several injuries in one record ----------
+  // The first injury is the main one (its diagnosis stays the main diagnosis);
+  // the others' diagnoses become secondary. Texts are joined without repeating a
+  // sentence; the state of the patient follows the worst injury.
+  const RANKS = {
+    condition: ['Stabilní', 'Nestabilní', 'Kritický'], consciousness: ['Při vědomí', 'Somnolence', 'Sopor', 'Bezvědomí'],
+    anesthesia: ['Neprovedena', 'Lokální', 'Analgosedace', 'Regionální (svodná)', 'Celková'], urgency: ['Plánovaná (elektivní)', 'Akutní', 'Neodkladná (emergentní)'],
+    transferTo: ['Ambulantní propuštění', 'Standardní oddělení', 'Dospávací pokoj (PACU)', 'JIP / ICU'],
+    disposition: [dispoValue('home'), dispoValue('admit'), dispoValue('icu')],
+  };
+  const LISTS = ['bloodloss', 'transfusion', 'drains', 'specimen', 'complications', 'atb', 'position'];
+  const DISPO_SENTENCE = /(propuštěna? do domácího ošetřování|Indikována hospitalizace k observaci|přeložena? na jednotku intenzivní péče)/;
+  const rank = (key, value) => (RANKS[key] || []).indexOf(value);
+  const splitSentences = (text) => String(text || '').split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
+  const joinSentences = (texts) => { const seen = new Set(); return texts.flatMap(splitSentences).filter((x) => !seen.has(x) && seen.add(x)).join(' '); };
+  const dxCode = (dx) => (dx && (dx.code || dx.name) ? dx.code || dx.name : '');
+  function mergeInjuries(outputs) {
+    const list = outputs.filter(Boolean);
+    if (list.length < 2) return list[0] || {};
+    const out = {};
+    const keys = [...new Set(list.flatMap((o) => Object.keys(o)))];
+    const worstBy = (key) => list.reduce((best, o) => (rank(key, o[key]) > rank(key, best[key]) ? o : best), list[0]);
+    const finalDispo = worstBy('disposition').disposition;
+    const topDispo = list.filter((o) => rank('disposition', o.disposition) === rank('disposition', finalDispo));
+    for (const key of keys) {
+      const values = list.map((o) => o[key]).filter((v) => v != null && v !== '' && !(Array.isArray(v) && !v.length));
+      if (!values.length) continue;
+      if (key === 'mainDx' || key === 'preDx') out[key] = values[0];
+      else if (key === 'otherDx' || key === 'preOther') continue; // below, with the other injuries' main diagnoses
+      else if (RANKS[key]) out[key] = worstBy(key)[key] ?? values[0];
+      else if (key === 'orientation') out[key] = values.reduce((acc, v) => acc.filter((x) => v.includes(x)));
+      else if (key === 'vitals') out[key] = worstBy('condition').vitals || values[0];
+      else if (key === 'meds') { const seen = new Set(); out[key] = values.flat().filter((m) => m && !seen.has(m.name) && seen.add(m.name)); }
+      else if (key === 'technique') { const seen = new Set(); out[key] = values.flatMap((v) => v.split(/\n{2,}/)).filter((x) => !seen.has(x) && seen.add(x)).join('\n\n'); }
+      else if (key === 'procedure') out[key] = [...new Set(values)].join('; ');
+      else if (LISTS.includes(key)) out[key] = [...new Set(values)].join(', ');
+      else if (key === 'outcome') out[key] = values.find((v) => /^Předán/.test(v)) || values[0];
+      else if (key === 'summary') out[key] = joinSentences(list.map((o) => (topDispo.includes(o) ? o.summary : splitSentences(o.summary).filter((x) => !DISPO_SENTENCE.test(x)).join(' '))));
+      else if (key === 'advice') out[key] = joinSentences(topDispo.map((o) => o.advice));
+      else if (typeof values[0] === 'string' && /[.!?]$/.test(values[0].trim())) out[key] = joinSentences(values);
+      else if (Array.isArray(values[0])) out[key] = [...new Set(values.flat())];
+      else out[key] = values[0];
+    }
+    // secondary diagnoses: every other injury's main one + everyone's secondary ones, each once
+    for (const [mainKey, otherKey] of [['mainDx', 'otherDx'], ['preDx', 'preOther']]) {
+      if (!list.some((o) => o[mainKey] || o[otherKey])) continue;
+      const main = dxCode(out[mainKey]);
+      const seen = new Set(main ? [main] : []);
+      out[otherKey] = [...list.slice(1).map((o) => o[mainKey]), ...list.flatMap((o) => o[otherKey] || [])].filter((dx) => dxCode(dx) && !seen.has(dxCode(dx)) && seen.add(dxCode(dx)));
+    }
+    return out;
+  }
+  window.EMS_MR_MERGE = mergeInjuries;
+
   window.EMS_MR_PRESETS = {
     report: [
       {

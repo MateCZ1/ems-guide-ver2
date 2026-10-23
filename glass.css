@@ -1004,3 +1004,7 @@ h1 .ph-dept-en { font-size: 16px; }
 #mrPresetParams:empty { display: none; }
 .mr-checks .pw-check { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .mr-checks .pw-check input { flex: none; width: 16px; height: 16px; min-width: 0; margin: 0; padding: 0; }
+#mrPresetEntries { display: grid; gap: 10px; }
+.mr-injury { display: grid; gap: 8px; }
+.mr-injury + .mr-injury { padding-top: 12px; border-top: 1px dashed color-mix(in srgb, var(--g-accent, #3b82f6) 45%, transparent); }
+.mr-injury-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }

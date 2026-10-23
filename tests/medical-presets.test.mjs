@@ -77,3 +77,20 @@ test('MKN-10: celý oficiální číselník je k dispozici', () => {
   assert.ok(names.size > 15000);
   assert.equal(names.get('S52.9'), 'Zlomenina předloktí, část NS');
 });
+
+test('více zranění v jednom záznamu: hlavní diagnóza z prvního, ostatní vedlejší, stav podle nejhoršího', () => {
+  const report = sandbox.window.EMS_MR_PRESETS.report;
+  const c = { g: (m) => m, P: 'Pacient', dx: (code) => ({ code, name: names.get(code) }), has: (code) => names.has(code) };
+  const fracture = report.find((preset) => preset.key === 'fracture').build({ boneRegion: 'upper', bone: 'radius', side: 'r', open: 'closed', disl: 'yes', nv: 'no', comp: 'no', care: 'reduction', dispo: 'auto' }, c);
+  const stab = report.find((preset) => preset.key === 'stab').build({ region: 'chest', place: 'hrudnik', side: 'l', count: '1', contam: 'clean', bleed: 'venous', field: 'pressure', struct: ['ptx'], gcs: '15', breath: 'dyspnea', circ: 'stable', cause: 'assault', dispo: 'auto' }, c);
+  const merged = sandbox.window.EMS_MR_MERGE([fracture, stab]);
+  assert.equal(merged.mainDx.code, 'S52.50');
+  assert.deepEqual([...merged.otherDx.map((dx) => dx.code)], ['S21.1', 'S27.0', 'X99']);
+  assert.equal(merged.disposition, 'Překlad na ICU (Intensive Care Unit)');
+  assert.equal(merged.anesthesia, 'Celková');
+  assert.match(merged.chief, /zlomeninu distálního konce kosti vřetenní vpravo\. Bodné poranění přední stěny hrudníku vlevo\./);
+  assert.equal(merged.summary.match(/přeložen na jednotku intenzivní péče/g).length, 1, 'jen jeden závěr o ukončení péče');
+  assert.doesNotMatch(merged.summary, /propuštěn do domácího/);
+  assert.equal(new Set(merged.meds.map((m) => m.name)).size, merged.meds.length, 'léky bez opakování');
+  assert.equal(merged.vitals.spo2, '89');
+});

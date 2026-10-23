@@ -7449,64 +7449,80 @@
         <div class="ct-sheet-wrap ct-preview" id="mrPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
       </div>`;
     drawFields(d.kind);
-    // předvolby: the text writes itself from a common situation and a few answers
+    // předvolby: the text writes itself from a common situation and a few answers;
+    // several injuries can go into one record (the first is the main one)
     const presetsOf = (kind) => (window.EMS_MR_PRESETS || {})[kind] || [];
+    let presetEntries = [{ key: '', values: {} }];
     const drawPreset = (kind) => {
       const presets = presetsOf(kind);
       const box = $('#mrPresetBox');
       box.hidden = !presets.length;
       if (!presets.length) return;
+      presetEntries = [{ key: '', values: {} }];
       box.innerHTML = `<legend>Předvolba — text se vypíše sám</legend>
-        <p class="mr-preset-hint">Vyber situaci a odpověz na pár otázek. Text zprávy, diagnózy a léky se doplní v obvyklém odborném znění; potom ho můžeš libovolně upravit. Co jsi už sám vyplnil, se nepřepíše.</p>
-        <div class="mr-field-grid"><label class="mr-f wide"><span class="mr-flabel">Situace</span><select id="mrPreset"><option value="">— vyber —</option>${presets.map((preset) => `<option value="${preset.key}">${escapeHtml(preset.label)}</option>`).join('')}</select></label></div>
-        <div class="mr-field-grid" id="mrPresetParams"></div>
-        <div class="ct-actions"><button type="button" class="btn primary small" id="mrPresetApply" disabled>Vypsat text</button></div>`;
-      $('#mrPreset').onchange = () => {
-        const preset = presets.find((item) => item.key === $('#mrPreset').value);
-        $('#mrPresetApply').disabled = !preset;
-        presetValues = {};
-        drawPresetParams(preset);
-      };
+        <p class="mr-preset-hint">Vyber situaci a odpověz na pár otázek. Text zprávy, diagnózy a léky se doplní v obvyklém odborném znění; potom ho můžeš libovolně upravit. Co jsi už sám vyplnil, se nepřepíše. Má-li pacient víc zranění, přidej je — první je hlavní.</p>
+        <div id="mrPresetEntries"></div>
+        <div class="ct-actions"><button type="button" class="btn ghost small" id="mrPresetAdd">+ Přidat další zranění</button><button type="button" class="btn primary small" id="mrPresetApply" disabled>Vypsat text</button></div>`;
+      $('#mrPresetAdd').onclick = () => { presetEntries.push({ key: '', values: {} }); drawPresetEntries(); };
       $('#mrPresetApply').onclick = applyPreset;
+      drawPresetEntries();
     };
-    // the preset's questions: each may depend on the answers above it (its options or
+    // a preset's questions: each may depend on the answers above it (its options or
     // whether it is asked at all); several answers for a 'checks' question
-    let presetValues = {};
-    const presetQuestions = (preset) => {
+    const presetQuestions = (preset, values) => {
       const asked = [];
       for (const param of preset?.params || []) {
-        const options = typeof param.options === 'function' ? param.options(presetValues) : param.options;
-        if ((param.showIf && !param.showIf(presetValues)) || !options.length) { delete presetValues[param.key]; continue; }
-        if (param.type === 'checks') presetValues[param.key] = (presetValues[param.key] || []).filter((value) => options.some(([option]) => option === value));
-        else if (!options.some(([option]) => option === presetValues[param.key])) presetValues[param.key] = options[0][0];
+        const options = typeof param.options === 'function' ? param.options(values) : param.options;
+        if ((param.showIf && !param.showIf(values)) || !options.length) { delete values[param.key]; continue; }
+        if (param.type === 'checks') values[param.key] = (values[param.key] || []).filter((value) => options.some(([option]) => option === value));
+        else if (!options.some(([option]) => option === values[param.key])) values[param.key] = options[0][0];
         asked.push({ param, options });
       }
       return asked;
     };
-    function drawPresetParams(preset) {
-      const box = $('#mrPresetParams');
-      box.innerHTML = presetQuestions(preset).map(({ param, options }) => (param.type === 'checks'
-        ? `<div class="mr-f wide"><span class="mr-flabel">${escapeHtml(param.label)} <span class="optional">(může být víc, nic = bez poranění)</span></span><div class="mr-checks">${options.map(([value, label]) => `<label class="pw-check"><input type="checkbox" data-preset-check="${param.key}" value="${escapeHtml(value)}"${presetValues[param.key].includes(value) ? ' checked' : ''}> ${escapeHtml(label)}</label>`).join('')}</div></div>`
-        : `<label class="mr-f"><span class="mr-flabel">${escapeHtml(param.label)}</span><select data-preset-param="${param.key}">${options.map(([value, label]) => `<option value="${escapeHtml(value)}"${value === presetValues[param.key] ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>`)).join('');
-      $$('[data-preset-param]', box).forEach((select) => { select.onchange = () => { presetValues[select.dataset.presetParam] = select.value; drawPresetParams(preset); }; });
-      $$('[data-preset-check]', box).forEach((input) => { input.onchange = () => { presetValues[input.dataset.presetCheck] = $$(`[data-preset-check="${input.dataset.presetCheck}"]:checked`, box).map((item) => item.value); drawPresetParams(preset); }; });
+    function drawPresetEntries() {
+      const presets = presetsOf($('#mrKindSel').value);
+      const host = $('#mrPresetEntries');
+      const many = presetEntries.length > 1;
+      host.innerHTML = presetEntries.map((entry, index) => {
+        const preset = presets.find((item) => item.key === entry.key);
+        const questions = presetQuestions(preset, entry.values).map(({ param, options }) => (param.type === 'checks'
+          ? `<div class="mr-f wide"><span class="mr-flabel">${escapeHtml(param.label)} <span class="optional">(může být víc, nic = bez poranění)</span></span><div class="mr-checks">${options.map(([value, label]) => `<label class="pw-check"><input type="checkbox" data-entry="${index}" data-preset-check="${param.key}" value="${escapeHtml(value)}"${entry.values[param.key].includes(value) ? ' checked' : ''}> ${escapeHtml(label)}</label>`).join('')}</div></div>`
+          : `<label class="mr-f"><span class="mr-flabel">${escapeHtml(param.label)}</span><select data-entry="${index}" data-preset-param="${param.key}">${options.map(([value, label]) => `<option value="${escapeHtml(value)}"${value === entry.values[param.key] ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>`)).join('');
+        return `<div class="mr-injury">
+          ${many ? `<div class="mr-injury-head"><b>${index === 0 ? 'Hlavní zranění' : `Další zranění ${index}`}</b><button type="button" class="btn ghost small danger" data-entry-remove="${index}">Odebrat</button></div>` : ''}
+          <div class="mr-field-grid"><label class="mr-f wide"><span class="mr-flabel">Situace</span><select data-entry-key="${index}"><option value="">— vyber —</option>${presets.map((item) => `<option value="${item.key}"${item.key === entry.key ? ' selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}</select></label></div>
+          ${questions ? `<div class="mr-field-grid">${questions}</div>` : ''}
+        </div>`;
+      }).join('');
+      $('#mrPresetApply').disabled = !presetEntries.some((entry) => entry.key);
+      $$('[data-entry-key]', host).forEach((select) => { select.onchange = () => { presetEntries[select.dataset.entryKey] = { key: select.value, values: {} }; drawPresetEntries(); }; });
+      $$('[data-entry-remove]', host).forEach((button) => { button.onclick = () => { presetEntries.splice(Number(button.dataset.entryRemove), 1); drawPresetEntries(); }; });
+      $$('[data-preset-param]', host).forEach((select) => { select.onchange = () => { presetEntries[select.dataset.entry].values[select.dataset.presetParam] = select.value; drawPresetEntries(); }; });
+      $$('[data-preset-check]', host).forEach((input) => {
+        input.onchange = () => {
+          presetEntries[input.dataset.entry].values[input.dataset.presetCheck] = $$(`[data-entry="${input.dataset.entry}"][data-preset-check="${input.dataset.presetCheck}"]:checked`, host).map((item) => item.value);
+          drawPresetEntries();
+        };
+      });
     }
     const isEmpty = (value) => value == null || value === '' || (Array.isArray(value) && !value.filter((item) => (typeof item === 'object' ? Object.values(item).some(Boolean) : item)).length)
       || (typeof value === 'object' && !Array.isArray(value) && !Object.values(value).some(Boolean));
     const same = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
     let generated = {};
     async function applyPreset() {
-      const preset = presetsOf($('#mrKindSel').value).find((item) => item.key === $('#mrPreset').value);
-      if (!preset) return;
+      const presets = presetsOf($('#mrKindSel').value);
+      const chosen = presetEntries.map((entry) => ({ preset: presets.find((item) => item.key === entry.key), values: entry.values })).filter((entry) => entry.preset);
+      if (!chosen.length) return;
       await loadMkn10();
-      presetQuestions(preset);
-      const params = { ...presetValues };
       const female = $('#mrSex').value === 'žena';
       const byCode = new Map((mkn10List || []).map((item) => [item.code, item.name]));
-      const values = preset.build(params, {
+      const ctx = {
         g: (male, fem) => (female ? fem : male), P: female ? 'Pacientka' : 'Pacient',
         dx: (code) => (code ? { code, name: byCode.get(code) || '' } : null), has: (code) => byCode.has(code),
-      });
+      };
+      const outputs = chosen.map(({ preset, values }) => { presetQuestions(preset, values); return preset.build({ ...values }, ctx); });
+      const values = outputs.length > 1 && window.EMS_MR_MERGE ? window.EMS_MR_MERGE(outputs) : outputs[0];
       const current = read().fields;
       let skipped = 0;
       for (const [key, value] of Object.entries(values)) {
