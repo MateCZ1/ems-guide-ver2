@@ -9914,7 +9914,7 @@
     { key: 'govsettlements', label: 'Vyúčtování pro vládu', desc: 'Jednou za období vykážeš vládě materiál z ošetření složek a schválené náklady. Vláda vyúčtování otevře na odkazu, ověří se online ID a potvrdí proplacení (příjem se zapíše do Financí), nebo ho vrátí s připomínkami.', tabs: [['list', 'Vyúčtování'], ['settings', 'Nastavení']] },
     { key: 'certificates', label: 'Certifikáty', desc: 'Certifikáty o absolvování kurzu (např. první pomoc pro veřejnost). Vystavuje vedení nebo Chief oddělení, kterému je kurz přiřazený; absolvent ho otevře na odkazu bez přihlášení.', tabs: [['list', 'Vystavené'], ['new', 'Nový certifikát'], ['courses', 'Kurzy']] },
     { key: 'contracts', label: 'Smlouvy', desc: 'Smlouvy z jednotných předloh. Druhá strana je čte a podepisuje online přes odkaz bez přihlášení; 7 dní před koncem přijde upozornění na Discord.', tabs: [['list', 'Přehled smluv'], ['new', 'Nová smlouva'], ['templates', 'Předlohy', 'super']] },
-    { key: 'web', label: 'Veřejný web', desc: 'Veřejné stránky nemocnice (bez přihlášení): přihlášky, stížnosti a zprávy od lidí zvenku, aktuality, vedení, oddělení a texty.', tabs: [['applications', 'Přihlášky'], ['complaints', 'Stížnosti a pochvaly'], ['messages', 'Zprávy'], ['news', 'Aktuality'], ['people', 'Vedení a oddělení'], ['positions', 'Volná místa'], ['texts', 'Texty a kontakty']] },
+    { key: 'web', label: 'Veřejný web', desc: 'Veřejné stránky nemocnice (bez přihlášení): přihlášky, stížnosti a zprávy od lidí zvenku, aktuality, vedení, oddělení a texty.', tabs: [['applications', 'Přihlášky'], ['complaints', 'Stížnosti a pochvaly'], ['messages', 'Zprávy'], ['news', 'Aktuality'], ['people', 'Vedení a oddělení'], ['titles', 'Tituly', 'super'], ['positions', 'Volná místa'], ['texts', 'Texty a kontakty']] },
     { key: 'tests', label: 'Testy', desc: 'Zadání testu, opravování a přehled výsledků.' },
     { key: 'questions', label: 'Otázky do testů', desc: 'Otázky ke kapitolám, ze kterých se skládají testy a procvičování.' },
     { key: 'scenarios', label: 'Modelové situace', desc: 'Rozvětvené scénáře, které si čtenáři procházejí.' },
@@ -10090,6 +10090,7 @@
     const list = $('#adminList');
     try {
       if (['applications', 'complaints', 'messages'].includes(tab)) return await renderPublicInbox(list, tab);
+      if (tab === 'titles') { list.innerHTML = ''; return await renderPublicTitles(list); }
       const response = await fetch('/api/admin/public', { credentials: 'same-origin', cache: 'no-store' });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst veřejný web.');
@@ -10457,7 +10458,6 @@
       postJson('/api/admin/public/departments', { id: form.dataset.pwDept, visible: form.elements.visible.checked, nameCs: form.elements.nameCs.value, summary: form.elements.summary.value }).then(() => showToast('Uloženo.')).catch(pwFail);
     });
     pwBindUploads(list);
-    if (state.isSuperAdmin) await renderPublicTitles(list);
   }
 
   // --- tituly (jen super admin, ukazují se jen na veřejném webu) ---
@@ -10487,9 +10487,7 @@
   async function renderPublicTitles(list) {
     const card = document.createElement('section');
     card.className = 'pw-card pw-titles';
-    // right under Vedení nemocnice, before the long list of departments
-    const first = $('.pw-card', list);
-    if (first) first.after(card); else list.appendChild(card);
+    list.appendChild(card);
     let people = [];
     try {
       const response = await fetch('/api/admin/public/titles', { credentials: 'same-origin', cache: 'no-store' });
@@ -10510,7 +10508,7 @@
         <form class="pw-title-row" data-pw-title="${escapeHtml(m.discordId)}" data-name="${escapeHtml(m.name)}" data-search="${escapeHtml(`${m.callsign} ${m.name}`.toLocaleLowerCase('cs'))}" data-has="${m.before || m.after ? '1' : ''}">
           <div class="pw-title-who"><b>${escapeHtml(m.name)}</b><small>${escapeHtml(m.callsign)}</small></div>
           <input name="before" maxlength="20" list="titlesBefore" value="${escapeHtml(m.before)}" placeholder="před, např. Dr." aria-label="Titul před jménem — ${escapeHtml(m.name)}">
-          <input name="after" maxlength="60" list="titlesAfter" value="${escapeHtml(m.after)}" placeholder="za jménem, např. MD, FACEP" aria-label="Titul za jménem — ${escapeHtml(m.name)}">
+          <input name="after" maxlength="60" list="titlesAfter" value="${escapeHtml(m.after)}" placeholder="za, např. MD" aria-label="Titul za jménem — ${escapeHtml(m.name)}">
           <button type="submit" class="btn ghost small">Uložit</button>
           <span class="pw-title-preview">${escapeHtml(preview(m.name, m.before, m.after))}</span>
         </form>`).join('') || '<div class="empty-card">V sestavě nikdo není.</div>'}</div>`;
