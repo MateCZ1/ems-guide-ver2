@@ -482,10 +482,11 @@ export function createDuty(h) {
         periodStart: h.isYmd(input.periodStart) ? input.periodStart : settings.periodStart,
         rate: Math.round(num(input.rate, 0, 1_000_000, settings.rate)),
         recordRate: Math.round(num(input.recordRate, 0, 1_000_000, settings.recordRate || 0)),
-        mode: input.mode === 'time_rank' ? 'time_rank' : 'time',
+        // the rates live in Prémie → Sazby, the rest in Docházka → Nastavení: what isn't sent stays as it was
+        mode: input.mode === 'time_rank' ? 'time_rank' : input.mode === 'time' ? 'time' : settings.mode,
         rankCoef: Object.fromEntries(Object.entries(input.rankCoef && typeof input.rankCoef === 'object' ? input.rankCoef : settings.rankCoef)
           .map(([tag, coef]) => [String(tag).slice(0, 20), Math.round(num(coef, 0, 100, 1) * 100) / 100])),
-        role: /^\d{5,25}$/.test(String(input.role || '')) ? String(input.role) : '',
+        role: 'role' in input ? (/^\d{5,25}$/.test(String(input.role || '')) ? String(input.role) : '') : settings.role,
       };
       if (next.checkHours >= next.maxHours) return h.json({ ok: false, error: 'Kontrola „jsi pořád ve službě?“ musí přijít dřív, než služba dosáhne maximální délky.' }, 400);
       await storeSettings(env, next, session.displayName);

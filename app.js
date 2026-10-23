@@ -8336,7 +8336,10 @@
   let bonusWeek = null; // any day of the shown week; null = this week
   let bonusEditing = null;
 
-  async function renderBonusesAdmin() {
+  async function renderBonusesAdmin(section) {
+    const tab = section ? adminSubTab(section) : 'list';
+    if (tab === 'calc') return renderDutyAdmin(section, 'bonuses');
+    if (tab === 'rates') return renderDutyAdmin(section, 'rates');
     const list = $('#adminList');
     let data;
     try {
@@ -9722,9 +9725,10 @@
 
   // ----- Administrace → Služby -----
   let dutyAdminPeriod = null;
-  async function renderDutyAdmin(section) {
+  // also draws Prémie → Výpočet za období ('bonuses') and Sazby ('rates') — they read the same data
+  async function renderDutyAdmin(section, forcedTab = null) {
     const list = $('#adminList');
-    const tab = adminSubTab(section);
+    const tab = forcedTab || adminSubTab(section);
     let data;
     try {
       data = await fetchJson(`/api/admin/duty${dutyAdminPeriod ? `?period=${dutyAdminPeriod}` : ''}`);
@@ -9738,7 +9742,7 @@
       <b>${day(data.period.start)} – ${day(data.period.end)}${data.current ? ' <em>(probíhá)</em>' : ''}</b>
       ${data.current ? '<span></span>' : `<button type="button" class="btn ghost small" data-duty-period="${escapeHtml(data.next)}">Další →</button>`}
     </div>`;
-    const reload = () => renderDutyAdmin(section);
+    const reload = () => renderDutyAdmin(section, forcedTab);
     const bindPeriod = () => $$('[data-duty-period]', list).forEach((button) => button.onclick = () => { dutyAdminPeriod = button.dataset.dutyPeriod; reload(); });
 
     if (tab === 'review') {
@@ -9756,11 +9760,39 @@
       return;
     }
 
+    if (tab === 'rates') {
+      const s = data.settings;
+      if (!data.canConfigure) { list.innerHTML = '<div class="empty-card">Sazby prémií nastavuje super admin.</div>'; return; }
+      list.innerHTML = `<form class="duty-settings" id="bonusRates" onsubmit="return false">
+          <section class="pw-card"><h3>Prémie za službu</h3>
+            <div class="duty-grid"><label class="qa-field"><span>Sazba za hodinu služby ($)</span><input type="number" name="rate" min="0" step="1" value="${s.rate}"><small>0 = bez prémií za službu</small></label></div>
+            <fieldset class="duty-mode"><legend>Výpočet</legend>
+              <label class="dt-check"><input type="radio" name="mode" value="time"${s.mode !== 'time_rank' ? ' checked' : ''}> Jen čas — hodiny × sazba</label>
+              <label class="dt-check"><input type="radio" name="mode" value="time_rank"${s.mode === 'time_rank' ? ' checked' : ''}> Čas + hodnost — hodiny × sazba × koeficient hodnosti</label>
+            </fieldset>
+            <div class="duty-coefs"${s.mode === 'time_rank' ? '' : ' hidden'}>${data.ranks.map((tag) => `<label class="qa-field"><span>${escapeHtml(tag)}</span><input type="number" step="0.05" min="0" max="100" data-coef="${escapeHtml(tag)}" value="${s.rankCoef[tag] ?? 1}"></label>`).join('')}</div>
+          </section>
+          <section class="pw-card"><h3>Prémie za lékařské zprávy</h3>
+            <div class="duty-grid"><label class="qa-field"><span>Prémie za lékařskou zprávu ($)</span><input type="number" name="recordRate" min="0" step="1" value="${s.recordRate || 0}"><small>každému lékaři u zprávy — kdo ji vystavil i kdo se zúčastnil; 0 = vypnuto</small></label></div>
+          </section>
+          <p class="edit-note">Délku a začátek období nastavíš v Docházka a služby → Nastavení (aktuálně ${s.periodDays} dní).</p>
+          <div class="pw-save"><button type="button" class="btn primary" id="bonusRatesSave">Uložit sazby</button></div>
+        </form>`;
+      const form = $('#bonusRates');
+      $$('[name="mode"]', form).forEach((radio) => radio.onchange = () => { $('.duty-coefs', form).hidden = form.elements.mode.value !== 'time_rank'; });
+      $('#bonusRatesSave').onclick = async () => {
+        const f = form.elements;
+        const rankCoef = Object.fromEntries($$('[data-coef]', form).map((input) => [input.dataset.coef, Number(input.value)]));
+        try { await postJson('/api/admin/duty/settings', { rate: Number(f.rate.value), recordRate: Number(f.recordRate.value), mode: f.mode.value, rankCoef }); showToast('Sazby uloženy.'); } catch (error) { showToast(error.message); }
+      };
+      return;
+    }
+
     if (tab === 'bonuses') {
       const s = data.settings;
       const finished = !data.current;
       list.innerHTML = `${periodNav}
-        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři (zrušené se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Nastavení.' : 'Sazby nastavuje super admin.'}</p>
+        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři (zrušené se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
         ${data.pending ? `<div class="leave-banner warn"><b>V období čeká ${czechCount(data.pending, 'služba', 'služby', 'služeb')} na schválení.</b><span>Než vytvoříš prémie, vyřiď je v záložce Ke schválení — jinak se nezapočítají.</span></div>` : ''}
         <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Za službu</th><th>Lékařské zprávy</th><th>Za zprávy</th><th>Celkem</th></tr></thead><tbody>
           ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${row.minutes ? dutyHours(row.minutes) : '—'}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 7 : 6}">V tomhle období nikdo nesloužil ani nevystavil lékařskou zprávu.</td></tr>`}
@@ -9800,18 +9832,12 @@
               <label class="qa-field"><span>Čekat na odpověď (minut)</span><input type="number" name="replyMinutes" min="5" max="240" value="${s.replyMinutes}"></label>
               <label class="qa-field"><span>Maximální délka služby (hodin)</span><input type="number" name="maxHours" min="1" max="48" value="${s.maxHours}"></label>
             </div></section>
-          <section class="pw-card"><h3>Prémie</h3>
+          <section class="pw-card"><h3>Období</h3>
+            <p class="edit-note">Podle období se počítá přehled hodin i prémie. Sazby prémií jsou v Prémie → Sazby.</p>
             <div class="duty-grid">
               <label class="qa-field"><span>Délka období (dní)</span><input type="number" name="periodDays" min="1" max="62" value="${s.periodDays}"></label>
               <label class="qa-field"><span>Období začínají od</span><input type="date" name="periodStart" value="${escapeHtml(s.periodStart)}"></label>
-              <label class="qa-field"><span>Sazba za hodinu služby ($)</span><input type="number" name="rate" min="0" step="1" value="${s.rate}"></label>
-              <label class="qa-field"><span>Prémie za lékařskou zprávu ($)</span><input type="number" name="recordRate" min="0" step="1" value="${s.recordRate || 0}"><small>každému lékaři u zprávy (vystavil i zúčastnil se); 0 = vypnuto</small></label>
             </div>
-            <fieldset class="duty-mode"><legend>Výpočet</legend>
-              <label class="dt-check"><input type="radio" name="mode" value="time"${s.mode !== 'time_rank' ? ' checked' : ''}> Jen čas — hodiny × sazba</label>
-              <label class="dt-check"><input type="radio" name="mode" value="time_rank"${s.mode === 'time_rank' ? ' checked' : ''}> Čas + hodnost — hodiny × sazba × koeficient hodnosti</label>
-            </fieldset>
-            <div class="duty-coefs"${s.mode === 'time_rank' ? '' : ' hidden'}>${data.ranks.map((tag) => `<label class="qa-field"><span>${escapeHtml(tag)}</span><input type="number" step="0.05" min="0" max="100" data-coef="${escapeHtml(tag)}" value="${s.rankCoef[tag] ?? 1}"></label>`).join('')}</div>
           </section>
           <section class="pw-card"><h3>Discord</h3>
             <label class="qa-field"><span>Role „Ve službě“ <em>(bot ji přidá při nástupu a odebere při ukončení)</em></span><select name="role">${roleOptions}</select></label>
@@ -9823,12 +9849,10 @@
           </section>
         </form>`;
       const form = $('#dutySettings');
-      $$('[name="mode"]', form).forEach((radio) => radio.onchange = () => { $('.duty-coefs', form).hidden = form.elements.mode.value !== 'time_rank'; });
       $('#dutySettingsSave').onclick = async () => {
         const f = form.elements;
-        const rankCoef = Object.fromEntries($$('[data-coef]', form).map((input) => [input.dataset.coef, Number(input.value)]));
         try {
-          await postJson('/api/admin/duty/settings', { checkHours: Number(f.checkHours.value), replyMinutes: Number(f.replyMinutes.value), maxHours: Number(f.maxHours.value), periodDays: Number(f.periodDays.value), periodStart: f.periodStart.value, rate: Number(f.rate.value), recordRate: Number(f.recordRate.value), mode: f.mode.value, rankCoef, role: f.role.value });
+          await postJson('/api/admin/duty/settings', { checkHours: Number(f.checkHours.value), replyMinutes: Number(f.replyMinutes.value), maxHours: Number(f.maxHours.value), periodDays: Number(f.periodDays.value), periodStart: f.periodStart.value, role: f.role.value });
           showToast('Nastavení služeb uloženo.');
         } catch (error) { showToast(error.message); }
       };
@@ -10414,8 +10438,8 @@
     { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
     { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
     { key: 'msu', label: 'Zkoušky MSU', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
-    { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií — za odsloužený čas i za lékařské zprávy.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Výpočet prémií'], ['settings', 'Nastavení', 'super']] },
-    { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
+    { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období a automaticky ukončené služby ke schválení. Prémie za službu se počítají v sekci Prémie.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['settings', 'Nastavení', 'super']] },
+    { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co, výpočet prémií za období (za odsloužený čas i za lékařské zprávy) a sazby. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.', tabs: [['list', 'Seznam prémií'], ['calc', 'Výpočet za období'], ['rates', 'Sazby', 'super']] },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['kinds', 'Kategorie', 'super']] },
     { key: 'agencytreatments', label: 'Ošetření složek', desc: 'Ošetření policie, vlády a dalších složek zapsaná z kalkulačky v Ceníku. Složka neplatí nic, vláda proplácí materiál (procento z ceny).', tabs: [['list', 'Přehled'], ['settings', 'Složky a procento']] },
@@ -11171,7 +11195,7 @@
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
     else if (state.adminTab === 'web') await renderPublicWebAdmin(section);
     else if (state.adminTab === 'finance') await (adminSubTab(section) === 'cash' ? renderCashAdmin() : renderExpensesAdmin());
-    else if (state.adminTab === 'bonuses') await renderBonusesAdmin();
+    else if (state.adminTab === 'bonuses') await renderBonusesAdmin(section);
     else if (state.adminTab === 'duty') await renderDutyAdmin(section);
     else if (state.adminTab === 'msu') await renderMsuAdmin();
     else if (state.adminTab === 'notifications') {
@@ -18163,7 +18187,9 @@
           inactive: ['activitycheck', 'inactive'], progress: ['stats', 'progress'], accuracy: ['stats', 'accuracy'], bot: ['notifications', null],
           expenses: ['finance', 'moves'], cash: ['finance', 'cash'], sessions: ['security', 'sessions'], activity: ['security', 'log'],
         };
-        let [area, key = area === 'settings' ? 'provoz' : 'approvals', sub = null] = hash.split('/');
+        const path = /^admin\/duty\/bonuses/.test(hash) ? 'admin/bonuses/calc' : hash; // the bonus calculation moved to Prémie
+        if (path !== hash) history.replaceState(null, '', '#' + path);
+        let [area, key = area === 'settings' ? 'provoz' : 'approvals', sub = null] = path.split('/');
         if (key === 'users') [key, sub] = sub === 'inactive' ? ['activitycheck', 'inactive'] : ['stats', 'readers'];
         if (moved[key]) [key, sub] = moved[key];
         state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'approvals';
