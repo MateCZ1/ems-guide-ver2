@@ -10169,7 +10169,7 @@
           <section class="pw-card"><h3>Prémie za zápisy</h3>
             <div class="duty-grid">
               <label class="qa-field"><span>Prémie za lékařskou zprávu ($)</span><input type="number" name="recordRate" min="0" step="1" value="${s.recordRate || 0}"><small>každému lékaři u zprávy — kdo ji vystavil i kdo se zúčastnil; 0 = vypnuto</small></label>
-              <label class="qa-field"><span>Prémie za zápis výjezdu ($)</span><input type="number" name="callRate" min="0" step="1" value="${s.callRate || 0}"><small>každému z posádky — kdo výjezd zapsal i koho přidal; výjezdy z průvodce XABCDE se nepočítají; 0 = vypnuto</small></label>
+              <label class="qa-field"><span>Prémie za zápis výjezdu ($)</span><input type="number" name="callRate" min="0" step="1" value="${s.callRate || 0}"><small>každému z posádky — kdo výjezd zapsal i koho přidal; 0 = vypnuto</small></label>
             </div>
           </section>
           <p class="edit-note">Délku a začátek období nastavíš v Docházka a služby → Nastavení (aktuálně ${s.periodDays} dní).</p>
