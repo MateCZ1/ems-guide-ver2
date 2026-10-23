@@ -537,6 +537,20 @@ export function createDuty(h) {
       if (perDay.has(day)) perDay.set(day, perDay.get(day) + countedMinutes(row));
       if (day >= previous.start && day <= previousCutoff && day <= previous.end) previousSoFar += countedMinutes(row);
     }
+    // when people serve: minutes per Prague weekday (0 = Monday) × hour over the same days
+    const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const slot = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', weekday: 'short', hour: '2-digit', hourCycle: 'h23' });
+    const WEEKDAY = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+    for (const row of (recent || [])) {
+      if (!countedMinutes(row) || pragueDay(row.started_at) < since) continue;
+      const end = Date.parse(row.ended_at);
+      for (let t = Date.parse(row.started_at); t < end;) {
+        const next = Math.min(end, (Math.floor(t / 36e5) + 1) * 36e5);
+        const parts = Object.fromEntries(slot.formatToParts(new Date(t)).map((p) => [p.type, p.value]));
+        heat[WEEKDAY[parts.weekday]][Number(parts.hour)] += (next - t) / 6e4;
+        t = next;
+      }
+    }
     const minutes = (summary) => summary.rows.reduce((sum, row) => sum + row.minutes, 0);
     return {
       period, previousPeriod: previous,
@@ -544,6 +558,7 @@ export function createDuty(h) {
       people: current.rows.filter((row) => row.minutes > 0).length,
       top: current.rows.slice(0, 8).map((row) => ({ name: row.name, minutes: row.minutes })),
       daily: [...perDay].map(([day, value]) => ({ day, minutes: value })),
+      heat: heat.map((day) => day.map(Math.round)),
       onDuty: live?.[0]?.n || 0, pendingReview: current.pending,
     };
   }
