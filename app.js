@@ -7453,6 +7453,7 @@
     // several injuries can go into one record (the first is the main one)
     const presetsOf = (kind) => (window.EMS_MR_PRESETS || {})[kind] || [];
     let presetEntries = [{ key: '', values: {} }];
+    let sharedValues = {}; // the patient's state, asked once for all injuries
     const skippedMeds = new Set(); // recommended meds the doctor did not give
     const drawPreset = (kind) => {
       const presets = presetsOf(kind);
@@ -7460,6 +7461,7 @@
       box.hidden = !presets.length;
       if (!presets.length) return;
       presetEntries = [{ key: '', values: {} }];
+      sharedValues = {};
       skippedMeds.clear();
       box.innerHTML = `<legend>Předvolba — text se vypíše sám</legend>
         <p class="mr-preset-hint">Vyber situaci a odpověz na pár otázek. Text zprávy, diagnózy a léky se doplní v obvyklém odborném znění; potom ho můžeš libovolně upravit. Co jsi už sám vyplnil, se nepřepíše. Má-li pacient víc zranění, přidej je — první je hlavní.</p>
@@ -7472,9 +7474,10 @@
     };
     // a preset's questions: each may depend on the answers above it (its options or
     // whether it is asked at all); several answers for a 'checks' question
-    const presetQuestions = (preset, values) => {
+    const presetQuestions = (preset, values, { shared = false } = {}) => {
       const asked = [];
       for (const param of preset?.params || []) {
+        if (Boolean(param.shared) !== shared) continue;
         const options = typeof param.options === 'function' ? param.options(values) : param.options;
         if ((param.showIf && !param.showIf(values)) || !options.length) { delete values[param.key]; continue; }
         if (param.type === 'checks') values[param.key] = (values[param.key] || []).filter((value) => options.some(([option]) => option === value));
@@ -7491,12 +7494,29 @@
         dx: (code) => (code ? { code, name: byCode.get(code) || '' } : null), has: (code) => byCode.has(code),
       };
     };
+    function sharedQuestions() {
+      const presets = presetsOf($('#mrKindSel').value);
+      const asked = new Map();
+      for (const entry of presetEntries) {
+        const preset = presets.find((item) => item.key === entry.key);
+        for (const param of preset?.params || []) {
+          if (!param.shared || asked.has(param.key)) continue;
+          const combined = { ...entry.values, ...sharedValues };
+          if (param.showIf && !param.showIf(combined)) continue;
+          const options = typeof param.options === 'function' ? param.options(combined) : param.options;
+          if (!options.some(([option]) => option === sharedValues[param.key])) sharedValues[param.key] = options[0][0];
+          asked.set(param.key, { param, options });
+        }
+      }
+      return [...asked.values()];
+    }
     const presetOutput = () => {
       const presets = presetsOf($('#mrKindSel').value);
       const chosen = presetEntries.map((entry) => ({ preset: presets.find((item) => item.key === entry.key), values: entry.values })).filter((entry) => entry.preset);
       if (!chosen.length) return null;
       const ctx = presetContext();
-      const outputs = chosen.map(({ preset, values }) => { presetQuestions(preset, values); return preset.build({ ...values }, ctx); });
+      sharedQuestions();
+      const outputs = chosen.map(({ preset, values }) => { presetQuestions(preset, values); return preset.build({ ...values, ...sharedValues }, ctx); });
       return outputs.length > 1 && window.EMS_MR_MERGE ? window.EMS_MR_MERGE(outputs) : outputs[0];
     };
     // the recommended meds, each to be ticked off — only what was really given goes in
@@ -7525,7 +7545,12 @@
           <div class="mr-field-grid"><label class="mr-f wide"><span class="mr-flabel">Situace</span><select data-entry-key="${index}"><option value="">— vyber —</option>${presets.map((item) => `<option value="${item.key}"${item.key === entry.key ? ' selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}</select></label></div>
           ${questions ? `<div class="mr-field-grid">${questions}</div>` : ''}
         </div>`;
-      }).join('');
+      }).join('') + (() => {
+        const shared = sharedQuestions();
+        return shared.length ? `<div class="mr-injury mr-shared"><div class="mr-injury-head"><b>Stav pacienta</b><span class="optional">platí pro celý záznam${many ? ' (všechna zranění)' : ''}</span></div>
+          <div class="mr-field-grid">${shared.map(({ param, options }) => `<label class="mr-f"><span class="mr-flabel">${escapeHtml(param.label)}</span><select data-shared-param="${param.key}">${options.map(([value, label]) => `<option value="${escapeHtml(value)}"${value === sharedValues[param.key] ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>`).join('')}</div></div>` : '';
+      })();
+      $$('[data-shared-param]', host).forEach((select) => { select.onchange = () => { sharedValues[select.dataset.sharedParam] = select.value; drawPresetEntries(); }; });
       $('#mrPresetApply').disabled = !presetEntries.some((entry) => entry.key);
       $$('[data-entry-key]', host).forEach((select) => { select.onchange = () => { presetEntries[select.dataset.entryKey] = { key: select.value, values: {} }; drawPresetEntries(); }; });
       $$('[data-entry-remove]', host).forEach((button) => { button.onclick = () => { presetEntries.splice(Number(button.dataset.entryRemove), 1); drawPresetEntries(); }; });

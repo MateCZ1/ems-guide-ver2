@@ -5,8 +5,10 @@
 
    A preset: { key, label, params, build(p, c) → { field: value } }.
    A param: { key, label, options: [[value, label]] or (p) => options,
-   type: 'checks' for several answers, showIf: (p) => boolean } — a question is
-   asked only when it makes sense for the answers above it.
+   type: 'checks' for several answers, showIf: (p) => boolean, shared: true for
+   the patient's state (GCS, breathing, circulation, disposition) — asked once
+   per record, not for every injury } — a question is asked only when it makes
+   sense for the answers above it.
    c offers c.g('přijat', 'přijata') for the patient's sex, c.P ('Pacient' /
    'Pacientka'), c.dx(code) (the official MKN-10 name) and c.has(code). */
 (function () {
@@ -82,12 +84,12 @@
   const BLEED = { key: 'bleed', label: 'Krvácení', options: [['none', 'bez krvácení'], ['capillary', 'kapilární'], ['venous', 'žilní'], ['arterial', 'tepenné'], ['massive', 'masivní – hemoragický šok']] };
   const FIELD = { key: 'field', label: 'Ošetření na místě (EMS)', options: (p) => [['none', 'bez ošetření'], ['compression', 'komprese'], ['pressure', 'tlakový obvaz'], ['hemostatic', 'hemostatický obvaz'], ...(placeOf(p).limb ? [['tourniquet', 'turniket']] : [])], showIf: (p) => p.bleed && p.bleed !== 'none' };
   const TQ = { key: 'tq', label: 'Turniket naložen', options: [['15', '15 min'], ['30', '30 min'], ['60', '60 min'], ['90', '90 min']], showIf: (p) => p.bleed && p.bleed !== 'none' && p.field === 'tourniquet' };
-  const GCS = { key: 'gcs', label: 'Vědomí při přijetí', options: [['15', 'GCS 15 – při vědomí'], ['13', 'GCS 13–14 – somnolence'], ['10', 'GCS 9–12 – sopor'], ['6', 'GCS ≤ 8 – bezvědomí']] };
-  const BREATH = { key: 'breath', label: 'Dýchání', options: [['ok', 'bez obtíží'], ['dyspnea', 'dušnost'], ['vent', 'nutná ventilace (intubace)']] };
-  const CIRC = { key: 'circ', label: 'Oběh', options: [['stable', 'stabilní'], ['unstable', 'nestabilní']], showIf: (p) => p.bleed !== 'massive' };
+  const GCS = { key: 'gcs', shared: true, label: 'Vědomí při přijetí', options: [['15', 'GCS 15 – při vědomí'], ['13', 'GCS 13–14 – somnolence'], ['10', 'GCS 9–12 – sopor'], ['6', 'GCS ≤ 8 – bezvědomí']] };
+  const BREATH = { key: 'breath', shared: true, label: 'Dýchání', options: [['ok', 'bez obtíží'], ['dyspnea', 'dušnost'], ['vent', 'nutná ventilace (intubace)']] };
+  const CIRC = { key: 'circ', shared: true, label: 'Oběh', options: [['stable', 'stabilní'], ['unstable', 'nestabilní']], showIf: (p) => p.bleed !== 'massive' };
   const COUNT = { key: 'count', label: 'Počet ran', options: [['1', '1'], ['2', '2'], ['3', '3 a více']] };
   const CONTAM = { key: 'contam', label: 'Rána', options: [['clean', 'čistá'], ['dirty', 'znečištěná'], ['foreign', 's cizím tělesem']] };
-  const DISPO = { key: 'dispo', label: 'Po ošetření', options: [['auto', 'podle nálezu (doporučeno)'], ['home', 'propuštění domů'], ['admit', 'hospitalizace'], ['icu', 'překlad na ICU']] };
+  const DISPO = { key: 'dispo', shared: true, label: 'Po ošetření', options: [['auto', 'podle nálezu (doporučeno)'], ['home', 'propuštění domů'], ['admit', 'hospitalizace'], ['icu', 'překlad na ICU']] };
   const COMPLICATIONS = { key: 'compl', label: 'Peroperační komplikace', options: [['no', 'bez komplikací'], ['yes', 's komplikacemi']] };
   const TRANSFUSION = { key: 'transf', label: 'Krevní deriváty', options: [['none', 'nepodány'], ['2', '2 TU erymasy + 2 TU plazmy'], ['4', '4 TU erymasy + 4 TU plazmy']] };
   const LOSS = { key: 'loss', label: 'Krevní ztráta', options: [['50', 'minimální (do 100 ml)'], ['300', 'cca 300 ml'], ['800', 'cca 800 ml'], ['1500', 'cca 1500 ml']] };
@@ -434,10 +436,10 @@
         key: 'concussion', label: 'Otřes mozku',
         params: [{ key: 'mech', label: 'Mechanismus', options: [['fall', 'pád'], ['traffic', 'dopravní nehoda'], ['assault', 'napadení']] }, { key: 'loc', label: 'Bezvědomí', options: [['no', 'bez bezvědomí'], ['yes', 'krátké bezvědomí']] },
           { key: 'amnesia', label: 'Amnézie', options: [['no', 'bez amnézie'], ['yes', 'amnézie na úraz']] }, { key: 'vomit', label: 'Zvracení', options: [['no', 'nezvracel/a'], ['once', '1×'], ['more', 'opakovaně']] },
-          { key: 'gcs', label: 'Vědomí', options: [['15', 'GCS 15'], ['13', 'GCS 13–14']] }, { key: 'anticoag', label: 'Léky na ředění krve', options: [['no', 'ne'], ['yes', 'ano']] }, DISPO],
+          GCS, { key: 'anticoag', label: 'Léky na ředění krve', options: [['no', 'ne'], ['yes', 'ano']] }, DISPO],
         build(p, c) {
           const mech = { fall: 'pádu', traffic: 'dopravní nehodě', assault: 'napadení' }[p.mech];
-          const risk = p.vomit === 'more' || p.anticoag === 'yes' || p.gcs === '13' || p.loc === 'yes';
+          const risk = p.vomit === 'more' || p.anticoag === 'yes' || (p.gcs && p.gcs !== '15') || p.loc === 'yes';
           const dispo = p.dispo && p.dispo !== 'auto' ? p.dispo : risk ? 'admit' : 'home';
           return {
             admission: 'EMS', chief: `Poranění hlavy po ${mech}.`,
@@ -480,7 +482,7 @@
       {
         key: 'intox', label: 'Intoxikace (alkohol / drogy)',
         params: [{ key: 'agent', label: 'Látka', options: [['alcohol', 'alkohol'], ['opioid', 'opioidy'], ['cocaine', 'kokain'], ['cannabis', 'kanabinoidy'], ['unknown', 'neznámá látka']] },
-          { key: 'gcs', label: 'Vědomí', options: [['15', 'GCS 15'], ['13', 'GCS 13–14'], ['10', 'GCS 9–12'], ['6', 'GCS ≤ 8']] },
+          GCS,
           { key: 'vomit', label: 'Zvracení', options: [['no', 'ne'], ['yes', 'zvracení'], ['aspiration', 'aspirace zvratků']] },
           { key: 'aggr', label: 'Chování', options: [['calm', 'klidný/á'], ['aggressive', 'agresivní – nutné omezení']] },
           { key: 'decon', label: 'Dekontaminace', options: [['no', 'neprovedena'], ['charcoal', 'aktivní uhlí']], showIf: (p) => p.agent === 'unknown' },
