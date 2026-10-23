@@ -77,22 +77,40 @@
     const chosen = Array.isArray(p.struct) ? p.struct : [];
     return placeOf(p).structures.filter((s) => chosen.includes(s.key));
   };
-  const STRUCT = { key: 'struct', label: 'Poraněné struktury', type: 'checks', options: (p) => placeOf(p).structures.map((s) => [s.key, s.label]), showIf: (p) => placeOf(p).structures.length > 0 };
+  // what the doctor ticks (everyday words); the record keeps the clinical name
+  const LAY = {
+    'a. femoralis communis': 'tepna v třísle', 'a. femoralis superficialis': 'stehenní tepna', 'a. poplitea': 'podkolenní tepna', 'a. tibialis': 'tepna v bérci', 'a. dorsalis pedis': 'tepna na nártu',
+    'a. axillaris': 'podpažní tepna', 'a. brachialis': 'pažní tepna', 'a. radialis': 'tepna na palcové straně (vřetenní)', 'a. ulnaris': 'tepna na malíkové straně (loketní)', 'prstní tepny': 'tepny prstů', 'a. carotis': 'krční tepna',
+    'v. femoralis': 'stehenní žíla', 'v. poplitea': 'podkolenní žíla', 'v. saphena magna': 'povrchová žíla bérce', 'hřbetní žíla nohy': 'žíla na nártu', 'v. axillaris': 'podpažní žíla', 'v. brachialis': 'pažní žíla',
+    'v. cubitalis': 'žíla v loketní jamce', 'žíly předloktí': 'žíly předloktí', 'v. jugularis': 'krční žíla',
+    'n. femoralis': 'stehenní nerv', 'n. ischiadicus': 'sedací nerv', 'n. peroneus': 'lýtkový nerv (zvedá nohu)', 'n. tibialis': 'holenní nerv', 'n. plantaris medialis': 'nerv chodidla',
+    'n. radialis': 'vřetenní nerv (narovnává zápěstí)', 'n. ulnaris': 'loketní nerv (malíček)', 'n. medianus': 'střední nerv (palec, ukazovák)', 'prstní nervy': 'nervy prstů',
+    'm. quadriceps femoris': 'velký sval stehna (čtyřhlavý)', 'šlacha m. quadriceps femoris': 'šlacha nad čéškou', 'Achillova šlacha': 'Achillova šlacha', 'šlachy extenzorů prstů': 'šlachy prstů nohy',
+    'rotátorová manžeta': 'šlachy ramene (rotátorová manžeta)', 'm. biceps brachii': 'biceps', 'šlacha m. biceps brachii': 'šlacha bicepsu', 'šlachy flexorů prstů': 'šlachy, které ohýbají prsty',
+    'lebka – zlomenina klenby': 'lebka (zlomenina)', 'mozek – kontuze': 'pohmožděný mozek', 'epidurální hematom': 'krvácení do hlavy nad plenou (epidurální)', 'subdurální hematom': 'krvácení do hlavy pod plenou (subdurální)',
+    'lícní kost / horní čelist – zlomenina': 'lícní kost / horní čelist (zlomenina)', 'dolní čelist – zlomenina': 'dolní čelist (zlomenina)', 'oční bulbus – penetrující poranění': 'oko (poraněná oční koule)',
+    'nosní kosti – zlomenina': 'zlomený nos', 'hrtan a průdušnice': 'hrtan a průdušnice (dýchací cesty)',
+    'plíce – pneumotorax': 'splasklá plíce (vzduch v hrudníku)', 'plíce – hemotorax': 'krev v hrudníku', 'plíce – hemopneumotorax': 'krev i vzduch v hrudníku', 'srdce (hemoperikard)': 'srdce (krev kolem srdce)',
+    'žebro – zlomenina': 'zlomené žebro', 'hrudní obratel – zlomenina': 'páteř – hrudní obratel', 'hrudní mícha': 'mícha (hrudní část)', 'bederní obratel – zlomenina': 'páteř – bederní obratel', 'bederní mícha': 'mícha (bederní část)',
+    'pánev – zlomenina': 'pánev (zlomenina)', 'konečník / tlusté střevo': 'konečník / tlusté střevo',
+  };
+  const layLabel = (s) => (s.kind === 'bone' ? 'kost (zlomenina)' : LAY[s.label] || s.label);
+  const STRUCT = { key: 'struct', label: 'Poraněné struktury', type: 'checks', options: (p) => placeOf(p).structures.map((s) => [s.key, layLabel(s)]), showIf: (p) => placeOf(p).structures.length > 0 };
   const structureCode = (s, c) => (s.kind === 'bone' && c.has(`${s.code}1`) ? `${s.code}1` : s.code); // a hit bone = open fracture
 
   // ---------- bleeding, first aid on the scene, state on arrival ----------
-  const BLEED = { key: 'bleed', label: 'Krvácení', options: [['none', 'bez krvácení'], ['capillary', 'kapilární'], ['venous', 'žilní'], ['arterial', 'tepenné'], ['massive', 'masivní – hemoragický šok']] };
-  const FIELD = { key: 'field', label: 'Ošetření na místě (EMS)', options: (p) => [['none', 'bez ošetření'], ['compression', 'komprese'], ['pressure', 'tlakový obvaz'], ['hemostatic', 'hemostatický obvaz'], ...(placeOf(p).limb ? [['tourniquet', 'turniket']] : [])], showIf: (p) => p.bleed && p.bleed !== 'none' };
+  const BLEED = { key: 'bleed', label: 'Krvácení', options: [['none', 'nekrvácí'], ['capillary', 'mírně prosakuje'], ['venous', 'stále teče tmavá krev (žilní)'], ['arterial', 'stříká / pulzuje jasně červená (tepenné)'], ['massive', 'masivní krvácení – pacient v šoku']] };
+  const FIELD = { key: 'field', label: 'Ošetření na místě (EMS)', options: (p) => [['none', 'nic'], ['compression', 'tlak rukou na ránu'], ['pressure', 'tlakový obvaz'], ['hemostatic', 'obvaz se zastavujícím účinkem (hemostatický)'], ...(placeOf(p).limb ? [['tourniquet', 'turniket']] : [])], showIf: (p) => p.bleed && p.bleed !== 'none' };
   const TQ = { key: 'tq', label: 'Turniket naložen', options: [['15', '15 min'], ['30', '30 min'], ['60', '60 min'], ['90', '90 min']], showIf: (p) => p.bleed && p.bleed !== 'none' && p.field === 'tourniquet' };
-  const GCS = { key: 'gcs', shared: true, label: 'Vědomí při přijetí', options: [['15', 'GCS 15 – při vědomí'], ['13', 'GCS 13–14 – somnolence'], ['10', 'GCS 9–12 – sopor'], ['6', 'GCS ≤ 8 – bezvědomí']] };
-  const BREATH = { key: 'breath', shared: true, label: 'Dýchání', options: [['ok', 'bez obtíží'], ['dyspnea', 'dušnost'], ['vent', 'nutná ventilace (intubace)']] };
-  const CIRC = { key: 'circ', shared: true, label: 'Oběh', options: [['stable', 'stabilní'], ['unstable', 'nestabilní']], showIf: (p) => p.bleed !== 'massive' };
+  const GCS = { key: 'gcs', shared: true, label: 'Vědomí při přijetí', options: [['15', 'plně při vědomí, orientovaný (GCS 15)'], ['13', 'ospalý nebo zmatený (GCS 13–14)'], ['10', 'reaguje jen na oslovení či bolest (GCS 9–12)'], ['6', 'v bezvědomí (GCS 8 a méně)']] };
+  const BREATH = { key: 'breath', shared: true, label: 'Dýchání', options: [['ok', 'dýchá normálně'], ['dyspnea', 'těžko se mu dýchá (dušnost)'], ['vent', 'nedýchá dostatečně – nutná intubace']] };
+  const CIRC = { key: 'circ', shared: true, label: 'Oběh', options: [['stable', 'v pořádku (tlak a tep normální)'], ['unstable', 'nízký tlak, rychlý tep']], showIf: (p) => p.bleed !== 'massive' };
   const COUNT = { key: 'count', label: 'Počet ran', options: [['1', '1'], ['2', '2'], ['3', '3 a více']] };
-  const CONTAM = { key: 'contam', label: 'Rána', options: [['clean', 'čistá'], ['dirty', 'znečištěná'], ['foreign', 's cizím tělesem']] };
-  const DISPO = { key: 'dispo', shared: true, label: 'Po ošetření', options: [['auto', 'podle nálezu (doporučeno)'], ['home', 'propuštění domů'], ['admit', 'hospitalizace'], ['icu', 'překlad na ICU']] };
+  const CONTAM = { key: 'contam', label: 'Rána', options: [['clean', 'čistá'], ['dirty', 'špinavá'], ['foreign', 'je v ní cizí předmět']] };
+  const DISPO = { key: 'dispo', shared: true, label: 'Po ošetření', options: [['auto', 'podle nálezu (doporučeno)'], ['home', 'propuštění domů'], ['admit', 'hospitalizace'], ['icu', 'na JIP / ICU']] };
   const COMPLICATIONS = { key: 'compl', label: 'Peroperační komplikace', options: [['no', 'bez komplikací'], ['yes', 's komplikacemi']] };
-  const TRANSFUSION = { key: 'transf', label: 'Krevní deriváty', options: [['none', 'nepodány'], ['2', '2 TU erymasy + 2 TU plazmy'], ['4', '4 TU erymasy + 4 TU plazmy']] };
-  const LOSS = { key: 'loss', label: 'Krevní ztráta', options: [['50', 'minimální (do 100 ml)'], ['300', 'cca 300 ml'], ['800', 'cca 800 ml'], ['1500', 'cca 1500 ml']] };
+  const TRANSFUSION = { key: 'transf', label: 'Podána krev', options: [['none', 'ne'], ['2', '2 dávky krve + 2 plazmy'], ['4', '4 dávky krve + 4 plazmy']] };
+  const LOSS = { key: 'loss', label: 'Krevní ztráta', options: [['50', 'skoro žádná'], ['300', 'malá (cca 300 ml)'], ['800', 'větší (cca 800 ml)'], ['1500', 'velká (cca 1,5 l)']] };
 
   const shocked = (p) => p.bleed === 'massive' || p.circ === 'unstable';
   const intubated = (p) => p.gcs === '6' || p.breath === 'vent';
@@ -298,18 +316,18 @@
   // ---------- fractures ----------
   const BONES = {
     upper: { label: 'horní končetina', bones: {
-      clavicle: { label: 'klíční kost', gen: 'klíční kosti', code: 'S42.0' }, humerusTop: { label: 'kost pažní – horní konec (rameno)', gen: 'horního konce kosti pažní', code: 'S42.2' },
-      humerus: { label: 'kost pažní – diafýza (nadloktí)', gen: 'diafýzy kosti pažní', code: 'S42.3' }, olecranon: { label: 'loket (loketní kost)', gen: 'horního konce kosti loketní', code: 'S52.0' },
-      forearm: { label: 'obě kosti předloktí', gen: 'diafýz obou kostí předloktí', code: 'S52.4' }, radius: { label: 'distální radius (zápěstí)', gen: 'distálního konce kosti vřetenní', code: 'S52.5' },
-      scaphoid: { label: 'člunková kost ruky', gen: 'člunkové kosti ruky', code: 'S62.0' }, metacarpal: { label: 'záprstní kost', gen: 'záprstní kosti', code: 'S62.3' }, finger: { label: 'prst ruky', gen: 'článku prstu ruky', code: 'S62.6' },
+      clavicle: { label: 'klíční kost', gen: 'klíční kosti', code: 'S42.0' }, humerusTop: { label: 'rameno (horní konec kosti pažní)', gen: 'horního konce kosti pažní', code: 'S42.2' },
+      humerus: { label: 'nadloktí (kost pažní)', gen: 'diafýzy kosti pažní', code: 'S42.3' }, olecranon: { label: 'loket', gen: 'horního konce kosti loketní', code: 'S52.0' },
+      forearm: { label: 'předloktí (obě kosti)', gen: 'diafýz obou kostí předloktí', code: 'S52.4' }, radius: { label: 'zápěstí (konec kosti vřetenní)', gen: 'distálního konce kosti vřetenní', code: 'S52.5' },
+      scaphoid: { label: 'kostička v zápěstí (člunková)', gen: 'člunkové kosti ruky', code: 'S62.0' }, metacarpal: { label: 'dlaň (záprstní kost)', gen: 'záprstní kosti', code: 'S62.3' }, finger: { label: 'prst ruky', gen: 'článku prstu ruky', code: 'S62.6' },
     } },
     lower: { label: 'dolní končetina', bones: {
-      hip: { label: 'krček kosti stehenní (kyčel)', gen: 'krčku kosti stehenní', code: 'S72.0' }, femur: { label: 'kost stehenní – diafýza', gen: 'diafýzy kosti stehenní', code: 'S72.3' },
-      femurLow: { label: 'kost stehenní – dolní konec (nad kolenem)', gen: 'dolního konce kosti stehenní', code: 'S72.4' }, patella: { label: 'čéška', gen: 'čéšky', code: 'S82.0' },
-      tibiaTop: { label: 'kost holenní – horní konec (pod kolenem)', gen: 'horního konce kosti holenní', code: 'S82.1' }, tibia: { label: 'kost holenní – diafýza (bérec)', gen: 'diafýzy kosti holenní', code: 'S82.2' },
-      tibiaLow: { label: 'kost holenní – dolní konec', gen: 'dolního konce kosti holenní', code: 'S82.3' }, ankleIn: { label: 'vnitřní kotník', gen: 'vnitřního kotníku', code: 'S82.5' },
-      ankle: { label: 'zevní kotník', gen: 'zevního kotníku', code: 'S82.6' }, heel: { label: 'pata (patní kost)', gen: 'patní kosti', code: 'S92.0' },
-      metatarsal: { label: 'nártní kost', gen: 'nártní kosti', code: 'S92.3' }, toe: { label: 'prst nohy', gen: 'prstu nohy', code: 'S92.5' },
+      hip: { label: 'kyčel (krček stehenní kosti)', gen: 'krčku kosti stehenní', code: 'S72.0' }, femur: { label: 'stehno (kost stehenní)', gen: 'diafýzy kosti stehenní', code: 'S72.3' },
+      femurLow: { label: 'těsně nad kolenem', gen: 'dolního konce kosti stehenní', code: 'S72.4' }, patella: { label: 'čéška', gen: 'čéšky', code: 'S82.0' },
+      tibiaTop: { label: 'těsně pod kolenem', gen: 'horního konce kosti holenní', code: 'S82.1' }, tibia: { label: 'holeň / bérec', gen: 'diafýzy kosti holenní', code: 'S82.2' },
+      tibiaLow: { label: 'těsně nad kotníkem', gen: 'dolního konce kosti holenní', code: 'S82.3' }, ankleIn: { label: 'kotník – vnitřní strana', gen: 'vnitřního kotníku', code: 'S82.5' },
+      ankle: { label: 'kotník – vnější strana', gen: 'zevního kotníku', code: 'S82.6' }, heel: { label: 'pata (patní kost)', gen: 'patní kosti', code: 'S92.0' },
+      metatarsal: { label: 'nárt', gen: 'nártní kosti', code: 'S92.3' }, toe: { label: 'prst nohy', gen: 'prstu nohy', code: 'S92.5' },
     } },
     trunk: { label: 'trup a hlava', bones: {
       rib: { label: 'žebro', gen: 'žebra', code: 'S22.3' }, ribs: { label: 'více žeber', gen: 'více žeber', code: 'S22.4' }, pelvis: { label: 'pánev', gen: 'pánve', code: 'S32.8' },
@@ -325,7 +343,7 @@
   }
   // the Czech 5th character of a fracture code: …0 closed, …1 open
   const fractureCode = (f, p, c) => { const code = `${f.code}${p.open === 'open' ? '1' : '0'}`; return c.has(code) ? code : f.code; };
-  const OPEN = { key: 'open', label: 'Typ', options: [['closed', 'zavřená'], ['open', 'otevřená']] };
+  const OPEN = { key: 'open', label: 'Kůže nad zlomeninou', options: [['closed', 'neporušená (zavřená zlomenina)'], ['open', 'rána, kost může být vidět (otevřená)']] };
 
   // ---------- several injuries in one record ----------
   // The first injury is the main one (its diagnosis stays the main diagnosis);
@@ -386,7 +404,7 @@
       {
         key: 'gunshot', label: 'Střelné poranění',
         params: [...injuryParams([{ key: 'weapon', label: 'Zbraň', options: [['pistol', 'pistole'], ['rifle', 'puška'], ['shotgun', 'brokovnice']] },
-          { key: 'canal', label: 'Střelný kanál', options: [['through', 'průstřel (vstřel i výstřel)'], ['retained', 'zástřel (projektil v těle)'], ['graze', 'tangenciální (škrábnutí)']] }]),
+          { key: 'canal', label: 'Kulka', options: [['through', 'kulka prošla skrz (vstup i výstup)'], ['retained', 'kulka zůstala v těle'], ['graze', 'jen škrábnutí kulkou']] }]),
           { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda'], ['', 'neuvedeno']] }, DISPO],
         build: (p, c) => penetratingReport(p, c, 'gunshot'),
       },
@@ -401,10 +419,10 @@
       },
       {
         key: 'fracture', label: 'Zlomenina',
-        params: [BONE_REGION, FRACTURE, SIDE, OPEN, { key: 'disl', label: 'Postavení', options: [['no', 'bez dislokace'], ['yes', 's dislokací']] },
-          { key: 'nv', label: 'Poškození cév a nervů', options: [['no', 'ne'], ['yes', 'ano – porucha prokrvení / citlivosti']], showIf: (p) => p.boneRegion !== 'trunk' },
-          { key: 'comp', label: 'Kompartment syndrom', options: [['no', 'bez známek'], ['yes', 'podezření']], showIf: (p) => p.boneRegion !== 'trunk' },
-          { key: 'care', label: 'Ošetření', options: (p) => [['cast', 'fixace sádrovou dlahou'], ...(p.disl === 'yes' ? [['reduction', 'repozice + fixace']] : []), ['surgery', 'indikace k operaci']] }, DISPO],
+        params: [BONE_REGION, FRACTURE, SIDE, OPEN, { key: 'disl', label: 'Kost', options: [['no', 'na svém místě'], ['yes', 'posunutá, končetina je zdeformovaná']] },
+          { key: 'nv', label: 'Prsty / končetina pod zlomeninou', options: [['no', 'teplé, citlivé, hýbe s nimi'], ['yes', 'studené, bledé nebo necitlivé']], showIf: (p) => p.boneRegion !== 'trunk' },
+          { key: 'comp', label: 'Otok', options: [['no', 'běžný'], ['yes', 'tvrdý, napjatý, silně bolí (kompartment)']], showIf: (p) => p.boneRegion !== 'trunk' },
+          { key: 'care', label: 'Ošetření', options: (p) => [['cast', 'sádra / dlaha'], ...(p.disl === 'yes' ? [['reduction', 'narovnání kosti + sádra']] : []), ['surgery', 'nutná operace']] }, DISPO],
         build(p, c) {
           const f = boneOf(p); const where = `${f.gen}${sideText(p)}`;
           const open = p.open === 'open'; const nv = f.limb && p.nv === 'yes'; const comp = f.limb && p.comp === 'yes';
@@ -435,7 +453,7 @@
       {
         key: 'concussion', label: 'Otřes mozku',
         params: [{ key: 'mech', label: 'Mechanismus', options: [['fall', 'pád'], ['traffic', 'dopravní nehoda'], ['assault', 'napadení']] }, { key: 'loc', label: 'Bezvědomí', options: [['no', 'bez bezvědomí'], ['yes', 'krátké bezvědomí']] },
-          { key: 'amnesia', label: 'Amnézie', options: [['no', 'bez amnézie'], ['yes', 'amnézie na úraz']] }, { key: 'vomit', label: 'Zvracení', options: [['no', 'nezvracel/a'], ['once', '1×'], ['more', 'opakovaně']] },
+          { key: 'amnesia', label: 'Paměť', options: [['no', 'pamatuje si úraz'], ['yes', 'nepamatuje si úraz']] }, { key: 'vomit', label: 'Zvracení', options: [['no', 'nezvracel/a'], ['once', '1×'], ['more', 'opakovaně']] },
           GCS, { key: 'anticoag', label: 'Léky na ředění krve', options: [['no', 'ne'], ['yes', 'ano']] }, DISPO],
         build(p, c) {
           const mech = { fall: 'pádu', traffic: 'dopravní nehodě', assault: 'napadení' }[p.mech];
@@ -461,7 +479,7 @@
       },
       {
         key: 'laceration', label: 'Tržná rána – sutura',
-        params: [REGION, PART, SIDE, { key: 'bleed', label: 'Krvácení', options: [['none', 'bez krvácení'], ['capillary', 'kapilární'], ['venous', 'žilní']] }, CONTAM, { key: 'stitches', label: 'Počet stehů', options: [['3', '3'], ['5', '5'], ['8', '8'], ['12', '12']] }],
+        params: [REGION, PART, SIDE, { key: 'bleed', label: 'Krvácení', options: [['none', 'nekrvácí'], ['capillary', 'mírně prosakuje'], ['venous', 'stále teče tmavá krev (žilní)']] }, CONTAM, { key: 'stitches', label: 'Počet stehů', options: [['3', '3'], ['5', '5'], ['8', '8'], ['12', '12']] }],
         build(p, c) {
           const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           return {
@@ -483,10 +501,10 @@
         key: 'intox', label: 'Intoxikace (alkohol / drogy)',
         params: [{ key: 'agent', label: 'Látka', options: [['alcohol', 'alkohol'], ['opioid', 'opioidy'], ['cocaine', 'kokain'], ['cannabis', 'kanabinoidy'], ['unknown', 'neznámá látka']] },
           GCS,
-          { key: 'vomit', label: 'Zvracení', options: [['no', 'ne'], ['yes', 'zvracení'], ['aspiration', 'aspirace zvratků']] },
-          { key: 'aggr', label: 'Chování', options: [['calm', 'klidný/á'], ['aggressive', 'agresivní – nutné omezení']] },
-          { key: 'decon', label: 'Dekontaminace', options: [['no', 'neprovedena'], ['charcoal', 'aktivní uhlí']], showIf: (p) => p.agent === 'unknown' },
-          { key: 'naloxone', label: 'Naloxon', options: [['no', 'nepodán'], ['yes', 'podán']], showIf: (p) => p.agent === 'opioid' }, DISPO],
+          { key: 'vomit', label: 'Zvracení', options: [['no', 'ne'], ['yes', 'zvracel/a'], ['aspiration', 'vdechl/a zvratky']] },
+          { key: 'aggr', label: 'Chování', options: [['calm', 'klidný/á'], ['aggressive', 'agresivní – musel/a být připoután/a']] },
+          { key: 'decon', label: 'Aktivní uhlí', options: [['no', 'nepodáno'], ['charcoal', 'podáno']], showIf: (p) => p.agent === 'unknown' },
+          { key: 'naloxone', label: 'Naloxon (protilátka na opioidy)', options: [['no', 'nepodán'], ['yes', 'podán']], showIf: (p) => p.agent === 'opioid' }, DISPO],
         build(p, c) {
           const agent = { alcohol: ['alkoholem', 'F10.0'], opioid: ['opioidy', 'T40.2'], cocaine: ['kokainem', 'T40.5'], cannabis: ['kanabinoidy', 'T40.7'], unknown: ['neznámou látkou', 'T65.9'] }[p.agent];
           const severe = p.gcs === '6' || p.vomit === 'aspiration';
@@ -515,8 +533,8 @@
       {
         key: 'burn', label: 'Popálenina / poleptání',
         params: [{ key: 'mech', label: 'Mechanismus', options: [['flame', 'plamen'], ['scald', 'opaření'], ['chemical', 'chemikálie (poleptání)'], ['electric', 'elektrický proud']] }, REGION, PART, SIDE,
-          { key: 'degree', label: 'Stupeň', options: [['1', 'I. stupeň'], ['2', 'II. stupeň'], ['3', 'III. stupeň']] }, { key: 'tbsa', label: 'Rozsah', options: [['2', 'do 5 %'], ['10', 'cca 10 %'], ['20', 'cca 20 %'], ['40', 'cca 40 %']] },
-          { key: 'inhal', label: 'Inhalační trauma', options: [['no', 'ne'], ['yes', 'ano']], showIf: (p) => p.mech === 'flame' }, DISPO],
+          { key: 'degree', label: 'Stupeň', options: [['1', 'zarudnutí (I. stupeň)'], ['2', 'puchýře (II. stupeň)'], ['3', 'bílá nebo zuhelnatělá kůže (III. stupeň)']] }, { key: 'tbsa', label: 'Rozsah (dlaň pacienta ≈ 1 %)', options: [['2', 'do 5 %'], ['10', 'cca 10 %'], ['20', 'cca 20 %'], ['40', 'cca 40 %']] },
+          { key: 'inhal', label: 'Nadýchal/a se kouře', options: [['no', 'ne'], ['yes', 'ano (chrapot, saze v puse)']], showIf: (p) => p.mech === 'flame' }, DISPO],
         build(p, c) {
           const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           const chem = p.mech === 'chemical'; const word = chem ? 'Poleptání' : 'Popálenina'; const inhal = p.mech === 'flame' && p.inhal === 'yes';
@@ -549,7 +567,7 @@
     surgery: [
       {
         key: 'gunshot', label: 'Ošetření střelného poranění',
-        params: [REGION, PART, SIDE, { key: 'bullet', label: 'Projektil', options: [['removed', 'extrahován'], ['none', 'průstřel – bez projektilu']] }, BLEED, STRUCT, TRANSFUSION, COMPLICATIONS, LOSS],
+        params: [REGION, PART, SIDE, { key: 'bullet', label: 'Kulka', options: [['removed', 'kulka vyndána'], ['none', 'kulka prošla skrz']] }, BLEED, STRUCT, TRANSFUSION, COMPLICATIONS, LOSS],
         build: (p, c) => penetratingOperation(p, c, 'gunshot'),
       },
       {
@@ -559,7 +577,7 @@
       },
       {
         key: 'appendectomy', label: 'Laparoskopická apendektomie',
-        params: [{ key: 'stage', label: 'Nález', options: [['phlegm', 'flegmonózní apendicitida'], ['gangren', 'gangrenózní apendicitida'], ['perf', 'perforace s lokální peritonitidou']] }, COMPLICATIONS],
+        params: [{ key: 'stage', label: 'Nález', options: [['phlegm', 'zanícené slepé střevo'], ['gangren', 'odumírající slepé střevo'], ['perf', 'prasklé slepé střevo, zánět v břiše']] }, COMPLICATIONS],
         build(p, c) {
           const stage = { phlegm: 'flegmonózní apendix bez perforace', gangren: 'gangrenózní apendix bez perforace', perf: 'perforovaný apendix s lokalizovanou peritonitidou' }[p.stage];
           return {
@@ -577,7 +595,7 @@
       },
       {
         key: 'splenectomy', label: 'Laparotomie se splenektomií (trauma)',
-        params: [{ key: 'cause', label: 'Příčina', options: [['blunt', 'tupé poranění'], ['stab', 'bodné poranění'], ['gunshot', 'střelné poranění']] }, TRANSFUSION, COMPLICATIONS, { key: 'loss', label: 'Krevní ztráta', options: [['800', 'cca 800 ml'], ['1500', 'cca 1500 ml'], ['2500', 'cca 2500 ml']] }],
+        params: [{ key: 'cause', label: 'Příčina', options: [['blunt', 'náraz / úder (tupé poranění)'], ['stab', 'bodnutí'], ['gunshot', 'střelba']] }, TRANSFUSION, COMPLICATIONS, { key: 'loss', label: 'Krevní ztráta', options: [['800', 'cca 800 ml'], ['1500', 'cca 1,5 l'], ['2500', 'cca 2,5 l']] }],
         build(p, c) {
           const cause = { blunt: 'tupém poranění břicha', stab: 'bodném poranění břicha', gunshot: 'střelném poranění břicha' }[p.cause];
           return {
@@ -595,7 +613,7 @@
       },
       {
         key: 'osteosynthesis', label: 'Repozice a osteosyntéza zlomeniny',
-        params: [BONE_REGION, FRACTURE, SIDE, OPEN, { key: 'implant', label: 'Implantát', options: [['plate', 'dlaha a šrouby'], ['nail', 'nitrodřeňový hřeb'], ['wires', 'K-dráty'], ['external', 'zevní fixátor']] }, COMPLICATIONS],
+        params: [BONE_REGION, FRACTURE, SIDE, OPEN, { key: 'implant', label: 'Implantát', options: [['plate', 'destička a šrouby'], ['nail', 'hřeb do kosti'], ['wires', 'dráty'], ['external', 'vnější fixátor (tyče zvenku)']] }, COMPLICATIONS],
         build(p, c) {
           const f = boneOf(p); const where = `${f.gen}${sideText(p)}`; const open = p.open === 'open';
           const implant = { plate: 'úhlově stabilní dlahou a šrouby', nail: 'nitrodřeňovým hřebem', wires: 'Kirschnerovými dráty', external: 'zevním fixátorem' }[p.implant];
@@ -615,7 +633,7 @@
       },
       {
         key: 'chestdrain', label: 'Hrudní drenáž',
-        params: [{ key: 'kind', label: 'Indikace', options: [['ptx', 'pneumotorax'], ['htx', 'hemotorax'], ['hptx', 'hemopneumotorax']] }, SIDE, COMPLICATIONS],
+        params: [{ key: 'kind', label: 'Indikace', options: [['ptx', 'vzduch v hrudníku (pneumotorax)'], ['htx', 'krev v hrudníku (hemotorax)'], ['hptx', 'krev i vzduch v hrudníku']] }, SIDE, COMPLICATIONS],
         build(p, c) {
           const label = { ptx: 'traumatický pneumotorax', htx: 'traumatický hemotorax', hptx: 'traumatický hemopneumotorax' }[p.kind];
           return {
@@ -666,7 +684,7 @@
       },
       {
         key: 'fracture', label: 'Po ošetření zlomeniny',
-        params: [BONE_REGION, FRACTURE, SIDE, { key: 'care', label: 'Léčba', options: [['surgery', 'osteosyntéza'], ['cast', 'konzervativně (sádra)']] }],
+        params: [BONE_REGION, FRACTURE, SIDE, { key: 'care', label: 'Léčba', options: [['surgery', 'operace (kov do kosti)'], ['cast', 'sádra bez operace']] }],
         build(p, c) {
           const f = boneOf(p); const where = `${f.gen}${sideText(p)}`;
           return {
