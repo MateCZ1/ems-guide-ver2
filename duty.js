@@ -511,5 +511,42 @@ export function createDuty(h) {
     }
   }
 
-  return { route, cron, interaction, isDutyInteraction, activity, loadSettings };
+  // Přehled správy (dashboard): hours in this and the previous period, who served most, hours per day
+  async function dashboard(env, days = 28) {
+    const settings = await loadSettings(env);
+    const today = h.pragueDate();
+    const period = periodOf(settings, today);
+    const previous = periodOf(settings, h.addDaysYmd(period.start, -1));
+    // whole days only: today is still running and would read as a sudden drop
+    const since = h.addDaysYmd(today, -days);
+    const loadFrom = since < previous.start ? since : previous.start;
+    const [current, before, { results: recent }, { results: live }] = await Promise.all([
+      periodSummary(env, settings, period),
+      periodSummary(env, settings, previous),
+      env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at >= ?1 ORDER BY started_at ASC').bind(`${h.addDaysYmd(loadFrom, -1)}T00:00:00.000Z`).all(),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM duty_shifts WHERE ended_at IS NULL').all(),
+    ]);
+    // the previous period up to the same day, so a half-finished period compares fairly
+    const elapsed = Math.round((Date.parse(today) - Date.parse(period.start)) / 864e5);
+    const previousCutoff = h.addDaysYmd(previous.start, elapsed);
+    let previousSoFar = 0;
+    const perDay = new Map();
+    for (let i = 0; i < days; i += 1) perDay.set(h.addDaysYmd(since, i), 0);
+    for (const row of (recent || [])) {
+      const day = pragueDay(row.started_at);
+      if (perDay.has(day)) perDay.set(day, perDay.get(day) + countedMinutes(row));
+      if (day >= previous.start && day <= previousCutoff && day <= previous.end) previousSoFar += countedMinutes(row);
+    }
+    const minutes = (summary) => summary.rows.reduce((sum, row) => sum + row.minutes, 0);
+    return {
+      period, previousPeriod: previous,
+      minutes: minutes(current), previousMinutes: minutes(before), previousSoFar, elapsedDays: elapsed + 1,
+      people: current.rows.filter((row) => row.minutes > 0).length,
+      top: current.rows.slice(0, 8).map((row) => ({ name: row.name, minutes: row.minutes })),
+      daily: [...perDay].map(([day, value]) => ({ day, minutes: value })),
+      onDuty: live?.[0]?.n || 0, pendingReview: current.pending,
+    };
+  }
+
+  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard };
 }

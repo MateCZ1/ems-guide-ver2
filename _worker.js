@@ -338,6 +338,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/tests' && request.method === 'DELETE') return deleteTestRecord(request, env, session);
   if (url.pathname === '/api/admin/tests/bulk' && request.method === 'POST') return bulkDeleteTests(request, env, session);
   if (url.pathname === '/api/admin/overview' && request.method === 'GET') return getAdminOverview(env, session);
+  if (url.pathname === '/api/admin/dashboard' && request.method === 'GET') return getAdminDashboard(env, session);
   if (url.pathname === '/api/admin/approvals' && request.method === 'GET') return getApprovals(env, session);
   if (url.pathname === '/api/mytests' && request.method === 'GET') {
     const id = url.searchParams.get('id');
@@ -2045,6 +2046,60 @@ async function getAdminOverview(env, session) {
   const totalScenarios = scenarioCount?.n || 0;
 
   return json({ ok: true, totalUsers, unresolvedReports, inProgressTests, pendingGradeTests, totalScenarios });
+}
+
+// Přehled správy jako dashboard: what leadership checks first — who is on duty, hours,
+// money this week, what waits for a decision — plus 8-week trends.
+async function getAdminDashboard(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const today = pragueDate();
+  const startDay = await financeWeekStartDay(env);
+  const thisWeek = weekStartOn(today, startDay);
+  const weeks = Array.from({ length: 8 }, (_, i) => addDaysYmd(thisWeek, (i - 7) * 7));
+  const from = weeks[0];
+  const weekOf = (ymd) => weekStartOn(ymd, startDay);
+  const isoFrom = `${addDaysYmd(from, -1)}T00:00:00.000Z`;
+  const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
+  const one = (sql, ...args) => env.DB.prepare(sql).bind(...args).first().catch(() => null);
+  const [dutyStats, money, calls, treatments, applications, positions, staff, absent, owed, approvals] = await Promise.all([
+    duty().dashboard(env).catch(() => null),
+    all("SELECT spent_on, COALESCE(direction, 'out') AS direction, amount FROM expenses WHERE spent_on >= ?1", from),
+    all('SELECT started_at, created_at FROM call_records WHERE created_at >= ?1', isoFrom),
+    all("SELECT treated_on FROM agency_treatments WHERE treated_on >= ?1 AND status != 'cancelled'", from),
+    all('SELECT created_at, status FROM public_applications WHERE created_at >= ?1', isoFrom),
+    all('SELECT name, tag, sort_order FROM roster_positions ORDER BY sort_order ASC, name ASC'),
+    all('SELECT tag, COUNT(*) AS n FROM roster_members WHERE active = 1 GROUP BY tag'),
+    one('SELECT COUNT(*) AS n FROM leave_notices WHERE cancelled_at IS NULL AND starts_on <= ?1 AND ends_on >= ?1', today),
+    one("SELECT (SELECT COALESCE(SUM(amount), 0) FROM staff_expenses WHERE status = 'claimed') + (SELECT COALESCE(SUM(total), 0) FROM agency_treatments WHERE status = 'claimed') AS n"),
+    getApprovals(env, session).then((r) => r.json()).catch(() => null),
+  ]);
+
+  const bucket = () => new Map(weeks.map((w) => [w, 0]));
+  const income = bucket(); const spent = bucket(); const callCount = bucket(); const treatCount = bucket(); const appCount = bucket();
+  const add = (map, ymd, value = 1) => { const w = weekOf(ymd); if (map.has(w)) map.set(w, map.get(w) + value); };
+  for (const row of money) add(row.direction === 'in' ? income : spent, row.spent_on, Number(row.amount) || 0);
+  for (const row of calls) add(callCount, pragueDate(new Date(row.started_at || row.created_at)));
+  for (const row of treatments) add(treatCount, row.treated_on);
+  for (const row of applications) add(appCount, pragueDate(new Date(row.created_at)));
+  const series = (map) => weeks.map((w) => map.get(w));
+
+  // members carry only a tag (several positions can share one), so count per tag in position order
+  const countByTag = new Map(staff.map((row) => [row.tag || '', row.n]));
+  const ranks = [];
+  for (const p of positions) if (countByTag.has(p.tag) && !ranks.some((r) => r.tag === p.tag)) ranks.push({ name: p.tag, tag: p.tag, count: countByTag.get(p.tag) });
+  const known = new Set(positions.map((p) => p.tag));
+  const other = staff.filter((row) => !known.has(row.tag || '')).reduce((sum, row) => sum + row.n, 0);
+  if (other) ranks.push({ name: 'Bez hodnosti', tag: '', count: other });
+
+  return json({
+    ok: true, today, weeks,
+    duty: dutyStats,
+    staff: { active: staff.reduce((sum, row) => sum + row.n, 0), absentToday: absent?.n || 0, ranks },
+    finance: { income: series(income), expenses: series(spent), govOwed: owed?.n || 0 },
+    activity: { calls: series(callCount), treatments: series(treatCount), applications: series(appCount) },
+    approvals: { total: approvals?.total || 0, alerts: approvals?.alerts || [], byKind: (approvals?.items || []).reduce((acc, item) => { acc[item.kind] = (acc[item.kind] || 0) + 1; return acc; }, {}) },
+  });
 }
 
 async function fetchRawEmsData(env, request) {

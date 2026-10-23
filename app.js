@@ -9900,7 +9900,7 @@
   // area 'settings' = shown under Nastavení instead of Administrace.
   const ADMIN_SECTIONS = [
     { key: 'approvals', label: 'Ke schválení', desc: 'Všechno, co čeká na rozhodnutí vedení, na jednom místě. Nejstarší nahoře; jednoduché věci vyřídíš rovnou v řádku.' },
-    { key: 'overview', label: 'Přehled správy', desc: 'Výuka v číslech: nevyřešená hlášení, běžící testy a testy k obodování.' },
+    { key: 'overview', label: 'Přehled správy', desc: 'Co vedení potřebuje vidět hned: kdo je ve službě, co čeká na rozhodnutí, hodiny, peníze a vývoj provozu za posledních 8 týdnů.' },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
     { key: 'staffphotos', label: 'Fotky zaměstnanců', desc: 'Fotky, které si zaměstnanci nahráli v Moje. Ukážou se (v horní liště, v profilu a na veřejném webu) až po schválení tady.' },
     { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
@@ -14951,28 +14951,174 @@
     });
   }
 
+  // ---------- Přehled správy: dashboard pro vedení ----------
+  // Charts are hand-drawn inline SVG (the CSP allows no chart library). Series colours
+  // come from --dash-1/--dash-2 (validated categorical pair, own steps per theme).
+  const dashMoney = (amount) => `${Math.round(Number(amount || 0)).toLocaleString('cs-CZ')} $`;
+  const dashHours = (minutes) => `${Math.round((minutes || 0) / 60).toLocaleString('cs-CZ')} h`;
+  const dashCount = (value) => Number(value || 0).toLocaleString('cs-CZ');
+  const dashDay = (ymd) => { const [, m, d] = String(ymd).split('-'); return `${+d}. ${+m}.`; };
+  const DASH_KINDS = { leave: ['omluvenka', 'omluvenky', 'omluvenek'], cost: ['náklad', 'náklady', 'nákladů'], photo: ['fotka', 'fotky', 'fotek'], accreditation: ['akreditace', 'akreditace', 'akreditací'], msu: ['zkouška MSU', 'zkoušky MSU', 'zkoušek MSU'], shift: ['služba', 'služby', 'služeb'], promotion: ['povýšení', 'povýšení', 'povýšení'], news: ['článek', 'články', 'článků'], message: ['zpráva', 'zprávy', 'zpráv'], web: ['z webu', 'z webu', 'z webu'] };
+  const dashTrend = (now, before) => {
+    if (!before) return now ? '<b class="dash-up">nové</b>' : '0 %';
+    const pct = Math.round(((now - before) / before) * 100);
+    return `<b class="${pct >= 0 ? 'dash-up' : 'dash-down'}">${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct)} %</b>`;
+  };
+  const dashPlural = (n, forms) => (n === 1 ? forms[0] : n >= 2 && n <= 4 ? forms[1] : forms[2]);
+
+  function dashScale(max) {
+    if (!(max > 0)) return { top: 4, step: 1 };
+    const exp = 10 ** Math.floor(Math.log10(max / 4));
+    const step = [1, 2, 2.5, 5, 10].map((s) => s * exp).find((s) => s * 4 >= max) || 10 * exp;
+    return { top: Math.max(step * 4, 4), step: Math.max(step, 1) };
+  }
+
+  // spec: { kind: 'area' | 'columns', labels, series: [{ name, color, values }], format, axisFormat }
+  function dashDraw(host, spec) {
+    const W = Math.max(260, host.clientWidth || 600);
+    const H = W < 480 ? 180 : 210;
+    const { top: max, step } = dashScale(Math.max(...spec.series.flatMap((s) => s.values), 0));
+    const axis = spec.axisFormat || spec.format;
+    const ticks = []; for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v);
+    const left = Math.max(...ticks.map((v) => String(axis(v)).length)) * 6.4 + 10;
+    const pad = { l: left, r: 10, t: 10, b: 24 };
+    const pw = W - pad.l - pad.r; const ph = H - pad.t - pad.b;
+    const n = spec.labels.length;
+    const y = (v) => pad.t + ph * (1 - v / max);
+    const band = pw / n;
+    const x = spec.kind === 'area' ? (i) => pad.l + (n === 1 ? pw / 2 : (i * pw) / (n - 1)) : (i) => pad.l + band * (i + 0.5);
+    const every = Math.max(1, Math.ceil(n / Math.max(3, Math.floor(pw / 70))));
+    let svg = `<svg class="dash-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(spec.title || '')}">`;
+    svg += ticks.map((v) => `<line class="dash-gridline${v === 0 ? ' base' : ''}" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/><text class="dash-axis" x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end">${escapeHtml(axis(v))}</text>`).join('');
+    svg += spec.labels.map((label, i) => ((n - 1 - i) % every === 0 ? `<text class="dash-axis" x="${x(i)}" y="${H - 6}" text-anchor="${spec.kind === 'area' && i === 0 ? 'start' : spec.kind === 'area' && i === n - 1 ? 'end' : 'middle'}">${escapeHtml(label)}</text>` : '')).join('');
+    if (spec.kind === 'area') {
+      const s = spec.series[0];
+      const pts = s.values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+      const id = `dg${Math.random().toString(36).slice(2, 8)}`;
+      svg += `<defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(${s.color});stop-opacity:.28"/><stop offset="1" style="stop-color:var(${s.color});stop-opacity:0"/></linearGradient></defs>`;
+      svg += `<path d="M${pts[0]} L${pts.join(' L')} L${x(n - 1)},${y(0)} L${x(0)},${y(0)} Z" style="fill:url(#${id})"/>`;
+      svg += `<polyline class="dash-line" points="${pts.join(' ')}" style="stroke:var(${s.color})"/>`;
+      svg += `<line class="dash-cross" x1="0" x2="0" y1="${pad.t}" y2="${pad.t + ph}" visibility="hidden"/><circle class="dash-dot" r="4.5" style="fill:var(${s.color})" visibility="hidden"/>`;
+    } else {
+      const k = spec.series.length;
+      const bw = Math.min(22, (band * 0.72 - 2 * (k - 1)) / k);
+      spec.labels.forEach((_, i) => {
+        spec.series.forEach((s, j) => {
+          const v = s.values[i]; if (!(v > 0)) return;
+          const bx = x(i) - (k * bw + 2 * (k - 1)) / 2 + j * (bw + 2);
+          const top = y(v); const r = Math.min(4, bw / 2, y(0) - top);
+          svg += `<path class="dash-bar" d="M${bx},${y(0)} V${top + r} Q${bx},${top} ${bx + r},${top} H${bx + bw - r} Q${bx + bw},${top} ${bx + bw},${top + r} V${y(0)} Z" style="fill:var(${s.color})" data-i="${i}"/>`;
+        });
+      });
+    }
+    svg += spec.labels.map((_, i) => `<rect class="dash-hit" data-i="${i}" x="${spec.kind === 'area' ? x(i) - pw / Math.max(1, n - 1) / 2 : x(i) - band / 2}" y="${pad.t}" width="${spec.kind === 'area' ? pw / Math.max(1, n - 1) : band}" height="${ph}"/>`).join('');
+    svg += '</svg>';
+    host.innerHTML = `${svg}<div class="dash-tip" hidden></div>`;
+    const tip = $('.dash-tip', host);
+    const show = (i) => {
+      const lines = spec.series.map((s) => `<span><i style="background:var(${s.color})"></i>${escapeHtml(s.name)}<b>${escapeHtml(spec.format(s.values[i]))}</b></span>`).join('');
+      tip.innerHTML = `<strong>${escapeHtml(spec.tipLabel ? spec.tipLabel(i) : spec.labels[i])}</strong>${lines}`;
+      tip.hidden = false;
+      const tx = x(i); const tw = tip.offsetWidth;
+      // beside the hovered column/point, so the tooltip never covers what it describes
+      const gap = spec.kind === 'area' ? 12 : band / 2 + 6;
+      tip.style.left = `${tx + gap + tw <= W ? tx + gap : Math.max(0, tx - gap - tw)}px`;
+      tip.style.top = `${pad.t}px`;
+      $$('.dash-bar', host).forEach((bar) => bar.classList.toggle('dim', bar.dataset.i !== String(i)));
+      const cross = $('.dash-cross', host); const dot = $('.dash-dot', host);
+      if (cross) { cross.setAttribute('x1', tx); cross.setAttribute('x2', tx); cross.setAttribute('visibility', 'visible'); dot.setAttribute('cx', tx); dot.setAttribute('cy', y(spec.series[0].values[i])); dot.setAttribute('visibility', 'visible'); }
+    };
+    const hide = () => {
+      tip.hidden = true;
+      $$('.dash-bar', host).forEach((bar) => bar.classList.remove('dim'));
+      $$('.dash-cross, .dash-dot', host).forEach((el) => el.setAttribute('visibility', 'hidden'));
+    };
+    $$('.dash-hit', host).forEach((rect) => { rect.onpointerenter = () => show(+rect.dataset.i); rect.onclick = () => show(+rect.dataset.i); });
+    $('.dash-svg', host).onpointerleave = hide;
+  }
+
+  function dashChartCard({ id, title, note, wide, spec, legend = spec.series.length > 1 }) {
+    const head = spec.series.length ? `<tr><th>${escapeHtml(spec.tableHead || '')}</th>${spec.series.map((s) => `<th>${escapeHtml(s.name)}</th>`).join('')}</tr>` : '';
+    const rows = spec.labels.map((label, i) => `<tr><td>${escapeHtml(spec.tipLabel ? spec.tipLabel(i) : label)}</td>${spec.series.map((s) => `<td>${escapeHtml(spec.format(s.values[i]))}</td>`).join('')}</tr>`).join('');
+    return `<section class="dash-card g-lit${wide ? ' wide' : ''}">
+      <header><div><h3>${escapeHtml(title)}</h3>${note ? `<p>${note}</p>` : ''}</div>
+        ${legend ? `<ul class="dash-legend">${spec.series.map((s) => `<li><i style="background:var(${s.color})"></i>${escapeHtml(s.name)}</li>`).join('')}</ul>` : ''}</header>
+      <div class="dash-plot" data-dash-chart="${id}"></div>
+      <details class="dash-table"><summary>Zobrazit jako tabulku</summary><div class="dash-table-scroll"><table>${head}${rows}</table></div></details>
+    </section>`;
+  }
+
+  function dashBarsCard({ title, note, rows, format, empty }) {
+    const max = Math.max(...rows.map((row) => row.value), 0) || 1;
+    return `<section class="dash-card g-lit">
+      <header><div><h3>${escapeHtml(title)}</h3>${note ? `<p>${note}</p>` : ''}</div></header>
+      ${rows.length ? `<ol class="dash-hbars">${rows.map((row) => `<li title="${escapeHtml(`${row.label}: ${format(row.value)}`)}"><span class="dash-hbar-label">${escapeHtml(row.label)}</span><span class="dash-hbar-track"><span style="width:${Math.max(2, (row.value / max) * 100)}%"></span></span><b>${escapeHtml(format(row.value))}</b></li>`).join('')}</ol>` : `<p class="dash-empty">${escapeHtml(empty)}</p>`}
+    </section>`;
+  }
+
   async function loadAdminOverview() {
     const container = $('#adminList');
+    container.innerHTML = `<div class="empty-card">${skeletonHtml(4)}</div>`;
     try {
-      const [response, cash] = await Promise.all([
-        fetch('/api/admin/overview', { credentials: 'same-origin', cache: 'no-store' }),
-        fetch('/api/admin/cash/status', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null),
+      const [response, edu] = await Promise.all([
+        fetch('/api/admin/dashboard', { credentials: 'same-origin', cache: 'no-store' }),
+        fetch('/api/admin/overview', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => null),
       ]);
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst přehled.');
-      const cards = [
-        { value: result.unresolvedReports, label: 'Nevyřešená hlášení', jump: 'reports' },
-        { value: result.inProgressTests, label: 'Testy v běhu', jump: 'tests' },
-        { value: result.pendingGradeTests, label: 'Čeká na vyhodnocení', jump: 'tests' },
-        { value: result.totalUsers, label: 'Sledovaných uživatelů', jump: 'users' },
-        { value: result.totalScenarios, label: 'Modelových situací', jump: 'scenarios' },
+      const d = await response.json();
+      if (!response.ok || !d.ok) throw new Error(d.error || 'Nepodařilo se načíst přehled.');
+      const duty = d.duty || { minutes: 0, previousMinutes: 0, people: 0, top: [], daily: [], onDuty: 0, pendingReview: 0 };
+      const last = d.weeks.length - 1;
+      const weekLabel = (i) => `${dashDay(d.weeks[i])} – ${dashDay(shiftYmd(d.weeks[i], 6))}`;
+      const balance = d.finance.income[last] - d.finance.expenses[last];
+      const waitingKinds = Object.entries(d.approvals.byKind).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([kind, n]) => `${n} ${dashPlural(n, DASH_KINDS[kind] || ['', '', ''])}`).join(' · ');
+      const tile = (href, label, value, sub, tone = '') => `<a class="dash-kpi g-lit${tone ? ` ${tone}` : ''}" href="#${href}"><span class="dash-kpi-label">${label}</span><span class="dash-kpi-value">${value}</span><span class="dash-kpi-sub">${sub}</span></a>`;
+      const kpis = [
+        tile('admin/duty', `${duty.onDuty ? '<i class="dash-live"></i>' : ''}Ve službě teď`, dashCount(duty.onDuty), `${dashCount(d.staff.absentToday)} ${dashPlural(d.staff.absentToday, ['omluvený', 'omluvení', 'omluvených'])} dnes · ${dashCount(d.staff.active)} v sestavě`),
+        tile('admin/approvals', 'Čeká na rozhodnutí', dashCount(d.approvals.total), d.approvals.total ? escapeHtml(waitingKinds || 'upozornění') : 'Vše vyřízeno', d.approvals.total ? 'warn' : 'ok'),
+        tile('admin/duty', 'Hodiny služby v období', dashHours(duty.minutes), `${dashTrend(duty.minutes, duty.previousSoFar)} proti minulému období ve stejný den · ${dashCount(duty.people)} ${dashPlural(duty.people, ['člověk', 'lidé', 'lidí'])}`),
+        tile('admin/finance', 'Saldo tento týden', `${balance < 0 ? '−' : ''}${dashMoney(Math.abs(balance))}`, `příjmy ${dashMoney(d.finance.income[last])} · výdaje ${dashMoney(d.finance.expenses[last])}`, balance < 0 ? 'bad' : ''),
+        tile('calls', 'Výjezdy tento týden', dashCount(d.activity.calls[last]), `minulý týden ${dashCount(d.activity.calls[last - 1])} · ${dashCount(d.activity.treatments[last])} ošetření složek`),
+        tile('admin/govsettlements', 'Vláda dluží', dashMoney(d.finance.govOwed), d.finance.govOwed ? 'odeslaná, nezaplacená vyúčtování' : 'nic nevyřízeného'),
       ];
-      container.innerHTML = `${cash?.due ? `<a class="leave-banner warn cash-due-banner" href="#admin/finance/cash"><b>⚠ Chybí nedělní stav kasy EMS (k ${escapeHtml(czDay(cash.sunday))}).</b><span>Zapiš ho ve Financích nemocnice → Kasa →</span></a>` : ''}<div class="overview-grid">${cards.map((card) => `
-        <button class="overview-card" type="button" data-jump="${card.jump}">
-          <span class="overview-value">${card.value}</span>
-          <span class="overview-label">${escapeHtml(card.label)}</span>
-        </button>`).join('')}</div>`;
-      $$('[data-jump]', container).forEach((button) => button.onclick = () => { location.hash = `admin/${button.dataset.jump}`; });
+      const alerts = (d.approvals.alerts || []).map((a) => `<a class="leave-banner warn dash-alert" href="#${escapeHtml(a.link)}"><b>⚠ ${escapeHtml(a.title)}</b><span>${escapeHtml(a.linkLabel || 'Otevřít')} →</span></a>`).join('');
+      const daily = duty.daily || [];
+      const charts = {
+        hours: { kind: 'area', title: 'Hodiny služby po dnech', labels: daily.map((p) => dashDay(p.day)), series: [{ name: 'Hodiny služby', color: '--dash-1', values: daily.map((p) => Math.round(p.minutes / 6) / 10) }], format: (v) => `${String(v).replace('.', ',')} h`, axisFormat: (v) => `${v} h`, tableHead: 'Den' },
+        money: { kind: 'columns', title: 'Příjmy a výdaje po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Příjmy', color: '--dash-1', values: d.finance.income }, { name: 'Výdaje', color: '--dash-2', values: d.finance.expenses }], format: dashMoney, axisFormat: (v) => (v >= 1000 ? `${v / 1000}k $` : `${v} $`), tableHead: 'Týden' },
+        work: { kind: 'columns', title: 'Výjezdy a ošetření složek po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Výjezdy', color: '--dash-1', values: d.activity.calls }, { name: 'Ošetření složek', color: '--dash-2', values: d.activity.treatments }], format: dashCount, tableHead: 'Týden' },
+        apps: { kind: 'columns', title: 'Přihlášky z webu po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Přihlášky', color: '--dash-1', values: d.activity.applications }], format: dashCount, tableHead: 'Týden' },
+      };
+      const period = duty.period ? `${czDay(duty.period.start)} – ${czDay(duty.period.end)}` : '';
+      container.innerHTML = `<div class="dash">
+        ${alerts}
+        <div class="dash-kpis">${kpis.join('')}</div>
+        <div class="dash-grid">
+          ${dashChartCard({ id: 'hours', title: 'Hodiny služby', note: 'Posledních 28 celých dní, jen ukončené a schválené služby', wide: true, spec: charts.hours })}
+          ${dashChartCard({ id: 'money', title: 'Finance nemocnice', note: 'Posledních 8 týdnů podle týdne financí', spec: charts.money })}
+          ${dashBarsCard({ title: 'Nejvíc hodin v období', note: escapeHtml(period), rows: (duty.top || []).map((row) => ({ label: row.name, value: row.minutes })), format: dashHours, empty: 'V tomto období zatím nikdo neodsloužil ukončenou službu.' })}
+          ${dashChartCard({ id: 'work', title: 'Provoz', note: 'Zapsané výjezdy a ošetření policie, vlády a dalších složek', spec: charts.work })}
+          ${dashBarsCard({ title: 'Personál podle hodností', note: `${dashCount(d.staff.active)} aktivních v sestavě`, rows: d.staff.ranks.map((r) => ({ label: r.name, value: r.count })), format: dashCount, empty: 'Sestava je prázdná.' })}
+          ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na veřejném webu', spec: charts.apps })}
+        </div>
+        ${edu ? `<details class="dash-edu"><summary>Výuka v číslech</summary><div class="overview-grid">${[
+          { value: edu.unresolvedReports, label: 'Nevyřešená hlášení', jump: 'reports' },
+          { value: edu.inProgressTests, label: 'Testy v běhu', jump: 'tests' },
+          { value: edu.pendingGradeTests, label: 'Čeká na vyhodnocení', jump: 'tests' },
+          { value: edu.totalUsers, label: 'Sledovaných uživatelů', jump: 'users' },
+          { value: edu.totalScenarios, label: 'Modelových situací', jump: 'scenarios' },
+        ].map((card) => `<a class="overview-card" href="#admin/${card.jump}"><span class="overview-value">${card.value}</span><span class="overview-label">${escapeHtml(card.label)}</span></a>`).join('')}</div></details>` : ''}
+      </div>`;
+      const draw = () => $$('[data-dash-chart]', container).forEach((host) => dashDraw(host, charts[host.dataset.dashChart]));
+      draw();
+      if (window.ResizeObserver) {
+        let width = container.clientWidth; let timer = 0;
+        const observer = new ResizeObserver(() => {
+          if (!container.isConnected || !$('.dash', container)) { observer.disconnect(); return; }
+          if (container.clientWidth === width) return;
+          width = container.clientWidth; clearTimeout(timer); timer = setTimeout(draw, 80);
+        });
+        observer.observe(container);
+      }
     } catch (error) {
       container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst přehled.')}</div>`;
     }
