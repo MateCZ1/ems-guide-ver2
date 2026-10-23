@@ -166,10 +166,34 @@ test('prémie za období: hodiny × sazba (× koeficient hodnosti); jen super ad
   assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21', ignorePending: true })).status, 200);
   const bonuses = ctx.db.prepare('SELECT discord_id, amount, awarded_on, reason FROM bonuses ORDER BY amount').all();
   assert.deepEqual(bonuses.map((b) => [b.discord_id, b.amount, b.awarded_on]), [['2', 250, '2026-10-04'], ['3', 300, '2026-10-04']]);
-  assert.match(bonuses[0].reason, /Služba 21\.09\.–04\.10\.: 2 h 30 min/);
+  assert.match(bonuses[0].reason, /Období 21\.09\.–04\.10\.: služba 2 h 30 min × 1 \(\$250\)/);
   assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21', ignorePending: true })).status, 400, 'podruhé ne');
   const current = (await call(ctx, superAdmin, 'GET', '/api/admin/duty')).body.period.start;
   assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: current })).status, 400, 'běžící období ne');
+});
+
+test('prémie za lékařské zprávy: plná částka vystavujícímu i každému zúčastněnému lékaři; zrušené a jiné druhy ne', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  await call(ctx, superAdmin, 'POST', '/api/admin/duty/settings', { checkHours: 3, replyMinutes: 45, maxHours: 12, periodDays: 14, periodStart: '2026-09-07', rate: 0, recordRate: 50, mode: 'time' });
+  const record = (id, kind, issuer, team, created, cancelled = null) => ctx.db.prepare(`INSERT INTO medical_records (id, number, code, public_token, kind, patient_name, fields_json, issued_by_id, issued_by_name, created_at, updated_at, cancelled_at)
+    VALUES (?, ?, ?, ?, ?, 'P', ?, ?, ?, ?, ?, ?)`).run(id, `N-${id}`, `C-${id}`, `T-${id}`, kind, JSON.stringify({ _team: team.map((m) => ({ id: m, name: m })) }), issuer, issuer, created, created, cancelled);
+  record('r1', 'report', '3', ['2', '4'], '2026-09-22T12:00:00.000Z');
+  record('r2', 'report', '3', ['3'], '2026-09-23T12:00:00.000Z');            // issuer also listed in the team → once
+  record('r3', 'report', '2', [], '2026-09-24T12:00:00.000Z', '2026-09-25T12:00:00.000Z'); // cancelled
+  record('r4', 'sickleave', '2', [], '2026-09-24T12:00:00.000Z');             // not a medical report
+  record('r5', 'report', '2', [], '2026-10-06T12:00:00.000Z');                // next period
+  const summary = (await call(ctx, superAdmin, 'GET', '/api/admin/duty?period=2026-09-23')).body;
+  const of = (id) => summary.rows.find((r) => r.discordId === id);
+  assert.equal(of('3').records, 2);
+  assert.equal(of('3').amount, 100);
+  assert.equal(of('2').records, 1);
+  assert.equal(of('2').amount, 50, 'bez služby, ale se zprávou');
+  assert.equal(of('4').records, 1);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21' })).status, 200, 'stačí sazba za zprávu');
+  const reasons = ctx.db.prepare("SELECT discord_id, amount, reason FROM bonuses WHERE discord_id = '3'").get();
+  assert.equal(reasons.amount, 100);
+  assert.match(reasons.reason, /Období 21\.09\.–04\.10\.: 2 lékařské zprávy \(\$100\)/);
 });
 
 test('záznam výjezdu (XABCDE) se počítá jako potvrzení služby', async () => {

@@ -9760,16 +9760,16 @@
       const s = data.settings;
       const finished = !data.current;
       list.innerHTML = `${periodNav}
-        <p class="edit-note">Prémie = odsloužené hodiny × sazba ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''}. Počítají se jen ukončené a schválené služby. ${data.canConfigure ? 'Sazbu a způsob výpočtu změníš v záložce Nastavení.' : 'Sazbu a způsob výpočtu nastavuje super admin.'}</p>
+        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři (zrušené se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Nastavení.' : 'Sazby nastavuje super admin.'}</p>
         ${data.pending ? `<div class="leave-banner warn"><b>V období čeká ${czechCount(data.pending, 'služba', 'služby', 'služeb')} na schválení.</b><span>Než vytvoříš prémie, vyřiď je v záložce Ke schválení — jinak se nezapočítají.</span></div>` : ''}
-        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Prémie</th></tr></thead><tbody>
-          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${dutyHours(row.minutes)}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 4 : 3}">V tomhle období nikdo nesloužil.</td></tr>`}
-        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
+        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Za službu</th><th>Lékařské zprávy</th><th>Za zprávy</th><th>Celkem</th></tr></thead><tbody>
+          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${row.minutes ? dutyHours(row.minutes) : '—'}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 7 : 6}">V tomhle období nikdo nesloužil ani nevystavil lékařskou zprávu.</td></tr>`}
+        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.dutyAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.records || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.recordAmount || 0), 0))}</td><td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
         <div class="duty-apply">
           ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>`
             : !finished ? '<p class="edit-note">Prémie půjde vytvořit, až období skončí.</p>'
               : data.canConfigure ? `<button type="button" class="btn primary" id="dutyApply"${data.total ? '' : ' disabled'}>Vytvořit prémie (${formatDollars(data.total)})</button><small>Zapíšou se do Prémií k datu konce období; vyplacení pak označíš jako obvykle.</small>`
-                : '<p class="edit-note">Prémie ze služby vytváří super admin.</p>'}
+                : '<p class="edit-note">Prémie za období vytváří super admin.</p>'}
         </div>`;
       bindPeriod();
       $('#dutyApply')?.addEventListener('click', async () => {
@@ -9804,7 +9804,8 @@
             <div class="duty-grid">
               <label class="qa-field"><span>Délka období (dní)</span><input type="number" name="periodDays" min="1" max="62" value="${s.periodDays}"></label>
               <label class="qa-field"><span>Období začínají od</span><input type="date" name="periodStart" value="${escapeHtml(s.periodStart)}"></label>
-              <label class="qa-field"><span>Sazba za hodinu ($)</span><input type="number" name="rate" min="0" step="1" value="${s.rate}"></label>
+              <label class="qa-field"><span>Sazba za hodinu služby ($)</span><input type="number" name="rate" min="0" step="1" value="${s.rate}"></label>
+              <label class="qa-field"><span>Prémie za lékařskou zprávu ($)</span><input type="number" name="recordRate" min="0" step="1" value="${s.recordRate || 0}"><small>každému lékaři u zprávy (vystavil i zúčastnil se); 0 = vypnuto</small></label>
             </div>
             <fieldset class="duty-mode"><legend>Výpočet</legend>
               <label class="dt-check"><input type="radio" name="mode" value="time"${s.mode !== 'time_rank' ? ' checked' : ''}> Jen čas — hodiny × sazba</label>
@@ -9827,7 +9828,7 @@
         const f = form.elements;
         const rankCoef = Object.fromEntries($$('[data-coef]', form).map((input) => [input.dataset.coef, Number(input.value)]));
         try {
-          await postJson('/api/admin/duty/settings', { checkHours: Number(f.checkHours.value), replyMinutes: Number(f.replyMinutes.value), maxHours: Number(f.maxHours.value), periodDays: Number(f.periodDays.value), periodStart: f.periodStart.value, rate: Number(f.rate.value), mode: f.mode.value, rankCoef, role: f.role.value });
+          await postJson('/api/admin/duty/settings', { checkHours: Number(f.checkHours.value), replyMinutes: Number(f.replyMinutes.value), maxHours: Number(f.maxHours.value), periodDays: Number(f.periodDays.value), periodStart: f.periodStart.value, rate: Number(f.rate.value), recordRate: Number(f.recordRate.value), mode: f.mode.value, rankCoef, role: f.role.value });
           showToast('Nastavení služeb uloženo.');
         } catch (error) { showToast(error.message); }
       };
@@ -10413,7 +10414,7 @@
     { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
     { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
     { key: 'msu', label: 'Zkoušky MSU', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
-    { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií ze služby.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Prémie ze služby'], ['settings', 'Nastavení', 'super']] },
+    { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období, automaticky ukončené služby ke schválení a výpočet prémií — za odsloužený čas i za lékařské zprávy.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['bonuses', 'Výpočet prémií'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.' },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['kinds', 'Kategorie', 'super']] },

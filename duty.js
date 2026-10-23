@@ -7,7 +7,9 @@
 //   • no shift is longer than `maxHours` (ends on its own, also needs approval),
 //   • everyone may shorten their own last shift within 24 h ("I ended earlier").
 // Shift hours per period (`periodDays`, from `periodStart`) are the base of the
-// bonus calculation: hours × rate, optionally × the rank's coefficient.
+// bonus calculation: hours × rate, optionally × the rank's coefficient. On top of
+// that every medical report issued in the period pays `recordRate` to whoever
+// issued it and to every doctor who took part (the same amount each).
 
 export const DUTY_DEFAULTS = {
   checkHours: 3,
@@ -16,6 +18,7 @@ export const DUTY_DEFAULTS = {
   periodDays: 14,
   periodStart: '2026-10-19', // a Monday; periods run from here in steps of periodDays
   rate: 0,                   // $ per hour
+  recordRate: 0,             // $ per medical report, for the issuer and each doctor who took part
   mode: 'time',              // 'time' | 'time_rank'
   rankCoef: {},              // { tag: coefficient } for 'time_rank'
   role: '',                  // Discord role "Ve službě" on the notification server
@@ -236,10 +239,13 @@ export function createDuty(h) {
   async function periodSummary(env, settings, period) {
     const from = `${period.start}T00:00:00.000Z`;
     const to = `${h.addDaysYmd(period.end, 2)}T00:00:00.000Z`; // a little wider; filtered by the Prague day below
-    const [{ results: shifts }, { results: members }, run] = await Promise.all([
+    const [{ results: shifts }, { results: members }, run, { results: reports }] = await Promise.all([
       env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at ASC').bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all(),
       env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1').all(),
       env.DB.prepare('SELECT * FROM duty_bonus_runs WHERE period_start = ?1').bind(period.start).first(),
+      // medical reports (incl. the older operation reports, now part of them); cancelled ones don't count
+      env.DB.prepare("SELECT issued_by_id, issued_by_name, fields_json, created_at FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2")
+        .bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all().catch(() => ({ results: [] })),
     ]);
     void from;
     const inPeriod = (shifts || []).filter((row) => { const day = pragueDay(row.started_at); return day >= period.start && day <= period.end; });
@@ -252,15 +258,39 @@ export function createDuty(h) {
       if (!row.ended_at) entry.open = true;
       byMember.set(row.discord_id, entry);
     }
+    // each report counts once per person: its issuer and the doctors who took part
+    for (const report of (reports || [])) {
+      const day = pragueDay(report.created_at);
+      if (day < period.start || day > period.end) continue;
+      let team = [];
+      try { team = JSON.parse(report.fields_json || '{}')._team || []; } catch { team = []; }
+      const people = new Map([[String(report.issued_by_id), report.issued_by_name || ''], ...team.map((m) => [String(m.id), m.name || ''])]);
+      for (const [discordId, name] of people) {
+        const entry = byMember.get(discordId) || { discordId, name, minutes: 0, shifts: 0, pending: 0, open: false };
+        entry.records = (entry.records || 0) + 1;
+        byMember.set(discordId, entry);
+      }
+    }
     const memberById = new Map((members || []).map((m) => [String(m.discord_id), m]));
+    const recordRate = Number(settings.recordRate || 0);
     const rows = [...byMember.values()].map((entry) => {
       const member = memberById.get(entry.discordId);
       const tag = member?.tag || '';
       const coef = settings.mode === 'time_rank' ? Number(settings.rankCoef[tag] ?? 1) : 1;
-      const amount = Math.round((entry.minutes / 60) * Number(settings.rate || 0) * coef);
-      return { ...entry, name: member ? memberLabel(member) : entry.name, tag, coef, amount };
-    }).sort((a, b) => b.minutes - a.minutes);
+      const dutyAmount = Math.round((entry.minutes / 60) * Number(settings.rate || 0) * coef);
+      const records = entry.records || 0;
+      const recordAmount = records * recordRate;
+      return { ...entry, records, name: member ? memberLabel(member) : entry.name, tag, coef, dutyAmount, recordAmount, amount: dutyAmount + recordAmount };
+    }).sort((a, b) => b.amount - a.amount || b.minutes - a.minutes);
     return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total } : null };
+  }
+
+  // "Období 05.10.–18.10.: služba 12 h 30 min ($450) + 4 lékařské zprávy ($200)"
+  function bonusReason(row, range, settings) {
+    const parts = [];
+    if (row.dutyAmount > 0) parts.push(`služba ${hoursText(row.minutes)}${settings.mode === 'time_rank' ? ` × ${row.coef}` : ''} ($${row.dutyAmount})`);
+    if (row.recordAmount > 0) parts.push(`${row.records} ${row.records === 1 ? 'lékařská zpráva' : row.records < 5 ? 'lékařské zprávy' : 'lékařských zpráv'} ($${row.recordAmount})`);
+    return `Období ${range}: ${parts.join(' + ')}`;
   }
 
   // ---------- HTTP API ----------
@@ -451,6 +481,7 @@ export function createDuty(h) {
         periodDays: Math.round(num(input.periodDays, 1, 62, settings.periodDays)),
         periodStart: h.isYmd(input.periodStart) ? input.periodStart : settings.periodStart,
         rate: Math.round(num(input.rate, 0, 1_000_000, settings.rate)),
+        recordRate: Math.round(num(input.recordRate, 0, 1_000_000, settings.recordRate || 0)),
         mode: input.mode === 'time_rank' ? 'time_rank' : 'time',
         rankCoef: Object.fromEntries(Object.entries(input.rankCoef && typeof input.rankCoef === 'object' ? input.rankCoef : settings.rankCoef)
           .map(([tag, coef]) => [String(tag).slice(0, 20), Math.round(num(coef, 0, 100, 1) * 100) / 100])),
@@ -458,7 +489,7 @@ export function createDuty(h) {
       };
       if (next.checkHours >= next.maxHours) return h.json({ ok: false, error: 'Kontrola „jsi pořád ve službě?“ musí přijít dřív, než služba dosáhne maximální délky.' }, 400);
       await storeSettings(env, next, session.displayName);
-      await h.logActivity(env, session, 'duty.settings', `Služby: kontrola ${next.checkHours} h, max ${next.maxHours} h, období ${next.periodDays} dní, $${next.rate}/h (${next.mode === 'time_rank' ? 'čas + hodnost' : 'čas'})`, null);
+      await h.logActivity(env, session, 'duty.settings', `Služby: kontrola ${next.checkHours} h, max ${next.maxHours} h, období ${next.periodDays} dní, $${next.rate}/h (${next.mode === 'time_rank' ? 'čas + hodnost' : 'čas'}), $${next.recordRate} za lékařskou zprávu`, null);
       return h.json({ ok: true });
     }
     if (path === '/api/admin/duty/panel' && (method === 'POST' || method === 'DELETE')) {
@@ -484,7 +515,7 @@ export function createDuty(h) {
       if (!h.isYmd(input.period)) return h.json({ ok: false, error: 'Chybí období.' }, 400);
       const period = periodOf(settings, input.period);
       if (period.end >= h.pragueDate()) return h.json({ ok: false, error: 'Období ještě neskončilo.' }, 400);
-      if (!(Number(settings.rate) > 0)) return h.json({ ok: false, error: 'Nejdřív nastav sazbu za hodinu.' }, 400);
+      if (!(Number(settings.rate) > 0) && !(Number(settings.recordRate) > 0)) return h.json({ ok: false, error: 'Nejdřív nastav sazbu za hodinu nebo za lékařskou zprávu.' }, 400);
       const summary = await periodSummary(env, settings, period);
       if (summary.applied) return h.json({ ok: false, error: 'Za tohle období už prémie vytvořené jsou.' }, 400);
       if (summary.pending && !input.ignorePending) return h.json({ ok: false, error: `V období čeká ${summary.pending} služeb na schválení. Nejdřív je vyřiď, nebo potvrď, že je chceš vynechat.`, pending: summary.pending }, 409);
@@ -492,7 +523,7 @@ export function createDuty(h) {
       const at = nowIso();
       const range = `${period.start.slice(8, 10)}.${period.start.slice(5, 7)}.–${period.end.slice(8, 10)}.${period.end.slice(5, 7)}.`;
       const statements = rows.map((row) => env.DB.prepare('INSERT INTO bonuses (id, discord_id, member_name, amount, reason, awarded_on, created_by_id, created_by_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)')
-        .bind(crypto.randomUUID(), row.discordId, row.name, row.amount, `Služba ${range}: ${hoursText(row.minutes)}${settings.mode === 'time_rank' ? ` × ${row.coef}` : ''}`, period.end, me, session.displayName || null, at));
+        .bind(crypto.randomUUID(), row.discordId, row.name, row.amount, bonusReason(row, range, settings), period.end, me, session.displayName || null, at));
       statements.push(env.DB.prepare('INSERT INTO duty_bonus_runs (period_start, period_end, total, bonus_count, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
         .bind(period.start, period.end, rows.reduce((sum, row) => sum + row.amount, 0), rows.length, session.displayName || null, at));
       await env.DB.batch(statements);
