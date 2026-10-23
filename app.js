@@ -162,7 +162,7 @@
     isSuperAdmin: false,
     myDepartments: [],
     userId: null,
-    adminTab: 'approvals',
+    adminTab: 'overview',
     scenarioRealm: 'all',
     scenariosCache: [],
     myTestsCache: [],
@@ -10950,7 +10950,7 @@
 
   // Správa: the same sections as before, grouped by what they are about
   const ADMIN_MODE_GROUPS = [
-    ['', [['admin', 'approvals', 'checklist'], ['admin', 'overview', 'gauge']]],
+    ['', [['admin', 'overview', 'gauge'], ['admin', 'approvals', 'checklist']]],
     ['Lidé', [['admin', 'leaves', 'clock'], ['admin', 'activitycheck', 'users'], ['admin', 'departments', 'folder'], ['admin', 'staffphotos', 'user']]],
     ['Služba', [['admin', 'duty', 'clock'], ['admin', 'msu', 'gauge'], ['admin', 'bonuses', 'star']]],
     ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
@@ -18590,10 +18590,10 @@
         };
         const path = /^admin\/duty\/bonuses/.test(hash) ? 'admin/bonuses/calc' : hash; // the bonus calculation moved to Prémie
         if (path !== hash) history.replaceState(null, '', '#' + path);
-        let [area, key = area === 'settings' ? 'provoz' : 'approvals', sub = null] = path.split('/');
+        let [area, key = area === 'settings' ? 'provoz' : 'overview', sub = null] = path.split('/'); // Správa opens on the dashboard
         if (key === 'users') [key, sub] = sub === 'inactive' ? ['activitycheck', 'inactive'] : ['stats', 'readers'];
         if (moved[key]) [key, sub] = moved[key];
-        state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'approvals';
+        state.adminTab = ADMIN_SECTIONS.some((section) => section.key === key) ? key : 'overview';
         state.adminSub = sub;
         syncNavMode();
         return renderSpecial('admin');
