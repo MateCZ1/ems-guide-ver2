@@ -1,273 +1,490 @@
 /* Lékařské záznamy — předvolby. A doctor picks a common situation (gunshot
-   wound, forearm fracture, appendectomy…), answers a few questions (where,
-   which side, any complications?) and the record's text writes itself in the
-   usual clinical wording. Everything stays editable afterwards.
-   Each preset: { key, label, params: [{ key, label, options: [[value, label]] }],
-   build(p, c) → { field: value } } where c offers grammar for the patient's sex
-   (c.g('přijat', 'přijata')), c.P ('Pacient'/'Pacientka') and c.dx(code) (the
-   official MKN-10 name for a code). */
+   wound, fracture, appendectomy…), answers a few questions (where exactly,
+   bleeding, which structures were hit, state on arrival…) and the record's
+   text writes itself in the usual clinical wording. Everything stays editable.
+
+   A preset: { key, label, params, build(p, c) → { field: value } }.
+   A param: { key, label, options: [[value, label]] or (p) => options,
+   type: 'checks' for several answers, showIf: (p) => boolean } — a question is
+   asked only when it makes sense for the answers above it.
+   c offers c.g('přijat', 'přijata') for the patient's sex, c.P ('Pacient' /
+   'Pacientka'), c.dx(code) (the official MKN-10 name) and c.has(code). */
 (function () {
   'use strict';
 
+  const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+  const sentences = (...parts) => parts.filter(Boolean).join(' ');
   const SIDE = { key: 'side', label: 'Strana', options: [['l', 'vlevo'], ['r', 'vpravo'], ['', 'bez strany']] };
   const sideText = (p) => (p.side === 'l' ? ' vlevo' : p.side === 'r' ? ' vpravo' : '');
 
-  // Where a wound / burn is: first the region, then the exact part. Each part has
-  // its genitive for sentences ("střelné poranění stehna vlevo") and its MKN-10
-  // codes (open wound, burn group).
+  // ---------- where: region → exact part, with the structures that can be hit there ----------
+  const A = (key, label, code, major) => ({ key, kind: 'artery', label, code, major });
+  const V = (key, label, code) => ({ key, kind: 'vein', label, code });
+  const N = (key, label, code) => ({ key, kind: 'nerve', label, code });
+  const T = (key, label, code) => ({ key, kind: 'tendon', label, code });
+  const B = (gen, code) => ({ key: 'bone', kind: 'bone', label: `kost – zlomenina ${gen}`, gen, code });
+  const O = (key, kind, label, code, extra = {}) => ({ key, kind, label, code, ...extra });
+  const LUNG = [O('ptx', 'lung', 'plíce – pneumotorax', 'S27.0', { major: true, lung: 'pneumotorax' }), O('htx', 'lung', 'plíce – hemotorax', 'S27.1', { major: true, lung: 'hemotorax' }), O('hptx', 'lung', 'plíce – hemopneumotorax', 'S27.2', { major: true, lung: 'hemopneumotorax' })];
   const REGIONS = {
     lower: { label: 'dolní končetina', limb: 'lower', parts: {
-      kycel: { label: 'kyčel', gen: 'kyčle', wound: 'S71.0', burn: 'T24' },
-      stehno: { label: 'stehno', gen: 'stehna', wound: 'S71.1', burn: 'T24' },
-      koleno: { label: 'koleno', gen: 'kolena', wound: 'S81.0', burn: 'T24' },
-      lytko: { label: 'lýtko / bérec', gen: 'bérce', wound: 'S81.8', burn: 'T24' },
-      kotnik: { label: 'kotník', gen: 'kotníku', wound: 'S91.0', burn: 'T25' },
-      chodidlo: { label: 'chodidlo / nárt', gen: 'nohy pod kotníkem', wound: 'S91.3', burn: 'T25' },
-      prstyNohy: { label: 'prsty nohy', gen: 'prstů nohy', wound: 'S91.1', burn: 'T25' },
+      kycel: { label: 'kyčel', gen: 'kyčle', wound: 'S71.0', many: 'S71.7', burn: 'T24', structures: [A('art', 'a. femoralis communis', 'S75.0', true), V('vein', 'v. femoralis', 'S75.1'), N('nerve', 'n. femoralis', 'S74.1'), T('tendon', 'm. quadriceps femoris', 'S76.1'), B('krčku kosti stehenní', 'S72.0')] },
+      stehno: { label: 'stehno', gen: 'stehna', wound: 'S71.1', many: 'S71.7', burn: 'T24', structures: [A('art', 'a. femoralis superficialis', 'S75.0', true), V('vein', 'v. femoralis', 'S75.1'), N('nerve', 'n. ischiadicus', 'S74.0'), T('tendon', 'm. quadriceps femoris', 'S76.1'), B('diafýzy kosti stehenní', 'S72.3')] },
+      koleno: { label: 'koleno', gen: 'kolena', wound: 'S81.0', many: 'S81.7', burn: 'T24', structures: [A('art', 'a. poplitea', 'S85.0', true), V('vein', 'v. poplitea', 'S85.5'), N('nerve', 'n. peroneus', 'S84.1'), T('tendon', 'šlacha m. quadriceps femoris', 'S76.1'), B('čéšky', 'S82.0')] },
+      lytko: { label: 'lýtko / bérec', gen: 'bérce', wound: 'S81.8', many: 'S81.7', burn: 'T24', structures: [A('art', 'a. tibialis', 'S85.1'), V('vein', 'v. saphena magna', 'S85.3'), N('nerve', 'n. tibialis', 'S84.0'), T('tendon', 'Achillova šlacha', 'S86.0'), B('diafýzy kosti holenní', 'S82.2')] },
+      kotnik: { label: 'kotník', gen: 'kotníku', wound: 'S91.0', many: 'S91.7', burn: 'T25', structures: [A('art', 'a. dorsalis pedis', 'S95.0'), V('vein', 'hřbetní žíla nohy', 'S95.2'), N('nerve', 'n. plantaris medialis', 'S94.1'), T('tendon', 'Achillova šlacha', 'S86.0'), B('zevního kotníku', 'S82.6')] },
+      chodidlo: { label: 'chodidlo / nárt', gen: 'nohy pod kotníkem', wound: 'S91.3', many: 'S91.7', burn: 'T25', structures: [A('art', 'a. dorsalis pedis', 'S95.0'), V('vein', 'hřbetní žíla nohy', 'S95.2'), N('nerve', 'n. plantaris medialis', 'S94.1'), T('tendon', 'šlachy extenzorů prstů', 'S96.1'), B('nártní kosti', 'S92.3')] },
+      prstyNohy: { label: 'prsty nohy', gen: 'prstů nohy', wound: 'S91.1', many: 'S91.7', burn: 'T25', structures: [T('tendon', 'šlachy extenzorů prstů', 'S96.1'), B('prstu nohy', 'S92.5')] },
     } },
     upper: { label: 'horní končetina', limb: 'upper', parts: {
-      rameno: { label: 'rameno', gen: 'ramene', wound: 'S41.0', burn: 'T22' },
-      paze: { label: 'paže / nadloktí', gen: 'paže', wound: 'S41.1', burn: 'T22' },
-      loket: { label: 'loket', gen: 'lokte', wound: 'S51.0', burn: 'T22' },
-      predlokti: { label: 'předloktí', gen: 'předloktí', wound: 'S51.8', burn: 'T22' },
-      zapesti: { label: 'zápěstí', gen: 'zápěstí', wound: 'S61.9', burn: 'T23' },
-      ruka: { label: 'ruka (dlaň / hřbet)', gen: 'ruky', wound: 'S61.8', burn: 'T23' },
-      prstyRuky: { label: 'prsty ruky', gen: 'prstů ruky', wound: 'S61.0', burn: 'T23' },
+      rameno: { label: 'rameno', gen: 'ramene', wound: 'S41.0', many: 'S41.7', burn: 'T22', structures: [A('art', 'a. axillaris', 'S45.0', true), V('vein', 'v. axillaris', 'S45.2'), N('nerve', 'n. radialis', 'S44.2'), T('tendon', 'rotátorová manžeta', 'S46.0'), B('horního konce kosti pažní', 'S42.2')] },
+      paze: { label: 'paže / nadloktí', gen: 'paže', wound: 'S41.1', many: 'S41.7', burn: 'T22', structures: [A('art', 'a. brachialis', 'S45.1', true), V('vein', 'v. brachialis', 'S45.2'), N('nerve', 'n. radialis', 'S44.2'), T('tendon', 'm. biceps brachii', 'S46.2'), B('diafýzy kosti pažní', 'S42.3')] },
+      loket: { label: 'loket', gen: 'lokte', wound: 'S51.0', many: 'S51.7', burn: 'T22', structures: [A('art', 'a. brachialis', 'S45.1', true), V('vein', 'v. cubitalis', 'S55.2'), N('nerve', 'n. ulnaris', 'S54.0'), T('tendon', 'šlacha m. biceps brachii', 'S46.2'), B('horního konce kosti loketní', 'S52.0')] },
+      predlokti: { label: 'předloktí', gen: 'předloktí', wound: 'S51.8', many: 'S51.7', burn: 'T22', structures: [A('art', 'a. radialis', 'S55.1'), A('art2', 'a. ulnaris', 'S55.0'), V('vein', 'žíly předloktí', 'S55.2'), N('nerve', 'n. medianus', 'S54.1'), T('tendon', 'šlachy flexorů prstů', 'S56.1'), B('diafýz kostí předloktí', 'S52.4')] },
+      zapesti: { label: 'zápěstí', gen: 'zápěstí', wound: 'S61.9', many: 'S61.7', burn: 'T23', structures: [A('art', 'a. radialis', 'S65.1'), A('art2', 'a. ulnaris', 'S65.0'), N('nerve', 'n. medianus', 'S64.1'), T('tendon', 'šlachy flexorů prstů', 'S66.1'), B('distálního konce kosti vřetenní', 'S52.5')] },
+      ruka: { label: 'ruka (dlaň / hřbet)', gen: 'ruky', wound: 'S61.8', many: 'S61.7', burn: 'T23', structures: [N('nerve', 'prstní nervy', 'S64.4'), T('tendon', 'šlachy flexorů prstů', 'S66.1'), B('záprstní kosti', 'S62.3')] },
+      prstyRuky: { label: 'prsty ruky', gen: 'prstů ruky', wound: 'S61.0', many: 'S61.7', burn: 'T23', structures: [A('art', 'prstní tepny', 'S65.5'), N('nerve', 'prstní nervy', 'S64.4'), T('tendon', 'šlachy flexorů prstů', 'S66.1'), B('článku prstu ruky', 'S62.6')] },
     } },
     head: { label: 'hlava a krk', parts: {
-      hlava: { label: 'vlasatá část hlavy', gen: 'vlasaté části hlavy', wound: 'S01.0', burn: 'T20' },
-      oblicej: { label: 'obličej / tvář', gen: 'tváře', wound: 'S01.4', burn: 'T20' },
-      oko: { label: 'oční víčko a okolí oka', gen: 'očního víčka', wound: 'S01.1', burn: 'T20' },
-      nos: { label: 'nos', gen: 'nosu', wound: 'S01.2', burn: 'T20' },
-      ucho: { label: 'ucho', gen: 'ucha', wound: 'S01.3', burn: 'T20' },
-      usta: { label: 'rty a ústa', gen: 'rtu a dutiny ústní', wound: 'S01.5', burn: 'T20' },
-      krk: { label: 'krk', gen: 'krku', wound: 'S11.9', burn: 'T20' },
+      hlava: { label: 'vlasatá část hlavy', gen: 'vlasaté části hlavy', wound: 'S01.0', many: 'S01.7', burn: 'T20', structures: [O('skull', 'skull', 'lebka – zlomenina klenby', 'S02.0'), O('brain', 'brain', 'mozek – kontuze', 'S06.3', { major: true, find: 'kontuze mozku' }), O('edh', 'brain', 'epidurální hematom', 'S06.4', { major: true, find: 'epidurální hematom' }), O('sdh', 'brain', 'subdurální hematom', 'S06.5', { major: true, find: 'subdurální hematom' })] },
+      oblicej: { label: 'obličej / tvář', gen: 'tváře', wound: 'S01.4', many: 'S01.7', burn: 'T20', structures: [O('zygoma', 'facebone', 'lícní kost / horní čelist – zlomenina', 'S02.4', { find: 'zlomenina lícní kosti a horní čelisti' }), O('jaw', 'facebone', 'dolní čelist – zlomenina', 'S02.6', { find: 'zlomenina dolní čelisti' })] },
+      oko: { label: 'oční víčko a okolí oka', gen: 'očního víčka', wound: 'S01.1', many: 'S01.7', burn: 'T20', structures: [O('eye', 'eye', 'oční bulbus – penetrující poranění', 'S05.6', { major: true })] },
+      nos: { label: 'nos', gen: 'nosu', wound: 'S01.2', many: 'S01.7', burn: 'T20', structures: [O('nose', 'facebone', 'nosní kosti – zlomenina', 'S02.2', { find: 'zlomenina nosních kostí' })] },
+      ucho: { label: 'ucho', gen: 'ucha', wound: 'S01.3', many: 'S01.7', burn: 'T20', structures: [] },
+      usta: { label: 'rty a ústa', gen: 'rtu a dutiny ústní', wound: 'S01.5', many: 'S01.7', burn: 'T20', structures: [O('jaw', 'facebone', 'dolní čelist – zlomenina', 'S02.6', { find: 'zlomenina dolní čelisti' })] },
+      krk: { label: 'krk', gen: 'krku', wound: 'S11.9', many: 'S11.7', burn: 'T20', structures: [A('art', 'a. carotis', 'S15.0', true), V('vein', 'v. jugularis', 'S15.2'), O('airway', 'airway', 'hrtan a průdušnice', 'S11.0', { major: true })] },
     } },
-    chest: { label: 'hrudník a záda', trunk: true, parts: {
-      hrudnik: { label: 'přední stěna hrudníku', gen: 'přední stěny hrudníku', wound: 'S21.1', burn: 'T21' },
-      zada: { label: 'záda (hrudní část)', gen: 'zadní stěny hrudníku', wound: 'S21.2', burn: 'T21' },
+    chest: { label: 'hrudník a záda', trunk: 'chest', parts: {
+      hrudnik: { label: 'přední stěna hrudníku', gen: 'přední stěny hrudníku', wound: 'S21.1', many: 'S21.7', burn: 'T21', structures: [...LUNG, O('heart', 'heart', 'srdce (hemoperikard)', 'S26.0', { major: true }), O('rib', 'rib', 'žebro – zlomenina', 'S22.3')] },
+      zada: { label: 'záda (hrudní část)', gen: 'zadní stěny hrudníku', wound: 'S21.2', many: 'S21.7', burn: 'T21', structures: [LUNG[0], LUNG[1], O('rib', 'rib', 'žebro – zlomenina', 'S22.3'), O('spine', 'spine', 'hrudní obratel – zlomenina', 'S22.0', { find: 'zlomenina hrudního obratle' }), O('cord', 'cord', 'hrudní mícha', 'S24.1', { major: true, find: 'poranění hrudní míchy' })] },
     } },
-    abdomen: { label: 'břicho a pánev', trunk: true, parts: {
-      bricho: { label: 'břišní stěna', gen: 'břišní stěny', wound: 'S31.1', burn: 'T21' },
-      bedra: { label: 'bedra / dolní část zad', gen: 'dolní části zad', wound: 'S31.0', burn: 'T21' },
-      hyzde: { label: 'hýždě / pánev', gen: 'hýžďové krajiny', wound: 'S31.0', burn: 'T21' },
+    abdomen: { label: 'břicho a pánev', trunk: 'abdomen', parts: {
+      bricho: { label: 'břišní stěna', gen: 'břišní stěny', wound: 'S31.1', many: 'S31.7', burn: 'T21', structures: [O('spleen', 'organ', 'slezina', 'S36.0', { major: true, organ: 'sleziny' }), O('liver', 'organ', 'játra', 'S36.1', { major: true, organ: 'jater' }), O('small', 'bowel', 'tenké střevo', 'S36.4', { major: true, organ: 'tenkého střeva' }), O('colon', 'bowel', 'tlusté střevo', 'S36.5', { major: true, organ: 'tlustého střeva' }), O('kidney', 'organ', 'ledvina', 'S37.0', { major: true, organ: 'ledviny' }), O('bladder', 'organ', 'močový měchýř', 'S37.2', { major: true, organ: 'močového měchýře' })] },
+      bedra: { label: 'bedra / dolní část zad', gen: 'dolní části zad', wound: 'S31.0', many: 'S31.7', burn: 'T21', structures: [O('kidney', 'organ', 'ledvina', 'S37.0', { major: true, organ: 'ledviny' }), O('spine', 'spine', 'bederní obratel – zlomenina', 'S32.0', { find: 'zlomenina bederního obratle' }), O('cord', 'cord', 'bederní mícha', 'S34.1', { major: true, find: 'poranění bederní míchy' })] },
+      hyzde: { label: 'hýždě / pánev', gen: 'hýžďové krajiny', wound: 'S31.0', many: 'S31.7', burn: 'T21', structures: [O('pelvis', 'pelvis', 'pánev – zlomenina', 'S32.8'), O('bladder', 'organ', 'močový měchýř', 'S37.2', { major: true, organ: 'močového měchýře' }), O('colon', 'bowel', 'konečník / tlusté střevo', 'S36.5', { major: true, organ: 'tlustého střeva' })] },
     } },
   };
   const REGION = { key: 'region', label: 'Oblast', options: Object.entries(REGIONS).map(([key, r]) => [key, r.label]) };
-  // the second question offers only the parts of the region chosen above
-  const PART = { key: 'place', label: 'Část', dependsOn: 'region', optionsBy: Object.fromEntries(Object.entries(REGIONS).map(([key, r]) => [key, Object.entries(r.parts).map(([part, x]) => [part, x.label])])) };
-  function placeOf(p, fallbackRegion = 'lower', fallbackPart = 'stehno') {
-    const region = REGIONS[p.region] || REGIONS[fallbackRegion];
-    const part = region.parts[p.place] || region.parts[fallbackPart] || Object.values(region.parts)[0];
-    return { ...part, limb: region.limb ? true : false, lowerLimb: region.limb === 'lower', trunk: Boolean(region.trunk) };
+  const regionOf = (p) => REGIONS[p.region] || REGIONS.lower;
+  const PART = { key: 'place', label: 'Část', options: (p) => Object.entries(regionOf(p).parts).map(([part, x]) => [part, x.label]) };
+  function placeOf(p) {
+    const region = regionOf(p);
+    const part = region.parts[p.place] || Object.values(region.parts)[0];
+    return { ...part, limb: Boolean(region.limb), lowerLimb: region.limb === 'lower', trunk: region.trunk || '', head: !region.limb && !region.trunk };
+  }
+  const structuresOf = (p) => {
+    const chosen = Array.isArray(p.struct) ? p.struct : [];
+    return placeOf(p).structures.filter((s) => chosen.includes(s.key));
+  };
+  const STRUCT = { key: 'struct', label: 'Poraněné struktury', type: 'checks', options: (p) => placeOf(p).structures.map((s) => [s.key, s.label]), showIf: (p) => placeOf(p).structures.length > 0 };
+  const structureCode = (s, c) => (s.kind === 'bone' && c.has(`${s.code}1`) ? `${s.code}1` : s.code); // a hit bone = open fracture
+
+  // ---------- bleeding, first aid on the scene, state on arrival ----------
+  const BLEED = { key: 'bleed', label: 'Krvácení', options: [['none', 'bez krvácení'], ['capillary', 'kapilární'], ['venous', 'žilní'], ['arterial', 'tepenné'], ['massive', 'masivní – hemoragický šok']] };
+  const FIELD = { key: 'field', label: 'Ošetření na místě (EMS)', options: (p) => [['none', 'bez ošetření'], ['compression', 'komprese'], ['pressure', 'tlakový obvaz'], ['hemostatic', 'hemostatický obvaz'], ...(placeOf(p).limb ? [['tourniquet', 'turniket']] : [])], showIf: (p) => p.bleed && p.bleed !== 'none' };
+  const TQ = { key: 'tq', label: 'Turniket naložen', options: [['15', '15 min'], ['30', '30 min'], ['60', '60 min'], ['90', '90 min']], showIf: (p) => p.bleed && p.bleed !== 'none' && p.field === 'tourniquet' };
+  const GCS = { key: 'gcs', label: 'Vědomí při přijetí', options: [['15', 'GCS 15 – při vědomí'], ['13', 'GCS 13–14 – somnolence'], ['10', 'GCS 9–12 – sopor'], ['6', 'GCS ≤ 8 – bezvědomí']] };
+  const BREATH = { key: 'breath', label: 'Dýchání', options: [['ok', 'bez obtíží'], ['dyspnea', 'dušnost'], ['vent', 'nutná ventilace (intubace)']] };
+  const CIRC = { key: 'circ', label: 'Oběh', options: [['stable', 'stabilní'], ['unstable', 'nestabilní']], showIf: (p) => p.bleed !== 'massive' };
+  const COUNT = { key: 'count', label: 'Počet ran', options: [['1', '1'], ['2', '2'], ['3', '3 a více']] };
+  const CONTAM = { key: 'contam', label: 'Rána', options: [['clean', 'čistá'], ['dirty', 'znečištěná'], ['foreign', 's cizím tělesem']] };
+  const DISPO = { key: 'dispo', label: 'Po ošetření', options: [['auto', 'podle nálezu (doporučeno)'], ['home', 'propuštění domů'], ['admit', 'hospitalizace'], ['icu', 'překlad na ICU']] };
+  const COMPLICATIONS = { key: 'compl', label: 'Peroperační komplikace', options: [['no', 'bez komplikací'], ['yes', 's komplikacemi']] };
+  const TRANSFUSION = { key: 'transf', label: 'Krevní deriváty', options: [['none', 'nepodány'], ['2', '2 TU erymasy + 2 TU plazmy'], ['4', '4 TU erymasy + 4 TU plazmy']] };
+  const LOSS = { key: 'loss', label: 'Krevní ztráta', options: [['50', 'minimální (do 100 ml)'], ['300', 'cca 300 ml'], ['800', 'cca 800 ml'], ['1500', 'cca 1500 ml']] };
+
+  const shocked = (p) => p.bleed === 'massive' || p.circ === 'unstable';
+  const intubated = (p) => p.gcs === '6' || p.breath === 'vent';
+  const gcsValue = (gcs) => ({ 15: '15', 13: '14', 10: '10', 6: '6' })[gcs] || '15';
+  const consciousnessOf = (gcs) => ({ 15: 'Při vědomí', 13: 'Somnolence', 10: 'Sopor', 6: 'Bezvědomí' })[gcs] || 'Při vědomí';
+  const orientationOf = (gcs) => (gcs === '15' || !gcs ? ['Osobou', 'Místem', 'Časem', 'Situací'] : gcs === '13' ? ['Osobou', 'Místem'] : []);
+  function vitalsOf(p) {
+    const massive = p.bleed === 'massive';
+    const v = shocked(p) ? { bp: massive ? '78/42' : '92/55', hr: massive ? '138' : '118', rr: '24', spo2: '94' } : { bp: '128/82', hr: '88', rr: '16', spo2: '98' };
+    if (p.breath === 'dyspnea') Object.assign(v, { rr: '28', spo2: '89' });
+    if (intubated(p)) Object.assign(v, { rr: '14 (UPV)', spo2: '97 (UPV)' });
+    return { ...v, temp: massive ? '35,8' : '36,6', gcs: gcsValue(p.gcs) };
+  }
+  const arrivalSentence = (p, c) => (p.gcs === '6' ? `Při přijetí v bezvědomí, GCS ${gcsValue(p.gcs)}.`
+    : p.gcs === '10' ? `Při přijetí soporózní, GCS ${gcsValue(p.gcs)}.`
+      : p.gcs === '13' ? `Při přijetí somnolentní, GCS ${gcsValue(p.gcs)}, orientovan${c.g('ý', 'á')} osobou a místem.`
+        : `Při přijetí při vědomí, orientovan${c.g('ý', 'á')}, udává bolest v místě poranění.`);
+  const fieldSentence = (p) => (p.bleed === 'none' ? '' : ({
+    compression: 'Krvácení na místě zastaveno přímou kompresí.', pressure: 'Na místě naložen tlakový obvaz.', hemostatic: 'Rána na místě tamponována hemostatickým obvazem.',
+    tourniquet: `Na místě naložen turniket proximálně od rány (${p.tq} min před přijetím).`, none: 'Na místě bez ošetření krvácení.',
+  })[p.field] || '');
+  const bleedSentence = (p) => ({ none: 'Bez aktivního krvácení.', capillary: 'Mírné kapilární krvácení z okrajů rány.', venous: 'Trvalé žilní krvácení tmavé krve.', arterial: 'Pulzující tepenné krvácení jasně červené krve.', massive: 'Masivní krvácení s klinickými známkami hemoragického šoku – bledost, opocení, prodloužený kapilární návrat nad 3 s.' })[p.bleed] || '';
+  function airwayParts(p) {
+    if (!intubated(p)) return { proc: p.breath === 'dyspnea' ? 'Oxygenoterapie maskou.' : '', meds: p.breath === 'dyspnea' ? [{ name: 'Kyslík', dose: '10 l/min', route: 'inhalačně' }] : [] };
+    return { proc: 'Zajištění dýchacích cest – rychlý úvod do anestezie (RSI), orotracheální intubace, napojení na UPV.', meds: [{ name: 'Ketamin', dose: '150 mg', route: 'IV' }, { name: 'Rokuronium', dose: '100 mg', route: 'IV' }] };
+  }
+  function bleedMeds(p) {
+    const meds = [];
+    if (['arterial', 'massive'].includes(p.bleed) || shocked(p)) meds.push({ name: 'Kyselina tranexamová', dose: '1 g', route: 'IV' }, { name: 'Ringerův roztok', dose: '1000 ml', route: 'IV' });
+    if (p.bleed === 'massive') meds.push({ name: 'Erymasa (krevní skupina 0 Rh−)', dose: '2 TU', route: 'IV' }, { name: 'Čerstvě zmražená plazma', dose: '2 TU', route: 'IV' });
+    return meds;
   }
 
+  // ---------- what each hit structure adds to the record ----------
+  const OPERATIONS = {
+    spleen: 'Ruptura sleziny v oblasti hilu, provedena splenektomie s podvazem cév hilu.', liver: 'Lacerace jater, ošetřena suturou parenchymu a hemostatickými prostředky, dočasný packing.',
+    small: 'Perforace tenkého střeva, provedena resekce postiženého úseku s anastomózou end-to-end.', colon: 'Perforace tlustého střeva, provedena sutura, vzhledem ke kontaminaci protektivní stomie.',
+    kidney: 'Poranění ledviny s perirenálním hematomem, provedena sutura parenchymu.', bladder: 'Ruptura močového měchýře, sutura stěny ve dvou vrstvách, zavedena permanentní močová cévka.',
+  };
+  function structureTexts(list, place) {
+    const out = { find: [], tests: [], results: [], proc: [], op: [], neuro: [], major: false, bone: false };
+    const test = (name) => { if (!out.tests.includes(name)) out.tests.push(name); };
+    const organs = []; // several hit organs → one indication sentence
+    for (const s of list) {
+      if (s.major) out.major = true;
+      switch (s.kind) {
+        case 'artery':
+          out.find.push(`poranění ${s.label}`); test('CT angiografie'); out.results.push(`CT angiografie prokazuje poranění ${s.label} s extravazací kontrastní látky.`);
+          out.proc.push(`Dočasné stavění krvácení, indikace k cévní rekonstrukci ${s.label}.`);
+          out.op.push(`Preparace a kontrola ${s.label} proximálně i distálně od poranění, nasazení cévních svorek. ${s.major ? 'Rekonstrukce interpozicí štěpu z v. saphena magna kontralaterální končetiny.' : 'Sutura defektu cévní stěny.'} Po uvolnění svorek obnovena pulzace distálně.`);
+          break;
+        case 'vein':
+          out.find.push(`poranění ${s.label}`); out.results.push(`Zjištěno poranění ${s.label}.`); out.op.push(`Ošetření poranění ${s.label} – laterální sutura žilní stěny.`);
+          break;
+        case 'nerve':
+          out.find.push(`poranění ${s.label}`); out.neuro.push(`porucha citlivosti a hybnosti v inervační oblasti ${s.label}`); out.proc.push(`Podezření na poranění ${s.label}, indikace k revizi a sutuře nervu.`);
+          out.op.push(`Revize ${s.label}, nalezeno jeho částečné přerušení, provedena epineurální sutura.`);
+          break;
+        case 'tendon':
+          out.find.push(`přerušení – ${s.label}`); out.results.push(`Klinicky přerušení: ${s.label}, s výpadkem funkce.`); out.proc.push(`Přerušení (${s.label}), indikace k sutuře šlachy.`);
+          out.op.push(`Revize a sutura (${s.label}) jádrovým stehem s epitendinózní suturou.`);
+          break;
+        case 'bone':
+          out.bone = true; out.find.push(`otevřená zlomenina ${s.gen}`); test(`RTG ${place.gen} ve dvou projekcích`); out.results.push(`RTG prokazuje tříštivou zlomeninu ${s.gen}.`);
+          out.proc.push('Otevřená zlomenina – dočasná imobilizace dlahou, indikace k chirurgickému ošetření.');
+          out.op.push(`Debridement lomné linie, odstranění volných úlomků, stabilizace zlomeniny ${s.gen} zevním fixátorem.`);
+          break;
+        case 'lung':
+          out.find.push(s.lung); test('eFAST'); test('RTG hrudníku'); out.results.push(`Na RTG hrudníku a eFAST ${s.lung} na straně poranění.`);
+          out.proc.push(`Zavedena hrudní drenáž (28 F) pro ${s.lung}${s.lung !== 'pneumotorax' ? ', odvedeno cca 500 ml krve' : ''}.`);
+          out.op.push(`Zavedení hrudního drénu 28 F v 5. mezižebří ve střední axilární čáře${s.lung !== 'pneumotorax' ? ', evakuace hemotoraxu' : ''}, rozvinutí plíce.`);
+          break;
+        case 'heart':
+          out.find.push('poranění srdce s hemoperikardem'); test('eFAST'); out.results.push('eFAST prokazuje tekutinu v perikardu – hemoperikard.');
+          out.proc.push('Hemoperikard – indikace k akutní torakotomii.'); out.op.push('Levostranná anterolaterální torakotomie, perikardiotomie, evakuace hemoperikardu, sutura rány srdeční stěny pledgetovanými stehy.');
+          break;
+        case 'rib':
+          out.find.push('zlomenina žebra'); test('RTG hrudníku'); out.results.push('Zlomenina žebra bez dislokace.');
+          break;
+        case 'organ': case 'bowel':
+          out.find.push(`poranění ${s.organ}`); test('FAST'); test('CT břicha a pánve s kontrastem');
+          out.results.push(s.kind === 'bowel' ? `CT prokazuje volný vzduch a tekutinu v dutině břišní – poranění ${s.organ}.` : `FAST pozitivní, CT prokazuje poranění ${s.organ} s hemoperitoneem.`);
+          organs.push(s.organ); out.op.push(OPERATIONS[s.key] || `Ošetření poranění ${s.organ}.`);
+          break;
+        case 'skull':
+          out.find.push('zlomenina klenby lební'); test('CT mozku'); out.results.push('CT prokazuje zlomeninu klenby lební.'); out.proc.push('Neurochirurgické konzilium.');
+          out.op.push('Revize zlomeniny klenby lební, odstranění volných úlomků, plastika dury.');
+          break;
+        case 'brain':
+          out.find.push(s.find); test('CT mozku'); out.results.push(`CT mozku prokazuje ${s.find}.`); out.proc.push('Neurochirurgické konzilium, indikace k neurochirurgickému výkonu.');
+          out.op.push(s.key === 'brain' ? 'Kraniotomie, ošetření kontuzního ložiska, hemostáza.' : 'Kraniotomie, evakuace hematomu, hemostáza, plastika dury.');
+          break;
+        case 'facebone':
+          out.find.push(s.find); test('CT obličejového skeletu'); out.results.push(`CT prokazuje: ${s.find}.`); out.proc.push('Konzilium maxilofaciální chirurgie.');
+          out.op.push('Repozice a osteosyntéza zlomeniny obličejového skeletu miniplatkami.');
+          break;
+        case 'eye':
+          out.find.push('penetrující poranění očního bulbu'); test('oftalmologické vyšetření'); out.results.push('Oftalmologicky penetrující poranění bulbu.');
+          out.proc.push('Krytí oka pevným krytem, oftalmologické konzilium k akutnímu ošetření.'); out.op.push('Ošetření penetrujícího poranění bulbu oftalmologem.');
+          break;
+        case 'airway':
+          out.find.push('poranění hrtanu a průdušnice'); test('CT krku'); out.results.push('CT prokazuje poranění dýchacích cest s podkožním emfyzémem.');
+          out.proc.push('Zajištění průchodnosti dýchacích cest, ORL konzilium.'); out.op.push('Revize krku, sutura poranění průdušnice, tracheostomie.');
+          break;
+        case 'spine':
+          out.find.push(s.find); test('CT páteře'); out.results.push(`CT prokazuje: ${s.find}.`); out.proc.push('Imobilizace páteře, spinální konzilium.');
+          out.op.push('Stabilizace zlomeniny páteře transpedikulární fixací.');
+          break;
+        case 'cord':
+          out.find.push(s.find); test('CT a MR páteře'); out.neuro.push('porucha hybnosti a citlivosti dolních končetin pod úrovní poranění');
+          out.results.push('MR prokazuje poranění míchy.'); out.proc.push('Imobilizace páteře, neurochirurgické konzilium.'); out.op.push('Dekomprese a stabilizace páteře.');
+          break;
+        case 'pelvis':
+          out.find.push('zlomenina pánve'); test('CT pánve'); out.results.push('CT prokazuje zlomeninu pánve.'); out.proc.push('Pánevní pás, ortopedické konzilium.');
+          out.op.push('Stabilizace pánve zevním fixátorem.');
+          break;
+        default: break;
+      }
+    }
+    if (organs.length) out.proc.push(`Poranění ${organs.length > 1 ? `${organs.slice(0, -1).join(', ')} a ${organs.at(-1)}` : organs[0]} – indikace k akutní laparotomii.`);
+    return out;
+  }
+  const dispoAuto = (p, s) => (p.dispo && p.dispo !== 'auto' ? p.dispo : (p.bleed === 'massive' || intubated(p) || s.major ? 'icu' : (s.find.length || shocked(p) || Number(p.count) > 1 || p.bleed === 'arterial' ? 'admit' : 'home')));
+  const dispoValue = (d) => ({ home: 'Propuštění do domácí péče (Discharged Home)', admit: 'Hospitalizace (Hospital Admission)', icu: 'Překlad na ICU (Intensive Care Unit)' })[d] || '';
+  const dispoSentence = (d, c) => ({
+    home: `${c.P} ${c.g('propuštěn', 'propuštěna')} do domácího ošetřování.`, admit: 'Indikována hospitalizace k observaci a další léčbě.', icu: `${c.P} ${c.g('přeložen', 'přeložena')} na jednotku intenzivní péče.`,
+  })[d] || '';
+  const homeAdvice = (extra) => `${extra ? `${extra} ` : ''}Při zhoršení stavu, horečce, zarudnutí, otoku nebo krvácení z rány, při poruše citlivosti či prokrvení se neprodleně dostavte na urgentní příjem nebo volejte 911.`;
+  const woundCare = 'Převazy rány 1× denně a při prosáknutí, rána v suchu a čistotě, kontrola na chirurgické ambulanci za 3–5 dní, extrakce stehů za 10–14 dní.';
+  const injuryParams = (extra) => [REGION, PART, SIDE, COUNT, ...extra, CONTAM, BLEED, FIELD, TQ, STRUCT, GCS, BREATH, CIRC];
+  const complSentence = (p, ok = 'Výkon proběhl bez peroperačních komplikací.') => (p.compl === 'yes' ? 'Výkon byl komplikován (viz výše).' : ok);
+
+  // ---------- a penetrating injury (gunshot / stab) in the medical report ----------
+  function penetratingReport(p, c, mech) {
+    const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
+    const many = Number(p.count) > 1;
+    const list = structuresOf(p); const s = structureTexts(list, place);
+    const dispo = dispoAuto(p, s); const air = airwayParts(p);
+    const gun = mech === 'gunshot';
+    const what = gun ? (many ? 'mnohočetná střelná poranění' : 'střelné poranění') : (many ? 'mnohočetná bodná poranění' : 'bodné poranění');
+    const whatGen = gun ? (many ? 'mnohočetných střelných poraněních' : 'střelném poranění') : (many ? 'mnohočetných bodných poraněních' : 'bodném poranění');
+    const weapon = gun ? ({ pistol: 'z krátké palné zbraně', rifle: 'z dlouhé palné zbraně', shotgun: 'z brokovnice' })[p.weapon] || '' : '';
+    const canal = !gun ? `bodn${many ? 'é rány' : 'á rána'} s hladkými okraji` : ({ through: 'vstřel a výstřel střelného kanálu s nepravidelnými okraji', retained: 'vstřel bez výstřelu, projektil uložen v hloubce tkání', graze: 'tangenciální střelná rána bez průniku do hlubších struktur' })[p.canal] || '';
+    const causeText = { assault: gun ? ' při napadení' : ' ostrým předmětem při napadení', accident: ' při nehodě', self: `, které si způsobil${c.g('', 'a')} sám${c.g('', 'a')}` }[p.cause] || '';
+    const tests = [gun ? `RTG ${place.gen} ve dvou projekcích` : '', place.trunk === 'abdomen' ? 'FAST' : '', place.trunk === 'chest' ? 'eFAST' : '', ...s.tests, 'krevní obraz, krevní skupina a koagulace'].filter((t, i, a) => t && a.indexOf(t) === i);
+    const extDx = { assault: gun ? 'X95' : 'X99', accident: gun ? 'W34' : '', self: 'X78' }[p.cause];
+    const otherDx = [...list.map((x) => structureCode(x, c)), shocked(p) && p.bleed !== 'none' ? 'R57.1' : '', p.bleed === 'massive' ? 'D62' : '', extDx].filter(Boolean).map((code) => c.dx(code));
+    const meds = [...air.meds, shocked(p) ? { name: 'Ketamin', dose: '25 mg', route: 'IV' } : { name: 'Fentanyl', dose: '100 µg', route: 'IV' }, ...bleedMeds(p), { name: 'Cefazolin', dose: '2 g', route: 'IV' },
+      ...(p.contam !== 'clean' ? [{ name: 'Metronidazol', dose: '500 mg', route: 'IV' }] : []), { name: 'Tetanový anatoxin', dose: '0,5 ml', route: 'IM' }];
+    const surgery = s.major || s.bone || s.find.length > 0;
+    const repair = `Revize a výplach rány, excize nekrotických okrajů${p.contam === 'foreign' ? ', odstranění cizího tělesa' : ''}${gun && p.canal === 'retained' && !surgery ? ', extrakce projektilu' : ''}, kontrola hemostázy, ${surgery ? 'dočasné sterilní krytí' : 'sutura s ponecháním drenáže, sterilní krytí'}. Profylaxe tetanu.`;
+    const tourniquet = p.bleed !== 'none' && p.field === 'tourniquet';
+    return {
+      admission: 'EMS', chief: `${cap(what)} ${where}.`,
+      hpi: sentences(`${c.P} ${c.g('přivezen', 'přivezena')} posádkou EMS po ${whatGen} ${where}${weapon ? ` ${weapon}` : ''}${causeText}.`, fieldSentence(p), arrivalSentence(p, c)),
+      condition: p.bleed === 'massive' || intubated(p) ? 'Kritický' : shocked(p) ? 'Nestabilní' : 'Stabilní', consciousness: consciousnessOf(p.gcs), orientation: orientationOf(p.gcs), vitals: vitalsOf(p),
+      local: sentences(`V oblasti ${where} ${many ? `${p.count === '3' ? 'tři a více ran' : 'dvě rány'} – ` : ''}${canal}.`, bleedSentence(p), p.contam === 'dirty' ? 'Rána výrazně znečištěná.' : p.contam === 'foreign' ? 'V ráně patrné cizí těleso.' : '', s.find.length ? `Klinicky podezření na: ${s.find.join(', ')}.` : 'Okolí rány s hematomem a otokem.'),
+      neuro: place.limb ? `Periferie ${place.lowerLimb ? 'dolní' : 'horní'} končetiny ${list.some((x) => x.kind === 'artery') ? 'chladná a bledá, distální pulzace nehmatné' : 'prokrvená, kapilární návrat do 2 s, distální pulzace hmatné'}, ${s.neuro.length ? s.neuro.join(', ') : `citlivost a hybnost ${place.lowerLimb ? 'prstů nohy' : 'prstů ruky'} zachována`}.`
+        : place.head ? (intubated(p) ? 'Zornice izokorické, fotoreakce výbavná, hodnocení limitováno sedací.' : 'Zornice izokorické, fotoreakce výbavná, bez lateralizace.') : (s.neuro.length ? `${cap(s.neuro.join(', '))}.` : 'Bez neurologického deficitu, periferie končetin prokrvená.'),
+      tests: `${tests.join(', ')}.`,
+      results: s.results.length ? s.results.join(' ') : `Bez traumatických změn skeletu${gun && p.canal === 'retained' ? ', projektil zobrazen v měkkých tkáních' : ''}. Bez známek poranění velkých cév a orgánů.`,
+      mainDx: c.dx(many ? place.many : place.wound), otherDx,
+      procedures: sentences(air.proc, shocked(p) ? 'Zajištění dvou periferních žilních vstupů, tekutinová resuscitace, permisivní hypotenze.' : '', tourniquet ? `Turniket ponechán do chirurgické kontroly krvácení (celkem ${Number(p.tq) + 20} min).` : '', ...s.proc, repair, surgery ? 'Indikována akutní operace – viz operační protokol.' : ''),
+      meds, anesthesia: intubated(p) || surgery ? 'Celková' : 'Lokální',
+      course: shocked(p) ? `Po tekutinové resuscitaci${p.bleed === 'massive' ? ' a podání krevních derivátů' : ''} částečná stabilizace oběhu.` : `Ošetření ${c.g('pacient', 'pacientka')} snesl${c.g('', 'a')} dobře, oběhově stabilní, bolest zvládnuta analgezií.`,
+      plan: surgery ? 'Akutní operační revize, poté monitorace na lůžku intenzivní nebo standardní péče dle průběhu, kontrola krevního obrazu.' : woundCare,
+      outcome: surgery ? 'Předán k akutní operaci'.replace('Předán', c.g('Předán', 'Předána')) : c.g('Stabilizován', 'Stabilizována'), disposition: dispoValue(dispo),
+      summary: sentences(`${c.P} ${c.g('přijat', 'přijata')} pro ${what} ${where}${s.find.length ? ` (${s.find.join(', ')})` : ' bez poranění velkých cév, nervů a skeletu'}.`,
+        shocked(p) ? 'Při přijetí v hemoragickém šoku, provedena tekutinová resuscitace.' : '', air.proc && intubated(p) ? 'Zajištěny dýchací cesty.' : '',
+        surgery ? 'Indikována akutní operační revize.' : 'Provedena revize a chirurgické ošetření rány, podána analgezie, ATB a profylaxe tetanu.', dispoSentence(dispo, c)),
+      advice: dispo === 'home' ? homeAdvice('Klidový režim, poraněnou část šetřit, analgetika dle potřeby.') : 'Další doporučení budou součástí propouštěcí zprávy.',
+    };
+  }
+
+  // ---------- operation for a penetrating injury (gunshot / stab / wound) ----------
+  function penetratingOperation(p, c, mech) {
+    const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
+    const list = structuresOf(p); const s = structureTexts(list, place);
+    const label = { gunshot: 'střelné', stab: 'bodné', wound: '' }[mech];
+    const laparotomy = place.trunk === 'abdomen' && list.some((x) => ['organ', 'bowel'].includes(x.kind));
+    const opening = laparotomy ? 'Střední laparotomie. V dutině břišní krev a koagula, odsáta. Systematická revize dutiny břišní.' : 'Po dezinfekci a sterilním zarouškování revize rány.';
+    const heavy = s.major || p.bleed === 'massive';
+    const extDx = { gunshot: 'X95', stab: 'X99' }[mech];
+    return {
+      urgency: heavy ? 'Neodkladná (emergentní)' : 'Akutní',
+      preDx: c.dx(place.wound), preOther: [...list.map((x) => structureCode(x, c)), p.bleed === 'massive' ? 'R57.1' : '', extDx].filter(Boolean).map((code) => c.dx(code)),
+      indication: sentences(`${mech === 'wound' ? 'Rozsáhlá' : cap(label)} ${mech === 'wound' ? `${p.contam && p.contam !== 'clean' ? 'znečištěná ' : ''}rána` : 'poranění'} ${where}${s.find.length ? ` (${s.find.join(', ')})` : ''}.`, p.bleed === 'massive' ? 'Hemoragický šok neodpovídající na tekutinovou resuscitaci.' : p.bleed === 'arterial' ? 'Tepenné krvácení.' : '', 'Indikována chirurgická revize.'),
+      procedure: `${mech === 'wound' ? 'Chirurgické ošetření rány' : `Revize ${label} rány`} ${where}${laparotomy ? ', laparotomie' : ''}${list.length ? ` s ošetřením: ${list.map((x) => x.label.replace(/ – .*/, '')).join(', ')}` : ''}${mech === 'gunshot' && p.bullet === 'removed' ? ', extrakce projektilu' : ''}`,
+      anesthesia: place.trunk || place.head || s.major ? 'Celková' : place.limb && (list.length || mech !== 'wound') ? 'Regionální (svodná)' : 'Lokální', position: place.trunk === 'chest' ? 'na boku' : 'na zádech', atb: 'Cefazolin 2 g IV',
+      technique: [sentences(opening, mech === 'wound' ? `Excize okrajů, odstranění nečistot${p.contam === 'foreign' ? ' a cizího tělesa' : ''}.` : `Sledování ${mech === 'gunshot' ? 'střelného' : 'bodného'} kanálu, excize devitalizovaných tkání${mech === 'gunshot' && p.bullet === 'removed' ? ', nalezen a extrahován projektil' : ''}.`), ...s.op,
+        `Kontrola hemostázy, výplach fyziologickým roztokem. ${laparotomy ? 'Drén do dutiny břišní, sutura laparotomie po vrstvách' : 'Rána uzavřena po vrstvách s ponecháním drénu'}, sterilní krytí.`].join('\n\n'),
+      findings: s.find.length ? `${cap(s.find.join(', '))}.` : `Rána ${where} bez poranění velkých cév, nervů a skeletu.`,
+      complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: p.loss ? `${p.loss} ml` : 'minimální', transfusion: { 2: '2 TU erymasy, 2 TU plazmy', 4: '4 TU erymasy, 4 TU plazmy' }[p.transf] || '',
+      drains: place.trunk === 'chest' && list.some((x) => x.kind === 'lung') ? '1× hrudní drén 28 F' : laparotomy ? '1× drén v dutině břišní' : '1× Redon', specimen: mech === 'gunshot' && p.bullet === 'removed' ? 'Projektil předán Policii (LSPD)' : '',
+      transferTo: heavy ? 'JIP / ICU' : mech === 'wound' && !list.length ? 'Ambulantní propuštění' : 'Dospávací pokoj (PACU)',
+      meds: [{ name: 'Morfin', dose: '5 mg', route: 'IV' }, { name: 'Cefazolin', dose: '1 g', route: 'IV' }, ...(heavy ? [{ name: 'Enoxaparin', dose: '40 mg', route: 'SC' }] : [])],
+      plan: sentences(mech === 'wound' && !list.length ? woundCare : 'Kontrola rány a drénu, extrakce drénu za 24–48 hodin, ATB 24 hodin.', list.some((x) => x.kind === 'artery') ? 'Hodinová kontrola periferního prokrvení.' : '', laparotomy ? 'Nasogastrická sonda, nic per os, kontrola krevního obrazu za 6 hodin.' : ''),
+      summary: sentences(`Provedena ${mech === 'wound' ? 'chirurgické ošetření' : 'revize'} ${mech === 'wound' ? 'rány' : `${label} rány`} ${where}${s.find.length ? ` s ošetřením (${s.find.join(', ')})` : ''}.`.replace('Provedena chirurgické', 'Provedeno chirurgické'), complSentence(p),
+        `${c.P} ${c.g('předán', 'předána')} ${heavy ? 'na JIP' : 'na dospávací pokoj'} ve stabilizovaném stavu.`),
+    };
+  }
+
+  // ---------- fractures ----------
   const BONES = {
     upper: { label: 'horní končetina', bones: {
-      clavicle: { label: 'klíční kost', gen: 'klíční kosti', code: 'S42.0' },
-      humerusTop: { label: 'kost pažní – horní konec (rameno)', gen: 'horního konce kosti pažní', code: 'S42.2' },
-      humerus: { label: 'kost pažní – diafýza (nadloktí)', gen: 'diafýzy kosti pažní', code: 'S42.3' },
-      olecranon: { label: 'loket (loketní kost)', gen: 'horního konce kosti loketní', code: 'S52.0' },
-      forearm: { label: 'obě kosti předloktí', gen: 'diafýz obou kostí předloktí', code: 'S52.4' },
-      radius: { label: 'distální radius (zápěstí)', gen: 'distálního konce kosti vřetenní', code: 'S52.5' },
-      scaphoid: { label: 'člunková kost ruky', gen: 'člunkové kosti ruky', code: 'S62.0' },
-      metacarpal: { label: 'záprstní kost', gen: 'záprstní kosti', code: 'S62.3' },
-      finger: { label: 'prst ruky', gen: 'článku prstu ruky', code: 'S62.6' },
+      clavicle: { label: 'klíční kost', gen: 'klíční kosti', code: 'S42.0' }, humerusTop: { label: 'kost pažní – horní konec (rameno)', gen: 'horního konce kosti pažní', code: 'S42.2' },
+      humerus: { label: 'kost pažní – diafýza (nadloktí)', gen: 'diafýzy kosti pažní', code: 'S42.3' }, olecranon: { label: 'loket (loketní kost)', gen: 'horního konce kosti loketní', code: 'S52.0' },
+      forearm: { label: 'obě kosti předloktí', gen: 'diafýz obou kostí předloktí', code: 'S52.4' }, radius: { label: 'distální radius (zápěstí)', gen: 'distálního konce kosti vřetenní', code: 'S52.5' },
+      scaphoid: { label: 'člunková kost ruky', gen: 'člunkové kosti ruky', code: 'S62.0' }, metacarpal: { label: 'záprstní kost', gen: 'záprstní kosti', code: 'S62.3' }, finger: { label: 'prst ruky', gen: 'článku prstu ruky', code: 'S62.6' },
     } },
     lower: { label: 'dolní končetina', bones: {
-      hip: { label: 'krček kosti stehenní (kyčel)', gen: 'krčku kosti stehenní', code: 'S72.0' },
-      femur: { label: 'kost stehenní – diafýza', gen: 'diafýzy kosti stehenní', code: 'S72.3' },
-      femurLow: { label: 'kost stehenní – dolní konec (nad kolenem)', gen: 'dolního konce kosti stehenní', code: 'S72.4' },
-      patella: { label: 'čéška', gen: 'čéšky', code: 'S82.0' },
-      tibiaTop: { label: 'kost holenní – horní konec (pod kolenem)', gen: 'horního konce kosti holenní', code: 'S82.1' },
-      tibia: { label: 'kost holenní – diafýza (bérec)', gen: 'diafýzy kosti holenní', code: 'S82.2' },
-      tibiaLow: { label: 'kost holenní – dolní konec', gen: 'dolního konce kosti holenní', code: 'S82.3' },
-      ankleIn: { label: 'vnitřní kotník', gen: 'vnitřního kotníku', code: 'S82.5' },
-      ankle: { label: 'zevní kotník', gen: 'zevního kotníku', code: 'S82.6' },
-      heel: { label: 'pata (patní kost)', gen: 'patní kosti', code: 'S92.0' },
-      metatarsal: { label: 'nártní kost', gen: 'nártní kosti', code: 'S92.3' },
-      toe: { label: 'prst nohy', gen: 'prstu nohy', code: 'S92.5' },
+      hip: { label: 'krček kosti stehenní (kyčel)', gen: 'krčku kosti stehenní', code: 'S72.0' }, femur: { label: 'kost stehenní – diafýza', gen: 'diafýzy kosti stehenní', code: 'S72.3' },
+      femurLow: { label: 'kost stehenní – dolní konec (nad kolenem)', gen: 'dolního konce kosti stehenní', code: 'S72.4' }, patella: { label: 'čéška', gen: 'čéšky', code: 'S82.0' },
+      tibiaTop: { label: 'kost holenní – horní konec (pod kolenem)', gen: 'horního konce kosti holenní', code: 'S82.1' }, tibia: { label: 'kost holenní – diafýza (bérec)', gen: 'diafýzy kosti holenní', code: 'S82.2' },
+      tibiaLow: { label: 'kost holenní – dolní konec', gen: 'dolního konce kosti holenní', code: 'S82.3' }, ankleIn: { label: 'vnitřní kotník', gen: 'vnitřního kotníku', code: 'S82.5' },
+      ankle: { label: 'zevní kotník', gen: 'zevního kotníku', code: 'S82.6' }, heel: { label: 'pata (patní kost)', gen: 'patní kosti', code: 'S92.0' },
+      metatarsal: { label: 'nártní kost', gen: 'nártní kosti', code: 'S92.3' }, toe: { label: 'prst nohy', gen: 'prstu nohy', code: 'S92.5' },
     } },
     trunk: { label: 'trup a hlava', bones: {
-      rib: { label: 'žebro', gen: 'žebra', code: 'S22.3' },
-      ribs: { label: 'více žeber', gen: 'více žeber', code: 'S22.4' },
-      pelvis: { label: 'pánev', gen: 'pánve', code: 'S32.8' },
-      nose: { label: 'nosní kosti', gen: 'nosních kostí', code: 'S02.2' },
-      jaw: { label: 'dolní čelist', gen: 'dolní čelisti', code: 'S02.6' },
+      rib: { label: 'žebro', gen: 'žebra', code: 'S22.3' }, ribs: { label: 'více žeber', gen: 'více žeber', code: 'S22.4' }, pelvis: { label: 'pánev', gen: 'pánve', code: 'S32.8' },
+      nose: { label: 'nosní kosti', gen: 'nosních kostí', code: 'S02.2' }, jaw: { label: 'dolní čelist', gen: 'dolní čelisti', code: 'S02.6' },
     } },
   };
   const BONE_REGION = { key: 'boneRegion', label: 'Oblast', options: Object.entries(BONES).map(([key, r]) => [key, r.label]) };
-  const FRACTURE = { key: 'bone', label: 'Kost', dependsOn: 'boneRegion', optionsBy: Object.fromEntries(Object.entries(BONES).map(([key, r]) => [key, Object.entries(r.bones).map(([bone, x]) => [bone, x.label])])) };
+  const FRACTURE = { key: 'bone', label: 'Kost', options: (p) => Object.entries((BONES[p.boneRegion] || BONES.upper).bones).map(([bone, x]) => [bone, x.label]) };
   function boneOf(p) {
     const region = BONES[p.boneRegion] || BONES.upper;
     const bone = region.bones[p.bone] || Object.values(region.bones)[0];
     return { ...bone, limb: p.boneRegion === 'lower' ? 'dolní končetiny' : p.boneRegion === 'upper' ? 'horní končetiny' : '' };
   }
-
-  const DISPO = { key: 'dispo', label: 'Po ošetření', options: [['home', 'propuštění domů'], ['admit', 'hospitalizace'], ['icu', 'překlad na ICU']] };
-  const dispoValue = (p) => ({ home: 'Propuštění do domácí péče (Discharged Home)', admit: 'Hospitalizace (Hospital Admission)', icu: 'Překlad na ICU (Intensive Care Unit)' })[p.dispo] || '';
-  const dispoSentence = (p, c) => ({
-    home: `${c.P} ${c.g('propuštěn', 'propuštěna')} do domácího ošetřování.`,
-    admit: 'Indikována hospitalizace k observaci a další léčbě.',
-    icu: `${c.P} ${c.g('přeložen', 'přeložena')} na jednotku intenzivní péče.`,
-  })[p.dispo] || '';
-  const COMPLICATIONS = { key: 'compl', label: 'Komplikace', options: [['no', 'bez komplikací'], ['yes', 's komplikacemi']] };
-
-  const homeAdvice = (extra) => `${extra ? `${extra} ` : ''}Při zhoršení stavu, horečce, zarudnutí, otoku nebo krvácení z rány, při poruše citlivosti či prokrvení se neprodleně dostavte na urgentní příjem nebo volejte 911.`;
-  const woundCare = 'Převazy rány 1× denně a při prosáknutí, rána v suchu a čistotě, kontrola na chirurgické ambulanci za 3–5 dní, extrakce stehů za 10–14 dní.';
+  // the Czech 5th character of a fracture code: …0 closed, …1 open
+  const fractureCode = (f, p, c) => { const code = `${f.code}${p.open === 'open' ? '1' : '0'}`; return c.has(code) ? code : f.code; };
+  const OPEN = { key: 'open', label: 'Typ', options: [['closed', 'zavřená'], ['open', 'otevřená']] };
 
   window.EMS_MR_PRESETS = {
     report: [
       {
         key: 'gunshot', label: 'Střelné poranění',
-        params: [REGION, PART, SIDE, { key: 'canal', label: 'Střelný kanál', options: [['through', 'průstřel (vstřel i výstřel)'], ['retained', 'zástřel (projektil v těle)'], ['graze', 'tangenciální (škrábnutí)']] },
+        params: [...injuryParams([{ key: 'weapon', label: 'Zbraň', options: [['pistol', 'pistole'], ['rifle', 'puška'], ['shotgun', 'brokovnice']] },
+          { key: 'canal', label: 'Střelný kanál', options: [['through', 'průstřel (vstřel i výstřel)'], ['retained', 'zástřel (projektil v těle)'], ['graze', 'tangenciální (škrábnutí)']] }]),
           { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda'], ['', 'neuvedeno']] }, DISPO],
-        build(p, c) {
-          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
-          const canal = { through: 'vstřel a výstřel střelného kanálu, okraje ran nepravidelné', retained: 'vstřel bez výstřelu, projektil uložen v měkkých tkáních', graze: 'povrchová tangenciální střelná rána bez průniku do hlubších struktur' }[p.canal] || '';
-          return {
-            admission: 'EMS', chief: `Střelné poranění ${where}.`,
-            hpi: `${c.P} ${c.g('přivezen', 'přivezena')} posádkou EMS po střelném poranění ${where}${p.cause === 'assault' ? ' při napadení' : p.cause === 'accident' ? ' při nehodě' : ''}. Na místě ošetřen${c.g('', 'a')} kompresivním obvazem, podána analgezie. Při přijetí při vědomí, orientovan${c.g('ý', 'á')}, udává bolest v místě poranění.`,
-            condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
-            local: `V oblasti ${where} ${canal}. Bez známek aktivního tepenného krvácení, okolí rány s hematomem a otokem.`,
-            neuro: place.limb ? `Periferie ${place.lowerLimb ? 'dolní' : 'horní'} končetiny prokrvená, kapilární návrat do 2 s, citlivost a hybnost ${place.lowerLimb ? 'prstů nohy' : 'prstů ruky'} zachována, periferní pulzace hmatné.` : place.trunk ? 'Bez neurologického deficitu, periferie končetin prokrvená.' : 'Bez lateralizace, zornice izokorické, fotoreakce výbavná.',
-            tests: `RTG ${place.gen} ve dvou projekcích, krevní obraz, krevní skupina, koagulace.`,
-            results: `Bez traumatických změn skeletu${p.canal === 'retained' ? ', projektil zobrazen v měkkých tkáních' : ''}. Bez známek poranění velkých cév. Laboratorně bez významné anemie.`,
-            mainDx: c.dx(place.wound), otherDx: p.cause === 'assault' ? [c.dx('X95')] : p.cause === 'accident' ? [c.dx('W34')] : [],
-            procedures: `Revize a výplach rány fyziologickým roztokem, excize nekrotických okrajů${p.canal === 'retained' ? ', extrakce projektilu' : ''}, kontrola krvácení, ${p.canal === 'graze' ? 'adaptační sutura' : 'primární sutura s ponecháním drenáže'}, sterilní krytí. Profylaxe tetanu.`,
-            meds: [{ name: 'Fentanyl', dose: '100 µg', route: 'IV' }, { name: 'Cefazolin', dose: '2 g', route: 'IV' }, { name: 'Tetanový anatoxin', dose: '0,5 ml', route: 'IM' }],
-            anesthesia: 'Lokální', course: `Výkon ${c.g('pacient', 'pacientka')} snesl${c.g('', 'a')} dobře, po ošetření oběhově stabilní, bolest zvládnuta analgezií.`,
-            plan: woundCare, outcome: c.g('Stabilizován', 'Stabilizována'), disposition: dispoValue(p),
-            summary: `${c.P} ${c.g('přijat', 'přijata')} se střelným poraněním ${where} bez poranění skeletu a velkých cév. Provedena revize a chirurgické ošetření rány, podána analgezie, ATB profylaxe a profylaxe tetanu. ${dispoSentence(p, c)}`,
-            advice: homeAdvice('Klidový režim, končetinu šetřit, analgetika dle potřeby.'),
-          };
-        },
+        build: (p, c) => penetratingReport(p, c, 'gunshot'),
       },
       {
         key: 'stab', label: 'Bodné / řezné poranění',
-        params: [REGION, PART, SIDE, { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda / pracovní úraz'], ['self', 'sebepoškození']] }, DISPO],
+        params: [...injuryParams([]), { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda / pracovní úraz'], ['self', 'sebepoškození']] }, DISPO],
         build(p, c) {
-          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
-          return {
-            admission: 'EMS', chief: `Bodné poranění ${where}.`,
-            hpi: `${c.P} ${c.g('přivezen', 'přivezena')} posádkou EMS s bodným poraněním ${where}${p.cause === 'assault' ? ' ostrým předmětem při napadení' : p.cause === 'self' ? ', které si ' + c.g('způsobil', 'způsobila') + ' sám' + c.g('', 'a') : ' při nehodě'}. Krvácení na místě zastaveno kompresí.`,
-            condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
-            local: `V oblasti ${where} bodná rána o délce cca 3 cm s hladkými okraji, bez aktivního krvácení${place.trunk ? ', bez známek penetrace do tělní dutiny' : ''}.`,
-            neuro: place.limb ? `Periferie prokrvená, citlivost a hybnost ${place.lowerLimb ? 'prstů nohy' : 'prstů ruky'} zachována, šlachy funkční.` : 'Bez neurologického deficitu.',
-            tests: place.trunk ? 'FAST, RTG hrudníku, krevní obraz.' : `RTG ${place.gen} (cizí těleso).`,
-            results: place.trunk ? 'FAST negativní, bez volné tekutiny, bez pneumotoraxu.' : 'Bez cizího tělesa a bez poranění skeletu.',
-            mainDx: c.dx(place.wound), otherDx: p.cause === 'assault' ? [c.dx('X99')] : p.cause === 'self' ? [c.dx('X78')] : [],
-            procedures: 'Revize rány, výplach, kontrola hemostázy, sutura po vrstvách, sterilní krytí. Profylaxe tetanu.',
-            meds: [{ name: 'Trimekain 1%', dose: '10 ml', route: 'lokálně' }, { name: 'Tetanový anatoxin', dose: '0,5 ml', route: 'IM' }],
-            anesthesia: 'Lokální', course: 'Ošetření bez komplikací, stav stabilní.',
-            plan: woundCare + (p.cause === 'self' ? ' Před propuštěním psychiatrické konzilium.' : ''), outcome: c.g('Stabilizován', 'Stabilizována'), disposition: dispoValue(p),
-            summary: `${c.P} ${c.g('ošetřen', 'ošetřena')} pro bodné poranění ${where} bez poranění hlubších struktur. Provedena revize a sutura rány, profylaxe tetanu. ${dispoSentence(p, c)}`,
-            advice: homeAdvice('Ránu šetřit, nenamáčet, analgetika dle potřeby.'),
-          };
+          const out = penetratingReport(p, c, 'stab');
+          if (p.cause === 'self') out.plan = `${out.plan} Před propuštěním psychiatrické konzilium.`;
+          return out;
         },
       },
       {
-        key: 'fracture', label: 'Zlomenina (zavřená)',
-        params: [BONE_REGION, FRACTURE, SIDE, { key: 'care', label: 'Ošetření', options: [['cast', 'fixace sádrovou dlahou'], ['reduction', 'repozice + fixace'], ['surgery', 'indikace k operaci']] }, DISPO],
+        key: 'fracture', label: 'Zlomenina',
+        params: [BONE_REGION, FRACTURE, SIDE, OPEN, { key: 'disl', label: 'Postavení', options: [['no', 'bez dislokace'], ['yes', 's dislokací']] },
+          { key: 'nv', label: 'Poškození cév a nervů', options: [['no', 'ne'], ['yes', 'ano – porucha prokrvení / citlivosti']], showIf: (p) => p.boneRegion !== 'trunk' },
+          { key: 'comp', label: 'Kompartment syndrom', options: [['no', 'bez známek'], ['yes', 'podezření']], showIf: (p) => p.boneRegion !== 'trunk' },
+          { key: 'care', label: 'Ošetření', options: (p) => [['cast', 'fixace sádrovou dlahou'], ...(p.disl === 'yes' ? [['reduction', 'repozice + fixace']] : []), ['surgery', 'indikace k operaci']] }, DISPO],
         build(p, c) {
           const f = boneOf(p); const where = `${f.gen}${sideText(p)}`;
-          const care = { cast: 'Imobilizace sádrovou dlahou, elevace, chlazení.', reduction: 'Zavřená repozice v analgosedaci, kontrolní RTG s dobrým postavením úlomků, imobilizace sádrovou dlahou.', surgery: 'Dočasná imobilizace dlahou, indikace k operačnímu řešení (osteosyntéza).' }[p.care];
+          const open = p.open === 'open'; const nv = f.limb && p.nv === 'yes'; const comp = f.limb && p.comp === 'yes';
+          const surgery = open || p.care === 'surgery' || comp || nv;
+          const reduction = p.care === 'reduction' && !surgery;
+          const care = surgery ? `Dočasná imobilizace dlahou${open ? ', sterilní krytí rány, ATB a profylaxe tetanu' : ''}, indikace k operačnímu řešení${comp ? ' (fasciotomie)' : ' (osteosyntéza)'}.`
+            : reduction ? 'Zavřená repozice v analgosedaci, kontrolní RTG s dobrým postavením úlomků, imobilizace sádrovou dlahou.' : 'Imobilizace sádrovou dlahou, elevace, chlazení.';
+          const dispo = p.dispo && p.dispo !== 'auto' ? p.dispo : surgery ? 'admit' : 'home';
           return {
-            chief: `Bolest a deformita po úrazu, podezření na zlomeninu ${where}.`,
-            hpi: `${c.P} ${c.g('utrpěl', 'utrpěla')} úraz pádem, od té doby bolest, otok a omezená hybnost${f.limb ? ' ' + f.limb : ''}. Bez bezvědomí.`,
+            chief: `Bolest a deformita po úrazu, ${open ? 'otevřená zlomenina' : 'podezření na zlomeninu'} ${where}.`,
+            hpi: `${c.P} ${c.g('utrpěl', 'utrpěla')} úraz pádem, od té doby bolest, otok a omezená hybnost${f.limb ? ` ${f.limb}` : ''}. Bez bezvědomí.`,
             condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
-            local: `V oblasti ${where} otok, palpační bolestivost, ${p.care === 'reduction' ? 'patrná deformita, ' : ''}omezená hybnost pro bolest. Kůže intaktní.`,
-            neuro: f.limb ? `Periferie ${f.limb} prokrvená, citlivost a hybnost prstů zachována, pulzace hmatné.` : 'Bez neurologického deficitu.',
-            tests: `RTG ve dvou projekcích${p.care === 'reduction' ? ', kontrolní RTG po repozici' : ''}.`,
-            results: `Zlomenina ${where}${p.care === 'reduction' ? ' s dislokací úlomků, po repozici postavení vyhovující' : ' bez významné dislokace'}.`,
-            mainDx: c.dx(f.code), procedures: care,
-            meds: [{ name: 'Metamizol', dose: '1 g', route: 'IV' }].concat(p.care === 'reduction' ? [{ name: 'Midazolam', dose: '2 mg', route: 'IV' }, { name: 'Fentanyl', dose: '50 µg', route: 'IV' }] : []),
-            anesthesia: p.care === 'reduction' ? 'Analgosedace' : 'Neprovedena', course: 'Po ošetření ústup bolesti, periferie bez známek útlaku.',
-            plan: p.care === 'surgery' ? 'Příprava k operaci, nalačno, předoperační vyšetření.' : 'Kontrolní RTG za 7 dní, kontrola na ortopedické ambulanci, fixace celkem 4–6 týdnů.',
-            outcome: c.g('Stabilizován', 'Stabilizována'), disposition: p.care === 'surgery' ? 'Hospitalizace (Hospital Admission)' : dispoValue(p),
-            summary: `${c.P} ${c.g('vyšetřen', 'vyšetřena')} pro zlomeninu ${where}. ${care} ${p.care === 'surgery' ? `${c.g('Přijat', 'Přijata')} k operačnímu řešení.` : dispoSentence(p, c)}`,
-            advice: homeAdvice('Končetinu držet ve zvýšené poloze, sádru nenamáčet, při otoku prstů, brnění nebo zhoršení bolesti přijít ihned na kontrolu.'),
+            local: sentences(`V oblasti ${where} otok, palpační bolestivost${p.disl === 'yes' ? ', patrná deformita' : ''}, omezená hybnost pro bolest.`, open ? 'Rána komunikující se zlomeninou, v ráně patrný kostní úlomek.' : 'Kůže intaktní.', comp ? 'Napjatý otok svalového kompartmentu, bolest při pasivním protažení.' : ''),
+            neuro: f.limb ? (nv ? `Periferie ${f.limb} chladnější, oslabené pulzace, porucha citlivosti prstů.` : `Periferie ${f.limb} prokrvená, citlivost a hybnost prstů zachována, pulzace hmatné.`) : 'Bez neurologického deficitu.',
+            tests: `RTG ve dvou projekcích${reduction ? ', kontrolní RTG po repozici' : ''}${nv ? ', CT angiografie' : ''}${comp ? ', měření tlaku v kompartmentu' : ''}.`,
+            results: sentences(`${open ? 'Otevřená' : 'Zavřená'} zlomenina ${where}${p.disl === 'yes' ? ' s dislokací úlomků' : ' bez významné dislokace'}${reduction ? ', po repozici postavení vyhovující' : ''}.`, comp ? 'Zvýšený tlak v kompartmentu.' : ''),
+            mainDx: c.dx(fractureCode(f, p, c)), otherDx: comp ? [c.dx('T79.6')] : [],
+            procedures: care,
+            meds: [{ name: 'Metamizol', dose: '1 g', route: 'IV' }, ...(reduction ? [{ name: 'Midazolam', dose: '2 mg', route: 'IV' }, { name: 'Fentanyl', dose: '50 µg', route: 'IV' }] : []), ...(open ? [{ name: 'Cefazolin', dose: '2 g', route: 'IV' }, { name: 'Tetanový anatoxin', dose: '0,5 ml', route: 'IM' }] : [])],
+            anesthesia: reduction ? 'Analgosedace' : 'Neprovedena', course: 'Po ošetření ústup bolesti, periferie bez známek útlaku.',
+            plan: surgery ? 'Příprava k operaci, nalačno, předoperační vyšetření.' : 'Kontrolní RTG za 7 dní, kontrola na ortopedické ambulanci, fixace celkem 4–6 týdnů.',
+            outcome: c.g('Stabilizován', 'Stabilizována'), disposition: dispoValue(dispo),
+            summary: sentences(`${c.P} ${c.g('vyšetřen', 'vyšetřena')} pro ${open ? 'otevřenou' : 'zavřenou'} zlomeninu ${where}${p.disl === 'yes' ? ' s dislokací' : ''}.`, care, surgery ? `${c.g('Přijat', 'Přijata')} k operačnímu řešení.` : dispoSentence(dispo, c)),
+            advice: dispo === 'home' ? homeAdvice('Končetinu držet ve zvýšené poloze, sádru nenamáčet, při otoku prstů, brnění nebo zhoršení bolesti přijít ihned na kontrolu.') : 'Další doporučení budou součástí propouštěcí zprávy.',
           };
         },
       },
       {
         key: 'concussion', label: 'Otřes mozku',
-        params: [{ key: 'mech', label: 'Mechanismus', options: [['fall', 'pád'], ['traffic', 'dopravní nehoda'], ['assault', 'napadení']] }, { key: 'loc', label: 'Bezvědomí', options: [['yes', 'krátké bezvědomí'], ['no', 'bez bezvědomí']] }, DISPO],
+        params: [{ key: 'mech', label: 'Mechanismus', options: [['fall', 'pád'], ['traffic', 'dopravní nehoda'], ['assault', 'napadení']] }, { key: 'loc', label: 'Bezvědomí', options: [['no', 'bez bezvědomí'], ['yes', 'krátké bezvědomí']] },
+          { key: 'amnesia', label: 'Amnézie', options: [['no', 'bez amnézie'], ['yes', 'amnézie na úraz']] }, { key: 'vomit', label: 'Zvracení', options: [['no', 'nezvracel/a'], ['once', '1×'], ['more', 'opakovaně']] },
+          { key: 'gcs', label: 'Vědomí', options: [['15', 'GCS 15'], ['13', 'GCS 13–14']] }, { key: 'anticoag', label: 'Léky na ředění krve', options: [['no', 'ne'], ['yes', 'ano']] }, DISPO],
         build(p, c) {
           const mech = { fall: 'pádu', traffic: 'dopravní nehodě', assault: 'napadení' }[p.mech];
+          const risk = p.vomit === 'more' || p.anticoag === 'yes' || p.gcs === '13' || p.loc === 'yes';
+          const dispo = p.dispo && p.dispo !== 'auto' ? p.dispo : risk ? 'admit' : 'home';
           return {
             admission: 'EMS', chief: `Poranění hlavy po ${mech}.`,
-            hpi: `${c.P} ${c.g('přivezen', 'přivezena')} po ${mech} s úderem do hlavy${p.loc === 'yes' ? ', s krátkým bezvědomím a amnézií na úraz' : ', bez bezvědomí'}. Udává bolest hlavy a nauzeu, nezvracel${c.g('', 'a')}.`,
-            condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
-            vitals: { gcs: '15' }, local: 'Na hlavě bez otevřeného poranění, palpačně bez krepitace, drobný hematom.',
+            hpi: sentences(`${c.P} ${c.g('přivezen', 'přivezena')} po ${mech} s úderem do hlavy, ${p.loc === 'yes' ? 's krátkým bezvědomím' : 'bez bezvědomí'}${p.amnesia === 'yes' ? ' a s amnézií na úraz' : ''}.`, `Udává bolest hlavy a nauzeu, ${p.vomit === 'no' ? `nezvracel${c.g('', 'a')}` : p.vomit === 'once' ? `zvracel${c.g('', 'a')} 1×` : `opakovaně zvracel${c.g('', 'a')}`}.`, p.anticoag === 'yes' ? 'Dlouhodobě užívá antikoagulancia.' : ''),
+            condition: 'Stabilní', consciousness: consciousnessOf(p.gcs), orientation: orientationOf(p.gcs), vitals: { bp: '135/85', hr: '84', rr: '16', spo2: '98', temp: '36,6', gcs: gcsValue(p.gcs) },
+            local: 'Na hlavě bez otevřeného poranění, palpačně bez krepitace, drobný hematom.',
             neuro: 'Zornice izokorické, fotoreakce výbavná, bez lateralizace, bez meningeálních příznaků, koordinace v normě.',
-            tests: 'CT mozku a krční páteře.', results: 'Bez známek intrakraniálního krvácení a bez zlomeniny lebky či krční páteře.',
-            mainDx: c.dx('S06.0'), otherDx: [c.dx({ fall: 'W19', traffic: 'V89.2', assault: 'Y04' }[p.mech])],
-            procedures: 'Klinické a neurologické vyšetření, observace.', meds: [{ name: 'Paracetamol', dose: '1 g', route: 'IV' }, { name: 'Ondansetron', dose: '4 mg', route: 'IV' }],
+            tests: `CT mozku a krční páteře${p.anticoag === 'yes' ? ', koagulace (INR)' : ''}.`, results: 'Bez známek intrakraniálního krvácení a bez zlomeniny lebky či krční páteře.',
+            mainDx: c.dx('S06.0'), otherDx: [c.dx({ fall: 'W19', traffic: 'V89.2', assault: 'Y04' }[p.mech]), ...(p.anticoag === 'yes' ? [c.dx('Z92.1')] : [])],
+            procedures: `Klinické a neurologické vyšetření, observace${risk ? ' s kontrolami vědomí po 1 hodině' : ''}.`,
+            meds: [{ name: 'Paracetamol', dose: '1 g', route: 'IV' }, ...(p.vomit !== 'no' ? [{ name: 'Ondansetron', dose: '4 mg', route: 'IV' }] : [])],
             anesthesia: 'Neprovedena', course: 'Během observace stabilní neurologický nález, ústup nauzey.',
-            plan: 'Neurologická observace 24 hodin, poté klidový režim.', outcome: c.g('Stabilizován', 'Stabilizována'), disposition: dispoValue(p),
-            summary: `${c.P} ${c.g('vyšetřen', 'vyšetřena')} pro otřes mozku po ${mech}. CT bez traumatických změn, neurologický nález v normě. ${dispoSentence(p, c)}`,
+            plan: risk ? `Neurologická observace 24 hodin${p.anticoag === 'yes' ? ', kontrolní CT mozku za 24 hodin' : ''}.` : 'Klidový režim, observace doma s doprovodem.',
+            outcome: c.g('Stabilizován', 'Stabilizována'), disposition: dispoValue(dispo),
+            summary: sentences(`${c.P} ${c.g('vyšetřen', 'vyšetřena')} pro otřes mozku po ${mech}.`, 'CT bez traumatických změn, neurologický nález v normě.', risk ? 'Vzhledem k rizikovým faktorům indikována observace.' : '', dispoSentence(dispo, c)),
             advice: homeAdvice('Klidový režim 7 dní, bez alkoholu a řízení vozidla, doprovod další osoby 24 hodin. Při zvracení, zhoršení bolesti hlavy, ospalosti nebo poruše vědomí volejte 911.'),
           };
         },
       },
       {
         key: 'laceration', label: 'Tržná rána – sutura',
-        params: [REGION, PART, SIDE, { key: 'stitches', label: 'Počet stehů', options: [['3', '3'], ['5', '5'], ['8', '8'], ['12', '12']] }],
+        params: [REGION, PART, SIDE, { key: 'bleed', label: 'Krvácení', options: [['none', 'bez krvácení'], ['capillary', 'kapilární'], ['venous', 'žilní']] }, CONTAM, { key: 'stitches', label: 'Počet stehů', options: [['3', '3'], ['5', '5'], ['8', '8'], ['12', '12']] }],
         build(p, c) {
           const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           return {
             admission: 'Samostatný příchod', chief: `Tržná rána ${where}.`,
             hpi: `${c.P} se ${c.g('dostavil', 'dostavila')} s tržnou ranou ${where} po úrazu, krvácení zastaveno tlakem.`,
-            condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
-            local: `V oblasti ${where} tržná rána s nerovnými okraji, mírně krvácející, bez cizího tělesa.`, neuro: 'Bez neurovaskulárního deficitu.',
-            tests: '', results: '', mainDx: c.dx(place.wound),
-            procedures: `Výplach a dezinfekce rány, revize, sutura ${p.stitches} stehy, sterilní krytí. Profylaxe tetanu.`,
-            meds: [{ name: 'Trimekain 1%', dose: '5 ml', route: 'lokálně' }, { name: 'Tetanový anatoxin', dose: '0,5 ml', route: 'IM' }],
-            anesthesia: 'Lokální', course: 'Ošetření bez komplikací.', plan: woundCare, outcome: c.g('Ošetřen', 'Ošetřena'), disposition: 'Propuštění do domácí péče (Discharged Home)',
+            condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'], vitals: { bp: '125/80', hr: '82', rr: '14', spo2: '99', temp: '36,6', gcs: '15' },
+            local: sentences(`V oblasti ${where} tržná rána s nerovnými okraji.`, bleedSentence(p), p.contam === 'dirty' ? 'Rána znečištěná.' : p.contam === 'foreign' ? 'V ráně cizí těleso.' : 'Bez cizího tělesa.'),
+            neuro: 'Bez neurovaskulárního deficitu.', tests: p.contam === 'foreign' ? `RTG ${place.gen} (cizí těleso).` : '', results: p.contam === 'foreign' ? 'Zobrazeno cizí těleso v měkkých tkáních.' : '',
+            mainDx: c.dx(place.wound),
+            procedures: `Výplach a dezinfekce rány${p.contam === 'foreign' ? ', odstranění cizího tělesa' : ''}${p.contam !== 'clean' ? ', excize znečištěných okrajů' : ''}, revize, sutura ${p.stitches} stehy, sterilní krytí. Profylaxe tetanu.`,
+            meds: [{ name: 'Trimekain 1%', dose: '5 ml', route: 'lokálně' }, { name: 'Tetanový anatoxin', dose: '0,5 ml', route: 'IM' }, ...(p.contam !== 'clean' ? [{ name: 'Amoxicilin/klavulanát', dose: '1 g', route: 'PO' }] : [])],
+            anesthesia: 'Lokální', course: 'Ošetření bez komplikací.', plan: woundCare, outcome: c.g('Ošetřen', 'Ošetřena'), disposition: dispoValue('home'),
             summary: `${c.P} ${c.g('ošetřen', 'ošetřena')} pro tržnou ránu ${where}, provedena sutura a profylaxe tetanu. ${c.g('Propuštěn', 'Propuštěna')} do domácího ošetřování.`,
-            advice: homeAdvice('Ránu nenamáčet 48 hodin.'),
+            advice: homeAdvice(`Ránu nenamáčet 48 hodin.${p.contam !== 'clean' ? ' Antibiotika užívat 5 dní.' : ''}`),
           };
         },
       },
       {
         key: 'intox', label: 'Intoxikace (alkohol / drogy)',
-        params: [{ key: 'agent', label: 'Látka', options: [['alcohol', 'alkohol'], ['opioid', 'opioidy'], ['cocaine', 'kokain'], ['cannabis', 'kanabinoidy'], ['unknown', 'neznámá látka']] }, { key: 'naloxone', label: 'Naloxon', options: [['no', 'nepodán'], ['yes', 'podán']] }, DISPO],
+        params: [{ key: 'agent', label: 'Látka', options: [['alcohol', 'alkohol'], ['opioid', 'opioidy'], ['cocaine', 'kokain'], ['cannabis', 'kanabinoidy'], ['unknown', 'neznámá látka']] },
+          { key: 'gcs', label: 'Vědomí', options: [['15', 'GCS 15'], ['13', 'GCS 13–14'], ['10', 'GCS 9–12'], ['6', 'GCS ≤ 8']] },
+          { key: 'vomit', label: 'Zvracení', options: [['no', 'ne'], ['yes', 'zvracení'], ['aspiration', 'aspirace zvratků']] },
+          { key: 'aggr', label: 'Chování', options: [['calm', 'klidný/á'], ['aggressive', 'agresivní – nutné omezení']] },
+          { key: 'decon', label: 'Dekontaminace', options: [['no', 'neprovedena'], ['charcoal', 'aktivní uhlí']], showIf: (p) => p.agent === 'unknown' },
+          { key: 'naloxone', label: 'Naloxon', options: [['no', 'nepodán'], ['yes', 'podán']], showIf: (p) => p.agent === 'opioid' }, DISPO],
         build(p, c) {
           const agent = { alcohol: ['alkoholem', 'F10.0'], opioid: ['opioidy', 'T40.2'], cocaine: ['kokainem', 'T40.5'], cannabis: ['kanabinoidy', 'T40.7'], unknown: ['neznámou látkou', 'T65.9'] }[p.agent];
+          const severe = p.gcs === '6' || p.vomit === 'aspiration';
+          const dispo = p.dispo && p.dispo !== 'auto' ? p.dispo : severe ? 'icu' : p.gcs === '10' ? 'admit' : 'home';
+          const air = airwayParts({ gcs: p.gcs });
+          const naloxone = p.agent === 'opioid' && p.naloxone === 'yes'; const charcoal = p.agent === 'unknown' && p.decon === 'charcoal';
           return {
             admission: 'EMS', chief: `Intoxikace ${agent[0]}.`,
-            hpi: `${c.P} ${c.g('nalezen', 'nalezena')} na veřejném prostranství ve stavu zjevné intoxikace ${agent[0]}, ${c.g('přivezen', 'přivezena')} posádkou EMS.${p.naloxone === 'yes' ? ' Pro útlum dýchání podán posádkou naloxon s dobrou odezvou.' : ''}`,
-            condition: 'Stabilní', consciousness: 'Somnolence', orientation: ['Osobou'],
-            local: 'Bez známek zevního poranění.', neuro: 'Zornice ' + (p.agent === 'opioid' ? 'mióza' : 'izokorické') + ', bez lateralizace.',
-            tests: 'Glykemie, toxikologické vyšetření moči, hladina alkoholu v krvi, EKG.', results: 'Toxikologie potvrzuje uvedenou látku, EKG sinusový rytmus.',
-            mainDx: c.dx(agent[1]),
-            procedures: 'Monitorace vitálních funkcí, zajištění žilního vstupu, infuzní terapie.',
-            meds: [{ name: 'Fyziologický roztok', dose: '1000 ml', route: 'IV' }].concat(p.naloxone === 'yes' ? [{ name: 'Naloxon', dose: '0,4 mg', route: 'IV' }] : []),
-            anesthesia: 'Neprovedena', course: `Postupné zlepšení stavu vědomí, ${c.g('pacient', 'pacientka')} na konci observace orientovan${c.g('ý', 'á')}.`,
-            plan: 'Observace do odeznění intoxikace, doporučena adiktologická konzultace.', outcome: c.g('Stabilizován', 'Stabilizována'), disposition: dispoValue(p),
-            summary: `${c.P} ${c.g('přijat', 'přijata')} pro intoxikaci ${agent[0]}. Po observaci a symptomatické léčbě stav stabilizován. ${dispoSentence(p, c)}`,
+            hpi: sentences(`${c.P} ${c.g('nalezen', 'nalezena')} na veřejném prostranství ve stavu zjevné intoxikace ${agent[0]}, ${c.g('přivezen', 'přivezena')} posádkou EMS.`, naloxone ? 'Pro útlum dýchání podán posádkou naloxon s odezvou.' : '', p.vomit === 'aspiration' ? `Na místě zvracel${c.g('', 'a')} s podezřením na aspiraci.` : p.vomit === 'yes' ? `Na místě zvracel${c.g('', 'a')}.` : '', p.aggr === 'aggressive' ? 'Agresivní, ohrožující sebe i okolí.' : ''),
+            condition: severe ? 'Kritický' : 'Stabilní', consciousness: consciousnessOf(p.gcs), orientation: orientationOf(p.gcs),
+            vitals: { bp: '115/70', hr: p.agent === 'cocaine' ? '128' : '96', rr: p.agent === 'opioid' && !naloxone ? '8' : '16', spo2: p.vomit === 'aspiration' ? '88' : '95', temp: '36,2', gcs: gcsValue(p.gcs) },
+            local: 'Bez známek zevního poranění.', neuro: `Zornice ${p.agent === 'opioid' ? 'miotické' : p.agent === 'cocaine' ? 'mydriatické' : 'izokorické'}, fotoreakce výbavná, bez lateralizace.`,
+            tests: `Glykemie, toxikologické vyšetření moči, hladina alkoholu v krvi, EKG${p.vomit === 'aspiration' ? ', RTG hrudníku, astrup' : ''}.`,
+            results: sentences('Toxikologie potvrzuje uvedenou látku, EKG sinusový rytmus.', p.vomit === 'aspiration' ? 'RTG hrudníku s infiltrací v pravém dolním plicním poli – aspirace.' : ''),
+            mainDx: c.dx(agent[1]), otherDx: p.vomit === 'aspiration' ? [c.dx('J69.0')] : [],
+            procedures: sentences(air.proc, 'Monitorace vitálních funkcí, zajištění žilního vstupu, infuzní terapie.', charcoal ? 'Podáno aktivní uhlí.' : '', p.aggr === 'aggressive' ? 'Pro agresivitu použity omezovací prostředky (popruhy) dle indikace lékaře, pravidelná kontrola.' : ''),
+            meds: [...air.meds, { name: 'Fyziologický roztok', dose: '1000 ml', route: 'IV' }, ...(naloxone ? [{ name: 'Naloxon', dose: '0,4 mg', route: 'IV' }] : []), ...(p.aggr === 'aggressive' ? [{ name: 'Midazolam', dose: '5 mg', route: 'IM' }] : []), ...(charcoal ? [{ name: 'Aktivní uhlí', dose: '50 g', route: 'PO' }] : []), ...(p.vomit === 'aspiration' ? [{ name: 'Amoxicilin/klavulanát', dose: '1,2 g', route: 'IV' }] : [])],
+            anesthesia: p.gcs === '6' ? 'Celková' : 'Neprovedena',
+            course: severe ? `${c.P} ${c.g('zajištěn', 'zajištěna')}, oběhově ${c.g('stabilizován', 'stabilizována')}, ${c.g('přeložen', 'přeložena')} k další intenzivní péči.` : `Postupné zlepšení stavu vědomí, ${c.g('pacient', 'pacientka')} na konci observace orientovan${c.g('ý', 'á')}.`,
+            plan: 'Observace do odeznění intoxikace, doporučena adiktologická konzultace.', outcome: c.g('Stabilizován', 'Stabilizována'), disposition: dispoValue(dispo),
+            summary: sentences(`${c.P} ${c.g('přijat', 'přijata')} pro intoxikaci ${agent[0]}${p.vomit === 'aspiration' ? ' komplikovanou aspirací' : ''}.`, severe ? 'Zajištěny dýchací cesty, zahájena intenzivní péče.' : 'Po observaci a symptomatické léčbě stav stabilizován.', dispoSentence(dispo, c)),
             advice: homeAdvice('Abstinence, doporučena konzultace adiktologa.'),
           };
         },
       },
       {
-        key: 'burn', label: 'Popálenina',
-        params: [REGION, PART, SIDE, { key: 'degree', label: 'Stupeň', options: [['1', 'I. stupeň'], ['2', 'II. stupeň'], ['3', 'III. stupeň']] }, { key: 'tbsa', label: 'Rozsah', options: [['2', 'do 5 %'], ['10', 'cca 10 %'], ['20', 'cca 20 %']] }, DISPO],
+        key: 'burn', label: 'Popálenina / poleptání',
+        params: [{ key: 'mech', label: 'Mechanismus', options: [['flame', 'plamen'], ['scald', 'opaření'], ['chemical', 'chemikálie (poleptání)'], ['electric', 'elektrický proud']] }, REGION, PART, SIDE,
+          { key: 'degree', label: 'Stupeň', options: [['1', 'I. stupeň'], ['2', 'II. stupeň'], ['3', 'III. stupeň']] }, { key: 'tbsa', label: 'Rozsah', options: [['2', 'do 5 %'], ['10', 'cca 10 %'], ['20', 'cca 20 %'], ['40', 'cca 40 %']] },
+          { key: 'inhal', label: 'Inhalační trauma', options: [['no', 'ne'], ['yes', 'ano']], showIf: (p) => p.mech === 'flame' }, DISPO],
         build(p, c) {
           const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
+          const chem = p.mech === 'chemical'; const word = chem ? 'Poleptání' : 'Popálenina'; const inhal = p.mech === 'flame' && p.inhal === 'yes';
+          const tbsa = Number(p.tbsa);
+          const special = ['oblicej', 'oko', 'nos', 'usta', 'ucho', 'ruka', 'prstyRuky', 'zapesti'].includes(p.place);
+          const centre = p.degree === '3' || tbsa >= 20 || inhal || special || p.mech === 'electric';
+          const dispo = p.dispo && p.dispo !== 'auto' ? p.dispo : inhal || tbsa >= 20 ? 'icu' : centre ? 'admit' : 'home';
+          const mechText = { flame: 'plamenem', scald: 'opařením horkou tekutinou', chemical: 'chemickou látkou', electric: 'elektrickým proudem' }[p.mech];
           return {
-            chief: `Popálenina ${where}.`,
-            hpi: `${c.P} ${c.g('utrpěl', 'utrpěla')} popálení ${where}. Na místě chlazeno vodou.`,
-            condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
-            local: `Popálenina ${p.degree}. stupně v oblasti ${where}, rozsah cca ${p.tbsa} % povrchu těla, ${p.degree === '1' ? 'erytém' : p.degree === '2' ? 'puchýře a ztráta epidermis' : 'hluboká nekróza'}.`,
-            neuro: 'Periferie prokrvená.', tests: '', results: '',
-            mainDx: c.dx(`${place.burn}.${p.degree}`),
-            procedures: 'Chlazení, šetrné očištění, ošetření puchýřů, krytí hydrogelovým obvazem.',
-            meds: [{ name: 'Morfin', dose: '5 mg', route: 'IV' }].concat(Number(p.tbsa) >= 10 ? [{ name: 'Ringerův roztok', dose: '1000 ml', route: 'IV' }] : []),
-            anesthesia: 'Neprovedena', course: 'Po ošetření ústup bolesti.',
-            plan: 'Převazy každé 2 dny, kontrola na ambulanci popáleninové péče.', outcome: c.g('Ošetřen', 'Ošetřena'), disposition: dispoValue(p),
-            summary: `${c.P} ${c.g('ošetřen', 'ošetřena')} pro popáleninu ${p.degree}. stupně ${where} v rozsahu cca ${p.tbsa} % povrchu těla. ${dispoSentence(p, c)}`,
+            chief: `${word} ${where}.`,
+            hpi: sentences(`${c.P} ${c.g('utrpěl', 'utrpěla')} ${chem ? 'poleptání' : 'popálení'} ${where} ${mechText}.`, chem ? 'Na místě oplachováno proudem vody 20 minut.' : 'Na místě chlazeno vodou.', inhal ? 'Pobyt v zakouřeném prostoru, chrapot, kašel.' : ''),
+            condition: inhal || tbsa >= 20 ? 'Nestabilní' : 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
+            vitals: { bp: '130/80', hr: tbsa >= 20 ? '118' : '92', rr: inhal ? '26' : '16', spo2: inhal ? '91' : '98', temp: '36,8', gcs: '15' },
+            local: sentences(`${word} ${p.degree}. stupně v oblasti ${where}, rozsah cca ${p.tbsa} % povrchu těla, ${p.degree === '1' ? 'erytém' : p.degree === '2' ? 'puchýře a ztráta epidermis' : 'hluboká nekróza, ztráta kůže v plné tloušťce'}.`, inhal ? 'Ožehnuté nosní chloupky, saze v dutině ústní.' : '', p.mech === 'electric' ? 'Patrné vstupní a výstupní místo proudu.' : ''),
+            neuro: 'Periferie prokrvená, citlivost zachována.',
+            tests: sentences(p.mech === 'electric' ? 'EKG, monitorace srdečního rytmu, CK, myoglobin.' : '', inhal ? 'Astrup s COHb, RTG hrudníku, bronchoskopie.' : '', tbsa >= 10 ? 'Krevní obraz, minerály, ledvinné funkce.' : ''),
+            results: sentences(p.mech === 'electric' ? 'EKG bez arytmie.' : '', inhal ? 'Zvýšený COHb, bronchoskopicky saze a edém sliznice.' : ''),
+            mainDx: c.dx(`${place.burn}.${chem ? Number(p.degree) + 4 : p.degree}`), otherDx: [...(inhal ? [c.dx('T27.3')] : []), ...(p.mech === 'electric' ? [c.dx('T75.4')] : [])],
+            procedures: sentences(inhal ? 'Časná intubace pro inhalační trauma, oxygenoterapie 100% kyslíkem.' : '', chem ? 'Pokračování v oplachu, neutralizace se neprovádí.' : 'Chlazení.', 'Šetrné očištění, ošetření puchýřů, krytí hydrogelovým obvazem.', tbsa >= 10 ? 'Tekutinová resuscitace dle Parklandova vzorce.' : ''),
+            meds: [{ name: 'Morfin', dose: '5 mg', route: 'IV' }, ...(tbsa >= 10 ? [{ name: 'Ringerův roztok', dose: `${tbsa * 4 * 80 / 2} ml za 8 h`, route: 'IV' }] : []), ...(inhal ? [{ name: 'Kyslík', dose: '15 l/min', route: 'inhalačně' }] : [])],
+            anesthesia: inhal ? 'Celková' : 'Neprovedena', course: 'Po ošetření ústup bolesti.',
+            plan: centre ? 'Překlad do popáleninového centra / konzultace popáleninového chirurga.' : 'Převazy každé 2 dny, kontrola na ambulanci popáleninové péče.',
+            outcome: c.g('Ošetřen', 'Ošetřena'), disposition: dispoValue(dispo),
+            summary: sentences(`${c.P} ${c.g('ošetřen', 'ošetřena')} pro ${chem ? 'poleptání' : 'popáleninu'} ${p.degree}. stupně ${where} v rozsahu cca ${p.tbsa} % povrchu těla.`, inhal ? 'Přidruženo inhalační trauma.' : '', centre ? 'Splňuje kritéria pro péči popáleninového centra.' : '', dispoSentence(dispo, c)),
             advice: homeAdvice('Obvaz nenamáčet, popálené místo nevystavovat slunci.'),
           };
         },
@@ -276,22 +493,13 @@
     surgery: [
       {
         key: 'gunshot', label: 'Ošetření střelného poranění',
-        params: [REGION, PART, SIDE, { key: 'bullet', label: 'Projektil', options: [['removed', 'extrahován'], ['none', 'průstřel – bez projektilu']] }, COMPLICATIONS, { key: 'loss', label: 'Krevní ztráta', options: [['50', 'minimální (do 100 ml)'], ['300', 'cca 300 ml'], ['800', 'cca 800 ml']] }],
-        build(p, c) {
-          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
-          return {
-            urgency: 'Akutní', preDx: c.dx(place.wound), preOther: [c.dx('X95')],
-            indication: `Střelné poranění ${where}${p.bullet === 'removed' ? ' s projektilem uloženým v měkkých tkáních' : ''}, nutnost chirurgické revize a ošetření rány.`,
-            procedure: `Revize a chirurgické ošetření střelné rány ${where}${p.bullet === 'removed' ? ', extrakce projektilu' : ''}`,
-            anesthesia: place.trunk ? 'Celková' : 'Regionální (svodná)', position: 'na zádech', atb: 'Cefazolin 2 g IV',
-            technique: `Po dezinfekci a sterilním zarouškování revize vstřelu${p.bullet === 'none' ? ' a výstřelu' : ''}. Excize nekrotických okrajů, sledování střelného kanálu, ${p.bullet === 'removed' ? 'nalezen a extrahován projektil, ' : ''}odstranění devitalizovaných tkání a cizích těles. Kontrola hemostázy, výplach fyziologickým roztokem.\n\nRána uzavřena po vrstvách s ponecháním drénu, sterilní krytí.`,
-            findings: `Střelný kanál v měkkých tkáních ${where} bez poranění velkých cév, nervů a skeletu.`,
-            complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: `${p.loss} ml`, drains: '1× Redon', specimen: p.bullet === 'removed' ? 'Projektil předán Policii (LSPD)' : '',
-            transferTo: 'Dospávací pokoj (PACU)', meds: [{ name: 'Morfin', dose: '5 mg', route: 'IV' }, { name: 'Cefazolin', dose: '1 g', route: 'IV' }],
-            plan: 'Kontrola rány a drénu, extrakce drénu za 24–48 hodin, převazy denně, ATB 24 hodin.',
-            summary: `Provedena revize a chirurgické ošetření střelného poranění ${where}${p.bullet === 'removed' ? ' s extrakcí projektilu' : ''}. ${p.compl === 'yes' ? 'Výkon byl komplikován (viz výše).' : 'Výkon proběhl bez peroperačních komplikací.'} ${c.P} ${c.g('předán', 'předána')} na dospávací pokoj ve stabilizovaném stavu.`,
-          };
-        },
+        params: [REGION, PART, SIDE, { key: 'bullet', label: 'Projektil', options: [['removed', 'extrahován'], ['none', 'průstřel – bez projektilu']] }, BLEED, STRUCT, TRANSFUSION, COMPLICATIONS, LOSS],
+        build: (p, c) => penetratingOperation(p, c, 'gunshot'),
+      },
+      {
+        key: 'stab', label: 'Ošetření bodného poranění',
+        params: [REGION, PART, SIDE, BLEED, STRUCT, TRANSFUSION, COMPLICATIONS, LOSS],
+        build: (p, c) => penetratingOperation(p, c, 'stab'),
       },
       {
         key: 'appendectomy', label: 'Laparoskopická apendektomie',
@@ -303,47 +511,49 @@
             indication: 'Klinicky a sonograficky akutní apendicitida, bolest v pravém podbřišku, elevace zánětlivých parametrů.',
             procedure: 'Laparoskopická apendektomie', anesthesia: 'Celková', position: 'na zádech', atb: 'Cefuroxim 1,5 g + Metronidazol 500 mg IV',
             technique: 'Kapnoperitoneum Veressovou jehlou, zavedení 3 portů. Apendix vyhledán, mezoapendix přerušen harmonickým skalpelem, báze apendixu ošetřena 2 klipy. Apendix extrahován v extrakčním sáčku.\n\nVýplach pravé jámy kyčelní, kontrola hemostázy, desuflace, sutura portů.',
-            findings: `${stage.charAt(0).toUpperCase() + stage.slice(1)}${p.stage === 'perf' ? ', hnisavý exsudát v pravé jámě kyčelní odsán' : ''}.`,
-            postDx: '', complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: 'do 50 ml', drains: p.stage === 'perf' ? '1× drén v pravé jámě kyčelní' : '', specimen: 'Apendix k histologii',
+            findings: `${cap(stage)}${p.stage === 'perf' ? ', hnisavý exsudát v pravé jámě kyčelní odsán' : ''}.`,
+            complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: 'do 50 ml', drains: p.stage === 'perf' ? '1× drén v pravé jámě kyčelní' : '', specimen: 'Apendix k histologii',
             transferTo: 'Standardní oddělení', meds: [{ name: 'Paracetamol', dose: '1 g', route: 'IV' }, { name: 'Enoxaparin', dose: '40 mg', route: 'SC' }],
             plan: 'Postupná realimentace, mobilizace týž den, kontrola ran, ATB dle nálezu.',
-            summary: `Provedena laparoskopická apendektomie pro ${stage}. ${p.compl === 'yes' ? 'Výkon byl komplikován (viz výše).' : 'Výkon proběhl bez peroperačních komplikací.'} ${c.P} ${c.g('přeložen', 'přeložena')} na standardní oddělení ve stabilizovaném stavu.`,
+            summary: sentences(`Provedena laparoskopická apendektomie pro ${stage}.`, complSentence(p), `${c.P} ${c.g('přeložen', 'přeložena')} na standardní oddělení ve stabilizovaném stavu.`),
           };
         },
       },
       {
         key: 'splenectomy', label: 'Laparotomie se splenektomií (trauma)',
-        params: [{ key: 'cause', label: 'Příčina', options: [['blunt', 'tupé poranění'], ['stab', 'bodné poranění'], ['gunshot', 'střelné poranění']] }, COMPLICATIONS, { key: 'loss', label: 'Krevní ztráta', options: [['800', 'cca 800 ml'], ['1500', 'cca 1500 ml'], ['2500', 'cca 2500 ml']] }],
+        params: [{ key: 'cause', label: 'Příčina', options: [['blunt', 'tupé poranění'], ['stab', 'bodné poranění'], ['gunshot', 'střelné poranění']] }, TRANSFUSION, COMPLICATIONS, { key: 'loss', label: 'Krevní ztráta', options: [['800', 'cca 800 ml'], ['1500', 'cca 1500 ml'], ['2500', 'cca 2500 ml']] }],
         build(p, c) {
           const cause = { blunt: 'tupém poranění břicha', stab: 'bodném poranění břicha', gunshot: 'střelném poranění břicha' }[p.cause];
           return {
             urgency: 'Neodkladná (emergentní)', preDx: c.dx('S36.0'), preOther: p.cause === 'blunt' ? [] : [c.dx(p.cause === 'stab' ? 'X99' : 'X95')],
             indication: `Hemoperitoneum po ${cause}, FAST pozitivní, hemodynamická nestabilita i přes tekutinovou resuscitaci.`,
             procedure: 'Explorativní laparotomie, splenektomie', anesthesia: 'Celková', position: 'na zádech', atb: 'Cefazolin 2 g IV',
-            technique: `Horní střední laparotomie. V dutině břišní krev a koagula, odsáta. Zdrojem krvácení ruptura sleziny v oblasti hilu, krvácení neovladatelné. Provedena splenektomie s podvazem cév hilu.\n\nRevize dutiny břišní bez dalšího poranění orgánů. Výplach, drén do lůžka sleziny, sutura laparotomie po vrstvách.`,
+            technique: 'Horní střední laparotomie. V dutině břišní krev a koagula, odsáta. Zdrojem krvácení ruptura sleziny v oblasti hilu, krvácení neovladatelné. Provedena splenektomie s podvazem cév hilu.\n\nRevize dutiny břišní bez dalšího poranění orgánů. Výplach, drén do lůžka sleziny, sutura laparotomie po vrstvách.',
             findings: 'Ruptura sleziny v oblasti hilu, ostatní nitrobřišní orgány bez poranění.',
-            complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: `${p.loss} ml`, transfusion: Number(p.loss) >= 1500 ? '2 TU erymasy, 2 TU plazmy' : '', drains: '1× drén v lůžku sleziny', specimen: 'Slezina k histologii',
+            complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: `${p.loss} ml`, transfusion: { 2: '2 TU erymasy, 2 TU plazmy', 4: '4 TU erymasy, 4 TU plazmy' }[p.transf] || '', drains: '1× drén v lůžku sleziny', specimen: 'Slezina k histologii',
             transferTo: 'JIP / ICU', meds: [{ name: 'Morfin', dose: '5 mg', route: 'IV' }, { name: 'Enoxaparin', dose: '40 mg', route: 'SC' }],
             plan: 'Monitorace na JIP, kontrola krevního obrazu za 6 hodin, očkování po splenektomii (pneumokok, meningokok, Haemophilus).',
-            summary: `Provedena akutní explorativní laparotomie se splenektomií pro rupturu sleziny po ${cause}. ${p.compl === 'yes' ? 'Výkon byl komplikován (viz výše).' : 'Výkon proběhl bez peroperačních komplikací.'} ${c.P} ${c.g('přeložen', 'přeložena')} na JIP.`,
+            summary: sentences(`Provedena akutní explorativní laparotomie se splenektomií pro rupturu sleziny po ${cause}.`, complSentence(p), `${c.P} ${c.g('přeložen', 'přeložena')} na JIP.`),
           };
         },
       },
       {
         key: 'osteosynthesis', label: 'Repozice a osteosyntéza zlomeniny',
-        params: [BONE_REGION, FRACTURE, SIDE, { key: 'implant', label: 'Implantát', options: [['plate', 'dlaha a šrouby'], ['nail', 'nitrodřeňový hřeb'], ['wires', 'K-dráty']] }, COMPLICATIONS],
+        params: [BONE_REGION, FRACTURE, SIDE, OPEN, { key: 'implant', label: 'Implantát', options: [['plate', 'dlaha a šrouby'], ['nail', 'nitrodřeňový hřeb'], ['wires', 'K-dráty'], ['external', 'zevní fixátor']] }, COMPLICATIONS],
         build(p, c) {
-          const f = boneOf(p); const where = `${f.gen}${sideText(p)}`;
-          const implant = { plate: 'úhlově stabilní dlahou a šrouby', nail: 'nitrodřeňovým hřebem', wires: 'Kirschnerovými dráty' }[p.implant];
+          const f = boneOf(p); const where = `${f.gen}${sideText(p)}`; const open = p.open === 'open';
+          const implant = { plate: 'úhlově stabilní dlahou a šrouby', nail: 'nitrodřeňovým hřebem', wires: 'Kirschnerovými dráty', external: 'zevním fixátorem' }[p.implant];
+          const name = p.implant === 'external' ? 'Stabilizace' : 'Otevřená repozice a osteosyntéza';
           return {
-            urgency: 'Akutní', preDx: c.dx(f.code),
-            indication: `Dislokovaná zlomenina ${where} nevhodná ke konzervativní léčbě.`,
-            procedure: `Otevřená repozice a osteosyntéza zlomeniny ${where} ${implant}`, anesthesia: 'Celková', position: 'na zádech', atb: 'Cefazolin 2 g IV',
-            technique: `Turniket. Standardní přístup k místu zlomeniny, šetrná preparace s ochranou nervově-cévních struktur. Vyčištění lomné linie, anatomická repozice úlomků a dočasná fixace. Definitivní osteosyntéza ${implant}. Kontrola skiaskopem — postavení a délka implantátu vyhovující.\n\nVýplach, hemostáza, sutura po vrstvách, sterilní krytí, sádrová dlaha.`,
-            findings: `Zlomenina ${where} s dislokací úlomků.`, complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: 'cca 100 ml', drains: p.implant === 'plate' ? '1× Redon' : '',
+            urgency: open ? 'Neodkladná (emergentní)' : 'Akutní', preDx: c.dx(fractureCode(f, p, c)),
+            indication: `${open ? 'Otevřená' : 'Dislokovaná'} zlomenina ${where} nevhodná ke konzervativní léčbě.`,
+            procedure: `${name} zlomeniny ${where} ${implant}`, anesthesia: 'Celková', position: 'na zádech', atb: 'Cefazolin 2 g IV',
+            technique: [open ? 'Debridement rány a lomné linie, odstranění devitalizovaných tkání a volných úlomků, pulzní laváž.' : 'Turniket. Standardní přístup k místu zlomeniny, šetrná preparace s ochranou nervově-cévních struktur.',
+              `Repozice úlomků a dočasná fixace. Definitivní stabilizace ${implant}. Kontrola skiaskopem — postavení a délka implantátu vyhovující.`, 'Výplach, hemostáza, sutura po vrstvách, sterilní krytí.'].join('\n\n'),
+            findings: `${open ? 'Otevřená' : 'Zavřená'} zlomenina ${where} s dislokací úlomků.`, complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: 'cca 100 ml', drains: p.implant === 'plate' ? '1× Redon' : '',
             transferTo: 'Standardní oddělení', meds: [{ name: 'Morfin', dose: '5 mg', route: 'SC' }, { name: 'Enoxaparin', dose: '40 mg', route: 'SC' }],
             plan: 'Elevace končetiny, kontrola periferie, kontrolní RTG, rehabilitace dle ortopeda, extrakce stehů za 14 dní.',
-            summary: `Provedena otevřená repozice a osteosyntéza zlomeniny ${where} ${implant}. ${p.compl === 'yes' ? 'Výkon byl komplikován (viz výše).' : 'Výkon proběhl bez peroperačních komplikací.'} Pooperačně periferie bez známek útlaku.`,
+            summary: sentences(`Provedena ${name.toLowerCase()} ${open ? 'otevřené ' : ''}zlomeniny ${where} ${implant}.`, complSentence(p), 'Pooperačně periferie bez známek útlaku.'),
           };
         },
       },
@@ -354,31 +564,20 @@
           const label = { ptx: 'traumatický pneumotorax', htx: 'traumatický hemotorax', hptx: 'traumatický hemopneumotorax' }[p.kind];
           return {
             urgency: 'Neodkladná (emergentní)', preDx: c.dx({ ptx: 'S27.0', htx: 'S27.1', hptx: 'S27.2' }[p.kind]),
-            indication: `${label.charAt(0).toUpperCase() + label.slice(1)}${sideText(p)}, dušnost, pokles saturace.`,
-            procedure: `Hrudní drenáž${sideText(p)}`, anesthesia: 'Lokální', position: 'polosed', atb: '',
+            indication: `${cap(label)}${sideText(p)}, dušnost, pokles saturace.`, procedure: `Hrudní drenáž${sideText(p)}`, anesthesia: 'Lokální', position: 'polosed', atb: '',
             technique: 'Po dezinfekci a lokální anestezii incize v 5. mezižebří ve střední axilární čáře, tupá preparace nad horním okrajem žebra, pronik do pleurální dutiny, zavedení hrudního drénu 28 F. Drén fixován stehem, napojen na podtlakovou drenáž.',
             findings: p.kind === 'ptx' ? 'Po zavedení únik vzduchu, rozvinutí plíce.' : 'Po zavedení odtok krve, rozvinutí plíce.',
             complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: p.kind === 'ptx' ? 'minimální' : 'odvedeno cca 400 ml krve', drains: '1× hrudní drén 28 F',
             transferTo: 'JIP / ICU', meds: [{ name: 'Trimekain 1%', dose: '10 ml', route: 'lokálně' }, { name: 'Morfin', dose: '5 mg', route: 'IV' }],
             plan: 'Kontrolní RTG hrudníku, sledování odvodu z drénu, extrakce drénu po rozvinutí plíce a poklesu odvodu.',
-            summary: `Zavedena hrudní drenáž pro ${label}${sideText(p)}. ${p.compl === 'yes' ? 'Výkon byl komplikován (viz výše).' : 'Výkon proběhl bez komplikací.'} Plíce rozvinuta.`,
+            summary: sentences(`Zavedena hrudní drenáž pro ${label}${sideText(p)}.`, complSentence(p, 'Výkon proběhl bez komplikací.'), 'Plíce rozvinuta.'),
           };
         },
       },
       {
         key: 'wound', label: 'Chirurgické ošetření rány',
-        params: [REGION, PART, SIDE, COMPLICATIONS],
-        build(p, c) {
-          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
-          return {
-            urgency: 'Akutní', preDx: c.dx(place.wound), indication: `Rozsáhlá rána ${where} nevhodná k ambulantnímu ošetření.`,
-            procedure: `Chirurgické ošetření rány ${where}`, anesthesia: 'Lokální', position: 'na zádech',
-            technique: 'Dezinfekce, sterilní zarouškování, revize rány, excize okrajů, odstranění nečistot, výplach, hemostáza. Sutura po vrstvách, sterilní krytí.',
-            findings: 'Rána bez poranění šlach, nervů a cév.', complications: p.compl === 'yes' ? 'Ano – doplňte' : '', bloodloss: 'minimální',
-            transferTo: 'Ambulantní propuštění', plan: woundCare,
-            summary: `Provedeno chirurgické ošetření rány ${where}. ${p.compl === 'yes' ? 'Výkon byl komplikován (viz výše).' : 'Výkon proběhl bez komplikací.'}`,
-          };
-        },
+        params: [REGION, PART, SIDE, CONTAM, BLEED, STRUCT, COMPLICATIONS],
+        build: (p, c) => penetratingOperation(p, c, 'wound'),
       },
     ],
     discharge: [
@@ -391,7 +590,7 @@
             condition: p.course === 'ok' ? 'Zlepšený' : 'Stabilní', status: `Při propuštění ${c.g('pacient', 'pacientka')} kardiopulmonálně kompenzovan${c.g('ý', 'á')}, afebrilní, rány klidné.`,
             regime: 'Šetřící režim, bez zvedání břemen 4 týdny, převazy ran, sprchování povoleno.', followup: 'Kontrola na chirurgické ambulanci za 7 dní, extrakce stehů za 10–14 dní.',
             warning: 'Horečka, zarudnutí nebo výtok z rány, bolest břicha, zvracení — ihned se dostavit na urgentní příjem.',
-            disposition: 'Propuštění do domácí péče (Discharged Home)', incapacity: 'Ano – vystaveno potvrzení',
+            disposition: dispoValue('home'), incapacity: 'Ano – vystaveno potvrzení',
           };
         },
       },
@@ -402,11 +601,10 @@
           return {
             mainDx: c.dx('S06.0'), reason: 'Poranění hlavy s otřesem mozku, observace neurologického stavu.',
             course: `${c.P} ${c.g('hospitalizován', 'hospitalizována')} k neurologické observaci. Po celou dobu stabilní neurologický nález, bez zvracení a bez poruchy vědomí. CT mozku bez traumatických změn. Postupný ústup bolesti hlavy. Hospitalizace trvala ${p.days} ${p.days === '1' ? 'den' : 'dny'}.`,
-            procedures: 'Neprovedeny', tests: 'CT mozku a krční páteře — bez traumatických změn.',
-            condition: 'Zlepšený', status: 'Neurologicky bez deficitu, GCS 15.',
+            procedures: 'Neprovedeny', tests: 'CT mozku a krční páteře — bez traumatických změn.', condition: 'Zlepšený', status: 'Neurologicky bez deficitu, GCS 15.',
             regime: 'Klidový režim 7 dní, bez alkoholu, bez řízení vozidla 7 dní, omezit práci s obrazovkou.', followup: 'Kontrola u ošetřujícího lékaře za 7 dní.',
             warning: 'Zvracení, zhoršení bolesti hlavy, ospalost, porucha řeči nebo hybnosti — ihned volat 911.',
-            disposition: 'Propuštění do domácí péče (Discharged Home)', incapacity: 'Ano – vystaveno potvrzení',
+            disposition: dispoValue('home'), incapacity: 'Ano – vystaveno potvrzení',
           };
         },
       },
@@ -422,33 +620,15 @@
             tests: 'RTG po výkonu — postavení úlomků vyhovující.', condition: 'Zlepšený', status: 'Periferie prokrvená, citlivost a hybnost zachována.',
             regime: 'Končetinu nezatěžovat, elevace, fixace 4–6 týdnů, rehabilitace dle ortopeda.', followup: 'Kontrolní RTG a kontrola na ortopedické ambulanci za 7 dní.',
             warning: 'Otok, brnění nebo zblednutí prstů, zhoršení bolesti — ihned na kontrolu.',
-            disposition: 'Propuštění do domácí péče (Discharged Home)', incapacity: 'Ano – vystaveno potvrzení',
+            disposition: dispoValue('home'), incapacity: 'Ano – vystaveno potvrzení',
           };
         },
       },
     ],
     sickleave: [
-      {
-        key: 'injury', label: 'Po úrazu',
-        params: [{ key: 'work', label: 'Pracovní úraz', options: [['no', 'ne'], ['yes', 'ano']] }],
-        build(p) {
-          return { cause: p.work === 'yes' ? 'Pracovní úraz' : 'Úraz', outings: 'Nepovoleny', regime: 'Klidový režim, šetřit poraněnou část těla, bez fyzické zátěže a řízení vozidla.' };
-        },
-      },
-      {
-        key: 'postop', label: 'Po operaci',
-        params: [],
-        build() {
-          return { cause: 'Nemoc', outings: 'Povoleny', regime: 'Šetřící režim po operaci, bez zvedání břemen nad 5 kg, převazy ran dle doporučení.' };
-        },
-      },
-      {
-        key: 'illness', label: 'Akutní onemocnění',
-        params: [],
-        build() {
-          return { cause: 'Nemoc', outings: 'Povoleny', regime: 'Klidový režim, dostatek tekutin, léčba dle doporučení lékaře.' };
-        },
-      },
+      { key: 'injury', label: 'Po úrazu', params: [{ key: 'work', label: 'Pracovní úraz', options: [['no', 'ne'], ['yes', 'ano']] }], build: (p) => ({ cause: p.work === 'yes' ? 'Pracovní úraz' : 'Úraz', outings: 'Nepovoleny', regime: 'Klidový režim, šetřit poraněnou část těla, bez fyzické zátěže a řízení vozidla.' }) },
+      { key: 'postop', label: 'Po operaci', params: [], build: () => ({ cause: 'Nemoc', outings: 'Povoleny', regime: 'Šetřící režim po operaci, bez zvedání břemen nad 5 kg, převazy ran dle doporučení.' }) },
+      { key: 'illness', label: 'Akutní onemocnění', params: [], build: () => ({ cause: 'Nemoc', outings: 'Povoleny', regime: 'Klidový režim, dostatek tekutin, léčba dle doporučení lékaře.' }) },
     ],
   };
 })();

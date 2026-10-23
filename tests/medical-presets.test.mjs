@@ -1,5 +1,6 @@
-// Předvolby lékařských záznamů: every preset with every combination of answers
-// writes text without gaps, and every MKN-10 code it uses exists in mkn10.json.
+// Předvolby lékařských záznamů: random walks through the questions (respecting
+// which questions are asked and which options they offer) write text without
+// gaps, use only MKN-10 codes that exist, and every answer gets tried.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,27 +11,66 @@ const sandbox = { window: {} };
 vm.runInNewContext(readFileSync(new URL('medical-presets.js', here), 'utf8'), sandbox);
 const names = new Map(JSON.parse(readFileSync(new URL('mkn10.json', here), 'utf8')).map(([code, name]) => [code, name]));
 
-test('předvolby: všechny kombinace vypíšou text bez děr a jen s existujícími kódy MKN-10', () => {
-  const problems = [];
-  let combinations = 0;
+// the same rules the form uses: options may depend on answers above, showIf hides a question
+function answer(preset, pick) {
+  const p = {};
+  for (const param of preset.params) {
+    const options = typeof param.options === 'function' ? param.options(p) : param.options;
+    if ((param.showIf && !param.showIf(p)) || !options.length) continue;
+    p[param.key] = param.type === 'checks' ? options.filter(() => pick(2) === 0).map(([value]) => value) : options[pick(options.length)][0];
+  }
+  return p;
+}
+
+test('předvolby: tisíce kombinací odpovědí vypíšou text bez děr a jen s existujícími kódy MKN-10', () => {
+  let seed = 20261023;
+  // mulberry32: an even spread even for small n
+  const pick = (n) => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+  };
+  const problems = new Set();
   for (const [kind, presets] of Object.entries(sandbox.window.EMS_MR_PRESETS)) {
     for (const preset of presets) {
-      // a follow-up question only offers the options for the answer it depends on
-      const combos = preset.params.reduce((acc, param) => acc.flatMap((a) => (param.dependsOn ? param.optionsBy[a[param.dependsOn]] : param.options).map(([value]) => ({ ...a, [param.key]: value }))), [{}]);
-      for (const params of combos) {
+      const seen = new Map();
+      for (let i = 0; i < 3000; i += 1) {
+        const p = answer(preset, pick);
+        for (const [key, value] of Object.entries(p)) for (const v of [].concat(value)) seen.set(`${key}=${v}`, true);
         for (const female of [false, true]) {
-          combinations += 1;
-          const out = preset.build(params, { g: (m, f) => (female ? f : m), P: female ? 'Pacientka' : 'Pacient', dx: (code) => (code ? { code, name: names.get(code) || '' } : null) });
+          let out;
+          try {
+            out = preset.build(p, { g: (m, f) => (female ? f : m), P: female ? 'Pacientka' : 'Pacient', dx: (code) => (code ? { code, name: names.get(code) || '' } : null), has: (code) => names.has(code) });
+          } catch (error) { problems.add(`${kind}/${preset.key} ${JSON.stringify(p)}: ${error.message}`); continue; }
           for (const [key, value] of Object.entries(out)) {
-            if (typeof value === 'string' && /undefined|NaN|null/.test(value)) problems.push(`${kind}/${preset.key}.${key}`);
-            for (const item of [].concat(value || [])) if (item && item.code && !item.name) problems.push(`${kind}/${preset.key} ${item.code}`);
+            if (typeof value === 'string' && /undefined|NaN|null|\[object/.test(value)) problems.add(`${kind}/${preset.key}.${key}: ${value.slice(0, 80)}`);
+            for (const item of [].concat(value || [])) if (item && typeof item === 'object' && 'code' in item && !item.name) problems.add(`${kind}/${preset.key} unknown ${item.code}`);
           }
         }
       }
+      // every answer of every question was tried at least once
+      for (const param of preset.params) {
+        if (typeof param.options !== 'function' && !param.showIf) for (const [value] of param.options) if (!seen.has(`${param.key}=${value}`) && param.type !== 'checks') problems.add(`${kind}/${preset.key}: never tried ${param.key}=${value}`);
+      }
     }
   }
-  assert.ok(combinations > 100);
-  assert.deepEqual([...new Set(problems)], []);
+  assert.deepEqual([...problems].slice(0, 20), []);
+});
+
+test('předvolby: struktury v oblasti — tepna přidá CT angiografii a kód poranění, orgán indikuje operaci a ICU', () => {
+  const gunshot = sandbox.window.EMS_MR_PRESETS.report.find((preset) => preset.key === 'gunshot');
+  const c = { g: (m) => m, P: 'Pacient', dx: (code) => ({ code, name: names.get(code) }), has: (code) => names.has(code) };
+  const thigh = gunshot.build({ region: 'lower', place: 'stehno', side: 'l', count: '1', weapon: 'pistol', canal: 'through', contam: 'clean', bleed: 'arterial', field: 'tourniquet', tq: '30', struct: ['art', 'bone'], gcs: '15', breath: 'ok', circ: 'stable', cause: 'assault', dispo: 'auto' }, c);
+  assert.match(thigh.tests, /CT angiografie/);
+  assert.match(thigh.hpi, /turniket/);
+  assert.deepEqual([...thigh.otherDx.map((dx) => dx.code)], ['S75.0', 'S72.31', 'X95']);
+  assert.equal(thigh.disposition, 'Překlad na ICU (Intensive Care Unit)');
+  const belly = gunshot.build({ region: 'abdomen', place: 'bricho', side: '', count: '1', weapon: 'rifle', canal: 'retained', contam: 'dirty', bleed: 'massive', field: 'pressure', struct: ['spleen'], gcs: '6', breath: 'vent', cause: 'assault', dispo: 'auto' }, c);
+  assert.match(belly.procedures, /laparotomii/);
+  assert.match(belly.procedures, /intubace/);
+  assert.ok(belly.otherDx.some((dx) => dx.code === 'R57.1'));
+  assert.equal(belly.vitals.gcs, '6');
 });
 
 test('MKN-10: celý oficiální číselník je k dispozici', () => {

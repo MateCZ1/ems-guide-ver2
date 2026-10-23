@@ -7464,18 +7464,33 @@
       $('#mrPreset').onchange = () => {
         const preset = presets.find((item) => item.key === $('#mrPreset').value);
         $('#mrPresetApply').disabled = !preset;
-        const optionsHtml = (options) => options.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('');
-        $('#mrPresetParams').innerHTML = preset ? preset.params.map((param) => `<label class="mr-f"><span class="mr-flabel">${escapeHtml(param.label)}</span><select data-preset-param="${param.key}">${optionsHtml(param.options || [])}</select></label>`).join('') : '';
-        // a follow-up question ("Část") offers only what fits the answer above it ("Oblast")
-        const refresh = () => (preset?.params || []).filter((param) => param.dependsOn).forEach((param) => {
-          const parent = $(`[data-preset-param="${param.dependsOn}"]`, body)?.value;
-          $(`[data-preset-param="${param.key}"]`, body).innerHTML = optionsHtml(param.optionsBy[parent] || []);
-        });
-        refresh();
-        $$('#mrPresetParams select', body).forEach((select) => { select.onchange = refresh; });
+        presetValues = {};
+        drawPresetParams(preset);
       };
       $('#mrPresetApply').onclick = applyPreset;
     };
+    // the preset's questions: each may depend on the answers above it (its options or
+    // whether it is asked at all); several answers for a 'checks' question
+    let presetValues = {};
+    const presetQuestions = (preset) => {
+      const asked = [];
+      for (const param of preset?.params || []) {
+        const options = typeof param.options === 'function' ? param.options(presetValues) : param.options;
+        if ((param.showIf && !param.showIf(presetValues)) || !options.length) { delete presetValues[param.key]; continue; }
+        if (param.type === 'checks') presetValues[param.key] = (presetValues[param.key] || []).filter((value) => options.some(([option]) => option === value));
+        else if (!options.some(([option]) => option === presetValues[param.key])) presetValues[param.key] = options[0][0];
+        asked.push({ param, options });
+      }
+      return asked;
+    };
+    function drawPresetParams(preset) {
+      const box = $('#mrPresetParams');
+      box.innerHTML = presetQuestions(preset).map(({ param, options }) => (param.type === 'checks'
+        ? `<div class="mr-f wide"><span class="mr-flabel">${escapeHtml(param.label)} <span class="optional">(může být víc, nic = bez poranění)</span></span><div class="mr-checks">${options.map(([value, label]) => `<label class="pw-check"><input type="checkbox" data-preset-check="${param.key}" value="${escapeHtml(value)}"${presetValues[param.key].includes(value) ? ' checked' : ''}> ${escapeHtml(label)}</label>`).join('')}</div></div>`
+        : `<label class="mr-f"><span class="mr-flabel">${escapeHtml(param.label)}</span><select data-preset-param="${param.key}">${options.map(([value, label]) => `<option value="${escapeHtml(value)}"${value === presetValues[param.key] ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select></label>`)).join('');
+      $$('[data-preset-param]', box).forEach((select) => { select.onchange = () => { presetValues[select.dataset.presetParam] = select.value; drawPresetParams(preset); }; });
+      $$('[data-preset-check]', box).forEach((input) => { input.onchange = () => { presetValues[input.dataset.presetCheck] = $$(`[data-preset-check="${input.dataset.presetCheck}"]:checked`, box).map((item) => item.value); drawPresetParams(preset); }; });
+    }
     const isEmpty = (value) => value == null || value === '' || (Array.isArray(value) && !value.filter((item) => (typeof item === 'object' ? Object.values(item).some(Boolean) : item)).length)
       || (typeof value === 'object' && !Array.isArray(value) && !Object.values(value).some(Boolean));
     const same = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
@@ -7484,12 +7499,13 @@
       const preset = presetsOf($('#mrKindSel').value).find((item) => item.key === $('#mrPreset').value);
       if (!preset) return;
       await loadMkn10();
-      const params = Object.fromEntries($$('[data-preset-param]', body).map((select) => [select.dataset.presetParam, select.value]));
+      presetQuestions(preset);
+      const params = { ...presetValues };
       const female = $('#mrSex').value === 'žena';
       const byCode = new Map((mkn10List || []).map((item) => [item.code, item.name]));
       const values = preset.build(params, {
         g: (male, fem) => (female ? fem : male), P: female ? 'Pacientka' : 'Pacient',
-        dx: (code) => (code ? { code, name: byCode.get(code) || '' } : null),
+        dx: (code) => (code ? { code, name: byCode.get(code) || '' } : null), has: (code) => byCode.has(code),
       });
       const current = read().fields;
       let skipped = 0;
