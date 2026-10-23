@@ -7241,7 +7241,7 @@
   async function renderMedicalRecords(arg) {
     document.title = 'Lékařské záznamy · EMS Internal System';
     const view = $('#specialView');
-    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Nemocnice</div><h1>Lékařské záznamy</h1><p>Operační protokoly, propouštěcí a lékařské zprávy a potvrzení o pracovní neschopnosti. Pacient je otevře na odkazu bez přihlášení, nebo je najde podle ID na webu v Pro pacienty → Lékařské záznamy.</p></header><div id="mrBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Nemocnice</div><h1>Lékařské záznamy</h1><p>Lékařské zprávy (od přijetí přes případnou operaci po doporučení), propouštěcí zprávy a potvrzení o pracovní neschopnosti. Pacient je otevře na odkazu bez přihlášení, nebo je najde podle ID na webu v Pro pacienty → Lékařské záznamy.</p></header><div id="mrBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#mrBody');
     try { await mrLoad(); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     if (arg === 'new') return mrForm(body, null);
@@ -7418,14 +7418,18 @@
     loadMkn10();
     const d = existing
       ? { kind: existing.kind, patientName: existing.patientName, patientBirth: existing.patientBirth, departmentId: existing.departmentId, issuedByRole: existing.issuedByRole, fields: { ...existing.fields }, team: (existing.fields._team || []).map((m) => ({ discordId: m.id })) }
-      : (mrDraft || { kind: data.kinds[0].key, patientName: '', patientBirth: '', departmentId: data.departments.length === 1 ? data.departments[0].id : '', issuedByRole: data.issuer?.role || '', fields: {} });
+      : (mrDraft || { kind: data.kinds.find((k) => !k.legacy).key, patientName: '', patientBirth: '', departmentId: data.departments.length === 1 ? data.departments[0].id : '', issuedByRole: data.issuer?.role || '', fields: {} });
     const kindOf = (key) => data.kinds.find((k) => k.key === key) || data.kinds[0];
+    const autoDefaults = {}; // values the form filled in by itself — a preset may still replace them
     const drawFields = (kind) => {
       const k = kindOf(kind);
+      // a new medical report starts as treated without an operation
+      const treatment = k.sections.flatMap((section) => section.fields).find((field) => field.key === 'treatment');
+      if (treatment && !d.fields.treatment) { d.fields.treatment = treatment.options[0]; autoDefaults.treatment = treatment.options[0]; }
       const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
       $('#mrFields').innerHTML = `
         ${k.header.length ? `<fieldset><legend>${escapeHtml(k.label)} — hlavička</legend><div class="mr-field-grid">${k.header.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>` : ''}
-        ${k.sections.map((section, i) => `<fieldset><legend>${roman[i]}. ${escapeHtml(section.title)} <small>(${escapeHtml(section.en)})</small></legend><div class="mr-field-grid">${section.fields.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>`).join('')}`;
+        ${k.sections.filter((section) => !section.when || d.fields[section.when.key] === section.when.value).map((section, i) => `<fieldset${section.when ? ' class="mr-op-section"' : ''}><legend>${roman[i]}. ${escapeHtml(section.title)} <small>(${escapeHtml(section.en)})</small></legend><div class="mr-field-grid">${section.fields.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>`).join('')}`;
     };
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${existing ? `#records/${encodeURIComponent(existing.id)}` : '#records'}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>
@@ -7434,7 +7438,7 @@
           <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.issuedByName)})` : `Ošetřující lékař a podpis: <b>${escapeHtml(data.issuer?.name || '')}</b> <small>(doplněno podle přihlášeného, i s tituly)</small>`}</span><label>Funkce<input id="mrRole" value="${escapeHtml(d.issuedByRole || '')}" placeholder="např. Attending Physician"></label></div>
           <fieldset><legend>Záznam a pacient</legend>
             <div class="mr-field-grid">
-              <label class="mr-f wide"><span class="mr-flabel">Druh záznamu</span><select id="mrKindSel">${data.kinds.map((k) => `<option value="${k.key}"${k.key === d.kind ? ' selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}</select></label>
+              <label class="mr-f wide"><span class="mr-flabel">Druh záznamu</span><select id="mrKindSel">${data.kinds.filter((k) => !k.legacy || k.key === d.kind).map((k) => `<option value="${k.key}"${k.key === d.kind ? ' selected' : ''}>${escapeHtml(k.label)}${k.legacy ? ' (starší druh)' : ''}</option>`).join('')}</select></label>
               <label class="mr-f"><span class="mr-flabel">Jméno a příjmení pacienta <span class="mr-req">*</span></span><input id="mrPatient" value="${escapeHtml(d.patientName || '')}" maxlength="80" placeholder="např. John Smith"></label>
               <label class="mr-f"><span class="mr-flabel">Datum narození</span><input type="date" id="mrBirth" value="${escapeHtml(d.patientBirth || '')}"></label>
               <label class="mr-f"><span class="mr-flabel">Pohlaví <span class="optional">(jen pro tvary slov v textu)</span></span><select id="mrSex"><option value="muž">muž</option><option value="žena"${(d.patientSex || d.fields._sex) === 'žena' ? ' selected' : ''}>žena</option></select></label>
@@ -7489,8 +7493,9 @@
       const asked = [];
       for (const param of preset?.params || []) {
         if (Boolean(param.shared) !== shared) continue;
-        const options = typeof param.options === 'function' ? param.options(values) : param.options;
-        if ((param.showIf && !param.showIf(values)) || !options.length) { delete values[param.key]; continue; }
+        const seen = { ...sharedValues, ...values };
+        const options = typeof param.options === 'function' ? param.options(seen) : param.options;
+        if ((param.showIf && !param.showIf(seen)) || !options.length) { delete values[param.key]; continue; }
         if (param.type === 'checks') values[param.key] = (values[param.key] || []).filter((value) => options.some(([option]) => option === value));
         else if (!options.some(([option]) => option === values[param.key])) values[param.key] = options[0][0];
         asked.push({ param, options });
@@ -7588,7 +7593,7 @@
       for (const [key, value] of Object.entries(values)) {
         if (value == null) continue;
         const clean = Array.isArray(value) ? value.filter(Boolean) : value;
-        if (isEmpty(current[key]) || same(current[key], generated[key])) { d.fields[key] = clean; generated[key] = clean; } else { d.fields[key] = current[key]; skipped += 1; }
+        if (isEmpty(current[key]) || same(current[key], generated[key]) || same(current[key], clean) || same(current[key], autoDefaults[key])) { d.fields[key] = clean; generated[key] = clean; } else { d.fields[key] = current[key]; skipped += 1; }
       }
       for (const [key, value] of Object.entries(current)) if (!(key in values)) d.fields[key] = value;
       drawFields($('#mrKindSel').value);
@@ -7647,7 +7652,10 @@
         ? found.map((item) => `<button type="button" data-mr-hit data-code="${escapeHtml(item.code)}" data-name="${escapeHtml(item.name)}"><b>${escapeHtml(item.code)}</b> ${escapeHtml(item.name)}</button>`).join('')
         : '<p class="mr-icd-none">V MKN-10 nic nenalezeno — zkus jiné slovo (např. „zlomenina předloktí“, „střelná rána stehna“), nebo zadej kód ručně.</p>';
     });
-    form.addEventListener('change', (event) => { if (!event.target.closest('.mr-icd-q')) preview(); });
+    form.addEventListener('change', (event) => {
+      if (event.target.closest('[data-mr-field="treatment"]')) { const draft = read(); Object.assign(d.fields, draft.fields); drawFields(draft.kind); }
+      if (!event.target.closest('.mr-icd-q')) preview();
+    });
     $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); generated = {}; drawFields(draft.kind); drawPreset(draft.kind); preview(); };
     preview();
     $('#mrSave').onclick = async (event) => {

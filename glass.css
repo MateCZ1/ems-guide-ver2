@@ -1018,3 +1018,4 @@ h1 .ph-dept-en { font-size: 16px; }
 .mr-team:empty { display: none; }
 .mr-team-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; max-width: 520px; }
 #mrTeamAdd { justify-self: start; width: auto; }
+#mrFields fieldset.mr-op-section { border-color: color-mix(in srgb, var(--g-accent, #3b82f6) 45%, transparent); }

@@ -28,6 +28,7 @@ const DISPOSITION = [
   'Propuštění do domácí péče (Discharged Home)', 'Hospitalizace (Hospital Admission)', 'Překlad na ICU (Intensive Care Unit)',
   'Překlad na jiné oddělení (Internal Transfer)', 'Propuštění na negativní reverz (Against Medical Advice)', 'Předání jinému zdravotnickému zařízení (Transfer of Care)',
 ];
+const TREATMENT = ['Ambulantně (bez nutnosti operace)', 'Operativně'];
 export const MED_ROUTES = ['IV', 'IM', 'PO', 'SC', 'IO', 'SL', 'IN', 'inhalačně', 'rektálně', 'lokálně'];
 const VITALS = [['bp', 'TK (BP)', 'mmHg', '120/80'], ['hr', 'SF (HR)', '/min', '80'], ['rr', 'DF (RR)', '/min', '16'], ['spo2', 'SpO₂', '%', '98'], ['temp', 'Tělesná teplota', '°C', '36,8'], ['gcs', 'GCS', '/15', '15']];
 
@@ -38,7 +39,7 @@ const VITALS = [['bp', 'TK (BP)', 'mmHg', '120/80'], ['hr', 'SF (HR)', '/min', '
 // meds (table), icd (one diagnosis), icdList (several).
 export const MEDICAL_RECORD_KINDS = {
   report: {
-    label: 'Lékařská zpráva', en: 'Medical Examination & Treatment Report',
+    label: 'Lékařská zpráva', en: 'Medical Examination & Treatment Report', enOperative: 'Medical Examination, Treatment & Operative Report',
     header: [
       { key: 'examAt', label: 'Datum a čas vyšetření', type: 'datetime', required: true },
       { key: 'admission', label: 'Způsob přijetí', type: 'select', options: ADMISSION },
@@ -68,10 +69,29 @@ export const MEDICAL_RECORD_KINDS = {
         { key: 'otherDx', label: 'Vedlejší diagnózy', type: 'icdList', empty: 'Nejsou' },
       ] },
       { title: 'Terapeutický postup', en: 'Treatment', fields: [
+        { key: 'treatment', label: 'Řešeno', type: 'select', options: TREATMENT, required: true },
         { key: 'procedures', label: 'Provedené zákroky', type: 'text', placeholder: 'Chronologický popis léčebných úkonů, výkonů, revizí, sutur…' },
         { key: 'meds', label: 'Farmakoterapie', type: 'meds' },
         { key: 'anesthesia', label: 'Anestezie', type: 'select', options: ANESTHESIA },
         { key: 'course', label: 'Průběh léčby', type: 'text', placeholder: 'Reakce pacienta na léčbu, případné komplikace a aktuální stav.' },
+      ] },
+      // only when the patient was operated on — the former operation report, now part of the record
+      { title: 'Operační výkon', en: 'Operative Report', when: { key: 'treatment', value: TREATMENT[1] }, fields: [
+        { key: 'opAt', label: 'Datum a čas zahájení operace', type: 'datetime', required: true },
+        { key: 'opDuration', label: 'Délka výkonu', type: 'line', placeholder: 'např. 75 min' },
+        { key: 'opUrgency', label: 'Naléhavost', type: 'select', options: ['Plánovaná (elektivní)', 'Akutní', 'Neodkladná (emergentní)'] },
+        { key: 'opProcedure', label: 'Název výkonu', type: 'line', required: true },
+        { key: 'opIndication', label: 'Indikace k výkonu', type: 'text', placeholder: 'Proč se operuje — klinický stav, nálezy, selhání konzervativní léčby…' },
+        { key: 'opPosition', label: 'Poloha pacienta', type: 'line', placeholder: 'např. na zádech' },
+        { key: 'opAtb', label: 'ATB profylaxe', type: 'line', empty: 'Nepodána' },
+        { key: 'opTechnique', label: 'Průběh operace', type: 'text', required: true, placeholder: 'Přístup, postup, ošetření, uzávěr rány…' },
+        { key: 'opFindings', label: 'Peroperační nález', type: 'text' },
+        { key: 'opComplications', label: 'Peroperační komplikace', type: 'line', empty: 'Bez komplikací' },
+        { key: 'opBloodloss', label: 'Krevní ztráta', type: 'line', placeholder: 'např. 150 ml' },
+        { key: 'opTransfusion', label: 'Krevní deriváty', type: 'line', empty: 'Nepodány' },
+        { key: 'opDrains', label: 'Drény', type: 'line', empty: 'Nezavedeny' },
+        { key: 'opSpecimen', label: 'Materiál k histologii', type: 'line', empty: 'Neodeslán' },
+        { key: 'opTransfer', label: 'Překlad po výkonu', type: 'select', options: ['Dospávací pokoj (PACU)', 'JIP / ICU', 'Standardní oddělení', 'Ambulantní propuštění'] },
       ] },
       { title: 'Další postup', en: 'Management Plan', fields: [
         { key: 'plan', label: '', type: 'text', placeholder: 'Plán následné léčby, monitorace, kontrol, konzilií…' },
@@ -86,8 +106,9 @@ export const MEDICAL_RECORD_KINDS = {
       ] },
     ],
   },
+  // merged into "Lékařská zpráva" (section Operační výkon); kept so records issued before still open
   surgery: {
-    label: 'Operační protokol', en: 'Operative Report',
+    label: 'Operační protokol', en: 'Operative Report', legacy: true,
     header: [
       { key: 'opAt', label: 'Datum a čas zahájení operace', type: 'datetime', required: true },
       { key: 'duration', label: 'Délka výkonu', type: 'line', placeholder: 'např. 75 min' },
@@ -200,8 +221,10 @@ export const MEDICAL_RECORD_KINDS = {
     ],
   },
 };
-const kindFields = (kind) => [...kind.header, ...kind.sections.flatMap((section) => section.fields)];
-const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+// a section with `when` (e.g. Operační výkon) counts only when that answer was given
+const sectionShown = (section, fields) => !section.when || fields[section.when.key] === section.when.value;
+const kindFields = (kind, raw = null) => [...kind.header, ...kind.sections.filter((section) => !raw || sectionShown(section, raw)).flatMap((section) => section.fields)];
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
 export function createMedicalRecords(h) {
   const esc = h.escapeHtml;
@@ -312,7 +335,7 @@ export function createMedicalRecords(h) {
     ];
     const lead = r.kind === 'sickleave'
       ? `<p class="mr-lead">Potvrzuji, že pacient/ka <b>${esc(r.patientName || '…')}</b> je od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'} v dočasné pracovní neschopnosti a není schopen/schopna vykonávat své zaměstnání.</p>` : '';
-    const sections = kind.sections.map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${section.fields.map((field) => fieldHtml(field, f[field.key])).join('')}</section>`).join('');
+    const sections = kind.sections.filter((section) => sectionShown(section, f)).map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${section.fields.map((field) => fieldHtml(field, f[field.key])).join('')}</section>`).join('');
     const cancelled = r.cancelledAt ? `Záznam zrušen dne ${day(h.pragueDate(new Date(r.cancelledAt)))}` : '';
     const closedAt = new Date(r.createdAt || Date.now());
     const closed = `${day(h.pragueDate(closedAt))} – ${closedAt.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}`;
@@ -321,7 +344,7 @@ export function createMedicalRecords(h) {
     ${cancelled ? `<div class="ct-void" role="note">${esc(cancelled.toUpperCase())}</div>` : ''}
     <div class="ct-top mr-top"><div class="ct-org">PILLBOX MEDICAL CENTRE<small>Los Santos, San Andreas · Department of ${esc(dept)}</small></div><div class="ct-num">Záznam č.<b>${esc(r.number || 'SAMS-LZ-…')}</b></div></div>
     <h1 class="ct-title">${esc(kind.label)}</h1>
-    <p class="ct-subtitle">${esc(kind.en)}</p>
+    <p class="ct-subtitle">${esc(kind.enOperative && f.treatment === TREATMENT[1] ? kind.enOperative : kind.en)}</p>
     <div class="ct-body">
       <dl class="mr-head">${headerRows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>
       ${lead}
@@ -405,7 +428,7 @@ export function createMedicalRecords(h) {
     const patientBirth = h.isYmd(input.patientBirth) ? input.patientBirth : '';
     const raw = input.fields && typeof input.fields === 'object' ? input.fields : {};
     const fields = {};
-    for (const field of kindFields(MEDICAL_RECORD_KINDS[kind])) {
+    for (const field of kindFields(MEDICAL_RECORD_KINDS[kind], raw)) {
       const value = cleanValue(field, raw[field.key]);
       if (value?.error) return { error: value.error };
       if (strict && field.required && value === undefined) return { error: `Vyplň: ${field.label || 'povinné pole'}.` };
@@ -462,7 +485,7 @@ export function createMedicalRecords(h) {
       ]);
       return h.json({
         ok: true, canIssue: issuable, canDelete: h.isSuperAdmin(session), canConfigure: h.isSuperAdmin(session), isAdmin: admin, me: String(session.sub),
-        kinds: Object.entries(MEDICAL_RECORD_KINDS).map(([key, value]) => ({ key, label: value.label, en: value.en, header: value.header, sections: value.sections })), routes: MED_ROUTES, vitals: VITALS,
+        kinds: Object.entries(MEDICAL_RECORD_KINDS).map(([key, value]) => ({ key, label: value.label, en: value.en, legacy: Boolean(value.legacy), header: value.header, sections: value.sections })), routes: MED_ROUTES, vitals: VITALS,
         records: (results || []).map((row) => { const r = view(row, env, request); return { id: r.id, number: r.number, code: r.code, kind: r.kind, kindLabel: r.kindLabel, patientName: r.patientName, diagnosis: r.diagnosis, departmentName: r.departmentName, issuedByName: r.issuedByName, issuedById: r.issuedById, createdAt: r.createdAt, cancelledAt: r.cancelledAt }; }),
         departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name })),
         issuer: issuable ? { name: await h.issuerName(env, session), role: await h.issuerRole(env, session) } : null,
@@ -501,6 +524,7 @@ export function createMedicalRecords(h) {
       if (!(await canIssue(env, session))) return h.json({ ok: false, error: 'Lékařské záznamy vystavují lékaři (od nastavené hodnosti výš) a vedení.' }, 403);
       const draft = await readDraft(env, session, input, { strict: true });
       if (draft.error) return h.json({ ok: false, error: draft.error }, 400);
+      if (!input.id && MEDICAL_RECORD_KINDS[draft.kind].legacy) return h.json({ ok: false, error: 'Operační protokol je teď součástí lékařské zprávy (Řešeno: operativně).' }, 400);
       const at = nowIso();
       if (input.id) {
         const row = await load(input.id);
@@ -571,7 +595,7 @@ export function createMedicalRecords(h) {
         error = 'Záznam s tímto ID jsme nenašli. Zkontrolujte prosím, že jste ho opsali správně.';
       }
     }
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro pacienty</p><h1>Lékařské záznamy</h1><p class="ph-lead">Operační protokol, propouštěcí zprávu, lékařskou zprávu nebo potvrzení o pracovní neschopnosti otevřete na odkazu, který jste dostali od lékaře — nebo ho najděte podle ID záznamu.</p></div></section>
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Pro pacienty</p><h1>Lékařské záznamy</h1><p class="ph-lead">Lékařskou zprávu (včetně případné operace), propouštěcí zprávu nebo potvrzení o pracovní neschopnosti otevřete na odkazu, který jste dostali od lékaře — nebo ho najděte podle ID záznamu.</p></div></section>
 <section class="ph-section"><div class="ph-wrap ph-narrow">
   <form method="get" action="/zaznam" class="ph-card ph-form ph-inline-form ph-lookup">
     <p><b>Máte ID záznamu?</b> Najdete ho v patičce dokumentu nebo vám ho sdělil lékař.</p>

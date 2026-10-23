@@ -353,12 +353,15 @@
     condition: ['Stabilní', 'Nestabilní', 'Kritický'], consciousness: ['Při vědomí', 'Somnolence', 'Sopor', 'Bezvědomí'],
     anesthesia: ['Neprovedena', 'Lokální', 'Analgosedace', 'Regionální (svodná)', 'Celková'], urgency: ['Plánovaná (elektivní)', 'Akutní', 'Neodkladná (emergentní)'],
     transferTo: ['Ambulantní propuštění', 'Standardní oddělení', 'Dospávací pokoj (PACU)', 'JIP / ICU'],
+    opUrgency: ['Plánovaná (elektivní)', 'Akutní', 'Neodkladná (emergentní)'], opTransfer: ['Ambulantní propuštění', 'Standardní oddělení', 'Dospávací pokoj (PACU)', 'JIP / ICU'],
+    treatment: ['Ambulantně (bez nutnosti operace)', 'Operativně'],
     disposition: [dispoValue('home'), dispoValue('admit'), dispoValue('icu')],
   };
-  const LISTS = ['bloodloss', 'transfusion', 'drains', 'specimen', 'complications', 'atb', 'position'];
+  const LISTS = ['bloodloss', 'transfusion', 'drains', 'specimen', 'complications', 'atb', 'position', 'opBloodloss', 'opTransfusion', 'opDrains', 'opSpecimen', 'opComplications', 'opAtb', 'opPosition', 'opDuration'];
   const DISPO_SENTENCE = /(propuštěna? do domácího ošetřování|Indikována hospitalizace k observaci|přeložena? na jednotku intenzivní péče)/;
   const rank = (key, value) => (RANKS[key] || []).indexOf(value);
-  const splitSentences = (text) => String(text || '').split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
+  // a new sentence starts with a capital letter — so "a. femoralis" or "cca 300 ml." don't split
+  const splitSentences = (text) => String(text || '').split(/(?<=[.!?])\s+(?=[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ0-9])/).map((part) => part.trim()).filter(Boolean);
   const joinSentences = (texts) => { const seen = new Set(); return texts.flatMap(splitSentences).filter((x) => !seen.has(x) && seen.add(x)).join(' '); };
   const dxCode = (dx) => (dx && (dx.code || dx.name) ? dx.code || dx.name : '');
   function mergeInjuries(outputs) {
@@ -378,8 +381,8 @@
       else if (key === 'orientation') out[key] = values.reduce((acc, v) => acc.filter((x) => v.includes(x)));
       else if (key === 'vitals') out[key] = worstBy('condition').vitals || values[0];
       else if (key === 'meds') { const seen = new Set(); out[key] = values.flat().filter((m) => m && !seen.has(m.name) && seen.add(m.name)); }
-      else if (key === 'technique') { const seen = new Set(); out[key] = values.flatMap((v) => v.split(/\n{2,}/)).filter((x) => !seen.has(x) && seen.add(x)).join('\n\n'); }
-      else if (key === 'procedure') out[key] = [...new Set(values)].join('; ');
+      else if (key === 'technique' || key === 'opTechnique') { const seen = new Set(); out[key] = values.flatMap((v) => v.split(/\n{2,}/)).filter((x) => !seen.has(x) && seen.add(x)).join('\n\n'); }
+      else if (key === 'procedure' || key === 'opProcedure') out[key] = [...new Set(values)].join('; ');
       else if (LISTS.includes(key)) out[key] = [...new Set(values)].join(', ');
       else if (key === 'outcome') out[key] = values.find((v) => /^Předán/.test(v)) || values[0];
       else if (key === 'summary') out[key] = joinSentences(list.map((o) => (topDispo.includes(o) ? o.summary : splitSentences(o.summary).filter((x) => !DISPO_SENTENCE.test(x)).join(' '))));
@@ -399,22 +402,49 @@
   }
   window.EMS_MR_MERGE = mergeInjuries;
 
+  // ---------- the operation inside the medical report ----------
+  // "Řešeno" is asked once per record; when operated on, the injuries also fill
+  // the report's Operační výkon section (the former operation report)
+  const TREATMENT_VALUE = { ambulant: 'Ambulantně (bez nutnosti operace)', operative: 'Operativně' };
+  const TREAT = { key: 'treat', shared: true, label: 'Řešeno', options: [['ambulant', 'ambulantně (bez operace)'], ['operative', 'operativně – pacient byl operován']] };
+  const operated = (p) => p.treat === 'operative';
+  const whenOperated = (param) => ({ ...param, showIf: (p) => operated(p) && (!param.showIf || param.showIf(p)) });
+  const OP_PARAMS = [whenOperated(TRANSFUSION), whenOperated(COMPLICATIONS), whenOperated(LOSS)];
+  // an operation preset's output → the report's Operační výkon fields
+  const toReportOp = (op) => ({
+    mainDx: op.preDx, otherDx: op.preOther, opUrgency: op.urgency, opIndication: op.indication, opProcedure: op.procedure, anesthesia: op.anesthesia,
+    opPosition: op.position, opAtb: op.atb, opTechnique: op.technique, opFindings: op.findings, opComplications: op.complications, opBloodloss: op.bloodloss,
+    opTransfusion: op.transfusion, opDrains: op.drains, opSpecimen: op.specimen, opTransfer: op.transferTo, meds: op.meds, plan: op.plan, summary: op.summary,
+  });
+  function withOperation(report, op, c) {
+    if (!op) return { ...report, treatment: TREATMENT_VALUE.ambulant };
+    const out = mergeInjuries([report, toReportOp(op)]);
+    out.treatment = TREATMENT_VALUE.operative;
+    out.procedures = splitSentences(out.procedures).map((x) => (/^Indikována akutní operace/.test(x) ? 'Provedena operace – viz oddíl Operační výkon.' : x)).join(' ');
+    out.disposition = op.transferTo === 'JIP / ICU' ? dispoValue('icu') : op.transferTo === 'Ambulantní propuštění' ? report.disposition : (rank('disposition', report.disposition) > 0 ? report.disposition : dispoValue('admit'));
+    // the admission part without "operation indicated" / where the patient went — the operation tells that
+    out.summary = joinSentences([splitSentences(report.summary).filter((x) => !/^Indikována akutní operační revize/.test(x) && !DISPO_SENTENCE.test(x)).join(' '), op.summary]);
+    out.outcome = c.g('Operován', 'Operována');
+    out.advice = 'Další doporučení budou součástí propouštěcí zprávy.';
+    return out;
+  }
+
   window.EMS_MR_PRESETS = {
     report: [
       {
         key: 'gunshot', label: 'Střelné poranění',
         params: [...injuryParams([{ key: 'weapon', label: 'Zbraň', options: [['pistol', 'pistole'], ['rifle', 'puška'], ['shotgun', 'brokovnice']] },
           { key: 'canal', label: 'Kulka', options: [['through', 'kulka prošla skrz (vstup i výstup)'], ['retained', 'kulka zůstala v těle'], ['graze', 'jen škrábnutí kulkou']] }]),
-          { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda'], ['', 'neuvedeno']] }, DISPO],
-        build: (p, c) => penetratingReport(p, c, 'gunshot'),
+          { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda'], ['', 'neuvedeno']] }, DISPO, TREAT, ...OP_PARAMS],
+        build: (p, c) => withOperation(penetratingReport(p, c, 'gunshot'), operated(p) ? penetratingOperation({ ...p, bullet: p.canal === 'retained' ? 'removed' : 'none' }, c, 'gunshot') : null, c),
       },
       {
         key: 'stab', label: 'Bodné / řezné poranění',
-        params: [...injuryParams([]), { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda / pracovní úraz'], ['self', 'sebepoškození']] }, DISPO],
+        params: [...injuryParams([]), { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda / pracovní úraz'], ['self', 'sebepoškození']] }, DISPO, TREAT, ...OP_PARAMS],
         build(p, c) {
           const out = penetratingReport(p, c, 'stab');
           if (p.cause === 'self') out.plan = `${out.plan} Před propuštěním psychiatrické konzilium.`;
-          return out;
+          return withOperation(out, operated(p) ? penetratingOperation(p, c, 'stab') : null, c);
         },
       },
       {
@@ -422,8 +452,13 @@
         params: [BONE_REGION, FRACTURE, SIDE, OPEN, { key: 'disl', label: 'Kost', options: [['no', 'na svém místě'], ['yes', 'posunutá, končetina je zdeformovaná']] },
           { key: 'nv', label: 'Prsty / končetina pod zlomeninou', options: [['no', 'teplé, citlivé, hýbe s nimi'], ['yes', 'studené, bledé nebo necitlivé']], showIf: (p) => p.boneRegion !== 'trunk' },
           { key: 'comp', label: 'Otok', options: [['no', 'běžný'], ['yes', 'tvrdý, napjatý, silně bolí (kompartment)']], showIf: (p) => p.boneRegion !== 'trunk' },
-          { key: 'care', label: 'Ošetření', options: (p) => [['cast', 'sádra / dlaha'], ...(p.disl === 'yes' ? [['reduction', 'narovnání kosti + sádra']] : []), ['surgery', 'nutná operace']] }, DISPO],
+          { key: 'care', label: 'Ošetření', options: (p) => [['cast', 'sádra / dlaha'], ...(p.disl === 'yes' ? [['reduction', 'narovnání kosti + sádra']] : []), ['surgery', 'nutná operace']], showIf: (p) => !operated(p) }, DISPO, TREAT,
+          whenOperated({ key: 'implant', label: 'Čím byla kost spojena', options: [['plate', 'destička a šrouby'], ['nail', 'hřeb do kosti'], ['wires', 'dráty'], ['external', 'vnější fixátor (tyče zvenku)']] }), whenOperated(COMPLICATIONS)],
         build(p, c) {
+          if (operated(p)) return withOperation(this.reportOnly({ ...p, care: 'surgery' }, c), window.EMS_MR_PRESETS.surgery.find((x) => x.key === 'osteosynthesis').build(p, c), c);
+          return this.reportOnly(p, c);
+        },
+        reportOnly(p, c) {
           const f = boneOf(p); const where = `${f.gen}${sideText(p)}`;
           const open = p.open === 'open'; const nv = f.limb && p.nv === 'yes'; const comp = f.limb && p.comp === 'yes';
           const surgery = open || p.care === 'surgery' || comp || nv;
@@ -479,8 +514,11 @@
       },
       {
         key: 'laceration', label: 'Tržná rána – sutura',
-        params: [REGION, PART, SIDE, { key: 'bleed', label: 'Krvácení', options: [['none', 'nekrvácí'], ['capillary', 'mírně prosakuje'], ['venous', 'stále teče tmavá krev (žilní)']] }, CONTAM, { key: 'stitches', label: 'Počet stehů', options: [['3', '3'], ['5', '5'], ['8', '8'], ['12', '12']] }],
+        params: [REGION, PART, SIDE, { key: 'bleed', label: 'Krvácení', options: [['none', 'nekrvácí'], ['capillary', 'mírně prosakuje'], ['venous', 'stále teče tmavá krev (žilní)']] }, CONTAM, { key: 'stitches', label: 'Počet stehů', options: [['3', '3'], ['5', '5'], ['8', '8'], ['12', '12']] }, TREAT, whenOperated(COMPLICATIONS)],
         build(p, c) {
+          return withOperation(this.reportOnly(p, c), operated(p) ? penetratingOperation(p, c, 'wound') : null, c);
+        },
+        reportOnly(p, c) {
           const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           return {
             admission: 'Samostatný příchod', chief: `Tržná rána ${where}.`,
@@ -705,4 +743,51 @@
       { key: 'illness', label: 'Akutní onemocnění', params: [], build: () => ({ cause: 'Nemoc', outings: 'Povoleny', regime: 'Klidový režim, dostatek tekutin, léčba dle doporučení lékaře.' }) },
     ],
   };
+
+  // operations that are not an injury (appendicitis, ruptured spleen, chest drain) — in the
+  // medical report with a short admission part; the operation preset writes Operační výkon
+  const surgeryPreset = (key) => window.EMS_MR_PRESETS.surgery.find((x) => x.key === key);
+  const admission = (c, extra) => ({ consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'], ...extra });
+  window.EMS_MR_PRESETS.report.push(
+    {
+      key: 'appendicitis', label: 'Zánět slepého střeva (operace)', params: [...surgeryPreset('appendectomy').params, DISPO],
+      build(p, c) {
+        return withOperation(admission(c, {
+          admission: 'Samostatný příchod', chief: 'Bolest břicha v pravém podbřišku.',
+          hpi: `${c.P} udává bolest břicha trvající od včerejška, zpočátku kolem pupku, nyní v pravém podbřišku, nechutenství, nauzea, teplota do 38 °C.`,
+          condition: 'Stabilní', vitals: { bp: '125/80', hr: '96', rr: '18', spo2: '98', temp: '38,1', gcs: '15' },
+          local: 'Břicho měkké, palpačně citlivé v pravém podbřišku, McBurneyův bod bolestivý, Blumbergův příznak pozitivní.',
+          tests: 'Krevní obraz, CRP, SONO břicha.', results: 'Leukocytóza, elevace CRP, sonograficky ztluštělý nestlačitelný apendix.',
+          course: 'Pooperační průběh bez komplikací.', disposition: dispoValue('admit'),
+        }), surgeryPreset('appendectomy').build(p, c), c);
+      },
+    },
+    {
+      key: 'spleen', label: 'Poranění sleziny (laparotomie)', params: [...surgeryPreset('splenectomy').params, DISPO],
+      build(p, c) {
+        const cause = { blunt: 'tupém poranění břicha', stab: 'bodném poranění břicha', gunshot: 'střelném poranění břicha' }[p.cause];
+        return withOperation(admission(c, {
+          admission: 'EMS', chief: `Poranění břicha po ${cause}.`,
+          hpi: `${c.P} ${c.g('přivezen', 'přivezena')} posádkou EMS po ${cause}, udává bolest levého podžebří, při přijetí bledost a tachykardie.`,
+          condition: 'Nestabilní', vitals: { bp: '88/52', hr: '124', rr: '24', spo2: '95', temp: '36,2', gcs: '15' },
+          local: 'Břicho v levém podžebří bolestivé, défense musculaire.', tests: 'FAST, krevní obraz, krevní skupina, CT břicha.',
+          results: 'FAST pozitivní, volná tekutina v levém subfreniu, CT prokazuje rupturu sleziny s hemoperitoneem.', course: 'Po operaci a podání krevních derivátů stabilizace oběhu.',
+          disposition: dispoValue('icu'),
+        }), surgeryPreset('splenectomy').build(p, c), c);
+      },
+    },
+    {
+      key: 'chestdrain', label: 'Pneumotorax / hemotorax (hrudní drenáž)', params: [...surgeryPreset('chestdrain').params, DISPO],
+      build(p, c) {
+        const label = { ptx: 'pneumotorax', htx: 'hemotorax', hptx: 'hemopneumotorax' }[p.kind];
+        return withOperation(admission(c, {
+          admission: 'EMS', chief: `Dušnost, podezření na ${label}${sideText(p)}.`,
+          hpi: `${c.P} ${c.g('přivezen', 'přivezena')} pro náhle vzniklou dušnost a bolest na hrudi po úrazu hrudníku.`,
+          condition: 'Nestabilní', vitals: { bp: '118/74', hr: '112', rr: '28', spo2: '88', temp: '36,6', gcs: '15' },
+          local: `Oslabené dýchání${sideText(p)}, ${p.kind === 'ptx' ? 'hypersonorní' : 'zkrácený'} poklep.`, tests: 'eFAST, RTG hrudníku.',
+          results: `eFAST a RTG potvrzují ${label}${sideText(p)}.`, course: 'Po zavedení drénu ústup dušnosti, zlepšení saturace.', disposition: dispoValue('admit'),
+        }), surgeryPreset('chestdrain').build(p, c), c);
+      },
+    },
+  );
 })();

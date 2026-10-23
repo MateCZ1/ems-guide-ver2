@@ -7,8 +7,8 @@ import { READER, ADMIN, SUPER, makeEnv, login, call } from './support/real-worke
 
 const publicGet = async (ctx, path) => worker.fetch(new Request(`https://ems.test${path}`), ctx.env, { waitUntil() {} });
 const surgery = (extra = {}) => ({
-  kind: 'surgery', patientName: 'John Smith', patientBirth: '1990-04-02',
-  fields: { opAt: '2026-10-20T14:30', preDx: { code: 'K35.8', name: 'Akutní apendicitida, jiná a NS' }, procedure: 'Laparoskopická apendektomie', technique: 'Bez komplikací.\n\nRána uzavřena.', meds: [{ name: 'Cefazolin', dose: '2 g', route: 'IV' }] },
+  kind: 'report', patientName: 'John Smith', patientBirth: '1990-04-02',
+  fields: { examAt: '2026-10-20T13:10', mainDx: { code: 'K35.8', name: 'Akutní apendicitida, jiná a NS' }, treatment: 'Operativně', opAt: '2026-10-20T14:30', opProcedure: 'Laparoskopická apendektomie', opTechnique: 'Bez komplikací.\n\nRána uzavřena.', meds: [{ name: 'Cefazolin', dose: '2 g', route: 'IV' }] },
   ...extra,
 });
 
@@ -18,7 +18,7 @@ test('lékařský záznam: vystaví vedení, pacient ho otevře na odkazu i podl
   const admin = await login(ctx, '100', ADMIN);
   const reader = await login(ctx, '2', READER); // EMT
 
-  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', surgery({ fields: { opAt: '2026-10-20T14:30' } }))).status, 400, 'povinná pole');
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', surgery({ fields: { examAt: '2026-10-20T13:10', treatment: 'Operativně', opAt: '2026-10-20T14:30' } }))).status, 400, 'povinná pole');
   const issued = await call(ctx, admin, 'POST', '/api/medical-records', surgery());
   assert.equal(issued.status, 200);
   assert.match(issued.body.number, /^SAMS-LZ-\d{4}-001$/);
@@ -35,13 +35,14 @@ test('lékařský záznam: vystaví vedení, pacient ho otevře na odkazu i podl
   // public: the link and the ID, without logging in
   const token = issued.body.publicUrl.split('/zaznam/')[1];
   const page = await (await publicGet(ctx, `/zaznam/${token}`)).text();
-  assert.match(page, /Operační protokol/);
+  assert.match(page, /Lékařská zpráva/);
+  assert.match(page, /Medical Examination, Treatment &amp; Operative Report/);
   assert.match(page, /John Smith/);
   assert.match(page, /Laparoskopická apendektomie/);
   assert.match(page, /MKN-10: <b>K35\.8<\/b>/);
   assert.match(page, /20\.10\.2026 – 14:30/);
   assert.match(page, /<td>Cefazolin<\/td><td>2 g<\/td><td>IV<\/td>/);
-  assert.match(page, /I\. PŘEDOPERAČNÍ DIAGNÓZA/);
+  assert.match(page, /VI\. OPERAČNÍ VÝKON/);
   const found = await publicGet(ctx, `/zaznam?kod=${issued.body.code.toLowerCase()}`);
   assert.equal(found.status, 303);
   assert.equal(found.headers.get('location'), `/zaznam/${token}`);
@@ -86,7 +87,7 @@ test('lékařský záznam: od nastavené hodnosti výš vystaví i zaměstnanec,
 test('lékařský záznam: kód MKN-10 musí mít správný tvar, vitální funkce a zaškrtnutí se propíšou', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
-  const base = { kind: 'report', patientName: 'Mark Steele', fields: { examAt: '2026-10-21T09:05', mainDx: { code: 'S06.0', name: 'Otřes mozku (komoce)' } } };
+  const base = { kind: 'report', patientName: 'Mark Steele', fields: { examAt: '2026-10-21T09:05', treatment: 'Ambulantně (bez nutnosti operace)', mainDx: { code: 'S06.0', name: 'Otřes mozku (komoce)' } } };
   assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', { ...base, fields: { ...base.fields, mainDx: { code: 'otres', name: 'x' } } })).status, 400);
   const saved = await call(ctx, admin, 'POST', '/api/medical-records', { ...base, fields: { ...base.fields, vitals: { bp: '130/85', hr: '92' }, orientation: ['Osobou', 'Časem', 'nesmysl'], disposition: 'Hospitalizace (Hospital Admission)', otherDx: [{ code: 'S01.0', name: 'Otevřená rána vlasaté části hlavy' }] } });
   assert.equal(saved.status, 200);
@@ -112,4 +113,20 @@ test('lékařský záznam: zúčastnění lékaři ze seznamu zaměstnanců, s t
   const detail = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${saved.body.id}`)).body;
   assert.equal(detail.record.fields._team.length, 2, 'bez duplicit a bez neznámých');
   assert.match(detail.html, /<dt>Zúčastnění lékaři<\/dt><dd>Dr\. Carla Chief, MD<br>Diego Ramirez<\/dd>/);
+});
+
+test('lékařská zpráva: operace je její součást — ambulantně bez oddílu Operační výkon, operační protokol už nejde vystavit nový', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const base = { kind: 'report', patientName: 'Mark Steele', fields: { examAt: '2026-10-21T09:05', mainDx: { code: 'S06.0', name: 'Otřes mozku' } } };
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', base)).status, 400, 'Řešeno je povinné');
+  const ambulant = await call(ctx, admin, 'POST', '/api/medical-records', { ...base, fields: { ...base.fields, treatment: 'Ambulantně (bez nutnosti operace)', opProcedure: 'nemá se uložit' } });
+  assert.equal(ambulant.status, 200);
+  const detail = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${ambulant.body.id}`)).body;
+  assert.equal(detail.record.fields.opProcedure, undefined);
+  assert.doesNotMatch(detail.html, /OPERAČNÍ VÝKON/);
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', { ...base, fields: { ...base.fields, treatment: 'Operativně' } })).status, 400, 'operace chce název a průběh');
+  const old = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'surgery', patientName: 'X Y', fields: { opAt: '2026-10-20T14:30', preDx: { code: 'K35.8' }, procedure: 'A', technique: 'B' } });
+  assert.equal(old.status, 400);
+  assert.match(old.body.error, /součástí lékařské zprávy/);
 });
