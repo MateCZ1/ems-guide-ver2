@@ -951,3 +951,5 @@ h1 .ph-dept-en { font-size: 16px; }
 .pw-title-legend dl div { display: grid; grid-template-columns: 62px 1fr; gap: 8px; }
 .pw-title-legend dt { font-weight: 700; color: var(--g-ink, var(--ink)); }
 .pw-title-legend dd { margin: 0; color: var(--g-ink-2, var(--ink-2)); }
+.pw-title-where { display: inline-block; margin-left: 4px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; background: var(--g-hover, rgba(127, 127, 127, .12)); color: var(--g-muted, var(--muted)); }
+.pw-title-where.before { background: var(--g-accent-soft, rgba(20, 99, 255, .12)); color: var(--g-accent, var(--accent)); }
