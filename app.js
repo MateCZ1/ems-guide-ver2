@@ -7417,7 +7417,7 @@
     }
     loadMkn10();
     const d = existing
-      ? { kind: existing.kind, patientName: existing.patientName, patientBirth: existing.patientBirth, departmentId: existing.departmentId, issuedByRole: existing.issuedByRole, fields: { ...existing.fields } }
+      ? { kind: existing.kind, patientName: existing.patientName, patientBirth: existing.patientBirth, departmentId: existing.departmentId, issuedByRole: existing.issuedByRole, fields: { ...existing.fields }, team: (existing.fields._team || []).map((m) => ({ discordId: m.id, role: m.role })) }
       : (mrDraft || { kind: data.kinds[0].key, patientName: '', patientBirth: '', departmentId: data.departments.length === 1 ? data.departments[0].id : '', issuedByRole: data.issuer?.role || '', fields: {} });
     const kindOf = (key) => data.kinds.find((k) => k.key === key) || data.kinds[0];
     const drawFields = (kind) => {
@@ -7441,6 +7441,10 @@
               <label class="mr-f wide"><span class="mr-flabel">Oddělení</span><select id="mrDept"><option value="">Emergency Medicine (bez oddělení)</option>${data.departments.map((dep) => `<option value="${escapeHtml(dep.id)}"${dep.id === d.departmentId ? ' selected' : ''}>${escapeHtml(dep.name)}</option>`).join('')}</select></label>
             </div>
           </fieldset>
+          <fieldset><legend>Zúčastněný personál <small>(další lékaři a personál u zákroku – nepovinné)</small></legend>
+            <div class="mr-team" id="mrTeam"></div>
+            <button type="button" class="btn ghost small" id="mrTeamAdd">+ Přidat člena týmu</button>
+          </fieldset>
           <fieldset id="mrPresetBox" class="mr-preset"></fieldset>
           <div id="mrFields"></div>
           <p class="content-editor-error" id="mrError" role="alert" hidden></p>
@@ -7449,6 +7453,14 @@
         <div class="ct-sheet-wrap ct-preview" id="mrPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
       </div>`;
     drawFields(d.kind);
+    // zúčastněný personál: employees from the roster, each with a role
+    const teamRow = (member = {}) => `<div class="mr-team-row">
+      <select class="mr-team-who" aria-label="Zaměstnanec"><option value="">— vyber zaměstnance —</option>${(data.staff || []).map((person) => `<option value="${escapeHtml(person.discordId)}"${person.discordId === member.discordId ? ' selected' : ''}>${escapeHtml(person.name)}${person.callsign ? ` (${escapeHtml(person.callsign)})` : ''}</option>`).join('')}</select>
+      <select class="mr-team-role" aria-label="Role">${(data.teamRoles || []).map((role) => `<option${role === member.role ? ' selected' : ''}>${escapeHtml(role)}</option>`).join('')}</select>
+      <button type="button" class="btn ghost small" data-team-remove aria-label="Odebrat">×</button></div>`;
+    $('#mrTeam').innerHTML = (d.team || []).map(teamRow).join('');
+    $('#mrTeamAdd').onclick = () => { $('#mrTeam').insertAdjacentHTML('beforeend', teamRow()); $('#mrTeam .mr-team-row:last-child .mr-team-who').focus(); };
+    $('#mrTeam').addEventListener('click', (event) => { if (event.target.closest('[data-team-remove]')) { event.target.closest('.mr-team-row').remove(); preview(); } });
     // předvolby: the text writes itself from a common situation and a few answers;
     // several injuries can go into one record (the first is the main one)
     const presetsOf = (kind) => (window.EMS_MR_PRESETS || {})[kind] || [];
@@ -7588,7 +7600,8 @@
     const read = () => {
       const fields = {};
       $$('#mrFields [data-mr-field]', body).forEach((box) => { fields[box.dataset.mrField] = mrReadField(box); });
-      const draft = { id: existing?.id || '', kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, patientSex: $('#mrSex').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields };
+      const team = $$('#mrTeam .mr-team-row', body).map((row) => ({ discordId: $('.mr-team-who', row).value, role: $('.mr-team-role', row).value })).filter((member) => member.discordId);
+      const draft = { id: existing?.id || '', team, kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, patientSex: $('#mrSex').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields };
       if (!existing) mrDraft = draft;
       return draft;
     };

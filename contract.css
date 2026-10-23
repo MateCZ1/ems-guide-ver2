@@ -241,3 +241,4 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .mr-closing { display: grid; gap: 1.2mm; font: 9pt/1.4 Arial, sans-serif; }
 .mr-closing span { color: #555; }
 .mr-confidential { margin-top: 6mm; text-align: center; color: #5a6275; font: italic 8pt/1.5 Arial, sans-serif; break-inside: avoid; }
+.mr-role { color: #5a6275; font-size: 8.5pt; }

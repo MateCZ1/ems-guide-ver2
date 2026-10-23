@@ -1014,3 +1014,8 @@ h1 .ph-dept-en { font-size: 16px; }
 .mr-preset-meds .mr-checks .optional { color: var(--g-muted, var(--muted)); font-size: 11.5px; }
 .mr-meds-all { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .mr-meds-all input { flex: none; width: 16px; height: 16px; min-width: 0; margin: 0; padding: 0; }
+.mr-team { display: grid; gap: 6px; margin-bottom: 8px; }
+.mr-team:empty { display: none; }
+.mr-team-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto; gap: 6px; }
+@media (max-width: 560px) { .mr-team-row { grid-template-columns: 1fr auto; } .mr-team-row .mr-team-role { grid-column: 1; } }
+#mrTeamAdd { justify-self: start; width: auto; }
