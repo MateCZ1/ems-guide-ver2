@@ -1016,6 +1016,5 @@ h1 .ph-dept-en { font-size: 16px; }
 .mr-meds-all input { flex: none; width: 16px; height: 16px; min-width: 0; margin: 0; padding: 0; }
 .mr-team { display: grid; gap: 6px; margin-bottom: 8px; }
 .mr-team:empty { display: none; }
-.mr-team-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto; gap: 6px; }
-@media (max-width: 560px) { .mr-team-row { grid-template-columns: 1fr auto; } .mr-team-row .mr-team-role { grid-column: 1; } }
+.mr-team-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; max-width: 520px; }
 #mrTeamAdd { justify-self: start; width: auto; }

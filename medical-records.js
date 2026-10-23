@@ -29,10 +29,6 @@ const DISPOSITION = [
   'Překlad na jiné oddělení (Internal Transfer)', 'Propuštění na negativní reverz (Against Medical Advice)', 'Předání jinému zdravotnickému zařízení (Transfer of Care)',
 ];
 export const MED_ROUTES = ['IV', 'IM', 'PO', 'SC', 'IO', 'SL', 'IN', 'inhalačně', 'rektálně', 'lokálně'];
-// who else took part (picked from the roster): the role printed next to the name
-export const TEAM_ROLES = ['Spoluošetřující lékař', 'Asistence', 'Anesteziolog', 'Instrumentace', 'Sestra', 'Konzultace', 'Záchranář (EMS)'];
-// on an operation report the team fills these header fields when they are left empty
-const TEAM_HEADER = { assistants: 'Asistence', anesthesiologist: 'Anesteziolog', scrub: 'Instrumentace' };
 const VITALS = [['bp', 'TK (BP)', 'mmHg', '120/80'], ['hr', 'SF (HR)', '/min', '80'], ['rr', 'DF (RR)', '/min', '16'], ['spo2', 'SpO₂', '%', '98'], ['temp', 'Tělesná teplota', '°C', '36,8'], ['gcs', 'GCS', '/15', '15']];
 
 // The structure of each kind. `header` fields sit in the box under the title
@@ -309,13 +305,10 @@ export function createMedicalRecords(h) {
       ['Číslo zdravotnického záznamu', esc(r.number || 'přidělí se při vystavení')],
       ['Jméno pacienta', `<b>${esc(r.patientName || '…')}</b>`],
       ['Datum narození / věk', h.isYmd(r.patientBirth) ? `${esc(day(r.patientBirth))}${age != null && age >= 0 ? ` / ${age} let` : ''}` : emptyHtml({ empty: 'Nezjištěno' })],
-      ...kind.header.map((field) => {
-        const fromTeam = r.kind === 'surgery' && TEAM_HEADER[field.key] && !f[field.key] ? team.filter((m) => m.role === TEAM_HEADER[field.key]).map((m) => m.name).join(', ') : '';
-        return [field.label, valueHtml(field, f[field.key]) || esc(fromTeam) || emptyHtml(field)];
-      }),
+      ...kind.header.map((field) => [field.label, valueHtml(field, f[field.key]) || emptyHtml(field)]),
       [r.kind === 'surgery' ? 'Operatér' : 'Ošetřující lékař', esc(r.issuedByName || '')],
       ['Oddělení', esc(r.departmentName || 'Emergency Medicine')],
-      ...(team.length ? [['Zúčastněný personál', team.map((m) => `${esc(m.name)} <span class="mr-role">(${esc(m.role)})</span>`).join('<br>')]] : []),
+      ...(team.length ? [['Zúčastnění lékaři', team.map((m) => esc(m.name)).join('<br>')]] : []),
     ];
     const lead = r.kind === 'sickleave'
       ? `<p class="mr-lead">Potvrzuji, že pacient/ka <b>${esc(r.patientName || '…')}</b> je od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'} v dočasné pracovní neschopnosti a není schopen/schopna vykonávat své zaměstnání.</p>` : '';
@@ -418,15 +411,12 @@ export function createMedicalRecords(h) {
       if (strict && field.required && value === undefined) return { error: `Vyplň: ${field.label || 'povinné pole'}.` };
       if (value !== undefined) fields[field.key] = value;
     }
-    // other staff who took part, picked from the roster (names with their titles, resolved here)
-    const picked = (Array.isArray(input.team) ? input.team : []).slice(0, 12)
-      .map((m) => ({ id: String(m?.discordId || ''), role: TEAM_ROLES.includes(m?.role) ? m.role : TEAM_ROLES[0] })).filter((m) => m.id);
-    if (picked.length) {
-      const ids = [...new Set(picked.map((m) => m.id))];
+    // other doctors who took part, picked from the roster (names with their titles, resolved here)
+    const ids = [...new Set((Array.isArray(input.team) ? input.team : []).slice(0, 12).map((m) => String(m?.discordId || '')).filter(Boolean))];
+    if (ids.length) {
       const { results } = await env.DB.prepare(`SELECT m.discord_id, m.full_name, t.title_before, t.title_after FROM roster_members m LEFT JOIN person_titles t ON t.discord_id = m.discord_id WHERE m.active = 1 AND m.discord_id IN (${ids.map((_, i) => `?${i + 1}`).join(', ')})`).bind(...ids).all();
       const names = new Map((results || []).map((row) => [String(row.discord_id), `${row.title_before ? `${row.title_before} ` : ''}${row.full_name}${row.title_after ? `, ${row.title_after}` : ''}`]));
-      const seen = new Set();
-      const team = picked.filter((m) => names.has(m.id) && !seen.has(`${m.id}|${m.role}`) && seen.add(`${m.id}|${m.role}`)).map((m) => ({ id: m.id, name: names.get(m.id), role: m.role }));
+      const team = ids.filter((id) => names.has(id)).map((id) => ({ id, name: names.get(id) }));
       if (team.length) fields._team = team;
     }
     // the patient's sex only shapes the generated wording ("přijat" / "přijata")
@@ -476,7 +466,6 @@ export function createMedicalRecords(h) {
         records: (results || []).map((row) => { const r = view(row, env, request); return { id: r.id, number: r.number, code: r.code, kind: r.kind, kindLabel: r.kindLabel, patientName: r.patientName, diagnosis: r.diagnosis, departmentName: r.departmentName, issuedByName: r.issuedByName, issuedById: r.issuedById, createdAt: r.createdAt, cancelledAt: r.cancelledAt }; }),
         departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name })),
         issuer: issuable ? { name: await h.issuerName(env, session), role: await h.issuerRole(env, session) } : null,
-        teamRoles: TEAM_ROLES,
         staff: issuable ? ((await env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY full_name COLLATE NOCASE').all()).results || []).map((row) => ({ discordId: String(row.discord_id), name: row.full_name, callsign: row.tag ? `${row.tag}-${row.number}` : '' })) : [],
         rule: { minPositionId: rule.min?.id || '', minPositionName: rule.min?.name || '', positions: h.isSuperAdmin(session) ? rule.positions.map((p) => ({ id: p.id, name: p.name })) : [] },
       });

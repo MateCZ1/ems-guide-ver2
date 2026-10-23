@@ -100,20 +100,16 @@ test('lékařský záznam: kód MKN-10 musí mít správný tvar, vitální funk
   assert.equal((await call(ctx, admin, 'GET', '/api/medical-records?q=S06.0')).body.records.length, 1);
 });
 
-test('lékařský záznam: zúčastněný personál ze seznamu zaměstnanců, s tituly; u operace doplní asistenci a anesteziologa', async () => {
+test('lékařský záznam: zúčastnění lékaři ze seznamu zaměstnanců, s tituly', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
   const sup = await login(ctx, '101', SUPER);
   await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', before: 'Dr.', after: 'MD' });
   const list = (await call(ctx, admin, 'GET', '/api/medical-records')).body;
   assert.ok(list.staff.some((person) => person.discordId === '3'));
-  assert.ok(list.teamRoles.includes('Anesteziolog'));
-  const saved = await call(ctx, admin, 'POST', '/api/medical-records', surgery({ team: [{ discordId: '3', role: 'Anesteziolog' }, { discordId: '2', role: 'Asistence' }, { discordId: 'nikdo', role: 'Asistence' }] }));
+  const saved = await call(ctx, admin, 'POST', '/api/medical-records', surgery({ team: [{ discordId: '3' }, { discordId: '2' }, { discordId: '3' }, { discordId: 'nikdo' }] }));
   assert.equal(saved.status, 200);
   const detail = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${saved.body.id}`)).body;
-  assert.equal(detail.record.fields._team.length, 2, 'neznámý zaměstnanec se zahodí');
-  assert.match(detail.html, /Zúčastněný personál/);
-  assert.match(detail.html, /Dr\. Carla Chief, MD <span class="mr-role">\(Anesteziolog\)<\/span>/);
-  assert.match(detail.html, /<dt>Anesteziolog<\/dt><dd>Dr\. Carla Chief, MD<\/dd>/);
-  assert.match(detail.html, /<dt>Asistence<\/dt><dd>Diego Ramirez<\/dd>/);
+  assert.equal(detail.record.fields._team.length, 2, 'bez duplicit a bez neznámých');
+  assert.match(detail.html, /<dt>Zúčastnění lékaři<\/dt><dd>Dr\. Carla Chief, MD<br>Diego Ramirez<\/dd>/);
 });
