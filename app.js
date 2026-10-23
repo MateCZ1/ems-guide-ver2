@@ -2587,7 +2587,7 @@
       <div class="calls-toolbar">
         <div class="calls-toolbar-main">
           <input type="search" class="admin-search" id="callsSearch" placeholder="Jméno pacienta nebo ošetřujícího, volačka…" value="${escapeHtml(callsFilter.q)}">
-          <a class="btn primary small" href="#xabcde">+ Nový výjezd</a>
+          <a class="btn primary small" href="#xabcde">Spustit průvodce výjezdem</a>
         </div>
         <div class="calls-filters">
         <select class="roster-filter-select" id="callsIn" aria-label="Hledat v">
