@@ -41,3 +41,13 @@ test('tituly za jménem: víc najednou, bez duplicit, v americkém pořadí (vzd
   const saved = (await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', after: 'acls, FACEP, nrp, MD, Vlastní, FP-C, md' })).body;
   assert.equal(saved.after, 'MD, NRP, FP-C, FACEP, ACLS, Vlastní');
 });
+
+test('tituly se propíšou do smlouvy, kterou člověk vydává; podpis je jen příjmení', async () => {
+  const ctx = makeEnv();
+  const sup = await login(ctx, '101', SUPER);
+  await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '101', before: 'Dr.', after: 'MD, FACEP' });
+  const preview = (await call(ctx, sup, 'POST', '/api/contracts/preview', { template: { title: 'Test', body: 'Text', fields: [] }, partyName: 'X' })).body;
+  assert.equal(preview.issuedByName, 'Dr. Ben Super, MD, FACEP');
+  assert.match(preview.html, /zastoupená: <span class="ct-fill">Dr\. Ben Super, MD, FACEP<\/span>/);
+  assert.match(preview.html, /<span class="ct-sig">Super<\/span>/, 'podpis bez titulů');
+});

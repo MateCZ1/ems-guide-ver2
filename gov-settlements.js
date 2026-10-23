@@ -120,7 +120,7 @@ export function createGovSettlements(h) {
   const day = (ymd) => esc(String(ymd || '').split('-').map(Number).reverse().join('. '));
   function sheetHtml(doc) {
     const { settlement: s, snapshot, totals } = doc;
-    const surname = String(doc.issuedByName || '').trim().split(/\s+/).pop() || '';
+    const surname = h.signatureSurname(doc.issuedByName);
     const voidLabel = s.status === 'cancelled' ? 'Vyúčtování zrušeno' : doc.superseded ? `Nahrazeno verzí ${s.version}` : '';
     const costs = snapshot.costs || [];
     const groupBy = (list, key) => list.reduce((map, item) => map.set(item[key], [...(map.get(item[key]) || []), item]), new Map());

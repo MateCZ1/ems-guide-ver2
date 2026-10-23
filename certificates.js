@@ -62,7 +62,7 @@ export function createCertificates(h) {
     const state = c.revokedAt ? 'revoked' : c.validTo && h.pragueDate() > c.validTo ? 'expired' : 'valid';
     const stamp = state === 'revoked' ? `Certifikát zrušen dne ${h.czDateLong(h.pragueDate(new Date(c.revokedAt)))}`
       : state === 'expired' ? `Platnost skončila dne ${h.czDateLong(c.validTo)}` : '';
-    const surname = String(c.issuedByName || '').trim().split(/\s+/).pop() || '';
+    const surname = h.signatureSurname(c.issuedByName);
     return `<article class="ct-cert${stamp ? ' void' : ''}">
       ${stamp ? `<div class="ct-void" role="note">${esc(stamp.toUpperCase())}</div>` : ''}
       <div class="ct-cert-frame">

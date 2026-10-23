@@ -32,12 +32,12 @@ let staffExpensesInstance = null;
 let agencyTreatmentsInstance = null;
 let discordLoggingInstance = null;
 let govSettlementsInstance = null;
-const govSettlements = () => (govSettlementsInstance ||= createGovSettlements({ json, escapeHtml, isAdmin, logActivity, notify, botNotify, sendDiscordDm, rateLimited, siteLink, pragueDate, pragueHour, addDaysYmd, isYmd, czDateLong, czDateTime, formatMoney, issuerName, issuerRole, publicSite, staffExpenses: () => staffExpenses(), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const govSettlements = () => (govSettlementsInstance ||= createGovSettlements({ json, escapeHtml, isAdmin, logActivity, notify, botNotify, sendDiscordDm, rateLimited, siteLink, pragueDate, pragueHour, addDaysYmd, isYmd, czDateLong, czDateTime, formatMoney, issuerName, issuerRole, signatureSurname, publicSite, staffExpenses: () => staffExpenses(), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ json, isSuperAdmin, logActivity, botNotify, pragueDate, botToken, discordErrorText, agencyTreatments: () => agencyTreatments(), staffExpenses: () => staffExpenses() }));
 const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
-const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
 const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), staffPhotoMap: (env) => staffPhotos().approvedMap(env), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
@@ -11635,7 +11635,7 @@ function contractState(row, today = pragueDate()) {
 function renderContractSheet(contract) {
   const ctx = contractContext(contract);
   const state = contractState(contract);
-  const surname = String(contract.issuedByName || '').trim().split(/\s+/).pop() || '';
+  const surname = signatureSurname(contract.issuedByName);
   const party = contract.partyKind === 'person';
   const voidLabel = state === 'expired' && contract.endKind ? `Pracovní poměr skončil dne ${czDateLong(contract.validTo)} – ${EMPLOYMENT_END_KINDS[contract.endKind] || ''}`
     : state === 'expired' ? `Smlouva pozbyla platnosti dne ${czDateLong(contract.validTo)}`
@@ -11668,7 +11668,7 @@ function renderContractSheet(contract) {
 // Cash received under a contract — one receipt sheet per payment, under the
 // contract, signed and stamped by whoever took the money for SAMS.
 function contractReceiptHtml(contract, payment) {
-  const surname = String(payment.receivedByName || '').trim().split(/\s+/).pop() || '';
+  const surname = signatureSurname(payment.receivedByName);
   const party = contract.partyKind === 'person';
   return `<article class="ct-paper ct-receipt">
     <div class="ct-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center · Los Santos · licence HC-96</small></div><div class="ct-num">Číslo potvrzení<b>${escapeHtml(payment.number)}</b></div></div>
@@ -11793,9 +11793,17 @@ async function issuerRole(env, session) {
   return member ? resolveCurrentPositionName(positions, member.tag) : '';
 }
 
+// the name on documents the person issues (contracts, receipts, certificates, settlements):
+// with the titles a super admin set for the public website ("Dr. Jane Doe, MD, FACEP")
 async function issuerName(env, session) {
-  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
-  return member?.full_name || session.displayName || 'SAMS';
+  const member = await env.DB.prepare('SELECT m.full_name, t.title_before, t.title_after FROM roster_members m LEFT JOIN person_titles t ON t.discord_id = m.discord_id WHERE m.discord_id = ?1').bind(session.sub).first();
+  if (!member) return session.displayName || 'SAMS';
+  return `${member.title_before ? `${member.title_before} ` : ''}${member.full_name}${member.title_after ? `, ${member.title_after}` : ''}`;
+}
+
+// the surname for the handwritten-looking signature: without titles before or after the name
+function signatureSurname(name) {
+  return String(name || '').split(',')[0].trim().split(/\s+/).pop() || '';
 }
 
 // Builds an (unsaved) contract from a form payload + its template.
