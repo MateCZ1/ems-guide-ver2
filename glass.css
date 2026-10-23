@@ -926,3 +926,7 @@ h1 .ph-dept-en { font-size: 16px; }
 }
 /* šipky (předchozí/další) jsou kruhy, ne zploštělé ovály */
 :root[data-look] :is(#calPrev, #calNext, [data-exp-week]) { width: 34px; height: 34px; min-width: 0; padding: 0; display: inline-grid; place-items: center; border-radius: 50%; }
+:root[data-look] .ph-site .ph-team-lead figcaption b, :root[data-look] .ph-site .ph-team-head span { color: var(--g-ink); }
+:root[data-look] .ph-site .ph-team-lead figcaption span, :root[data-look] .ph-site .ph-team-head small, :root[data-look] .ph-site .ph-team li small { color: var(--g-muted); }
+:root[data-look] .ph-site .ph-team li > span { color: var(--g-ink-2); }
+:root[data-look] .ph-site .ph-team-head { border-top-color: var(--g-hairline); }

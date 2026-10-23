@@ -403,19 +403,43 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return respond(page(env, settings, { title: 'Oddělení', path: '/oddeleni', body }));
   }
 
+  // the department's people on its page: the Chief large on top, everyone else
+  // smaller underneath (Chiefs first, then by name), photos from the staff photo database
+  async function departmentTeam(env, departmentId) {
+    const [{ results }, photos] = await Promise.all([
+      env.DB.prepare('SELECT m.discord_id, m.full_name, d.is_chief FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.department_id = ?1').bind(departmentId).all(),
+      personPhotos(env),
+    ]);
+    return (results || [])
+      .map((row) => ({ name: row.full_name, chief: Boolean(row.is_chief), photo: photos(row.discord_id, row.full_name) }))
+      .sort((a, b) => (b.chief - a.chief) || a.name.localeCompare(b.name, 'cs'));
+  }
+  const personPhoto = (person, cls) => (person.photo
+    ? `<img class="${cls}" src="${esc(person.photo)}" alt="" loading="lazy">`
+    : `<span class="${cls} ph-person-initials" aria-hidden="true">${esc(initials(person.name))}</span>`);
+  function teamCard(team) {
+    const [lead, ...rest] = team[0].chief ? team : [null, ...team];
+    const count = team.length;
+    return `<div class="ph-card ph-dept-side ph-dept-team">
+      ${lead ? `<figure class="ph-team-lead">${personPhoto(lead, 'ph-team-lead-photo')}<figcaption><span>Vedoucí oddělení</span><b>${esc(lead.name)}</b></figcaption></figure>` : ''}
+      ${rest.length ? `<div class="ph-team-head"><span>Tým oddělení</span><small>${count} ${count === 1 ? 'člověk' : count < 5 ? 'lidé' : 'lidí'}</small></div>
+      <ul class="ph-team">${rest.map((person) => `<li>${personPhoto(person, 'ph-team-photo')}<span>${esc(person.name)}${person.chief ? '<small>Vedoucí</small>' : ''}</span></li>`).join('')}</ul>` : ''}
+    </div>`;
+  }
+
   // ---------- a department's own page + its public forms ----------
   async function departmentDetail(env, id) {
     const department = (await publicDepartments(env)).find((d) => d.id === id && d.visible);
     if (!department) return notFound(env);
     const settings = await loadSettings(env);
-    const forms = await publicForms(env, id);
+    const [forms, team] = await Promise.all([publicForms(env, id), departmentTeam(env, id)]);
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow"><a href="/oddeleni">Oddělení</a></p><div class="ph-dept-title">${department.logoUrl ? `<img class="ph-dept-logo" src="${esc(department.logoUrl)}" alt="" width="72" height="72">` : ''}<h1>${esc(department.name)}${department.nameEn ? `<small class="ph-dept-en">${esc(department.nameEn)}</small>` : ''}</h1></div>${department.summary ? `<p class="ph-lead">${esc(department.summary)}</p>` : ''}</div></section>
 <section class="ph-section"><div class="ph-wrap ph-split wide-left ph-dept-layout">
   <div class="ph-dept-main">
     ${department.description ? `<div class="ph-prose">${markdown(department.description)}</div>` : '<p class="ph-muted">Podrobný popis oddělení připravujeme.</p>'}
   </div>
   <aside class="ph-dept-aside">
-    ${department.chief ? `<div class="ph-card ph-dept-side">${chiefLine(department)}${department.members ? `<p class="ph-dept-meta">${department.members} ${department.members === 1 ? 'člen týmu' : department.members < 5 ? 'členové týmu' : 'členů týmu'}</p>` : ''}</div>` : ''}
+    ${team.length ? teamCard(team) : ''}
     <div id="zadosti" class="ph-dept-requests">
       <h2>Žádosti online</h2>
       ${forms.length ? `<div class="ph-forms">${forms.map((f) => `<article class="ph-card ph-form-tile"><h3>${esc(f.title)}</h3>${f.description ? `<p>${esc(plain(f.description, 160))}</p>` : ''}<a class="ph-btn small" href="/formular/${esc(f.id)}">Vyplnit formulář</a></article>`).join('')}</div>`
