@@ -10,27 +10,27 @@ test('tituly: jen super admin, na webu u vedoucího a v týmu oddělení, v intr
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
   const sup = await login(ctx, '101', SUPER);
-  assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/titles', { discordId: '3', before: 'MUDr.' })).status, 403);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/public/titles', { discordId: '3', before: 'Dr.' })).status, 403);
   assert.equal((await call(ctx, admin, 'GET', '/api/admin/public/titles')).status, 403);
 
   const name = ctx.db.prepare("SELECT full_name FROM roster_members WHERE discord_id = '3'").get().full_name;
-  const saved = (await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', before: ' MUDr. <b>', after: ', Ph.D.' })).body;
-  assert.equal(saved.before, 'MUDr. b');
-  assert.equal(saved.after, 'Ph.D.');
-  await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', before: 'MUDr.', after: 'Ph.D.' });
-  await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '2', after: 'DiS.' });
+  const saved = (await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', before: ' Dr. <b>', after: ', MD, FACEP' })).body;
+  assert.equal(saved.before, 'Dr. b');
+  assert.equal(saved.after, 'MD, FACEP');
+  await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', before: 'Dr.', after: 'NRP, FP-C' });
+  await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '2', after: 'EMT' });
   const list = (await call(ctx, sup, 'GET', '/api/admin/public/titles')).body.people;
-  assert.equal(list.find((p) => p.discordId === '3').before, 'MUDr.');
+  assert.equal(list.find((p) => p.discordId === '3').before, 'Dr.');
 
   const page = await publicGet(ctx, '/oddeleni/kardiotest');
-  assert.ok(page.includes(`MUDr. ${name}, Ph.D.`), 'vedoucí s tituly');
+  assert.ok(page.includes(`Dr. ${name}, NRP, FP-C`), 'vedoucí s tituly');
   const member = ctx.db.prepare("SELECT full_name FROM roster_members WHERE discord_id = '2'").get().full_name;
-  assert.ok(page.includes(`${member}, DiS.`), 'člen týmu s titulem');
+  assert.ok(page.includes(`${member}, EMT`), 'člen týmu s titulem');
 
   const roster = (await call(ctx, sup, 'GET', '/api/roster')).body;
-  assert.ok(!JSON.stringify(roster).includes('MUDr.'), 'v intranetu bez titulů');
+  assert.ok(!JSON.stringify(roster).includes('FP-C'), 'v intranetu bez titulů');
 
   // empty fields remove the title
   await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', before: '', after: '' });
-  assert.ok(!(await publicGet(ctx, '/oddeleni/kardiotest')).includes('MUDr.'));
+  assert.ok(!(await publicGet(ctx, '/oddeleni/kardiotest')).includes('FP-C'));
 });

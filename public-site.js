@@ -1546,7 +1546,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // titles are for the super admin only (the website is the only place they show)
-  const TITLE_MAX = 40;
+  const TITLE_MAX = 60;
   async function titlesApi(request, env, session, method) {
     if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Tituly upravuje jen super admin.' }, 403);
     if (method === 'GET') {

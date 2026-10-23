@@ -10461,8 +10461,29 @@
   }
 
   // --- tituly (jen super admin, ukazují se jen na veřejném webu) ---
-  const TITLES_BEFORE = ['Bc.', 'BcA.', 'Mgr.', 'MgA.', 'Ing.', 'MUDr.', 'MDDr.', 'MVDr.', 'PharmDr.', 'PhDr.', 'RNDr.', 'JUDr.', 'doc. MUDr.', 'prof. MUDr.'];
-  const TITLES_AFTER = ['Ph.D.', 'DiS.', 'CSc.', 'MBA', 'LL.M.', 'MPH'];
+  // US style: credentials go after the name, comma-separated ("Jane Doe, MD, FACEP")
+  const TITLES_BEFORE = [['Dr.', 'lékař nebo držitel doktorátu (s MD/DO za jménem se nepíše)'], ['Prof.', 'profesor (univerzitní)']];
+  const TITLE_GROUPS = [
+    ['Tituly (vzdělání)', [
+      ['MD', 'Doctor of Medicine — lékař'], ['DO', 'Doctor of Osteopathic Medicine — lékař (osteopatická škola)'], ['PhD', 'Doctor of Philosophy — vědecký doktorát'],
+      ['PharmD', 'Doctor of Pharmacy — farmaceut'], ['DNP', 'Doctor of Nursing Practice — doktorát v ošetřovatelství'], ['MSN', 'Master of Science in Nursing — magistr ošetřovatelství'],
+      ['BSN', 'Bachelor of Science in Nursing — bakalář ošetřovatelství'], ['MPH', 'Master of Public Health — veřejné zdravotnictví'], ['MBA', 'Master of Business Administration — management'],
+    ]],
+    ['Licence a profese', [
+      ['RN', 'Registered Nurse — registrovaná sestra'], ['NP', 'Nurse Practitioner — sestra s pravomocí léčit'], ['APRN', 'Advanced Practice Registered Nurse — sestra pokročilé praxe'],
+      ['PA-C', 'Physician Assistant – Certified — asistent lékaře'], ['CRNA', 'Certified Registered Nurse Anesthetist — anesteziologická sestra'],
+      ['EMT', 'Emergency Medical Technician — záchranář (základní)'], ['AEMT', 'Advanced EMT — záchranář (rozšířený)'], ['NRP', 'Nationally Registered Paramedic — paramedik s národní registrací'],
+    ]],
+    ['Specializace a certifikace', [
+      ['FP-C', 'Flight Paramedic – Certified — letecký paramedik'], ['CCP-C', 'Critical Care Paramedic – Certified — paramedik intenzivní péče'],
+      ['CFRN', 'Certified Flight Registered Nurse — letecká sestra'], ['CEN', 'Certified Emergency Nurse — sestra urgentního příjmu'], ['CCRN', 'Critical Care Registered Nurse — sestra intenzivní péče'],
+      ['FACEP', 'Fellow, American College of Emergency Physicians — atestace urgentní medicína'], ['FACS', 'Fellow, American College of Surgeons — atestace chirurgie'], ['FACC', 'Fellow, American College of Cardiology — atestace kardiologie'],
+    ]],
+    ['Kurzy podpory života', [
+      ['BLS', 'Basic Life Support — základní resuscitace'], ['ACLS', 'Advanced Cardiac Life Support — rozšířená resuscitace'], ['PALS', 'Pediatric Advanced Life Support — resuscitace dětí'],
+      ['ATLS', 'Advanced Trauma Life Support — péče o trauma (lékaři)'], ['PHTLS', 'Prehospital Trauma Life Support — přednemocniční trauma'], ['TNCC', 'Trauma Nursing Core Course — trauma pro sestry'],
+    ]],
+  ];
   async function renderPublicTitles(list) {
     const card = document.createElement('section');
     card.className = 'pw-card pw-titles';
@@ -10479,16 +10500,17 @@
     const preview = (name, before, after) => `${before ? `${before} ` : ''}${name}${after ? `, ${after}` : ''}`;
     card.innerHTML = `
       <div class="pw-card-head"><h3>Tituly zaměstnanců</h3><small class="pw-only-super">jen super admin</small></div>
-      <p class="edit-note">Akademické tituly se ukazují jen na veřejném webu — u vedoucího a týmu na stránce oddělení a na stránce Vedení (v intranetu ne). Titul <b>před jménem</b> (např. MUDr.) a <b>za jménem</b> (např. Ph.D.) se vypíše jako „MUDr. Jan Novák, Ph.D.“. Prázdná pole titul odeberou.</p>
-      <datalist id="titlesBefore">${TITLES_BEFORE.map((t) => `<option value="${t}">`).join('')}</datalist>
-      <datalist id="titlesAfter">${TITLES_AFTER.map((t) => `<option value="${t}">`).join('')}</datalist>
+      <p class="edit-note">Tituly a certifikace se ukazují jen na veřejném webu — u vedoucího a týmu na stránce oddělení a na stránce Vedení (v intranetu ne). Píše se to po americku: <b>za jméno</b>, oddělené čárkou, bez teček — např. „Jane Doe, MD, FACEP“ nebo „John Smith, NRP, FP-C“. <b>Před jméno</b> jen Dr. nebo Prof. (u MD/DO se Dr. nepíše). Prázdná pole titul odeberou.</p>
+      <details class="pw-title-legend"><summary>Co znamenají zkratky</summary>${TITLE_GROUPS.map(([group, items]) => `<h4>${escapeHtml(group)}</h4><dl>${items.map(([code, desc]) => `<div><dt>${escapeHtml(code)}</dt><dd>${escapeHtml(desc)}</dd></div>`).join('')}</dl>`).join('')}</details>
+      <datalist id="titlesBefore">${TITLES_BEFORE.map(([code, desc]) => `<option value="${escapeHtml(code)}" label="${escapeHtml(desc)}">`).join('')}</datalist>
+      <datalist id="titlesAfter">${TITLE_GROUPS.flatMap(([, items]) => items).map(([code, desc]) => `<option value="${escapeHtml(code)}" label="${escapeHtml(desc)}">`).join('')}</datalist>
       <input type="search" class="pw-search" id="pwTitlesSearch" placeholder="Hledat zaměstnance…" aria-label="Hledat zaměstnance">
       <label class="pw-check"><input type="checkbox" id="pwTitlesOnly"> Jen lidé s titulem</label>
       <div class="pw-list pw-title-list">${people.map((m) => `
         <form class="pw-title-row" data-pw-title="${escapeHtml(m.discordId)}" data-name="${escapeHtml(m.name)}" data-search="${escapeHtml(`${m.callsign} ${m.name}`.toLocaleLowerCase('cs'))}" data-has="${m.before || m.after ? '1' : ''}">
           <div class="pw-title-who"><b>${escapeHtml(m.name)}</b><small>${escapeHtml(m.callsign)}</small></div>
-          <input name="before" maxlength="40" list="titlesBefore" value="${escapeHtml(m.before)}" placeholder="před" aria-label="Titul před jménem — ${escapeHtml(m.name)}">
-          <input name="after" maxlength="40" list="titlesAfter" value="${escapeHtml(m.after)}" placeholder="za" aria-label="Titul za jménem — ${escapeHtml(m.name)}">
+          <input name="before" maxlength="20" list="titlesBefore" value="${escapeHtml(m.before)}" placeholder="před, např. Dr." aria-label="Titul před jménem — ${escapeHtml(m.name)}">
+          <input name="after" maxlength="60" list="titlesAfter" value="${escapeHtml(m.after)}" placeholder="za jménem, např. MD, FACEP" aria-label="Titul za jménem — ${escapeHtml(m.name)}">
           <button type="submit" class="btn ghost small">Uložit</button>
           <span class="pw-title-preview">${escapeHtml(preview(m.name, m.before, m.after))}</span>
         </form>`).join('') || '<div class="empty-card">V sestavě nikdo není.</div>'}</div>`;

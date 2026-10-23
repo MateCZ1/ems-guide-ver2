@@ -944,3 +944,10 @@ h1 .ph-dept-en { font-size: 16px; }
 .pw-title-row button { grid-area: save; }
 .pw-title-preview { grid-area: preview; color: var(--g-muted, var(--muted)); font-size: 12px; }
 @media (max-width: 560px) { .pw-title-row { grid-template-columns: 1fr 1fr auto; grid-template-areas: "who who who" "before after save" "preview preview preview"; } }
+.pw-title-legend { margin: 4px 0 10px; font-size: 13px; }
+.pw-title-legend summary { cursor: pointer; font-weight: 600; color: var(--g-accent, var(--accent)); }
+.pw-title-legend h4 { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--g-muted, var(--muted)); }
+.pw-title-legend dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; margin: 0; }
+.pw-title-legend dl div { display: grid; grid-template-columns: 62px 1fr; gap: 8px; }
+.pw-title-legend dt { font-weight: 700; color: var(--g-ink, var(--ink)); }
+.pw-title-legend dd { margin: 0; color: var(--g-ink-2, var(--ink-2)); }
