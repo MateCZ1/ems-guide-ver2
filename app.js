@@ -240,6 +240,7 @@
   ICON_PATHS.receipt = '<path d="M6 3.5h12v17l-2.5-1.5-2 1.5-1.5-1.5-1.5 1.5-2-1.5L6 20.5z"/><path d="M9 8h6M9 11.5h6M9 15h3.5"/>';
   ICON_PATHS.shield = '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>';
   ICON_PATHS.checklist = '<path d="M10.5 7H20M10.5 12H20M10.5 17H20"/><path d="m3.5 7 1.5 1.5L7.5 6M3.5 12l1.5 1.5 2.5-2.5M3.5 17l1.5 1.5 2.5-2.5"/>';
+  ICON_PATHS.stethoscope = '<path d="M6 4v5a4 4 0 0 0 8 0V4"/><path d="M10 13v2.5a4.5 4.5 0 0 0 9 0V13"/><circle cx="19" cy="11" r="2"/>';
   ICON_PATHS.logout = '<path d="M10 5H6a1.5 1.5 0 0 0-1.5 1.5v11A1.5 1.5 0 0 0 6 19h4"/><path d="m14.5 8 4 4-4 4"/><path d="M18.5 12H9.5"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -2417,6 +2418,7 @@
     else if (type === 'uniforms') renderUniforms();
     else if (type === 'pricing') renderPricing();
     else if (type === 'calls') renderCalls(arg);
+    else if (type === 'records') renderMedicalRecords(arg);
     else if (type === 'inbox') renderInbox(arg);
     else if (type === 'msu') renderMsu();
     else if (type === 'requests') renderRequests();
@@ -7217,6 +7219,214 @@
     });
   }
 
+  // ---------- Lékařské záznamy ----------
+  // Doctors (from the rank a super admin picks) issue records to patients; everyone
+  // in the intranet can search and read them. The patient opens one on its link.
+  const mrFilter = { q: '', kind: '', mine: false };
+  let mrData = null;
+  let mrDraft = null;
+
+  async function mrLoad() {
+    const params = new URLSearchParams();
+    if (mrFilter.q.trim()) params.set('q', mrFilter.q.trim());
+    if (mrFilter.kind) params.set('kind', mrFilter.kind);
+    if (mrFilter.mine) params.set('mine', '1');
+    const response = await fetch(`/api/medical-records?${params}`, { credentials: 'same-origin', cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Lékařské záznamy se nepodařilo načíst.');
+    mrData = data;
+    return data;
+  }
+
+  async function renderMedicalRecords(arg) {
+    document.title = 'Lékařské záznamy · EMS Internal System';
+    const view = $('#specialView');
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Nemocnice</div><h1>Lékařské záznamy</h1><p>Operační protokoly, propouštěcí a lékařské zprávy a potvrzení o pracovní neschopnosti. Pacient je otevře na odkazu bez přihlášení, nebo je najde podle ID na webu v Pro pacienty → Lékařské záznamy.</p></header><div id="mrBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
+    const body = $('#mrBody');
+    try { await mrLoad(); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    if (arg === 'new') return mrForm(body, null);
+    if (arg && arg.startsWith('edit-')) return mrForm(body, arg.slice(5));
+    if (arg) return mrDetail(body, arg);
+    mrList(body);
+  }
+
+  function mrList(body) {
+    const data = mrData;
+    body.innerHTML = `
+      <div class="calls-toolbar">
+        <div class="calls-toolbar-main">
+          <input type="search" class="admin-search" id="mrSearch" placeholder="Jméno pacienta, číslo nebo ID záznamu…" value="${escapeHtml(mrFilter.q)}">
+          ${data.canIssue ? '<a class="btn primary small" href="#records/new">+ Nový záznam</a>' : ''}
+        </div>
+        <div class="calls-filters">
+          <select class="roster-filter-select" id="mrKind" aria-label="Druh záznamu"><option value="">Všechny druhy</option>${data.kinds.map((k) => `<option value="${k.key}"${mrFilter.kind === k.key ? ' selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}</select>
+          ${data.canIssue ? `<label class="calls-mine"><input type="checkbox" id="mrMine"${mrFilter.mine ? ' checked' : ''}> Jen moje</label>` : ''}
+        </div>
+      </div>
+      ${data.canIssue ? '' : `<p class="exp-muted mr-note">Záznamy vystavují lékaři od hodnosti <b>${escapeHtml(data.rule.minPositionName || '—')}</b> výš a vedení. Ty je můžeš vyhledat a přečíst.</p>`}
+      ${data.canConfigure ? `<form class="mr-settings" id="mrSettings"><span>Vystavují: </span><select id="mrMinPos" aria-label="Nejnižší hodnost, která vystavuje">${data.rule.positions.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === data.rule.minPositionId ? ' selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select><span> a vyšší hodnosti (+ vedení)</span><button type="submit" class="btn ghost small">Uložit</button><small>jen super admin</small></form>` : ''}
+      <div id="mrList">${mrRows(data)}</div>`;
+    let timer = null;
+    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await mrLoad(); $('#mrList').innerHTML = mrRows(mrData); } catch (error) { $('#mrList').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; } }, 250); };
+    $('#mrSearch').oninput = (event) => { mrFilter.q = event.target.value; reload(); };
+    $('#mrKind').onchange = (event) => { mrFilter.kind = event.target.value; reload(); };
+    $('#mrMine')?.addEventListener('change', (event) => { mrFilter.mine = event.target.checked; reload(); });
+    $('#mrSettings')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try { await postJson('/api/medical-records/settings', { minPositionId: $('#mrMinPos').value }); showToast('Uloženo.'); } catch (error) { alert(error.message); }
+    });
+  }
+
+  function mrRows(data) {
+    if (!data.records.length) return `<div class="empty-card">${mrFilter.q || mrFilter.kind || mrFilter.mine ? 'Nic nenalezeno.' : data.canIssue ? 'Zatím žádný záznam. Vystav první tlačítkem „+ Nový záznam“.' : 'Zatím žádný záznam.'}</div>`;
+    return `<div class="ct-list">${data.records.map((r) => `<a class="ct-row" href="#records/${encodeURIComponent(r.id)}">
+      <span class="ct-row-main"><b>${escapeHtml(r.patientName)}</b><small>${escapeHtml(r.kindLabel)} · ${escapeHtml(r.number)} · ID ${escapeHtml(r.code)}${r.departmentName ? ` · ${escapeHtml(r.departmentName)}` : ''}</small></span>
+      <span class="ct-row-date">${escapeHtml(formatEditDate(r.createdAt))}<small>${escapeHtml(r.issuedByName)}</small></span>
+      <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
+    </a>`).join('')}</div>`;
+  }
+
+  async function mrForm(body, editId) {
+    const data = mrData;
+    if (!data.canIssue) { body.innerHTML = '<div class="empty-card">Lékařské záznamy vystavují lékaři od nastavené hodnosti výš a vedení.</div>'; return; }
+    let existing = null;
+    if (editId) {
+      try {
+        const response = await fetch(`/api/medical-records/detail?id=${encodeURIComponent(editId)}`, { credentials: 'same-origin', cache: 'no-store' });
+        const detail = await response.json();
+        if (!response.ok || !detail.ok) throw new Error(detail.error || 'Záznam se nepodařilo načíst.');
+        if (!detail.canEdit) throw new Error('Tento záznam opravit nemůžeš.');
+        existing = detail.record;
+      } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    }
+    const d = existing
+      ? { kind: existing.kind, patientName: existing.patientName, patientBirth: existing.patientBirth, departmentId: existing.departmentId, issuedByRole: existing.issuedByRole, fields: { ...existing.fields } }
+      : (mrDraft || { kind: data.kinds[0].key, patientName: '', patientBirth: '', departmentId: data.departments.length === 1 ? data.departments[0].id : '', issuedByRole: data.issuer?.role || '', fields: {} });
+    const kindOf = (key) => data.kinds.find((k) => k.key === key) || data.kinds[0];
+    const fieldHtml = (field, value) => {
+      const id = `mrF_${field.key}`;
+      const hint = field.hint ? ` <span class="optional">(${escapeHtml(field.hint)})</span>` : field.required ? '' : ' <span class="optional">(nepovinné)</span>';
+      const control = field.type === 'text'
+        ? `<textarea id="${id}" data-mr-field="${field.key}" rows="4" maxlength="4000" placeholder="${escapeHtml(field.placeholder || '')}">${escapeHtml(value || '')}</textarea>`
+        : `<input id="${id}" data-mr-field="${field.key}" type="${field.type === 'date' ? 'date' : 'text'}" maxlength="200" value="${escapeHtml(value || '')}" placeholder="${escapeHtml(field.placeholder || '')}">`;
+      return `<label class="${field.type === 'text' ? 'wide' : ''}">${escapeHtml(field.label)}${hint}${control}</label>`;
+    };
+    const drawFields = (kind) => {
+      const k = kindOf(kind);
+      // the surgeon is the issuer unless they write someone else
+      if (!existing) for (const field of k.fields) if (field.issuer && !d.fields[field.key] && data.issuer) d.fields[field.key] = data.issuer.name;
+      $('#mrFields').innerHTML = `<legend>${escapeHtml(k.label)}</legend><div class="mr-field-grid">${k.fields.map((field) => fieldHtml(field, d.fields[field.key])).join('')}</div>`;
+    };
+    body.innerHTML = `
+      <p><a class="back-link ct-back" href="${existing ? `#records/${encodeURIComponent(existing.id)}` : '#records'}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>
+      <div class="ct-layout mr-layout">
+        <form class="ct-form" id="mrForm" onsubmit="return false">
+          <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.issuedByName)})` : `Vystavuje a podepisuje: <b>${escapeHtml(data.issuer?.name || '')}</b> <small>(doplněno podle přihlášeného, i s tituly)</small>`}</span><label>Funkce<input id="mrRole" value="${escapeHtml(d.issuedByRole || '')}" placeholder="např. Attending Physician, chirurgie"></label></div>
+          <fieldset><legend>Záznam a pacient</legend>
+            <label>Druh záznamu<select id="mrKindSel">${data.kinds.map((k) => `<option value="${k.key}"${k.key === d.kind ? ' selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}</select></label>
+            <label>Jméno a příjmení pacienta<input id="mrPatient" value="${escapeHtml(d.patientName || '')}" maxlength="80" placeholder="např. John Smith"></label>
+            <label>Datum narození <span class="optional">(nepovinné)</span><input type="date" id="mrBirth" value="${escapeHtml(d.patientBirth || '')}"></label>
+            <label>Oddělení <span class="optional">(nepovinné — objeví se v hlavičce)</span><select id="mrDept"><option value="">— Pillbox Hill Medical Center —</option>${data.departments.map((dep) => `<option value="${escapeHtml(dep.id)}"${dep.id === d.departmentId ? ' selected' : ''}>${escapeHtml(dep.name)}</option>`).join('')}</select></label>
+          </fieldset>
+          <fieldset id="mrFields"></fieldset>
+          <p class="content-editor-error" id="mrError" role="alert" hidden></p>
+          <div class="ct-actions"><button type="button" class="btn primary" id="mrSave">${existing ? 'Uložit opravu' : 'Vystavit záznam'}</button></div>
+        </form>
+        <div class="ct-sheet-wrap ct-preview" id="mrPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
+      </div>`;
+    drawFields(d.kind);
+    const read = () => {
+      const fields = {};
+      $$('[data-mr-field]', body).forEach((input) => { fields[input.dataset.mrField] = input.value; });
+      const draft = { id: existing?.id || '', kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields };
+      if (!existing) mrDraft = draft;
+      return draft;
+    };
+    let timer = null;
+    const preview = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const result = await postJson('/api/medical-records/preview', read());
+          const box = $('#mrPreview');
+          if (!box) return;
+          box.innerHTML = result.html;
+          fitContractPaper(box);
+        } catch { /* keep the last preview */ }
+      }, 300);
+    };
+    $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); drawFields(draft.kind); preview(); };
+    $('#mrForm').addEventListener('input', preview);
+    $('#mrForm').addEventListener('change', preview);
+    preview();
+    $('#mrSave').onclick = async (event) => {
+      const button = event.currentTarget;
+      const error = $('#mrError');
+      error.hidden = true;
+      const draft = read();
+      // only the fields of the chosen kind go to the server
+      const kind = kindOf(draft.kind);
+      draft.fields = Object.fromEntries(kind.fields.map((field) => [field.key, draft.fields[field.key] || '']));
+      if (!existing && !confirm(`Vystavit ${kind.label.toLocaleLowerCase('cs')} pro ${draft.patientName || '…'}? Dostane číslo, ID a odkaz, na kterém ho pacient otevře bez přihlášení.`)) return;
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/medical-records', draft);
+        mrDraft = null;
+        showToast(existing ? 'Oprava uložena.' : `Záznam ${result.number} vystaven.`);
+        location.hash = `records/${encodeURIComponent(result.id)}`;
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        button.disabled = false;
+      }
+    };
+  }
+
+  async function mrDetail(body, id) {
+    let detail;
+    try {
+      const response = await fetch(`/api/medical-records/detail?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
+      detail = await response.json();
+      if (!response.ok || !detail.ok) throw new Error(detail.error || 'Záznam se nepodařilo načíst.');
+    } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="#records">← Přehled záznamů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const r = detail.record;
+    body.innerHTML = `
+      <p><a class="back-link ct-back" href="#records">← Přehled záznamů</a></p>
+      <div class="ct-detail-head">
+        <div><h2>${escapeHtml(r.patientName)}</h2><small>${escapeHtml(r.kindLabel)} · ${escapeHtml(r.number)} · vystavil/a ${escapeHtml(r.issuedByName)} ${escapeHtml(formatEditDate(r.createdAt))}</small></div>
+        <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
+      </div>
+      <div class="ct-link-box">
+        <div><b>Odkaz pro pacienta</b><small>Otevře se bez přihlášení. Pacient záznam najde i podle ID <b class="mr-code">${escapeHtml(r.code)}</b> na webu v Pro pacienty → Lékařské záznamy.</small></div>
+        <input type="text" readonly value="${escapeHtml(r.publicUrl)}" aria-label="Odkaz na záznam">
+        <div class="ct-actions">
+          <button type="button" class="btn primary small" data-mr-copy>Kopírovat odkaz</button>
+          <button type="button" class="btn ghost small" data-mr-copy-code>Kopírovat ID</button>
+          <a class="btn ghost small" href="${escapeHtml(r.publicUrl)}" target="_blank" rel="noopener">Otevřít jako pacient</a>
+        </div>
+      </div>
+      ${r.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
+      <div class="ct-actions ct-detail-actions">
+        ${detail.canEdit ? `<a class="btn ghost small" href="#records/edit-${encodeURIComponent(r.id)}">Opravit</a>` : ''}
+        ${detail.canCancel ? '<button type="button" class="btn ghost small" data-mr-cancel>Zrušit záznam</button>' : ''}
+        ${detail.canDelete ? '<button type="button" class="btn ghost small danger" data-mr-delete>Smazat</button>' : ''}
+      </div>
+      <div class="ct-sheet-wrap" id="mrSheet">${detail.html}</div>`;
+    fitContractPaper($('#mrSheet'));
+    const copy = async (value, done) => { try { await navigator.clipboard.writeText(value); showToast(done); } catch { prompt('Zkopíruj:', value); } };
+    $('[data-mr-copy]', body).onclick = () => copy(r.publicUrl, 'Odkaz zkopírován.');
+    $('[data-mr-copy-code]', body).onclick = () => copy(r.code, 'ID zkopírováno.');
+    $('[data-mr-cancel]', body)?.addEventListener('click', async () => {
+      const reason = prompt('Důvod zrušení (uvidí ho i pacient):', '');
+      if (reason === null) return;
+      try { await postJson('/api/medical-records/cancel', { id: r.id, reason }); showToast('Záznam zrušen.'); mrDetail(body, id); } catch (error) { alert(error.message); }
+    });
+    $('[data-mr-delete]', body)?.addEventListener('click', async () => {
+      if (!confirm(`Smazat záznam ${r.number}? Odkaz i ID přestanou fungovat. Nejde to vzít zpátky.`)) return;
+      try { await postJson('/api/medical-records', { id: r.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = 'records'; } catch (error) { alert(error.message); }
+    });
+  }
+
   async function renderCertificatesAdmin(section) {
     const tab = adminSubTab(section);
     if (tab !== 'list') certOpenId = null;
@@ -10001,6 +10211,8 @@
       ${link('vehicles', 'vehicles', 'car', 'Vozidla', 'vehicles')}
       ${link('costs', 'costs', 'dollar', 'Moje náklady')}
       ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
+      <div class="nav-heading">Nemocnice</div>
+      ${link('records', 'records', 'stethoscope', 'Lékařské záznamy')}
       <div class="nav-heading">Tým</div>
       ${link('calendar', 'calendar', 'calendar', 'Kalendář')}
       ${link('staff', 'staff', 'users', 'Zaměstnanci')}
@@ -17541,7 +17753,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Můj profil', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['requests', 'Žádosti', 'checklist'], ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Výjezdy', 'clipboard'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['requests', 'Žádosti', 'checklist'], ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Výjezdy', 'clipboard'], ['records', 'Lékařské záznamy', 'stethoscope'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -17644,6 +17856,7 @@
         return renderDepartmentPage(departmentId, nodeId || null, subId || null);
       }
       if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
+      if (hash === 'records' || hash.startsWith('records/')) return renderSpecial('records', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'inbox' || hash.startsWith('inbox/')) return renderSpecial('inbox', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/') || hash === 'settings' || hash.startsWith('settings/')) {

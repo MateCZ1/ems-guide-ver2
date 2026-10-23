@@ -958,3 +958,16 @@ h1 .ph-dept-en { font-size: 16px; }
 .pw-title-legend dd { margin: 0; color: var(--g-ink-2, var(--ink-2)); }
 .pw-title-where { display: inline-block; margin-left: 4px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; background: var(--g-hover, rgba(127, 127, 127, .12)); color: var(--g-muted, var(--muted)); }
 .pw-title-where.before { background: var(--g-accent-soft, rgba(20, 99, 255, .12)); color: var(--g-accent, var(--accent)); }
+
+/* Lékařské záznamy */
+.mr-note { margin: 10px 0 0; }
+.mr-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; font-size: 13px; color: var(--g-ink-2, var(--ink-2)); }
+.mr-settings select { max-width: 220px; }
+.mr-settings small { color: var(--g-muted, var(--muted)); }
+#mrList { margin-top: 14px; }
+#mrList .ct-row-date { display: grid; justify-items: end; }
+#mrList .ct-row-date small { color: var(--g-muted, var(--muted)); font-size: 11.5px; }
+.mr-field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.mr-field-grid .wide { grid-column: 1 / -1; }
+.mr-code { font-family: ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .04em; }
+@media (max-width: 640px) { .mr-field-grid { grid-template-columns: 1fr; } }

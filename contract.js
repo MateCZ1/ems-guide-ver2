@@ -53,7 +53,7 @@
 
     function newPage() {
       page = document.createElement('article');
-      page.className = 'ct-paper ct-page' + (paper.classList.contains('void') ? ' void' : '');
+      page.className = 'ct-paper ct-page' + (paper.classList.contains('void') ? ' void' : '') + (paper.classList.contains('mr-paper') ? ' mr-paper' : '');
       if (stamp) page.appendChild(stamp.cloneNode(true));
       if (!pages.length && top) page.appendChild(top.cloneNode(true));
       else {
@@ -69,7 +69,7 @@
       var foot = document.createElement('footer');
       foot.className = 'ct-page-foot';
       foot.innerHTML = '<span></span><span class="ct-page-no"></span>';
-      foot.firstChild.textContent = (paper.dataset.doc || 'Smlouva') + ' č. ' + number + ' · vedeno elektronicky v systému San Andreas Medical Services';
+      foot.firstChild.textContent = (paper.dataset.doc || 'Smlouva') + ' č. ' + number + (paper.dataset.code ? ' · ID ' + paper.dataset.code : '') + ' · vedeno elektronicky v systému San Andreas Medical Services';
       page.appendChild(foot);
       book.appendChild(page);
       pages.push(page);
@@ -181,6 +181,13 @@
     fitCert(wrap);
     window.addEventListener('resize', function () { fitCert(wrap); });
   }
-  function init() { initPublic(); initCert(); }
+  // a medical record on the public website: A4 pages fitted to the screen (the patient may keep or print it)
+  function initMedicalRecord() {
+    var wrap = document.querySelector('.ph-medrec-doc .ct-sheet-wrap');
+    if (!wrap) return;
+    render(wrap);
+    window.addEventListener('resize', function () { fit(wrap); });
+  }
+  function init() { initPublic(); initCert(); initMedicalRecord(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

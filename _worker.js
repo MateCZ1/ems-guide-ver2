@@ -1,6 +1,7 @@
 import { createPublicSite } from './public-site.js';
 import { createDuty } from './duty.js';
 import { createCertificates } from './certificates.js';
+import { createMedicalRecords } from './medical-records.js';
 import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
 import { createAgencyTreatments } from './agency-treatments.js';
@@ -27,6 +28,7 @@ let publicSiteInstance = null;
 let dutyInstance = null;
 // Zápis do služby (duty.js)
 let certificatesInstance = null;
+let medicalRecordsInstance = null;
 let staffPhotosInstance = null;
 let staffExpensesInstance = null;
 let agencyTreatmentsInstance = null;
@@ -38,6 +40,7 @@ const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatme
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
 const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), staffPhotoMap: (env) => staffPhotos().approvedMap(env), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
@@ -139,6 +142,10 @@ async function route(request, env) {
   }
   const certificateRoute = url.pathname.match(/^\/certifikat\/([^/]+)$/);
   if (certificateRoute && ['GET', 'HEAD'].includes(request.method)) return certificates().publicPage(request, env, certificateRoute[1]);
+  // lékařské záznamy: bez přihlášení na odkazu, nebo podle ID záznamu
+  if (url.pathname === '/zaznam' && ['GET', 'HEAD'].includes(request.method)) return medicalRecords().lookupPage(request, env, url);
+  const medicalRecordRoute = url.pathname.match(/^\/zaznam\/([^/]+)$/);
+  if (medicalRecordRoute && ['GET', 'HEAD'].includes(request.method)) return medicalRecords().publicPage(request, env, medicalRecordRoute[1]);
   // vyúčtování pro vládu: čte kdokoli s odkazem, rozhoduje ověřená odpovědná osoba
   const settlementRoute = url.pathname.match(/^\/vyuctovani\/([^/]+)$/);
   if (settlementRoute && ['GET', 'HEAD', 'POST'].includes(request.method)) {
@@ -391,6 +398,9 @@ async function route(request, env) {
   // certifikáty o absolvování kurzu
   const certificateResponse = await certificates().route(request, env, session, url);
   if (certificateResponse) return certificateResponse;
+  // lékařské záznamy (vystavují lékaři od nastavené hodnosti, číst může každý zaměstnanec)
+  const medicalRecordResponse = await medicalRecords().route(request, env, session, url);
+  if (medicalRecordResponse) return medicalRecordResponse;
   // fotky zaměstnanců (nahraje každý sám, schvaluje vedení)
   const staffPhotoResponse = await staffPhotos().route(request, env, session, url);
   if (staffPhotoResponse) return staffPhotoResponse;

@@ -202,3 +202,13 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .vy-history ol { display: grid; gap: 8px; margin: 0; padding-left: 20px; }
 .vy-history li.on > a { font-weight: 700; }
 .vy-note { margin-top: 4px; color: var(--ink-2, #33475b); white-space: pre-line; }
+
+/* ---------- lékařské záznamy ---------- */
+.mr-paper .ct-art h2 { text-align: left; padding-bottom: 1mm; border-bottom: 1px solid #d5d9e3; color: #1b2a55; }
+.mr-paper .ct-body p { text-align: left; }
+.mr-lead { margin: 2mm 0 5mm !important; font-size: 11pt; line-height: 1.6; }
+.mr-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5mm 8mm; margin: 0 0 6mm; padding: 3mm 4mm; border: 1px solid #d5d9e3; background: #fafbfd; font: 9.5pt/1.4 Arial, sans-serif; break-inside: avoid; }
+.mr-facts div { display: grid; gap: .5mm; }
+.mr-facts dt { color: #555; font-size: 7.5pt; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.mr-facts dd { margin: 0; color: #111; font-weight: 600; }
+.mr-edited { margin-top: 6mm !important; color: #666; font: italic 8.5pt Arial, sans-serif; }

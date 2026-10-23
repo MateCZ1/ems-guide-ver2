@@ -138,7 +138,7 @@ export function createPublicSite(h) {
   const NAV = [
     ['/aktuality', 'Aktuality'],
     { label: 'O nemocnici', items: [['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení']] },
-    { label: 'Pro pacienty', items: [['/cenik', 'Ceník'], ['/stiznosti', 'Stížnosti a pochvaly']] },
+    { label: 'Pro pacienty', items: [['/cenik', 'Ceník'], ['/zaznam', 'Lékařské záznamy'], ['/stiznosti', 'Stížnosti a pochvaly']] },
     ['/kariera', 'Kariéra'],
     ['/kontakt', 'Kontakt'],
   ];

@@ -1,0 +1,80 @@
+// Lékařské záznamy: vystavují lékaři od nastavené hodnosti a vedení, číst může
+// každý v intranetu, pacient je otevře na odkazu nebo podle ID bez přihlášení.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../_worker.js';
+import { READER, ADMIN, SUPER, makeEnv, login, call } from './support/real-worker.mjs';
+
+const publicGet = async (ctx, path) => worker.fetch(new Request(`https://ems.test${path}`), ctx.env, { waitUntil() {} });
+const surgery = (extra = {}) => ({
+  kind: 'surgery', patientName: 'John Smith', patientBirth: '1990-04-02',
+  fields: { date: '2026-10-20', diagnosis: 'Apendicitida', procedure: 'Laparoskopická apendektomie', course: 'Bez komplikací.\n\nRána uzavřena.', recommendation: 'Kontrola za 7 dní.' },
+  ...extra,
+});
+
+test('lékařský záznam: vystaví vedení, pacient ho otevře na odkazu i podle ID; zaměstnanec pod hodností jen čte', async () => {
+  const ctx = makeEnv();
+  ctx.db.prepare("DELETE FROM roster_positions WHERE id LIKE 'pos-%'").run(); // keep the real ladder (EMT is at the bottom)
+  const admin = await login(ctx, '100', ADMIN);
+  const reader = await login(ctx, '2', READER); // EMT
+
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', surgery({ fields: { date: '2026-10-20' } }))).status, 400, 'povinná pole');
+  const issued = await call(ctx, admin, 'POST', '/api/medical-records', surgery());
+  assert.equal(issued.status, 200);
+  assert.match(issued.body.number, /^SAMS-LZ-\d{4}-001$/);
+  assert.match(issued.body.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+  // everyone in the intranet can search and read; the EMT can't issue
+  const list = (await call(ctx, reader, 'GET', '/api/medical-records?q=smith')).body;
+  assert.equal(list.canIssue, false);
+  assert.equal(list.records.length, 1);
+  assert.equal((await call(ctx, reader, 'GET', `/api/medical-records/detail?id=${issued.body.id}`)).status, 200);
+  assert.equal((await call(ctx, reader, 'POST', '/api/medical-records', surgery())).status, 403);
+  assert.equal((await call(ctx, reader, 'POST', '/api/medical-records/cancel', { id: issued.body.id })).status, 403);
+
+  // public: the link and the ID, without logging in
+  const token = issued.body.publicUrl.split('/zaznam/')[1];
+  const page = await (await publicGet(ctx, `/zaznam/${token}`)).text();
+  assert.match(page, /Operační protokol/);
+  assert.match(page, /John Smith/);
+  assert.match(page, /Laparoskopická apendektomie/);
+  const found = await publicGet(ctx, `/zaznam?kod=${issued.body.code.toLowerCase()}`);
+  assert.equal(found.status, 303);
+  assert.equal(found.headers.get('location'), `/zaznam/${token}`);
+  assert.equal((await publicGet(ctx, '/zaznam?kod=ZZZZ-9999')).status, 404);
+  assert.equal((await publicGet(ctx, '/zaznam/nonsense')).status, 404);
+
+  // the issuer corrects and cancels it
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', surgery({ id: issued.body.id, patientName: 'John A. Smith' }))).status, 200);
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records/cancel', { id: issued.body.id, reason: 'chybný pacient' })).status, 200);
+  const cancelled = await (await publicGet(ctx, `/zaznam/${token}`)).text();
+  assert.match(cancelled, /Záznam byl zrušen/);
+  assert.match(cancelled, /John A\. Smith/);
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', surgery({ id: issued.body.id }))).status, 400, 'zrušený už opravit nejde');
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/medical-records', { id: issued.body.id })).status, 403, 'mazat smí jen super admin');
+});
+
+test('lékařský záznam: od nastavené hodnosti výš vystaví i zaměstnanec, který není vedení', async () => {
+  const ctx = makeEnv();
+  const now = new Date().toISOString();
+  ctx.db.prepare("DELETE FROM roster_positions").run();
+  ctx.db.prepare("INSERT INTO roster_positions (id, name, tag, sort_order, created_at) VALUES ('p-ap', 'Attending Physician', 'PM', 40, ?), ('p-int', 'Intern Doctor', 'MD', 60, ?), ('p-emt', 'EMT', 'EMT', 110, ?)").run(now, now, now);
+  const doctor = await login(ctx, '3', READER); // tag PM = Attending Physician
+  const emt = await login(ctx, '2', READER);
+  const sup = await login(ctx, '101', SUPER);
+  // default: "Intern Doctor" and up
+  assert.equal((await call(ctx, doctor, 'GET', '/api/medical-records')).body.canIssue, true);
+  assert.equal((await call(ctx, emt, 'GET', '/api/medical-records')).body.canIssue, false);
+  const sick = await call(ctx, doctor, 'POST', '/api/medical-records', { kind: 'sickleave', patientName: 'Jane Doe', fields: { from: '2026-10-20', to: '2026-10-27', regime: 'Klidový režim.' } });
+  assert.equal(sick.status, 200);
+  const html = (await call(ctx, doctor, 'GET', `/api/medical-records/detail?id=${sick.body.id}`)).body.html;
+  assert.match(html, /je v pracovní neschopnosti od <b>20\. 10\. 2026<\/b> předpokládaně do <b>27\. 10\. 2026<\/b>/);
+
+  // a super admin raises the bar above the doctor
+  assert.equal((await call(ctx, doctor, 'POST', '/api/medical-records/settings', { minPositionId: 'p-emt' })).status, 403);
+  await call(ctx, sup, 'POST', '/api/medical-records/settings', { minPositionId: 'p-ap' });
+  assert.equal((await call(ctx, doctor, 'GET', '/api/medical-records')).body.canIssue, true);
+  await call(ctx, sup, 'POST', '/api/medical-records/settings', { minPositionId: 'p-int' });
+  ctx.db.prepare("UPDATE roster_positions SET sort_order = 70 WHERE id = 'p-ap'").run();
+  assert.equal((await call(ctx, doctor, 'GET', '/api/medical-records')).body.canIssue, false, 'pod nastavenou hodností už ne');
+});
