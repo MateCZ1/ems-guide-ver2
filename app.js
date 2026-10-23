@@ -7453,15 +7453,18 @@
     // several injuries can go into one record (the first is the main one)
     const presetsOf = (kind) => (window.EMS_MR_PRESETS || {})[kind] || [];
     let presetEntries = [{ key: '', values: {} }];
+    const skippedMeds = new Set(); // recommended meds the doctor did not give
     const drawPreset = (kind) => {
       const presets = presetsOf(kind);
       const box = $('#mrPresetBox');
       box.hidden = !presets.length;
       if (!presets.length) return;
       presetEntries = [{ key: '', values: {} }];
+      skippedMeds.clear();
       box.innerHTML = `<legend>Předvolba — text se vypíše sám</legend>
         <p class="mr-preset-hint">Vyber situaci a odpověz na pár otázek. Text zprávy, diagnózy a léky se doplní v obvyklém odborném znění; potom ho můžeš libovolně upravit. Co jsi už sám vyplnil, se nepřepíše. Má-li pacient víc zranění, přidej je — první je hlavní.</p>
         <div id="mrPresetEntries"></div>
+        <div id="mrPresetMeds" class="mr-preset-meds"></div>
         <div class="ct-actions"><button type="button" class="btn ghost small" id="mrPresetAdd">+ Přidat další zranění</button><button type="button" class="btn primary small" id="mrPresetApply" disabled>Vypsat text</button></div>`;
       $('#mrPresetAdd').onclick = () => { presetEntries.push({ key: '', values: {} }); drawPresetEntries(); };
       $('#mrPresetApply').onclick = applyPreset;
@@ -7480,6 +7483,34 @@
       }
       return asked;
     };
+    const presetContext = () => {
+      const female = $('#mrSex')?.value === 'žena';
+      const byCode = new Map((mkn10List || []).map((item) => [item.code, item.name]));
+      return {
+        g: (male, fem) => (female ? fem : male), P: female ? 'Pacientka' : 'Pacient',
+        dx: (code) => (code ? { code, name: byCode.get(code) || '' } : null), has: (code) => byCode.has(code),
+      };
+    };
+    const presetOutput = () => {
+      const presets = presetsOf($('#mrKindSel').value);
+      const chosen = presetEntries.map((entry) => ({ preset: presets.find((item) => item.key === entry.key), values: entry.values })).filter((entry) => entry.preset);
+      if (!chosen.length) return null;
+      const ctx = presetContext();
+      const outputs = chosen.map(({ preset, values }) => { presetQuestions(preset, values); return preset.build({ ...values }, ctx); });
+      return outputs.length > 1 && window.EMS_MR_MERGE ? window.EMS_MR_MERGE(outputs) : outputs[0];
+    };
+    // the recommended meds, each to be ticked off — only what was really given goes in
+    function drawPresetMeds() {
+      const box = $('#mrPresetMeds');
+      const meds = presetOutput()?.meds || [];
+      if (!meds.length) { box.innerHTML = ''; return; }
+      const given = meds.filter((med) => !skippedMeds.has(med.name)).length;
+      box.innerHTML = `<label class="pw-check mr-meds-all"><input type="checkbox" id="mrMedsAll"${given === meds.length ? ' checked' : ''}> <b>Podány doporučené léky</b> <span class="optional">(odškrtni, co jsi nepodal — do záznamu se nevypíše)</span></label>
+        <div class="mr-checks">${meds.map((med) => `<label class="pw-check"><input type="checkbox" data-med="${escapeHtml(med.name)}"${skippedMeds.has(med.name) ? '' : ' checked'}> ${escapeHtml(med.name)} <span class="optional">${escapeHtml(`${med.dose} ${med.route}`)}</span></label>`).join('')}</div>`;
+      $('#mrMedsAll').indeterminate = given > 0 && given < meds.length;
+      $('#mrMedsAll').onchange = (event) => { meds.forEach((med) => (event.target.checked ? skippedMeds.delete(med.name) : skippedMeds.add(med.name))); drawPresetMeds(); };
+      $$('[data-med]', box).forEach((input) => { input.onchange = () => { if (input.checked) skippedMeds.delete(input.dataset.med); else skippedMeds.add(input.dataset.med); drawPresetMeds(); }; });
+    }
     function drawPresetEntries() {
       const presets = presetsOf($('#mrKindSel').value);
       const host = $('#mrPresetEntries');
@@ -7505,24 +7536,17 @@
           drawPresetEntries();
         };
       });
+      drawPresetMeds();
     }
     const isEmpty = (value) => value == null || value === '' || (Array.isArray(value) && !value.filter((item) => (typeof item === 'object' ? Object.values(item).some(Boolean) : item)).length)
       || (typeof value === 'object' && !Array.isArray(value) && !Object.values(value).some(Boolean));
     const same = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
     let generated = {};
     async function applyPreset() {
-      const presets = presetsOf($('#mrKindSel').value);
-      const chosen = presetEntries.map((entry) => ({ preset: presets.find((item) => item.key === entry.key), values: entry.values })).filter((entry) => entry.preset);
-      if (!chosen.length) return;
       await loadMkn10();
-      const female = $('#mrSex').value === 'žena';
-      const byCode = new Map((mkn10List || []).map((item) => [item.code, item.name]));
-      const ctx = {
-        g: (male, fem) => (female ? fem : male), P: female ? 'Pacientka' : 'Pacient',
-        dx: (code) => (code ? { code, name: byCode.get(code) || '' } : null), has: (code) => byCode.has(code),
-      };
-      const outputs = chosen.map(({ preset, values }) => { presetQuestions(preset, values); return preset.build({ ...values }, ctx); });
-      const values = outputs.length > 1 && window.EMS_MR_MERGE ? window.EMS_MR_MERGE(outputs) : outputs[0];
+      const values = presetOutput();
+      if (!values) return;
+      if (Array.isArray(values.meds)) values.meds = values.meds.filter((med) => !skippedMeds.has(med.name));
       const current = read().fields;
       let skipped = 0;
       for (const [key, value] of Object.entries(values)) {

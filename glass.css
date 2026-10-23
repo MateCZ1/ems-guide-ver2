@@ -1008,3 +1008,9 @@ h1 .ph-dept-en { font-size: 16px; }
 .mr-injury { display: grid; gap: 8px; }
 .mr-injury + .mr-injury { padding-top: 12px; border-top: 1px dashed color-mix(in srgb, var(--g-accent, #3b82f6) 45%, transparent); }
 .mr-injury-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.mr-preset-meds { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--g-accent, #3b82f6) 45%, transparent); }
+.mr-preset-meds:empty { display: none; }
+.mr-meds-all { font-size: 13px; }
+.mr-preset-meds .mr-checks .optional { color: var(--g-muted, var(--muted)); font-size: 11.5px; }
+.mr-meds-all { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.mr-meds-all input { flex: none; width: 16px; height: 16px; min-width: 0; margin: 0; padding: 0; }
