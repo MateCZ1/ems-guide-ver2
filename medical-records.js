@@ -1,5 +1,9 @@
-// Lékařské záznamy: documents a doctor issues to a patient — operation report,
-// discharge summary, medical report and sick note.
+// Lékařské záznamy: documents a doctor issues to a patient — medical report,
+// operation report, discharge summary and sick note.
+//   • every kind has a fixed structure (header, numbered sections I.–VIII.,
+//     Czech + English headings); the doctor only fills in the fields — like
+//     contracts are filled from a template. Diagnoses come from MKN-10
+//     (mkn10.json, searched in the form), or a code typed by hand,
 //   • who may issue: leadership, and employees from a minimum rank up (a super
 //     admin picks the position, by default the first one called "Intern …");
 //     everyone else in the intranet can only search and read them,
@@ -10,65 +14,194 @@
 
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+const ICD_RE = /^[A-Z][0-9]{2}(\.[0-9A-Z]{1,2})?$/;
+const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const SETTING_KEY = 'medical_records_min_position';
 
-// what each kind of record asks for; `line` and `date` fields become the facts
-// block on the sheet, `text` fields their own sections (in this order)
+const ADMISSION = ['Samostatný příchod', 'EMS', 'ALS', 'Policie / jiná složka', 'Překlad z jiného zařízení', 'Jiný'];
+const CONDITION = ['Stabilní', 'Nestabilní', 'Kritický'];
+const CONSCIOUSNESS = ['Při vědomí', 'Somnolence', 'Sopor', 'Bezvědomí'];
+const ORIENTATION = ['Osobou', 'Místem', 'Časem', 'Situací'];
+const ANESTHESIA = ['Lokální', 'Celková', 'Regionální (svodná)', 'Analgosedace', 'Neprovedena'];
+const DISPOSITION = [
+  'Propuštění do domácí péče (Discharged Home)', 'Hospitalizace (Hospital Admission)', 'Překlad na ICU (Intensive Care Unit)',
+  'Překlad na jiné oddělení (Internal Transfer)', 'Propuštění na negativní reverz (Against Medical Advice)', 'Předání jinému zdravotnickému zařízení (Transfer of Care)',
+];
+export const MED_ROUTES = ['IV', 'IM', 'PO', 'SC', 'IO', 'SL', 'IN', 'inhalačně', 'rektálně', 'lokálně'];
+const VITALS = [['bp', 'TK (BP)', 'mmHg', '120/80'], ['hr', 'SF (HR)', '/min', '80'], ['rr', 'DF (RR)', '/min', '16'], ['spo2', 'SpO₂', '%', '98'], ['temp', 'Tělesná teplota', '°C', '36,8'], ['gcs', 'GCS', '/15', '15']];
+
+// The structure of each kind. `header` fields sit in the box under the title
+// (with the patient, the physician and the department, which every kind has);
+// `sections` are the numbered parts. Field types: line, text, date, datetime,
+// select, checks (several), choice (one, printed as a checklist), vitals,
+// meds (table), icd (one diagnosis), icdList (several).
 export const MEDICAL_RECORD_KINDS = {
+  report: {
+    label: 'Lékařská zpráva', en: 'Medical Examination & Treatment Report',
+    header: [
+      { key: 'examAt', label: 'Datum a čas vyšetření', type: 'datetime', required: true },
+      { key: 'admission', label: 'Způsob přijetí', type: 'select', options: ADMISSION },
+    ],
+    sections: [
+      { title: 'Anamnéza', en: 'Anamnesis', fields: [
+        { key: 'chief', label: 'Důvod přijetí (Chief Complaint)', type: 'text', placeholder: 'Stručné uvedení hlavního zdravotního problému.' },
+        { key: 'hpi', label: 'Nynější onemocnění (History of Present Illness)', type: 'text', placeholder: 'Okolnosti vzniku obtíží nebo poranění, jejich průběh a stav pacienta při přijetí.' },
+        { key: 'personal', label: 'Osobní anamnéza', type: 'line', empty: 'Nezjištěna' },
+        { key: 'allergy', label: 'Alergologická anamnéza', type: 'line', empty: 'Nezjištěna' },
+        { key: 'chronicMeds', label: 'Chronická medikace', type: 'line', empty: 'Nezjištěna' },
+      ] },
+      { title: 'Objektivní nález', en: 'Physical Examination', fields: [
+        { key: 'condition', label: 'Celkový stav', type: 'select', options: CONDITION },
+        { key: 'consciousness', label: 'Vědomí', type: 'select', options: CONSCIOUSNESS },
+        { key: 'orientation', label: 'Orientace', type: 'checks', options: ORIENTATION },
+        { key: 'vitals', label: 'Vitální funkce', type: 'vitals' },
+        { key: 'local', label: 'Lokální nález (Status Localis)', type: 'text', placeholder: 'Objektivní popis poranění, lokalizace, rozsahu, krvácení a stavu okolních tkání.' },
+        { key: 'neuro', label: 'Neurologický a neurovaskulární nález', type: 'text', placeholder: 'Reakce zornic, motorika, citlivost, prokrvení končetin…' },
+      ] },
+      { title: 'Diagnostická vyšetření', en: 'Diagnostics', fields: [
+        { key: 'tests', label: 'Provedená vyšetření', type: 'text', placeholder: 'Např. RTG, CT, SONO, EKG, laboratorní vyšetření.', empty: 'Neprovedena' },
+        { key: 'results', label: 'Výsledky vyšetření', type: 'text', placeholder: 'Zjištěné nálezy, případně vyloučená poranění.' },
+      ] },
+      { title: 'Diagnóza', en: 'Diagnosis', fields: [
+        { key: 'mainDx', label: 'Hlavní diagnóza', type: 'icd', required: true },
+        { key: 'otherDx', label: 'Vedlejší diagnózy', type: 'icdList', empty: 'Nejsou' },
+      ] },
+      { title: 'Terapeutický postup', en: 'Treatment', fields: [
+        { key: 'procedures', label: 'Provedené zákroky', type: 'text', placeholder: 'Chronologický popis léčebných úkonů, výkonů, revizí, sutur…' },
+        { key: 'meds', label: 'Farmakoterapie', type: 'meds' },
+        { key: 'anesthesia', label: 'Anestezie', type: 'select', options: ANESTHESIA },
+        { key: 'course', label: 'Průběh léčby', type: 'text', placeholder: 'Reakce pacienta na léčbu, případné komplikace a aktuální stav.' },
+      ] },
+      { title: 'Další postup', en: 'Management Plan', fields: [
+        { key: 'plan', label: '', type: 'text', placeholder: 'Plán následné léčby, monitorace, kontrol, konzilií…' },
+      ] },
+      { title: 'Závěrečná epikríza', en: 'Clinical Summary', fields: [
+        { key: 'summary', label: '', type: 'text', placeholder: 'Stručné shrnutí: důvod přijetí, diagnostika, výkony, léčba a stav při ukončení ošetření.' },
+      ] },
+      { title: 'Ukončení ošetření', en: 'Disposition', fields: [
+        { key: 'outcome', label: 'Výsledek ošetření', type: 'line' },
+        { key: 'disposition', label: 'Způsob ukončení péče', type: 'choice', options: DISPOSITION },
+        { key: 'advice', label: 'Doporučení pacientovi', type: 'text', placeholder: 'Režim, kontroly, medikace a varovné příznaky vyžadující neodkladnou pomoc.' },
+      ] },
+    ],
+  },
   surgery: {
-    label: 'Operační protokol',
-    fields: [
-      { key: 'date', label: 'Datum výkonu', type: 'date', required: true },
-      { key: 'diagnosis', label: 'Diagnóza', type: 'line', required: true },
-      { key: 'procedure', label: 'Provedený výkon', type: 'line', required: true },
-      { key: 'surgeon', label: 'Operatér', type: 'line', issuer: true },
+    label: 'Operační protokol', en: 'Operative Report',
+    header: [
+      { key: 'opAt', label: 'Datum a čas zahájení operace', type: 'datetime', required: true },
+      { key: 'duration', label: 'Délka výkonu', type: 'line', placeholder: 'např. 75 min' },
+      { key: 'urgency', label: 'Naléhavost', type: 'select', options: ['Plánovaná (elektivní)', 'Akutní', 'Neodkladná (emergentní)'] },
       { key: 'assistants', label: 'Asistence', type: 'line' },
-      { key: 'anesthesia', label: 'Anestezie', type: 'line', placeholder: 'např. celková, anesteziolog Dr. …' },
-      { key: 'bloodloss', label: 'Krevní ztráta', type: 'line', placeholder: 'např. 200 ml' },
-      { key: 'complications', label: 'Komplikace', type: 'line', placeholder: 'bez komplikací' },
-      { key: 'course', label: 'Průběh výkonu', type: 'text', required: true },
-      { key: 'findings', label: 'Nález', type: 'text' },
-      { key: 'recommendation', label: 'Doporučení a další postup', type: 'text' },
+      { key: 'anesthesiologist', label: 'Anesteziolog', type: 'line' },
+      { key: 'scrub', label: 'Instrumentace', type: 'line' },
+    ],
+    sections: [
+      { title: 'Předoperační diagnóza', en: 'Preoperative Diagnosis', fields: [
+        { key: 'preDx', label: 'Hlavní diagnóza', type: 'icd', required: true },
+        { key: 'preOther', label: 'Vedlejší diagnózy', type: 'icdList', empty: 'Nejsou' },
+      ] },
+      { title: 'Indikace k výkonu', en: 'Indication', fields: [
+        { key: 'indication', label: '', type: 'text', placeholder: 'Proč se operuje — klinický stav, nálezy, selhání konzervativní léčby…' },
+      ] },
+      { title: 'Výkon', en: 'Procedure', fields: [
+        { key: 'procedure', label: 'Název výkonu', type: 'line', required: true },
+        { key: 'anesthesia', label: 'Anestezie', type: 'select', options: ANESTHESIA },
+        { key: 'position', label: 'Poloha pacienta', type: 'line', placeholder: 'např. na zádech' },
+        { key: 'atb', label: 'ATB profylaxe', type: 'line', empty: 'Nepodána' },
+      ] },
+      { title: 'Popis výkonu', en: 'Operative Technique', fields: [
+        { key: 'technique', label: 'Průběh operace', type: 'text', required: true, placeholder: 'Přístup, postup, ošetření, uzávěr rány…' },
+        { key: 'findings', label: 'Peroperační nález', type: 'text' },
+      ] },
+      { title: 'Pooperační diagnóza', en: 'Postoperative Diagnosis', fields: [
+        { key: 'postDx', label: 'Pooperační diagnóza', type: 'icd', empty: 'Shodná s předoperační diagnózou', hint: 'prázdné = shodná s předoperační' },
+      ] },
+      { title: 'Komplikace a ztráty', en: 'Complications', fields: [
+        { key: 'complications', label: 'Peroperační komplikace', type: 'line', empty: 'Bez komplikací' },
+        { key: 'bloodloss', label: 'Krevní ztráta', type: 'line', placeholder: 'např. 150 ml' },
+        { key: 'transfusion', label: 'Krevní deriváty', type: 'line', empty: 'Nepodány' },
+        { key: 'drains', label: 'Drény', type: 'line', empty: 'Nezavedeny' },
+        { key: 'specimen', label: 'Materiál k histologii', type: 'line', empty: 'Neodeslán' },
+      ] },
+      { title: 'Pooperační péče', en: 'Postoperative Care', fields: [
+        { key: 'transferTo', label: 'Překlad po výkonu', type: 'select', options: ['Dospávací pokoj (PACU)', 'JIP / ICU', 'Standardní oddělení', 'Ambulantní propuštění'] },
+        { key: 'meds', label: 'Pooperační medikace', type: 'meds' },
+        { key: 'plan', label: 'Pooperační plán a doporučení', type: 'text' },
+      ] },
+      { title: 'Závěr', en: 'Summary', fields: [
+        { key: 'summary', label: '', type: 'text', placeholder: 'Stručné shrnutí výkonu a stavu pacienta po operaci.' },
+      ] },
     ],
   },
   discharge: {
-    label: 'Propouštěcí zpráva',
-    fields: [
-      { key: 'admitted', label: 'Datum přijetí', type: 'date', required: true },
-      { key: 'discharged', label: 'Datum propuštění', type: 'date', required: true },
-      { key: 'diagnosis', label: 'Diagnóza', type: 'line', required: true },
-      { key: 'followup', label: 'Kontrola', type: 'line', placeholder: 'např. za 7 dní na chirurgické ambulanci' },
-      { key: 'reason', label: 'Důvod přijetí', type: 'text' },
-      { key: 'course', label: 'Průběh hospitalizace', type: 'text', required: true },
-      { key: 'procedures', label: 'Provedené výkony a vyšetření', type: 'text' },
-      { key: 'medication', label: 'Medikace při propuštění', type: 'text' },
-      { key: 'recommendation', label: 'Doporučení', type: 'text' },
+    label: 'Propouštěcí zpráva', en: 'Discharge Summary',
+    header: [
+      { key: 'admittedAt', label: 'Datum a čas přijetí', type: 'datetime', required: true },
+      { key: 'dischargedAt', label: 'Datum a čas propuštění', type: 'datetime', required: true },
+      { key: 'admission', label: 'Způsob přijetí', type: 'select', options: ADMISSION },
     ],
-  },
-  report: {
-    label: 'Lékařská zpráva',
-    fields: [
-      { key: 'date', label: 'Datum vyšetření', type: 'date', required: true },
-      { key: 'history', label: 'Anamnéza', type: 'text' },
-      { key: 'status', label: 'Objektivní nález', type: 'text' },
-      { key: 'tests', label: 'Provedená vyšetření', type: 'text' },
-      { key: 'conclusion', label: 'Závěr a diagnóza', type: 'text', required: true },
-      { key: 'therapy', label: 'Terapie', type: 'text' },
-      { key: 'recommendation', label: 'Doporučení', type: 'text' },
+    sections: [
+      { title: 'Diagnózy', en: 'Diagnoses', fields: [
+        { key: 'mainDx', label: 'Hlavní diagnóza', type: 'icd', required: true },
+        { key: 'otherDx', label: 'Vedlejší diagnózy', type: 'icdList', empty: 'Nejsou' },
+      ] },
+      { title: 'Důvod přijetí', en: 'Reason for Admission', fields: [
+        { key: 'reason', label: '', type: 'text' },
+      ] },
+      { title: 'Průběh hospitalizace', en: 'Hospital Course', fields: [
+        { key: 'course', label: '', type: 'text', required: true },
+      ] },
+      { title: 'Výkony a vyšetření', en: 'Procedures & Diagnostics', fields: [
+        { key: 'procedures', label: 'Provedené výkony', type: 'text', empty: 'Neprovedeny' },
+        { key: 'tests', label: 'Provedená vyšetření a výsledky', type: 'text' },
+      ] },
+      { title: 'Stav při propuštění', en: 'Condition at Discharge', fields: [
+        { key: 'condition', label: 'Celkový stav', type: 'select', options: ['Zlepšený', 'Stabilní', 'Nezměněný', 'Zhoršený'] },
+        { key: 'vitals', label: 'Vitální funkce', type: 'vitals' },
+        { key: 'status', label: 'Popis stavu', type: 'text' },
+      ] },
+      { title: 'Medikace při propuštění', en: 'Discharge Medication', fields: [
+        { key: 'meds', label: '', type: 'meds' },
+      ] },
+      { title: 'Doporučení', en: 'Recommendations', fields: [
+        { key: 'regime', label: 'Režimová opatření', type: 'text' },
+        { key: 'followup', label: 'Kontrolní vyšetření', type: 'line' },
+        { key: 'incapacity', label: 'Pracovní neschopnost', type: 'select', options: ['Ne', 'Ano – vystaveno potvrzení', 'Ano – pokračuje u ošetřujícího lékaře'] },
+        { key: 'warning', label: 'Varovné příznaky', type: 'text', placeholder: 'Kdy se má pacient neprodleně vrátit nebo volat 911.' },
+      ] },
+      { title: 'Ukončení hospitalizace', en: 'Disposition', fields: [
+        { key: 'disposition', label: 'Způsob ukončení péče', type: 'choice', options: DISPOSITION },
+      ] },
     ],
   },
   sickleave: {
-    label: 'Potvrzení o pracovní neschopnosti',
-    fields: [
-      { key: 'from', label: 'Pracovní neschopnost od', type: 'date', required: true },
-      { key: 'to', label: 'Předpokládaně do', type: 'date', hint: 'prázdné = do odvolání' },
-      { key: 'diagnosis', label: 'Diagnóza', type: 'line', hint: 'nepovinné — zaměstnavateli se běžně neuvádí' },
-      { key: 'followup', label: 'Kontrola', type: 'line' },
-      { key: 'regime', label: 'Režim a omezení', type: 'text', placeholder: 'např. klidový režim, bez fyzické zátěže' },
+    label: 'Potvrzení o dočasné pracovní neschopnosti', en: 'Certificate of Temporary Incapacity for Work',
+    header: [
+      { key: 'employer', label: 'Zaměstnavatel', type: 'line' },
+    ],
+    sections: [
+      { title: 'Pracovní neschopnost', en: 'Incapacity for Work', fields: [
+        { key: 'from', label: 'Od', type: 'date', required: true },
+        { key: 'to', label: 'Předpokládaně do', type: 'date', empty: 'Do odvolání', hint: 'prázdné = do odvolání' },
+        { key: 'cause', label: 'Důvod', type: 'select', options: ['Nemoc', 'Úraz', 'Pracovní úraz', 'Ošetřování člena rodiny', 'Jiný'] },
+      ] },
+      { title: 'Diagnóza', en: 'Diagnosis', fields: [
+        { key: 'mainDx', label: 'Diagnóza', type: 'icd', empty: 'Neuvádí se', hint: 'nepovinné — zaměstnavateli se běžně neuvádí' },
+      ] },
+      { title: 'Léčebný režim', en: 'Treatment Regime', fields: [
+        { key: 'outings', label: 'Vycházky', type: 'select', options: ['Nepovoleny', 'Povoleny'] },
+        { key: 'regime', label: 'Režim a omezení', type: 'text', placeholder: 'např. klidový režim, bez fyzické zátěže a řízení vozidla' },
+      ] },
+      { title: 'Kontrola', en: 'Follow-up', fields: [
+        { key: 'followupOn', label: 'Datum kontroly', type: 'date' },
+        { key: 'followupPlace', label: 'Místo kontroly', type: 'line' },
+      ] },
     ],
   },
 };
+const kindFields = (kind) => [...kind.header, ...kind.sections.flatMap((section) => section.fields)];
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 
 export function createMedicalRecords(h) {
   const esc = h.escapeHtml;
@@ -105,49 +238,160 @@ export function createMedicalRecords(h) {
   }
 
   // ---------- the sheet (the intranet and the public page show the same) ----------
+  const day = (ymd) => (h.isYmd(ymd) ? ymd.split('-').map(Number).reverse().map((n, i) => (i < 2 ? String(n).padStart(2, '0') : n)).join('.') : '');
+  const dateTime = (value) => (DATETIME_RE.test(String(value || '')) ? `${day(value.slice(0, 10))} – ${value.slice(11, 16)}` : '');
   const paragraphs = (value) => esc(value).split(/\n{2,}/).map((block) => `<p>${block.replace(/\n/g, '<br>')}</p>`).join('');
+  const ageOn = (birth, on) => {
+    if (!h.isYmd(birth)) return null;
+    const [by, bm, bd] = birth.split('-').map(Number); const [y, m, d] = on.split('-').map(Number);
+    return y - by - ((m < bm || (m === bm && d < bd)) ? 1 : 0);
+  };
+  const recordDay = (r) => {
+    const f = r.fields || {};
+    const first = [f.examAt, f.opAt, f.admittedAt].find((v) => DATETIME_RE.test(String(v || '')));
+    return first ? first.slice(0, 10) : h.pragueDate(new Date(r.createdAt || Date.now()));
+  };
+  const departmentEn = (r) => (r.departmentNameEn || 'Emergency Medicine').replace(/^department of\s+/i, '');
+
+  // a field's value as it reads on the sheet ('' when nothing was filled in)
+  function valueHtml(field, value) {
+    switch (field.type) {
+      case 'date': return esc(day(value));
+      case 'datetime': return esc(dateTime(value));
+      case 'checks': return esc((Array.isArray(value) ? value : []).join(', '));
+      case 'icd': return value && (value.code || value.name) ? `${esc(value.name || '')}${value.code ? ` <span class="mr-icd">MKN-10: <b>${esc(value.code)}</b></span>` : ''}` : '';
+      default: return typeof value === 'string' ? esc(value) : '';
+    }
+  }
+  const emptyHtml = (field) => `<span class="mr-empty">${esc(field.empty || 'Neuvedeno')}</span>`;
+
+  function fieldHtml(field, value) {
+    const label = field.label ? `<span class="mr-label">${esc(field.label)}:</span>` : '';
+    if (field.type === 'text') {
+      const body = String(value || '').trim() ? paragraphs(value) : `<p>${emptyHtml(field)}</p>`;
+      return `<div class="mr-item mr-block">${label}${body}</div>`;
+    }
+    if (field.type === 'vitals') {
+      const v = value && typeof value === 'object' ? value : {};
+      return `<div class="mr-item mr-block">${label}<ul class="mr-vitals">${VITALS.map(([key, name, unit]) => `<li><span>${esc(name)}</span><b>${v[key] ? `${esc(v[key])} ${esc(unit)}` : '—'}</b></li>`).join('')}</ul></div>`;
+    }
+    if (field.type === 'meds') {
+      const rows = (Array.isArray(value) ? value : []).filter((row) => row && row.name);
+      return `<div class="mr-item mr-block">${label}${rows.length
+        ? `<table class="mr-table"><thead><tr><th>Léčivý přípravek</th><th>Dávka</th><th>Způsob podání</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${esc(row.name)}</td><td>${esc(row.dose || '—')}</td><td>${esc(row.route || '—')}</td></tr>`).join('')}</tbody></table>`
+        : `<p>${emptyHtml({ empty: 'Bez farmakoterapie' })}</p>`}</div>`;
+    }
+    if (field.type === 'choice') {
+      return `<div class="mr-item mr-block">${label}<ul class="mr-choice">${field.options.map((option) => `<li class="${option === value ? 'on' : ''}"><span class="mr-box" aria-hidden="true">${option === value ? '✕' : ''}</span>${esc(option)}</li>`).join('')}</ul></div>`;
+    }
+    if (field.type === 'icdList') {
+      const rows = (Array.isArray(value) ? value : []).filter((row) => row && (row.code || row.name));
+      return `<div class="mr-item mr-block">${label}${rows.length ? `<ul class="mr-dx">${rows.map((row) => `<li>${row.code ? `<b>${esc(row.code)}</b> ` : ''}${esc(row.name || '')}</li>`).join('')}</ul>` : `<p>${emptyHtml(field)}</p>`}</div>`;
+    }
+    if (field.type === 'icd') {
+      const shown = valueHtml(field, value);
+      return `<div class="mr-item mr-block">${label}<p class="mr-dx-main">${shown || emptyHtml(field)}</p></div>`;
+    }
+    const shown = valueHtml(field, value);
+    return `<div class="mr-item mr-row">${label} <span class="mr-value">${shown || emptyHtml(field)}</span></div>`;
+  }
+
   function sheetHtml(r, env, request) {
     const kind = MEDICAL_RECORD_KINDS[r.kind] || MEDICAL_RECORD_KINDS.report;
     const f = r.fields || {};
-    const day = (ymd) => (h.isYmd(ymd) ? h.czDateLong(ymd) : '');
-    const facts = kind.fields.filter((field) => field.type !== 'text' && f[field.key] && !(r.kind === 'sickleave' && ['from', 'to'].includes(field.key)))
-      .map((field) => `<div><dt>${esc(field.label)}</dt><dd>${esc(field.type === 'date' ? day(f[field.key]) : f[field.key])}</dd></div>`).join('');
-    const sections = kind.fields.filter((field) => field.type === 'text' && String(f[field.key] || '').trim())
-      .map((field) => `<section class="ct-art"><h2>${esc(field.label)}</h2>${paragraphs(f[field.key])}</section>`).join('');
+    const age = ageOn(r.patientBirth, recordDay(r));
+    const headerRows = [
+      ['Číslo zdravotnického záznamu', esc(r.number || 'přidělí se při vystavení')],
+      ['Jméno pacienta', `<b>${esc(r.patientName || '…')}</b>`],
+      ['Datum narození / věk', h.isYmd(r.patientBirth) ? `${esc(day(r.patientBirth))}${age != null && age >= 0 ? ` / ${age} let` : ''}` : emptyHtml({ empty: 'Nezjištěno' })],
+      ...kind.header.map((field) => [field.label, valueHtml(field, f[field.key]) || emptyHtml(field)]),
+      [r.kind === 'surgery' ? 'Operatér' : 'Ošetřující lékař', esc(r.issuedByName || '')],
+      ['Oddělení', esc(r.departmentName || 'Emergency Medicine')],
+    ];
     const lead = r.kind === 'sickleave'
-      ? `<p class="mr-lead">Potvrzujeme, že pacient/ka <b>${esc(r.patientName || '…')}</b> je v pracovní neschopnosti od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'}.</p>` : '';
-    const cancelled = r.cancelledAt ? `Záznam zrušen dne ${h.czDateLong(h.pragueDate(new Date(r.cancelledAt)))}` : '';
-    const issuedOn = h.czDateLong(h.pragueDate(new Date(r.createdAt || Date.now())));
-    return `<article class="ct-paper mr-paper${cancelled ? ' void' : ''}" data-doc="Záznam"${r.code ? ` data-code="${esc(r.code)}"` : ''}>
+      ? `<p class="mr-lead">Potvrzuji, že pacient/ka <b>${esc(r.patientName || '…')}</b> je od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'} v dočasné pracovní neschopnosti a není schopen/schopna vykonávat své zaměstnání.</p>` : '';
+    const sections = kind.sections.map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${section.fields.map((field) => fieldHtml(field, f[field.key])).join('')}</section>`).join('');
+    const cancelled = r.cancelledAt ? `Záznam zrušen dne ${day(h.pragueDate(new Date(r.cancelledAt)))}` : '';
+    const closedAt = new Date(r.createdAt || Date.now());
+    const closed = `${day(h.pragueDate(closedAt))} – ${closedAt.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}`;
+    const dept = departmentEn(r);
+    return `<article class="ct-paper mr-paper${cancelled ? ' void' : ''}" data-doc="Záznam" data-org="PILLBOX MEDICAL CENTRE"${r.code ? ` data-code="${esc(r.code)}"` : ''}>
     ${cancelled ? `<div class="ct-void" role="note">${esc(cancelled.toUpperCase())}</div>` : ''}
-    <div class="ct-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center · Los Santos · licence HC-96</small></div><div class="ct-num">Záznam č.<b>${esc(r.number || 'SAMS-LZ-…')}</b></div></div>
+    <div class="ct-top mr-top"><div class="ct-org">PILLBOX MEDICAL CENTRE<small>Los Santos, San Andreas · Department of ${esc(dept)}</small></div><div class="ct-num">Záznam č.<b>${esc(r.number || 'SAMS-LZ-…')}</b></div></div>
     <h1 class="ct-title">${esc(kind.label)}</h1>
-    <p class="ct-subtitle">${esc(r.departmentName || 'Pillbox Hill Medical Center')}</p>
-    <div class="ct-parties"><div class="ct-party"><div class="ct-role">Pacient</div><b>${esc(r.patientName || 'jméno pacienta')}</b>${h.isYmd(r.patientBirth) ? `<br>datum narození: ${esc(day(r.patientBirth))}` : ''}</div></div>
+    <p class="ct-subtitle">${esc(kind.en)}</p>
     <div class="ct-body">
+      <dl class="mr-head">${headerRows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>
       ${lead}
-      ${facts ? `<dl class="mr-facts">${facts}</dl>` : ''}
       ${sections}
       ${r.editedAt ? `<p class="mr-edited">Opraveno ${esc(h.czDateTime(r.editedAt))}${r.editedBy ? ` (${esc(r.editedBy)})` : ''}.</p>` : ''}
     </div>
-    <div class="ct-signs"><div></div>
-      <div class="ct-sign"><div class="ct-place">V Los Santos dne ${esc(issuedOn)}</div>
+    <div class="ct-signs mr-signs"><div class="mr-closing">
+        <div><span>${r.kind === 'surgery' ? 'Operatér' : 'Ošetřující lékař'}:</span> <b>${esc(r.issuedByName || '')}</b>${r.issuedByRole ? `, ${esc(r.issuedByRole)}` : ''}</div>
+        <div><span>Datum a čas uzavření zprávy:</span> ${esc(closed)}</div>
+        <div><span>Elektronický podpis:</span> podepsáno v systému San Andreas Medical Services</div>
+      </div>
+      <div class="ct-sign">
         <div class="ct-line"><span class="ct-sig">${esc(h.signatureSurname(r.issuedByName))}</span>${h.SAMS_STAMP_SVG}</div>
-        <div class="ct-who"><b>${esc(r.issuedByName || '')}</b><span>${esc(r.issuedByRole || '')}${r.issuedByRole ? '<br>' : ''}za SAMS</span></div></div>
+        <div class="ct-who"><b>${esc(r.issuedByName || '')}</b><span>${esc(r.issuedByRole || '')}</span></div></div>
     </div>
+    <div class="mr-confidential">Pillbox Medical Centre – Department of ${esc(dept)}<br>Confidential Medical Record – For Authorized Personnel Only</div>
     <div class="ct-foot"><span>Záznam č. ${esc(r.number || '')}${r.code ? ` · ID ${esc(r.code)}` : ''}</span><span>Pravost ověříte na ${esc(siteBase(env, request).replace(/^https?:\/\//, ''))}/zaznam</span></div>
   </article>`;
   }
 
+  // the main diagnosis for lists ("S06.0 Otřes mozku")
+  const mainDiagnosis = (kind, fields) => {
+    const dx = fields.mainDx || fields.preDx;
+    return dx && (dx.code || dx.name) ? `${dx.code ? `${dx.code} ` : ''}${dx.name || ''}`.trim() : '';
+  };
+
   function view(row, env, request) {
+    const fields = parseFields(row.fields_json);
     return {
       id: row.id, number: row.number, code: row.code, kind: row.kind, kindLabel: MEDICAL_RECORD_KINDS[row.kind]?.label || row.kind,
       patientName: row.patient_name, patientBirth: row.patient_birth || '', departmentId: row.department_id || '', departmentName: row.department_name || '',
-      fields: parseFields(row.fields_json), issuedById: row.issued_by_id, issuedByName: row.issued_by_name, issuedByRole: row.issued_by_role || '',
+      departmentNameEn: fields._departmentEn || '', diagnosis: mainDiagnosis(row.kind, fields),
+      fields, issuedById: row.issued_by_id, issuedByName: row.issued_by_name, issuedByRole: row.issued_by_role || '',
       createdAt: row.created_at, editedAt: row.edited_at || null, editedBy: row.edited_by_name || '',
       cancelledAt: row.cancelled_at || null, cancelledBy: row.cancelled_by_name || '', cancelReason: row.cancel_reason || '',
       publicUrl: publicUrl(env, row.public_token, request),
     };
+  }
+
+  // one field's value, cleaned to its type (undefined = nothing filled in)
+  function cleanValue(field, raw) {
+    const icd = (value) => {
+      if (!value || typeof value !== 'object') return null;
+      const code = line(value.code, 8).toUpperCase();
+      const name = line(value.name, 200);
+      if (code && !ICD_RE.test(code)) return { error: `Kód MKN-10 „${code}“ nemá správný tvar (např. S06.0).` };
+      return code || name ? { code, name } : null;
+    };
+    switch (field.type) {
+      case 'text': return text(raw, 4000) || undefined;
+      case 'line': return line(raw, 200) || undefined;
+      case 'date': return h.isYmd(raw) ? raw : undefined;
+      case 'datetime': return DATETIME_RE.test(String(raw || '')) ? raw : undefined;
+      case 'select': case 'choice': return field.options.includes(raw) ? raw : undefined;
+      case 'checks': { const list = (Array.isArray(raw) ? raw : []).filter((item) => field.options.includes(item)); return list.length ? field.options.filter((o) => list.includes(o)) : undefined; }
+      case 'vitals': {
+        const out = {};
+        for (const [key] of VITALS) { const v = line(raw?.[key], 12); if (v) out[key] = v; }
+        return Object.keys(out).length ? out : undefined;
+      }
+      case 'meds': {
+        const rows = (Array.isArray(raw) ? raw : []).slice(0, 20).map((row) => ({ name: line(row?.name, 80), dose: line(row?.dose, 40), route: line(row?.route, 20) })).filter((row) => row.name);
+        return rows.length ? rows : undefined;
+      }
+      case 'icd': return icd(raw) || undefined;
+      case 'icdList': {
+        const rows = [];
+        for (const item of (Array.isArray(raw) ? raw : []).slice(0, 10)) { const value = icd(item); if (value?.error) return value; if (value) rows.push(value); }
+        return rows.length ? rows : undefined;
+      }
+      default: return undefined;
+    }
   }
 
   // reads and checks the form; returns { error } or the cleaned record
@@ -159,24 +403,22 @@ export function createMedicalRecords(h) {
     const patientBirth = h.isYmd(input.patientBirth) ? input.patientBirth : '';
     const raw = input.fields && typeof input.fields === 'object' ? input.fields : {};
     const fields = {};
-    for (const field of MEDICAL_RECORD_KINDS[kind].fields) {
-      const value = field.type === 'text' ? text(raw[field.key], 4000) : field.type === 'date' ? (h.isYmd(raw[field.key]) ? raw[field.key] : '') : line(raw[field.key], 200);
-      if (strict && field.required && !value) return { error: `Vyplň: ${field.label}.` };
-      if (value) fields[field.key] = value;
+    for (const field of kindFields(MEDICAL_RECORD_KINDS[kind])) {
+      const value = cleanValue(field, raw[field.key]);
+      if (value?.error) return { error: value.error };
+      if (strict && field.required && value === undefined) return { error: `Vyplň: ${field.label || 'povinné pole'}.` };
+      if (value !== undefined) fields[field.key] = value;
     }
     if (kind === 'sickleave' && fields.to && fields.from && fields.to < fields.from) return { error: 'Konec pracovní neschopnosti je dřív než začátek.' };
-    if (kind === 'discharge' && fields.discharged && fields.admitted && fields.discharged < fields.admitted) return { error: 'Propuštění je dřív než přijetí.' };
+    if (kind === 'discharge' && fields.dischargedAt && fields.admittedAt && fields.dischargedAt < fields.admittedAt) return { error: 'Propuštění je dřív než přijetí.' };
     let departmentId = String(input.departmentId || '').trim();
     let departmentName = '';
     if (departmentId) {
-      const department = await env.DB.prepare('SELECT id, name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+      const department = await env.DB.prepare('SELECT d.id, d.name, p.name_cs FROM roster_departments d LEFT JOIN public_departments p ON p.department_id = d.id WHERE d.id = ?1').bind(departmentId).first();
       if (!department) departmentId = '';
-      else {
-        const publicName = await env.DB.prepare('SELECT name_cs FROM public_departments WHERE department_id = ?1').bind(department.id).first().catch(() => null);
-        departmentName = publicName?.name_cs || department.name;
-      }
+      else { departmentName = department.name_cs || department.name; fields._departmentEn = department.name; }
     }
-    return { kind, patientName, patientBirth, fields, departmentId, departmentName, issuedByRole: line(input.issuedByRole, 120) };
+    return { kind, patientName, patientBirth, fields, departmentId, departmentName, departmentNameEn: fields._departmentEn || '', issuedByRole: line(input.issuedByRole, 120) };
   }
 
   // ---------- intranet API ----------
@@ -195,7 +437,7 @@ export function createMedicalRecords(h) {
       const kind = MEDICAL_RECORD_KINDS[url.searchParams.get('kind')] ? url.searchParams.get('kind') : '';
       const mine = url.searchParams.get('mine') === '1';
       const where = []; const args = [];
-      if (q) { args.push(`%${q}%`, q.toUpperCase()); where.push(`(patient_name LIKE ?${args.length - 1} OR number LIKE ?${args.length - 1} OR code = ?${args.length})`); }
+      if (q) { args.push(`%${q}%`, q.toUpperCase()); where.push(`(patient_name LIKE ?${args.length - 1} OR number LIKE ?${args.length - 1} OR code = ?${args.length} OR fields_json LIKE ?${args.length - 1})`); }
       if (kind) { args.push(kind); where.push(`kind = ?${args.length}`); }
       if (mine) { args.push(String(session.sub)); where.push(`issued_by_id = ?${args.length}`); }
       const rule = await rankRule(env);
@@ -208,8 +450,8 @@ export function createMedicalRecords(h) {
       ]);
       return h.json({
         ok: true, canIssue: issuable, canDelete: h.isSuperAdmin(session), canConfigure: h.isSuperAdmin(session), isAdmin: admin, me: String(session.sub),
-        kinds: Object.entries(MEDICAL_RECORD_KINDS).map(([key, value]) => ({ key, label: value.label, fields: value.fields })),
-        records: (results || []).map((row) => { const r = view(row, env, request); return { id: r.id, number: r.number, code: r.code, kind: r.kind, kindLabel: r.kindLabel, patientName: r.patientName, departmentName: r.departmentName, issuedByName: r.issuedByName, issuedById: r.issuedById, createdAt: r.createdAt, cancelledAt: r.cancelledAt }; }),
+        kinds: Object.entries(MEDICAL_RECORD_KINDS).map(([key, value]) => ({ key, label: value.label, en: value.en, header: value.header, sections: value.sections })), routes: MED_ROUTES, vitals: VITALS,
+        records: (results || []).map((row) => { const r = view(row, env, request); return { id: r.id, number: r.number, code: r.code, kind: r.kind, kindLabel: r.kindLabel, patientName: r.patientName, diagnosis: r.diagnosis, departmentName: r.departmentName, issuedByName: r.issuedByName, issuedById: r.issuedById, createdAt: r.createdAt, cancelledAt: r.cancelledAt }; }),
         departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name })),
         issuer: issuable ? { name: await h.issuerName(env, session), role: await h.issuerRole(env, session) } : null,
         rule: { minPositionId: rule.min?.id || '', minPositionName: rule.min?.name || '', positions: h.isSuperAdmin(session) ? rule.positions.map((p) => ({ id: p.id, name: p.name })) : [] },

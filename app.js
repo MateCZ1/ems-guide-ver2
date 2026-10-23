@@ -7255,7 +7255,7 @@
     body.innerHTML = `
       <div class="calls-toolbar">
         <div class="calls-toolbar-main">
-          <input type="search" class="admin-search" id="mrSearch" placeholder="Jméno pacienta, číslo nebo ID záznamu…" value="${escapeHtml(mrFilter.q)}">
+          <input type="search" class="admin-search" id="mrSearch" placeholder="Jméno pacienta, diagnóza (kód MKN-10), číslo nebo ID záznamu…" value="${escapeHtml(mrFilter.q)}">
           ${data.canIssue ? '<a class="btn primary small" href="#records/new">+ Nový záznam</a>' : ''}
         </div>
         <div class="calls-filters">
@@ -7280,10 +7280,72 @@
   function mrRows(data) {
     if (!data.records.length) return `<div class="empty-card">${mrFilter.q || mrFilter.kind || mrFilter.mine ? 'Nic nenalezeno.' : data.canIssue ? 'Zatím žádný záznam. Vystav první tlačítkem „+ Nový záznam“.' : 'Zatím žádný záznam.'}</div>`;
     return `<div class="ct-list">${data.records.map((r) => `<a class="ct-row" href="#records/${encodeURIComponent(r.id)}">
-      <span class="ct-row-main"><b>${escapeHtml(r.patientName)}</b><small>${escapeHtml(r.kindLabel)} · ${escapeHtml(r.number)} · ID ${escapeHtml(r.code)}${r.departmentName ? ` · ${escapeHtml(r.departmentName)}` : ''}</small></span>
+      <span class="ct-row-main"><b>${escapeHtml(r.patientName)}</b><small>${escapeHtml(r.kindLabel)}${r.diagnosis ? ` · ${escapeHtml(r.diagnosis)}` : ''} · ${escapeHtml(r.number)} · ID ${escapeHtml(r.code)}${r.departmentName ? ` · ${escapeHtml(r.departmentName)}` : ''}</small></span>
       <span class="ct-row-date">${escapeHtml(formatEditDate(r.createdAt))}<small>${escapeHtml(r.issuedByName)}</small></span>
       <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
     </a>`).join('')}</div>`;
+  }
+
+  // MKN-10 (a curated list of common codes) for the diagnosis search
+  let mkn10List = null;
+  async function loadMkn10() {
+    if (mkn10List) return mkn10List;
+    try {
+      const response = await fetch('/mkn10.json', { credentials: 'same-origin' });
+      mkn10List = (await response.json()).map(([code, name]) => ({ code, name, hay: `${code} ${name}`.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase() }));
+    } catch { mkn10List = []; }
+    return mkn10List;
+  }
+  function searchMkn10(query) {
+    const words = String(query || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length || !mkn10List) return [];
+    const code = words[0].toUpperCase();
+    return mkn10List
+      .filter((item) => words.every((word) => item.hay.includes(word)))
+      .sort((a, b) => (b.code.startsWith(code) - a.code.startsWith(code)) || a.code.localeCompare(b.code))
+      .slice(0, 8);
+  }
+
+  // one MKN-10 picker: a search box whose hit fills the code and the name (both stay editable)
+  function mrIcdRow(value = {}, removable = false) {
+    return `<div class="mr-icd-row"><input class="mr-icd-code" maxlength="8" placeholder="kód" value="${escapeHtml(value.code || '')}" aria-label="Kód MKN-10"><input class="mr-icd-name" maxlength="200" placeholder="název diagnózy (lze doplnit latinsky)" value="${escapeHtml(value.name || '')}" aria-label="Název diagnózy">${removable ? '<button type="button" class="btn ghost small" data-mr-icd-remove aria-label="Odebrat diagnózu">×</button>' : ''}</div>`;
+  }
+  const mrIcdSearchHtml = (placeholder) => `<div class="mr-icd-search"><input type="search" class="mr-icd-q" placeholder="${placeholder}" autocomplete="off" aria-label="Hledat v MKN-10"><div class="mr-icd-hits" hidden></div></div>`;
+
+  function mrFieldInput(field, value, data) {
+    const hint = field.hint ? ` <span class="optional">(${escapeHtml(field.hint)})</span>` : field.required ? ' <span class="mr-req">*</span>' : '';
+    const label = field.label ? `<span class="mr-flabel">${escapeHtml(field.label)}${hint}</span>` : (field.hint ? `<span class="mr-flabel">${hint}</span>` : '');
+    const attrs = `data-mr-field="${field.key}" data-type="${field.type}"`;
+    const ph = escapeHtml(field.placeholder || (field.empty ? `prázdné = ${field.empty}` : ''));
+    switch (field.type) {
+      case 'text': return `<label class="mr-f wide" ${attrs}>${label}<textarea rows="3" maxlength="4000" placeholder="${ph}">${escapeHtml(value || '')}</textarea></label>`;
+      case 'date': return `<label class="mr-f" ${attrs}>${label}<input type="date" value="${escapeHtml(value || '')}"></label>`;
+      case 'datetime': return `<label class="mr-f" ${attrs}>${label}<input type="datetime-local" value="${escapeHtml(value || '')}"></label>`;
+      case 'select': return `<label class="mr-f" ${attrs}>${label}<select><option value="">—</option>${field.options.map((o) => `<option${o === value ? ' selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select></label>`;
+      case 'checks': return `<div class="mr-f" ${attrs}>${label}<div class="mr-checks">${field.options.map((o) => `<label class="pw-check"><input type="checkbox" value="${escapeHtml(o)}"${(value || []).includes(o) ? ' checked' : ''}> ${escapeHtml(o)}</label>`).join('')}</div></div>`;
+      case 'choice': return `<div class="mr-f wide" ${attrs}>${label}<div class="mr-checks column">${field.options.map((o) => `<label class="pw-check"><input type="radio" name="mrc_${field.key}" value="${escapeHtml(o)}"${o === value ? ' checked' : ''}> ${escapeHtml(o)}</label>`).join('')}<button type="button" class="btn ghost small" data-mr-choice-clear>Nevybráno</button></div></div>`;
+      case 'vitals': return `<div class="mr-f wide" ${attrs}>${label}<div class="mr-vitals-in">${data.vitals.map(([key, name, unit, sample]) => `<label><span>${escapeHtml(name)}</span><span class="mr-unit"><input data-vital="${key}" maxlength="12" placeholder="${escapeHtml(sample)}" value="${escapeHtml(value?.[key] || '')}"><small>${escapeHtml(unit)}</small></span></label>`).join('')}</div></div>`;
+      case 'meds': return `<div class="mr-f wide" ${attrs}>${label}<div class="mr-meds">${(value?.length ? value : []).map((row) => mrMedRow(row, data)).join('')}</div><button type="button" class="btn ghost small" data-mr-med-add>+ Přidat lék</button></div>`;
+      case 'icd': return `<div class="mr-f wide" ${attrs}>${label}${mrIcdSearchHtml('Hledat v MKN-10 — kód nebo název, např. „otřes“ nebo „S06“')}${mrIcdRow(value || {})}</div>`;
+      case 'icdList': return `<div class="mr-f wide" ${attrs}>${label}<div class="mr-icd-list">${(value || []).map((row) => mrIcdRow(row, true)).join('')}</div>${mrIcdSearchHtml('Přidat diagnózu z MKN-10…')}<button type="button" class="btn ghost small" data-mr-icd-add>+ Zadat ručně</button></div>`;
+      default: return `<label class="mr-f" ${attrs}>${label}<input maxlength="200" value="${escapeHtml(value || '')}" placeholder="${ph}"></label>`;
+    }
+  }
+  function mrMedRow(row = {}, data) {
+    return `<div class="mr-med"><input class="mr-med-name" maxlength="80" placeholder="Léčivý přípravek" value="${escapeHtml(row.name || '')}" aria-label="Léčivý přípravek"><input class="mr-med-dose" maxlength="40" placeholder="Dávka (mg/µg)" value="${escapeHtml(row.dose || '')}" aria-label="Dávka"><select class="mr-med-route" aria-label="Způsob podání"><option value="">podání</option>${data.routes.map((r) => `<option${r === row.route ? ' selected' : ''}>${escapeHtml(r)}</option>`).join('')}</select><button type="button" class="btn ghost small" data-mr-med-remove aria-label="Odebrat lék">×</button></div>`;
+  }
+  function mrReadField(box) {
+    const type = box.dataset.type;
+    const icdOf = (row) => ({ code: $('.mr-icd-code', row).value.trim().toUpperCase(), name: $('.mr-icd-name', row).value.trim() });
+    switch (type) {
+      case 'checks': return $$('input:checked', box).map((input) => input.value);
+      case 'choice': return $('input:checked', box)?.value || '';
+      case 'vitals': return Object.fromEntries($$('[data-vital]', box).map((input) => [input.dataset.vital, input.value.trim()]));
+      case 'meds': return $$('.mr-med', box).map((row) => ({ name: $('.mr-med-name', row).value.trim(), dose: $('.mr-med-dose', row).value.trim(), route: $('.mr-med-route', row).value }));
+      case 'icd': return icdOf($('.mr-icd-row', box));
+      case 'icdList': return $$('.mr-icd-list .mr-icd-row', box).map(icdOf);
+      default: return $('input, textarea, select', box).value;
+    }
   }
 
   async function mrForm(body, editId) {
@@ -7299,36 +7361,32 @@
         existing = detail.record;
       } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     }
+    loadMkn10();
     const d = existing
       ? { kind: existing.kind, patientName: existing.patientName, patientBirth: existing.patientBirth, departmentId: existing.departmentId, issuedByRole: existing.issuedByRole, fields: { ...existing.fields } }
       : (mrDraft || { kind: data.kinds[0].key, patientName: '', patientBirth: '', departmentId: data.departments.length === 1 ? data.departments[0].id : '', issuedByRole: data.issuer?.role || '', fields: {} });
     const kindOf = (key) => data.kinds.find((k) => k.key === key) || data.kinds[0];
-    const fieldHtml = (field, value) => {
-      const id = `mrF_${field.key}`;
-      const hint = field.hint ? ` <span class="optional">(${escapeHtml(field.hint)})</span>` : field.required ? '' : ' <span class="optional">(nepovinné)</span>';
-      const control = field.type === 'text'
-        ? `<textarea id="${id}" data-mr-field="${field.key}" rows="4" maxlength="4000" placeholder="${escapeHtml(field.placeholder || '')}">${escapeHtml(value || '')}</textarea>`
-        : `<input id="${id}" data-mr-field="${field.key}" type="${field.type === 'date' ? 'date' : 'text'}" maxlength="200" value="${escapeHtml(value || '')}" placeholder="${escapeHtml(field.placeholder || '')}">`;
-      return `<label class="${field.type === 'text' ? 'wide' : ''}">${escapeHtml(field.label)}${hint}${control}</label>`;
-    };
     const drawFields = (kind) => {
       const k = kindOf(kind);
-      // the surgeon is the issuer unless they write someone else
-      if (!existing) for (const field of k.fields) if (field.issuer && !d.fields[field.key] && data.issuer) d.fields[field.key] = data.issuer.name;
-      $('#mrFields').innerHTML = `<legend>${escapeHtml(k.label)}</legend><div class="mr-field-grid">${k.fields.map((field) => fieldHtml(field, d.fields[field.key])).join('')}</div>`;
+      const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+      $('#mrFields').innerHTML = `
+        ${k.header.length ? `<fieldset><legend>${escapeHtml(k.label)} — hlavička</legend><div class="mr-field-grid">${k.header.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>` : ''}
+        ${k.sections.map((section, i) => `<fieldset><legend>${roman[i]}. ${escapeHtml(section.title)} <small>(${escapeHtml(section.en)})</small></legend><div class="mr-field-grid">${section.fields.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>`).join('')}`;
     };
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${existing ? `#records/${encodeURIComponent(existing.id)}` : '#records'}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>
       <div class="ct-layout mr-layout">
         <form class="ct-form" id="mrForm" onsubmit="return false">
-          <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.issuedByName)})` : `Vystavuje a podepisuje: <b>${escapeHtml(data.issuer?.name || '')}</b> <small>(doplněno podle přihlášeného, i s tituly)</small>`}</span><label>Funkce<input id="mrRole" value="${escapeHtml(d.issuedByRole || '')}" placeholder="např. Attending Physician, chirurgie"></label></div>
+          <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.issuedByName)})` : `Ošetřující lékař a podpis: <b>${escapeHtml(data.issuer?.name || '')}</b> <small>(doplněno podle přihlášeného, i s tituly)</small>`}</span><label>Funkce<input id="mrRole" value="${escapeHtml(d.issuedByRole || '')}" placeholder="např. Attending Physician"></label></div>
           <fieldset><legend>Záznam a pacient</legend>
-            <label>Druh záznamu<select id="mrKindSel">${data.kinds.map((k) => `<option value="${k.key}"${k.key === d.kind ? ' selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}</select></label>
-            <label>Jméno a příjmení pacienta<input id="mrPatient" value="${escapeHtml(d.patientName || '')}" maxlength="80" placeholder="např. John Smith"></label>
-            <label>Datum narození <span class="optional">(nepovinné)</span><input type="date" id="mrBirth" value="${escapeHtml(d.patientBirth || '')}"></label>
-            <label>Oddělení <span class="optional">(nepovinné — objeví se v hlavičce)</span><select id="mrDept"><option value="">— Pillbox Hill Medical Center —</option>${data.departments.map((dep) => `<option value="${escapeHtml(dep.id)}"${dep.id === d.departmentId ? ' selected' : ''}>${escapeHtml(dep.name)}</option>`).join('')}</select></label>
+            <div class="mr-field-grid">
+              <label class="mr-f wide"><span class="mr-flabel">Druh záznamu</span><select id="mrKindSel">${data.kinds.map((k) => `<option value="${k.key}"${k.key === d.kind ? ' selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}</select></label>
+              <label class="mr-f"><span class="mr-flabel">Jméno a příjmení pacienta <span class="mr-req">*</span></span><input id="mrPatient" value="${escapeHtml(d.patientName || '')}" maxlength="80" placeholder="např. John Smith"></label>
+              <label class="mr-f"><span class="mr-flabel">Datum narození</span><input type="date" id="mrBirth" value="${escapeHtml(d.patientBirth || '')}"></label>
+              <label class="mr-f wide"><span class="mr-flabel">Oddělení</span><select id="mrDept"><option value="">Emergency Medicine (bez oddělení)</option>${data.departments.map((dep) => `<option value="${escapeHtml(dep.id)}"${dep.id === d.departmentId ? ' selected' : ''}>${escapeHtml(dep.name)}</option>`).join('')}</select></label>
+            </div>
           </fieldset>
-          <fieldset id="mrFields"></fieldset>
+          <div id="mrFields"></div>
           <p class="content-editor-error" id="mrError" role="alert" hidden></p>
           <div class="ct-actions"><button type="button" class="btn primary" id="mrSave">${existing ? 'Uložit opravu' : 'Vystavit záznam'}</button></div>
         </form>
@@ -7337,7 +7395,7 @@
     drawFields(d.kind);
     const read = () => {
       const fields = {};
-      $$('[data-mr-field]', body).forEach((input) => { fields[input.dataset.mrField] = input.value; });
+      $$('#mrFields [data-mr-field]', body).forEach((box) => { fields[box.dataset.mrField] = mrReadField(box); });
       const draft = { id: existing?.id || '', kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields };
       if (!existing) mrDraft = draft;
       return draft;
@@ -7353,20 +7411,47 @@
           box.innerHTML = result.html;
           fitContractPaper(box);
         } catch { /* keep the last preview */ }
-      }, 300);
+      }, 350);
     };
+    // the dynamic bits: medication rows, MKN-10 search and manual diagnoses
+    const form = $('#mrForm');
+    form.addEventListener('click', (event) => {
+      const target = event.target;
+      if (target.closest('[data-mr-med-add]')) { const list = $('.mr-meds', target.closest('.mr-f')); list.insertAdjacentHTML('beforeend', mrMedRow({}, data)); $('.mr-med:last-child .mr-med-name', list).focus(); preview(); }
+      else if (target.closest('[data-mr-med-remove]')) { target.closest('.mr-med').remove(); preview(); }
+      else if (target.closest('[data-mr-icd-remove]')) { target.closest('.mr-icd-row').remove(); preview(); }
+      else if (target.closest('[data-mr-icd-add]')) { const list = $('.mr-icd-list', target.closest('.mr-f')); list.insertAdjacentHTML('beforeend', mrIcdRow({}, true)); $('.mr-icd-row:last-child .mr-icd-code', list).focus(); }
+      else if (target.closest('[data-mr-choice-clear]')) { $$('input', target.closest('.mr-f')).forEach((input) => { input.checked = false; }); preview(); }
+      else if (target.closest('[data-mr-hit]')) {
+        const hit = target.closest('[data-mr-hit]');
+        const box = hit.closest('.mr-f');
+        const value = { code: hit.dataset.code, name: hit.dataset.name };
+        if (box.dataset.type === 'icd') { $('.mr-icd-code', box).value = value.code; $('.mr-icd-name', box).value = value.name; }
+        else $('.mr-icd-list', box).insertAdjacentHTML('beforeend', mrIcdRow(value, true));
+        const search = $('.mr-icd-q', box); search.value = ''; $('.mr-icd-hits', box).hidden = true;
+        preview();
+      }
+    });
+    form.addEventListener('input', async (event) => {
+      const search = event.target.closest('.mr-icd-q');
+      if (!search) { preview(); return; }
+      await loadMkn10();
+      const hits = $('.mr-icd-hits', search.closest('.mr-icd-search'));
+      const found = searchMkn10(search.value);
+      hits.hidden = !search.value.trim();
+      hits.innerHTML = found.length
+        ? found.map((item) => `<button type="button" data-mr-hit data-code="${escapeHtml(item.code)}" data-name="${escapeHtml(item.name)}"><b>${escapeHtml(item.code)}</b> ${escapeHtml(item.name)}</button>`).join('')
+        : '<p class="mr-icd-none">V seznamu MKN-10 nic — kód a název zadej ručně.</p>';
+    });
+    form.addEventListener('change', (event) => { if (!event.target.closest('.mr-icd-q')) preview(); });
     $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); drawFields(draft.kind); preview(); };
-    $('#mrForm').addEventListener('input', preview);
-    $('#mrForm').addEventListener('change', preview);
     preview();
     $('#mrSave').onclick = async (event) => {
       const button = event.currentTarget;
       const error = $('#mrError');
       error.hidden = true;
       const draft = read();
-      // only the fields of the chosen kind go to the server
       const kind = kindOf(draft.kind);
-      draft.fields = Object.fromEntries(kind.fields.map((field) => [field.key, draft.fields[field.key] || '']));
       if (!existing && !confirm(`Vystavit ${kind.label.toLocaleLowerCase('cs')} pro ${draft.patientName || '…'}? Dostane číslo, ID a odkaz, na kterém ho pacient otevře bez přihlášení.`)) return;
       button.disabled = true;
       try {

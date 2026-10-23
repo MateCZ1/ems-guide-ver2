@@ -59,7 +59,8 @@
       else {
         var run = document.createElement('header');
         run.className = 'ct-run';
-        run.innerHTML = '<span>SAN ANDREAS MEDICAL SERVICES</span><span></span>';
+        run.innerHTML = '<span></span><span></span>';
+        run.firstChild.textContent = paper.dataset.org || 'SAN ANDREAS MEDICAL SERVICES';
         run.lastChild.textContent = (title ? title + ' · ' : '') + 'č. ' + number;
         page.appendChild(run);
       }
