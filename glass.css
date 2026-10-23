@@ -791,3 +791,10 @@ h1 .ph-dept-en { font-size: 16px; }
 @media (max-width: 760px) { .ph-dept-strip { margin-inline: -18px; } .ph-dept-tile { width: 230px; } }
 :root[data-look] .ph-site .ph-dept-tile, :root[data-look] .ph-site .ph-dept-tile:hover { color: var(--g-ink); }
 .ph-section:has(.ph-dept-strip) { padding-bottom: 56px; }
+/* služby: jen čas, pole vedle sebe */
+.duty-edit, .duty-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.duty-edit { flex-wrap: nowrap; white-space: nowrap; }
+.duty-edit input[type="time"], .duty-fix input[type="time"], .duty-review-actions input[type="time"] { flex: none; width: 116px; min-width: 116px; }
+.duty-fix summary { flex-basis: 100%; }
+.duty-row[data-edit] { grid-template-columns: minmax(170px, 1fr) auto minmax(120px, 1fr) auto; }
+@media (max-width: 760px) { .duty-row[data-edit] { grid-template-columns: minmax(0, 1fr) auto; } }
