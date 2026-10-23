@@ -15,7 +15,8 @@ test('předvolby: všechny kombinace vypíšou text bez děr a jen s existujíc�
   let combinations = 0;
   for (const [kind, presets] of Object.entries(sandbox.window.EMS_MR_PRESETS)) {
     for (const preset of presets) {
-      const combos = preset.params.reduce((acc, param) => acc.flatMap((a) => param.options.map(([value]) => ({ ...a, [param.key]: value }))), [{}]);
+      // a follow-up question only offers the options for the answer it depends on
+      const combos = preset.params.reduce((acc, param) => acc.flatMap((a) => (param.dependsOn ? param.optionsBy[a[param.dependsOn]] : param.options).map(([value]) => ({ ...a, [param.key]: value }))), [{}]);
       for (const params of combos) {
         for (const female of [false, true]) {
           combinations += 1;

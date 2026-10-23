@@ -7464,7 +7464,15 @@
       $('#mrPreset').onchange = () => {
         const preset = presets.find((item) => item.key === $('#mrPreset').value);
         $('#mrPresetApply').disabled = !preset;
-        $('#mrPresetParams').innerHTML = preset ? preset.params.map((param) => `<label class="mr-f"><span class="mr-flabel">${escapeHtml(param.label)}</span><select data-preset-param="${param.key}">${param.options.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('')}</select></label>`).join('') : '';
+        const optionsHtml = (options) => options.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('');
+        $('#mrPresetParams').innerHTML = preset ? preset.params.map((param) => `<label class="mr-f"><span class="mr-flabel">${escapeHtml(param.label)}</span><select data-preset-param="${param.key}">${optionsHtml(param.options || [])}</select></label>`).join('') : '';
+        // a follow-up question ("Část") offers only what fits the answer above it ("Oblast")
+        const refresh = () => (preset?.params || []).filter((param) => param.dependsOn).forEach((param) => {
+          const parent = $(`[data-preset-param="${param.dependsOn}"]`, body)?.value;
+          $(`[data-preset-param="${param.key}"]`, body).innerHTML = optionsHtml(param.optionsBy[parent] || []);
+        });
+        refresh();
+        $$('#mrPresetParams select', body).forEach((select) => { select.onchange = refresh; });
       };
       $('#mrPresetApply').onclick = applyPreset;
     };

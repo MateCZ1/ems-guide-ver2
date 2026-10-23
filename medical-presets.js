@@ -12,37 +12,97 @@
   const SIDE = { key: 'side', label: 'Strana', options: [['l', 'vlevo'], ['r', 'vpravo'], ['', 'bez strany']] };
   const sideText = (p) => (p.side === 'l' ? ' vlevo' : p.side === 'r' ? ' vpravo' : '');
 
-  // where a wound / burn is: the genitive for sentences and the MKN-10 codes
-  const PLACES = {
-    stehno: { gen: 'stehna', wound: 'S71.1', burn: 'T24', limb: true },
-    bérec: { gen: 'bérce', wound: 'S81.8', burn: 'T24', limb: true },
-    paže: { gen: 'paže', wound: 'S41.1', burn: 'T22', limb: true },
-    předloktí: { gen: 'předloktí', wound: 'S51.8', burn: 'T22', limb: true },
-    ruka: { gen: 'ruky', wound: 'S61.9', burn: 'T23', limb: true },
-    rameno: { gen: 'ramene', wound: 'S41.0', burn: 'T22', limb: true },
-    noha: { gen: 'nohy', wound: 'S91.3', burn: 'T25', limb: true },
-    břicho: { gen: 'břišní stěny', wound: 'S31.1', burn: 'T21', trunk: true },
-    hrudník: { gen: 'hrudníku', wound: 'S21.9', burn: 'T21', trunk: true },
-    hlava: { gen: 'hlavy', wound: 'S01.9', burn: 'T20' },
-    krk: { gen: 'krku', wound: 'S11.9', burn: 'T20' },
+  // Where a wound / burn is: first the region, then the exact part. Each part has
+  // its genitive for sentences ("střelné poranění stehna vlevo") and its MKN-10
+  // codes (open wound, burn group).
+  const REGIONS = {
+    lower: { label: 'dolní končetina', limb: 'lower', parts: {
+      kycel: { label: 'kyčel', gen: 'kyčle', wound: 'S71.0', burn: 'T24' },
+      stehno: { label: 'stehno', gen: 'stehna', wound: 'S71.1', burn: 'T24' },
+      koleno: { label: 'koleno', gen: 'kolena', wound: 'S81.0', burn: 'T24' },
+      lytko: { label: 'lýtko / bérec', gen: 'bérce', wound: 'S81.8', burn: 'T24' },
+      kotnik: { label: 'kotník', gen: 'kotníku', wound: 'S91.0', burn: 'T25' },
+      chodidlo: { label: 'chodidlo / nárt', gen: 'nohy pod kotníkem', wound: 'S91.3', burn: 'T25' },
+      prstyNohy: { label: 'prsty nohy', gen: 'prstů nohy', wound: 'S91.1', burn: 'T25' },
+    } },
+    upper: { label: 'horní končetina', limb: 'upper', parts: {
+      rameno: { label: 'rameno', gen: 'ramene', wound: 'S41.0', burn: 'T22' },
+      paze: { label: 'paže / nadloktí', gen: 'paže', wound: 'S41.1', burn: 'T22' },
+      loket: { label: 'loket', gen: 'lokte', wound: 'S51.0', burn: 'T22' },
+      predlokti: { label: 'předloktí', gen: 'předloktí', wound: 'S51.8', burn: 'T22' },
+      zapesti: { label: 'zápěstí', gen: 'zápěstí', wound: 'S61.9', burn: 'T23' },
+      ruka: { label: 'ruka (dlaň / hřbet)', gen: 'ruky', wound: 'S61.8', burn: 'T23' },
+      prstyRuky: { label: 'prsty ruky', gen: 'prstů ruky', wound: 'S61.0', burn: 'T23' },
+    } },
+    head: { label: 'hlava a krk', parts: {
+      hlava: { label: 'vlasatá část hlavy', gen: 'vlasaté části hlavy', wound: 'S01.0', burn: 'T20' },
+      oblicej: { label: 'obličej / tvář', gen: 'tváře', wound: 'S01.4', burn: 'T20' },
+      oko: { label: 'oční víčko a okolí oka', gen: 'očního víčka', wound: 'S01.1', burn: 'T20' },
+      nos: { label: 'nos', gen: 'nosu', wound: 'S01.2', burn: 'T20' },
+      ucho: { label: 'ucho', gen: 'ucha', wound: 'S01.3', burn: 'T20' },
+      usta: { label: 'rty a ústa', gen: 'rtu a dutiny ústní', wound: 'S01.5', burn: 'T20' },
+      krk: { label: 'krk', gen: 'krku', wound: 'S11.9', burn: 'T20' },
+    } },
+    chest: { label: 'hrudník a záda', trunk: true, parts: {
+      hrudnik: { label: 'přední stěna hrudníku', gen: 'přední stěny hrudníku', wound: 'S21.1', burn: 'T21' },
+      zada: { label: 'záda (hrudní část)', gen: 'zadní stěny hrudníku', wound: 'S21.2', burn: 'T21' },
+    } },
+    abdomen: { label: 'břicho a pánev', trunk: true, parts: {
+      bricho: { label: 'břišní stěna', gen: 'břišní stěny', wound: 'S31.1', burn: 'T21' },
+      bedra: { label: 'bedra / dolní část zad', gen: 'dolní části zad', wound: 'S31.0', burn: 'T21' },
+      hyzde: { label: 'hýždě / pánev', gen: 'hýžďové krajiny', wound: 'S31.0', burn: 'T21' },
+    } },
   };
-  const PLACE = { key: 'place', label: 'Lokalizace', options: Object.keys(PLACES).map((key) => [key, key]) };
+  const REGION = { key: 'region', label: 'Oblast', options: Object.entries(REGIONS).map(([key, r]) => [key, r.label]) };
+  // the second question offers only the parts of the region chosen above
+  const PART = { key: 'place', label: 'Část', dependsOn: 'region', optionsBy: Object.fromEntries(Object.entries(REGIONS).map(([key, r]) => [key, Object.entries(r.parts).map(([part, x]) => [part, x.label])])) };
+  function placeOf(p, fallbackRegion = 'lower', fallbackPart = 'stehno') {
+    const region = REGIONS[p.region] || REGIONS[fallbackRegion];
+    const part = region.parts[p.place] || region.parts[fallbackPart] || Object.values(region.parts)[0];
+    return { ...part, limb: region.limb ? true : false, lowerLimb: region.limb === 'lower', trunk: Boolean(region.trunk) };
+  }
 
-  const FRACTURES = {
-    radius: { label: 'distální radius (zápěstí)', gen: 'distálního konce kosti vřetenní', code: 'S52.5', limb: 'horní končetiny' },
-    forearm: { label: 'obě kosti předloktí', gen: 'diafýz obou kostí předloktí', code: 'S52.4', limb: 'horní končetiny' },
-    humerus: { label: 'kost pažní', gen: 'diafýzy kosti pažní', code: 'S42.3', limb: 'horní končetiny' },
-    clavicle: { label: 'klíční kost', gen: 'klíční kosti', code: 'S42.0', limb: 'horní končetiny' },
-    metacarpal: { label: 'záprstní kost', gen: 'záprstní kosti', code: 'S62.3', limb: 'horní končetiny' },
-    finger: { label: 'prst ruky', gen: 'článku prstu ruky', code: 'S62.6', limb: 'horní končetiny' },
-    rib: { label: 'žebro', gen: 'žebra', code: 'S22.3' },
-    tibia: { label: 'kost holenní (bérec)', gen: 'diafýzy kosti holenní', code: 'S82.2', limb: 'dolní končetiny' },
-    ankle: { label: 'zevní kotník', gen: 'zevního kotníku', code: 'S82.6', limb: 'dolní končetiny' },
-    femur: { label: 'kost stehenní', gen: 'diafýzy kosti stehenní', code: 'S72.3', limb: 'dolní končetiny' },
-    hip: { label: 'krček kosti stehenní', gen: 'krčku kosti stehenní', code: 'S72.0', limb: 'dolní končetiny' },
-    nose: { label: 'nosní kosti', gen: 'nosních kostí', code: 'S02.2' },
+  const BONES = {
+    upper: { label: 'horní končetina', bones: {
+      clavicle: { label: 'klíční kost', gen: 'klíční kosti', code: 'S42.0' },
+      humerusTop: { label: 'kost pažní – horní konec (rameno)', gen: 'horního konce kosti pažní', code: 'S42.2' },
+      humerus: { label: 'kost pažní – diafýza (nadloktí)', gen: 'diafýzy kosti pažní', code: 'S42.3' },
+      olecranon: { label: 'loket (loketní kost)', gen: 'horního konce kosti loketní', code: 'S52.0' },
+      forearm: { label: 'obě kosti předloktí', gen: 'diafýz obou kostí předloktí', code: 'S52.4' },
+      radius: { label: 'distální radius (zápěstí)', gen: 'distálního konce kosti vřetenní', code: 'S52.5' },
+      scaphoid: { label: 'člunková kost ruky', gen: 'člunkové kosti ruky', code: 'S62.0' },
+      metacarpal: { label: 'záprstní kost', gen: 'záprstní kosti', code: 'S62.3' },
+      finger: { label: 'prst ruky', gen: 'článku prstu ruky', code: 'S62.6' },
+    } },
+    lower: { label: 'dolní končetina', bones: {
+      hip: { label: 'krček kosti stehenní (kyčel)', gen: 'krčku kosti stehenní', code: 'S72.0' },
+      femur: { label: 'kost stehenní – diafýza', gen: 'diafýzy kosti stehenní', code: 'S72.3' },
+      femurLow: { label: 'kost stehenní – dolní konec (nad kolenem)', gen: 'dolního konce kosti stehenní', code: 'S72.4' },
+      patella: { label: 'čéška', gen: 'čéšky', code: 'S82.0' },
+      tibiaTop: { label: 'kost holenní – horní konec (pod kolenem)', gen: 'horního konce kosti holenní', code: 'S82.1' },
+      tibia: { label: 'kost holenní – diafýza (bérec)', gen: 'diafýzy kosti holenní', code: 'S82.2' },
+      tibiaLow: { label: 'kost holenní – dolní konec', gen: 'dolního konce kosti holenní', code: 'S82.3' },
+      ankleIn: { label: 'vnitřní kotník', gen: 'vnitřního kotníku', code: 'S82.5' },
+      ankle: { label: 'zevní kotník', gen: 'zevního kotníku', code: 'S82.6' },
+      heel: { label: 'pata (patní kost)', gen: 'patní kosti', code: 'S92.0' },
+      metatarsal: { label: 'nártní kost', gen: 'nártní kosti', code: 'S92.3' },
+      toe: { label: 'prst nohy', gen: 'prstu nohy', code: 'S92.5' },
+    } },
+    trunk: { label: 'trup a hlava', bones: {
+      rib: { label: 'žebro', gen: 'žebra', code: 'S22.3' },
+      ribs: { label: 'více žeber', gen: 'více žeber', code: 'S22.4' },
+      pelvis: { label: 'pánev', gen: 'pánve', code: 'S32.8' },
+      nose: { label: 'nosní kosti', gen: 'nosních kostí', code: 'S02.2' },
+      jaw: { label: 'dolní čelist', gen: 'dolní čelisti', code: 'S02.6' },
+    } },
   };
-  const FRACTURE = { key: 'bone', label: 'Zlomenina', options: Object.entries(FRACTURES).map(([key, f]) => [key, f.label]) };
+  const BONE_REGION = { key: 'boneRegion', label: 'Oblast', options: Object.entries(BONES).map(([key, r]) => [key, r.label]) };
+  const FRACTURE = { key: 'bone', label: 'Kost', dependsOn: 'boneRegion', optionsBy: Object.fromEntries(Object.entries(BONES).map(([key, r]) => [key, Object.entries(r.bones).map(([bone, x]) => [bone, x.label])])) };
+  function boneOf(p) {
+    const region = BONES[p.boneRegion] || BONES.upper;
+    const bone = region.bones[p.bone] || Object.values(region.bones)[0];
+    return { ...bone, limb: p.boneRegion === 'lower' ? 'dolní končetiny' : p.boneRegion === 'upper' ? 'horní končetiny' : '' };
+  }
 
   const DISPO = { key: 'dispo', label: 'Po ošetření', options: [['home', 'propuštění domů'], ['admit', 'hospitalizace'], ['icu', 'překlad na ICU']] };
   const dispoValue = (p) => ({ home: 'Propuštění do domácí péče (Discharged Home)', admit: 'Hospitalizace (Hospital Admission)', icu: 'Překlad na ICU (Intensive Care Unit)' })[p.dispo] || '';
@@ -60,17 +120,17 @@
     report: [
       {
         key: 'gunshot', label: 'Střelné poranění',
-        params: [PLACE, SIDE, { key: 'canal', label: 'Střelný kanál', options: [['through', 'průstřel (vstřel i výstřel)'], ['retained', 'zástřel (projektil v těle)'], ['graze', 'tangenciální (škrábnutí)']] },
+        params: [REGION, PART, SIDE, { key: 'canal', label: 'Střelný kanál', options: [['through', 'průstřel (vstřel i výstřel)'], ['retained', 'zástřel (projektil v těle)'], ['graze', 'tangenciální (škrábnutí)']] },
           { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda'], ['', 'neuvedeno']] }, DISPO],
         build(p, c) {
-          const place = PLACES[p.place] || PLACES.stehno; const where = `${place.gen}${sideText(p)}`;
+          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           const canal = { through: 'vstřel a výstřel střelného kanálu, okraje ran nepravidelné', retained: 'vstřel bez výstřelu, projektil uložen v měkkých tkáních', graze: 'povrchová tangenciální střelná rána bez průniku do hlubších struktur' }[p.canal] || '';
           return {
             admission: 'EMS', chief: `Střelné poranění ${where}.`,
             hpi: `${c.P} ${c.g('přivezen', 'přivezena')} posádkou EMS po střelném poranění ${where}${p.cause === 'assault' ? ' při napadení' : p.cause === 'accident' ? ' při nehodě' : ''}. Na místě ošetřen${c.g('', 'a')} kompresivním obvazem, podána analgezie. Při přijetí při vědomí, orientovan${c.g('ý', 'á')}, udává bolest v místě poranění.`,
             condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
             local: `V oblasti ${where} ${canal}. Bez známek aktivního tepenného krvácení, okolí rány s hematomem a otokem.`,
-            neuro: place.limb ? 'Periferie končetiny prokrvená, kapilární návrat do 2 s, citlivost a hybnost zachována, periferní pulzace hmatné.' : 'Bez lateralizace, zornice izokorické, fotoreakce výbavná.',
+            neuro: place.limb ? `Periferie ${place.lowerLimb ? 'dolní' : 'horní'} končetiny prokrvená, kapilární návrat do 2 s, citlivost a hybnost ${place.lowerLimb ? 'prstů nohy' : 'prstů ruky'} zachována, periferní pulzace hmatné.` : place.trunk ? 'Bez neurologického deficitu, periferie končetin prokrvená.' : 'Bez lateralizace, zornice izokorické, fotoreakce výbavná.',
             tests: `RTG ${place.gen} ve dvou projekcích, krevní obraz, krevní skupina, koagulace.`,
             results: `Bez traumatických změn skeletu${p.canal === 'retained' ? ', projektil zobrazen v měkkých tkáních' : ''}. Bez známek poranění velkých cév. Laboratorně bez významné anemie.`,
             mainDx: c.dx(place.wound), otherDx: p.cause === 'assault' ? [c.dx('X95')] : p.cause === 'accident' ? [c.dx('W34')] : [],
@@ -85,15 +145,15 @@
       },
       {
         key: 'stab', label: 'Bodné / řezné poranění',
-        params: [PLACE, SIDE, { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda / pracovní úraz'], ['self', 'sebepoškození']] }, DISPO],
+        params: [REGION, PART, SIDE, { key: 'cause', label: 'Okolnosti', options: [['assault', 'napadení'], ['accident', 'nehoda / pracovní úraz'], ['self', 'sebepoškození']] }, DISPO],
         build(p, c) {
-          const place = PLACES[p.place] || PLACES.předloktí; const where = `${place.gen}${sideText(p)}`;
+          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           return {
             admission: 'EMS', chief: `Bodné poranění ${where}.`,
             hpi: `${c.P} ${c.g('přivezen', 'přivezena')} posádkou EMS s bodným poraněním ${where}${p.cause === 'assault' ? ' ostrým předmětem při napadení' : p.cause === 'self' ? ', které si ' + c.g('způsobil', 'způsobila') + ' sám' + c.g('', 'a') : ' při nehodě'}. Krvácení na místě zastaveno kompresí.`,
             condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
             local: `V oblasti ${where} bodná rána o délce cca 3 cm s hladkými okraji, bez aktivního krvácení${place.trunk ? ', bez známek penetrace do tělní dutiny' : ''}.`,
-            neuro: place.limb ? 'Periferie prokrvená, citlivost a hybnost prstů zachována, šlachy funkční.' : 'Bez neurologického deficitu.',
+            neuro: place.limb ? `Periferie prokrvená, citlivost a hybnost ${place.lowerLimb ? 'prstů nohy' : 'prstů ruky'} zachována, šlachy funkční.` : 'Bez neurologického deficitu.',
             tests: place.trunk ? 'FAST, RTG hrudníku, krevní obraz.' : `RTG ${place.gen} (cizí těleso).`,
             results: place.trunk ? 'FAST negativní, bez volné tekutiny, bez pneumotoraxu.' : 'Bez cizího tělesa a bez poranění skeletu.',
             mainDx: c.dx(place.wound), otherDx: p.cause === 'assault' ? [c.dx('X99')] : p.cause === 'self' ? [c.dx('X78')] : [],
@@ -108,16 +168,16 @@
       },
       {
         key: 'fracture', label: 'Zlomenina (zavřená)',
-        params: [FRACTURE, SIDE, { key: 'care', label: 'Ošetření', options: [['cast', 'fixace sádrovou dlahou'], ['reduction', 'repozice + fixace'], ['surgery', 'indikace k operaci']] }, DISPO],
+        params: [BONE_REGION, FRACTURE, SIDE, { key: 'care', label: 'Ošetření', options: [['cast', 'fixace sádrovou dlahou'], ['reduction', 'repozice + fixace'], ['surgery', 'indikace k operaci']] }, DISPO],
         build(p, c) {
-          const f = FRACTURES[p.bone] || FRACTURES.radius; const where = `${f.gen}${sideText(p)}`;
+          const f = boneOf(p); const where = `${f.gen}${sideText(p)}`;
           const care = { cast: 'Imobilizace sádrovou dlahou, elevace, chlazení.', reduction: 'Zavřená repozice v analgosedaci, kontrolní RTG s dobrým postavením úlomků, imobilizace sádrovou dlahou.', surgery: 'Dočasná imobilizace dlahou, indikace k operačnímu řešení (osteosyntéza).' }[p.care];
           return {
             chief: `Bolest a deformita po úrazu, podezření na zlomeninu ${where}.`,
             hpi: `${c.P} ${c.g('utrpěl', 'utrpěla')} úraz pádem, od té doby bolest, otok a omezená hybnost${f.limb ? ' ' + f.limb : ''}. Bez bezvědomí.`,
             condition: 'Stabilní', consciousness: 'Při vědomí', orientation: ['Osobou', 'Místem', 'Časem', 'Situací'],
             local: `V oblasti ${where} otok, palpační bolestivost, ${p.care === 'reduction' ? 'patrná deformita, ' : ''}omezená hybnost pro bolest. Kůže intaktní.`,
-            neuro: 'Periferie prokrvená, citlivost a hybnost prstů zachována, pulzace hmatné.',
+            neuro: f.limb ? `Periferie ${f.limb} prokrvená, citlivost a hybnost prstů zachována, pulzace hmatné.` : 'Bez neurologického deficitu.',
             tests: `RTG ve dvou projekcích${p.care === 'reduction' ? ', kontrolní RTG po repozici' : ''}.`,
             results: `Zlomenina ${where}${p.care === 'reduction' ? ' s dislokací úlomků, po repozici postavení vyhovující' : ' bez významné dislokace'}.`,
             mainDx: c.dx(f.code), procedures: care,
@@ -153,9 +213,9 @@
       },
       {
         key: 'laceration', label: 'Tržná rána – sutura',
-        params: [PLACE, SIDE, { key: 'stitches', label: 'Počet stehů', options: [['3', '3'], ['5', '5'], ['8', '8'], ['12', '12']] }],
+        params: [REGION, PART, SIDE, { key: 'stitches', label: 'Počet stehů', options: [['3', '3'], ['5', '5'], ['8', '8'], ['12', '12']] }],
         build(p, c) {
-          const place = PLACES[p.place] || PLACES.hlava; const where = `${place.gen}${sideText(p)}`;
+          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           return {
             admission: 'Samostatný příchod', chief: `Tržná rána ${where}.`,
             hpi: `${c.P} se ${c.g('dostavil', 'dostavila')} s tržnou ranou ${where} po úrazu, krvácení zastaveno tlakem.`,
@@ -193,9 +253,9 @@
       },
       {
         key: 'burn', label: 'Popálenina',
-        params: [PLACE, SIDE, { key: 'degree', label: 'Stupeň', options: [['1', 'I. stupeň'], ['2', 'II. stupeň'], ['3', 'III. stupeň']] }, { key: 'tbsa', label: 'Rozsah', options: [['2', 'do 5 %'], ['10', 'cca 10 %'], ['20', 'cca 20 %']] }, DISPO],
+        params: [REGION, PART, SIDE, { key: 'degree', label: 'Stupeň', options: [['1', 'I. stupeň'], ['2', 'II. stupeň'], ['3', 'III. stupeň']] }, { key: 'tbsa', label: 'Rozsah', options: [['2', 'do 5 %'], ['10', 'cca 10 %'], ['20', 'cca 20 %']] }, DISPO],
         build(p, c) {
-          const place = PLACES[p.place] || PLACES.ruka; const where = `${place.gen}${sideText(p)}`;
+          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           return {
             chief: `Popálenina ${where}.`,
             hpi: `${c.P} ${c.g('utrpěl', 'utrpěla')} popálení ${where}. Na místě chlazeno vodou.`,
@@ -216,9 +276,9 @@
     surgery: [
       {
         key: 'gunshot', label: 'Ošetření střelného poranění',
-        params: [PLACE, SIDE, { key: 'bullet', label: 'Projektil', options: [['removed', 'extrahován'], ['none', 'průstřel – bez projektilu']] }, COMPLICATIONS, { key: 'loss', label: 'Krevní ztráta', options: [['50', 'minimální (do 100 ml)'], ['300', 'cca 300 ml'], ['800', 'cca 800 ml']] }],
+        params: [REGION, PART, SIDE, { key: 'bullet', label: 'Projektil', options: [['removed', 'extrahován'], ['none', 'průstřel – bez projektilu']] }, COMPLICATIONS, { key: 'loss', label: 'Krevní ztráta', options: [['50', 'minimální (do 100 ml)'], ['300', 'cca 300 ml'], ['800', 'cca 800 ml']] }],
         build(p, c) {
-          const place = PLACES[p.place] || PLACES.stehno; const where = `${place.gen}${sideText(p)}`;
+          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           return {
             urgency: 'Akutní', preDx: c.dx(place.wound), preOther: [c.dx('X95')],
             indication: `Střelné poranění ${where}${p.bullet === 'removed' ? ' s projektilem uloženým v měkkých tkáních' : ''}, nutnost chirurgické revize a ošetření rány.`,
@@ -271,9 +331,9 @@
       },
       {
         key: 'osteosynthesis', label: 'Repozice a osteosyntéza zlomeniny',
-        params: [FRACTURE, SIDE, { key: 'implant', label: 'Implantát', options: [['plate', 'dlaha a šrouby'], ['nail', 'nitrodřeňový hřeb'], ['wires', 'K-dráty']] }, COMPLICATIONS],
+        params: [BONE_REGION, FRACTURE, SIDE, { key: 'implant', label: 'Implantát', options: [['plate', 'dlaha a šrouby'], ['nail', 'nitrodřeňový hřeb'], ['wires', 'K-dráty']] }, COMPLICATIONS],
         build(p, c) {
-          const f = FRACTURES[p.bone] || FRACTURES.radius; const where = `${f.gen}${sideText(p)}`;
+          const f = boneOf(p); const where = `${f.gen}${sideText(p)}`;
           const implant = { plate: 'úhlově stabilní dlahou a šrouby', nail: 'nitrodřeňovým hřebem', wires: 'Kirschnerovými dráty' }[p.implant];
           return {
             urgency: 'Akutní', preDx: c.dx(f.code),
@@ -307,9 +367,9 @@
       },
       {
         key: 'wound', label: 'Chirurgické ošetření rány',
-        params: [PLACE, SIDE, COMPLICATIONS],
+        params: [REGION, PART, SIDE, COMPLICATIONS],
         build(p, c) {
-          const place = PLACES[p.place] || PLACES.předloktí; const where = `${place.gen}${sideText(p)}`;
+          const place = placeOf(p); const where = `${place.gen}${sideText(p)}`;
           return {
             urgency: 'Akutní', preDx: c.dx(place.wound), indication: `Rozsáhlá rána ${where} nevhodná k ambulantnímu ošetření.`,
             procedure: `Chirurgické ošetření rány ${where}`, anesthesia: 'Lokální', position: 'na zádech',
@@ -352,9 +412,9 @@
       },
       {
         key: 'fracture', label: 'Po ošetření zlomeniny',
-        params: [FRACTURE, SIDE, { key: 'care', label: 'Léčba', options: [['surgery', 'osteosyntéza'], ['cast', 'konzervativně (sádra)']] }],
+        params: [BONE_REGION, FRACTURE, SIDE, { key: 'care', label: 'Léčba', options: [['surgery', 'osteosyntéza'], ['cast', 'konzervativně (sádra)']] }],
         build(p, c) {
-          const f = FRACTURES[p.bone] || FRACTURES.radius; const where = `${f.gen}${sideText(p)}`;
+          const f = boneOf(p); const where = `${f.gen}${sideText(p)}`;
           return {
             mainDx: c.dx(f.code), reason: `Zlomenina ${where} po úrazu.`,
             course: `${c.P} ${c.g('přijat', 'přijata')} pro zlomeninu ${where}. ${p.care === 'surgery' ? 'Provedena otevřená repozice a osteosyntéza bez komplikací, pooperační průběh nekomplikovaný.' : 'Ošetřeno konzervativně repozicí a sádrovou fixací.'} Periferie bez známek útlaku, bolest zvládnuta analgezií, ${c.g('pacient', 'pacientka')} mobilní.`,
