@@ -242,3 +242,12 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .mr-closing span { color: #555; }
 .mr-confidential { margin-top: 6mm; text-align: center; color: #5a6275; font: italic 8pt/1.5 Arial, sans-serif; break-inside: avoid; }
 .mr-role { color: #5a6275; font-size: 8.5pt; }
+/* Záznam o výjezdu */
+.cr-survey th { width: 7mm; text-align: center; font-size: 10pt; letter-spacing: 0; }
+.cr-survey td:nth-child(2) { width: 38mm; color: #555; }
+.cr-dx-note { color: #666; font-style: italic; }
+.cr-triage { display: inline-block; padding: .4mm 2.4mm; border-radius: 1mm; font: 700 8.6pt Arial, sans-serif; letter-spacing: .02em; color: #fff; }
+.cr-triage.t-red { background: #c62828; }
+.cr-triage.t-yellow { background: #f2c230; color: #3b2f00; }
+.cr-triage.t-green { background: #2e7d32; }
+.cr-triage.t-black { background: #222; }

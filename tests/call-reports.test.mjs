@@ -12,7 +12,11 @@ const publicGet = async (ctx, path) => worker.fetch(new Request(`https://ems.tes
 const today = () => new Date().toISOString().slice(0, 16);
 const report = (extra = {}) => ({
   patientName: 'John Smith', patientSex: 'muž', location: 'Legion Square', occurredAt: today(),
-  answers: { reason: 'gunshot', state: { consc: 'alert', bleed: 'heavy' }, injuries: [{ type: 'gunshot', part: 'thighL' }, { type: 'bogus', part: 'head' }], care: ['tourniquet', 'nonsense'], meds: ['Fentanyl', 'Heroin'], outcome: 'transport', priority: 'urgent', handover: 'stable' },
+  answers: {
+    reason: 'gunshot', survey: { d: 'alert', x: 'heavy', b: 'bogus' }, vitals: { bp: '100/60', hr: '118', spo2: '95' }, times: { arrived: '14:11', handed: 'later' },
+    injuries: [{ type: 'gunshot', part: 'thighL' }, { type: 'fracture', part: 'belly' }, { type: 'bogus', part: 'head' }],
+    care: ['tourniquet', 'nonsense'], meds: [{ name: 'Fentanyl', dose: '50 µg' }, { name: 'Heroin', dose: '1 g' }], outcome: 'transport', priority: 'urgent', handover: 'stable',
+  },
   ...extra,
 });
 
@@ -25,12 +29,19 @@ test('zápis výjezdu: zapíše člen EMS, popis se napíše sám, neznámé odp
   assert.equal(saved.status, 200);
   assert.match(saved.body.number, /^SAMS-VJ-\d{4}-001$/);
   const detail = (await call(ctx, emt, 'GET', `/api/call-reports/detail?id=${saved.body.id}`)).body;
-  assert.deepEqual([...detail.record.answers.injuries], [{ type: 'gunshot', part: 'thighL' }]);
-  assert.deepEqual([...detail.record.answers.care], ['tourniquet']);
-  assert.deepEqual([...detail.record.answers.meds], ['Fentanyl']);
-  assert.match(detail.record.description, /^Výjezd ke střelnému poranění, místo: Legion Square\./);
-  assert.match(detail.record.description, /Zjištěno: střelné poranění levého stehna\./);
+  const answers = detail.record.answers;
+  assert.deepEqual([...answers.injuries].map((i) => ({ ...i })), [{ type: 'gunshot', part: 'thighL' }], 'zlomenina břicha ani neznámý druh se neuloží');
+  assert.deepEqual({ ...answers.survey }, { d: 'alert', x: 'heavy' });
+  assert.deepEqual({ ...answers.times }, { arrived: '14:11' });
+  assert.deepEqual([...answers.care], ['tourniquet']);
+  assert.deepEqual([...answers.meds].map((m) => ({ ...m })), [{ name: 'Fentanyl', dose: '50 µg', route: 'i.v.' }]);
+  assert.match(detail.record.description, /^Výjezd ke střelnému poranění, místo zásahu Legion Square; výzva v \d{2}:\d{2}, na místě v 14:11\./);
+  assert.match(detail.record.description, /E – zjištěno: střelné poranění levého stehna\./);
+  assert.match(detail.record.description, /Farmakoterapie: Fentanyl 50 µg i\.v\. Pacient transportován/);
   assert.match(detail.html, /Záznam o výjezdu/);
+  assert.match(detail.html, /S71\.1<\/b> Otevřená rána stehna/);
+  assert.match(detail.html, /cr-triage t-yellow/);
+  assert.match(detail.html, /<td>Fentanyl<\/td><td>50 µg<\/td><td>i\.v\.<\/td>/);
   assert.match(detail.html, /Interní záznam/);
   assert.equal(detail.canPublish, false, 'zveřejňuje jen vedení');
   // an unknown person needs no name
@@ -91,19 +102,64 @@ test('zápis výjezdu: vedení ho zveřejní odkazem a zase stáhne; mazat smí 
   assert.equal((await call(ctx, other, 'POST', '/api/call-reports', report({ id: saved.body.id }))).status, 403);
 });
 
-test('zápis výjezdu: popis bez děr pro všechny důvody, stavy a výsledky', () => {
+const loadBuilder = () => {
   const sandbox = { window: {} };
   vm.runInNewContext(readFileSync(new URL('../call-report-builder.js', import.meta.url), 'utf8'), sandbox);
-  const B = sandbox.window.EMS_CALL_BUILDER;
+  return sandbox.window.EMS_CALL_BUILDER;
+};
+
+test('zápis výjezdu: doporučení podle toho, KDE poranění je — turniket jen na končetinu', () => {
+  const B = loadBuilder();
+  const care = (a) => B.recommend(a).care.map((c) => c.key);
+  const meds = (a) => B.recommend(a).meds.map((m) => m.name);
+  const chest = { reason: 'gunshot', survey: { x: 'heavy', b: 'fast', d: 'alert', pain: 'strong' }, injuries: [{ type: 'gunshot', part: 'chest' }] };
+  assert.ok(!care(chest).includes('tourniquet'), 'střelná rána hrudníku: žádný turniket');
+  assert.ok(care(chest).includes('chestseal'));
+  assert.ok(care(chest).includes('decompression'), 'se zhoršeným dýcháním');
+  assert.ok(!care({ ...chest, survey: { ...chest.survey, b: 'normal' } }).includes('decompression'));
+  const thigh = { reason: 'gunshot', survey: { x: 'massive', d: 'alert' }, injuries: [{ type: 'gunshot', part: 'thighR' }] };
+  assert.ok(care(thigh).includes('tourniquet'));
+  assert.ok(meds(thigh).includes('Kyselina tranexamová'));
+  assert.ok(!care({ ...thigh, survey: { x: 'mild' } }).includes('tourniquet'), 'mírné krvácení = tlakový obvaz');
+  assert.ok(care({ ...thigh, survey: { x: 'mild' } }).includes('pressure'));
+  const groin = { reason: 'stab', survey: { x: 'heavy' }, injuries: [{ type: 'stab', part: 'pelvis' }] };
+  assert.ok(care(groin).includes('packing') && !care(groin).includes('tourniquet'), 'třísla: tamponáda, ne turniket');
+  const belly = { reason: 'stab', survey: { x: 'mild' }, injuries: [{ type: 'stab', part: 'belly' }] };
+  assert.ok(care(belly).includes('moist') && !care(belly).includes('packing'));
+  // pain relief only when the patient can say it hurts, and ketamine in shock
+  assert.ok(meds(chest).includes('Fentanyl'));
+  assert.ok(meds({ ...chest, survey: { ...chest.survey, c: 'weak' } }).includes('Ketamin'));
+  // no pulse: resuscitation, no pain relief
+  const arrest = { reason: 'arrest', survey: { c: 'none', b: 'none', d: 'none', pain: 'strong' } };
+  assert.ok(care(arrest).includes('cpr') && meds(arrest).includes('Adrenalin') && !meds(arrest).includes('Fentanyl'));
+  assert.equal(B.triage(arrest), 'red');
+  assert.equal(B.triage({ ...arrest, outcome: 'deceased' }), 'black');
+  assert.equal(B.triage({ reason: 'fall', survey: { d: 'alert' }, injuries: [{ type: 'graze', part: 'handL' }] }), 'green');
+  // nonsense combinations aren't offered
+  assert.equal(B.allowed('fracture', 'belly'), false);
+  assert.equal(B.allowed('gunshot', 'belly'), true);
+});
+
+test('zápis výjezdu: kódy MKN-10 existují a nesou oficiální název; popis bez děr', () => {
+  const B = loadBuilder();
+  const names = new Map(JSON.parse(readFileSync(new URL('../mkn10.json', import.meta.url), 'utf8')).map(([code, name]) => [code, name]));
+  for (const [code, name] of Object.entries(B.DX_NAMES)) assert.equal(names.get(code), name, code);
+  for (const reason of B.REASONS) for (const code of reason.dx || []) assert.ok(B.DX_NAMES[code], code);
+  for (const [type] of B.INJURY_TYPES) for (const [part] of B.BODY_PARTS) if (B.allowed(type, part)) assert.ok(B.diagnoses({ injuries: [{ type, part }] })[0]?.code.startsWith(type === 'burn' ? 'T' : 'S'), `${type}/${part}`);
+  const pick = (list, n) => list[n % list.length];
+  let n = 7;
   for (const sex of ['muž', 'žena']) {
     for (const reason of B.REASONS) {
       for (const [outcome] of B.OUTCOMES) {
-        const state = Object.fromEntries(B.STATE.map((q, i) => [q.key, q.options[(i + reason.key.length) % q.options.length][0]]));
-        const text = B.describe({ sex, location: 'Davis', reason: reason.key, reasonOther: 'pád ze žebříku', state, injuries: B.INJURY_TYPES.map(([type], i) => ({ type, part: B.BODY_PARTS[i][0] })), care: reason.care, meds: reason.meds, outcome, priority: 'urgent', handover: 'worse' });
-        assert.doesNotMatch(text, /undefined|\{|\}|  |\.\.|, \./, `${reason.key}/${outcome}/${sex}: ${text}`);
-        if (sex === 'žena') assert.doesNotMatch(text, /Pacient /, text);
-        for (const care of reason.care) assert.ok(B.CARE.some((g) => g.items.some(([key]) => key === care)), `neznámé ošetření ${care}`);
-        for (const med of reason.meds) assert.ok(B.MEDS.includes(med), `neznámý lék ${med}`);
+        n += 3;
+        const survey = Object.fromEntries(B.SURVEY.map((q, i) => [q.key, pick(q.options, n + i)[0]]));
+        const injuries = B.INJURY_TYPES.map(([type], i) => ({ type, part: B.BODY_PARTS[(i + n) % B.BODY_PARTS.length][0] }));
+        const rec = B.recommend({ reason: reason.key, survey, injuries });
+        for (const c of rec.care) assert.ok(c.label && c.why, `${c.key} bez důvodu`);
+        for (const m of rec.meds) assert.ok(B.MEDS.some(([name]) => name === m.name) && m.why, m.name);
+        const text = B.describe({ sex, location: 'Davis', occurredAt: '2026-10-23T10:05', times: { arrived: '10:11', handed: '10:40' }, reason: reason.key, reasonOther: 'pád ze žebříku', survey, vitals: { bp: '120/80', spo2: '97' }, injuries, care: rec.care.map((c) => c.key), meds: rec.meds.map((m) => ({ name: m.name, dose: '1 mg', route: 'i.v.' })), outcome, priority: 'urgent', handover: 'worse' });
+        assert.doesNotMatch(text, /undefined|null|\{|\}|  |\.\.|, \.|; \./, `${reason.key}/${outcome}/${sex}: ${text}`);
+        if (sex === 'žena') assert.doesNotMatch(text, /Pacient |transportován |předán |ošetřen /, text);
       }
     }
   }

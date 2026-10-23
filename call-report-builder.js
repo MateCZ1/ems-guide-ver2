@@ -1,191 +1,416 @@
-/* Zápis výjezdu — what the form offers and how the text writes itself.
-   The crew member clicks why they went, the patient's state on scene (asked
-   once), the injuries (type × body part), what they did and how it ended; the
-   description of the call writes itself in the usual wording and stays
-   editable. Recommended care and drugs for the reason are only highlighted —
-   nothing is ticked that the crew didn't actually do.
+/* Zápis výjezdu — what the form offers and how the record writes itself.
+   The crew clicks why they went, the primary survey (XABCDE, asked once),
+   optional vital signs, the injuries (type × body part) and how it ended.
+   From that the record works out
+     • the recommended care and drugs — from WHERE the injuries are and the
+       patient's state, each with its reason (a tourniquet only for a limb
+       bleeding heavily, a chest seal for a penetrating chest wound…); nothing is
+       ticked for the crew, they confirm what they actually did,
+     • the working diagnoses (MKN-10, official names),
+     • the triage category,
+     • the description in the usual clinical wording — editable.
 
-   window.EMS_CALL_BUILDER = { REASONS, STATE, INJURY_TYPES, BODY_PARTS, CARE,
-   MEDS, OUTCOMES, PRIORITY, HANDOVER, describe(answers) → text } — in the
-   worker on globalThis. */
+   root.EMS_CALL_BUILDER = { REASONS, SURVEY, VITALS, INJURY_TYPES, BODY_PARTS,
+   CARE, MEDS, OUTCOMES, PRIORITY, HANDOVER, allowed(type, part),
+   recommend(a), diagnoses(a), triage(a), describe(a) } — the worker imports it
+   too, for the sheet (on globalThis). */
 (function (root) {
   'use strict';
 
-  // why the crew went; `care` / `meds` are the recommendations, `injury` the
-  // injury type a new injury row starts with
+  // ---------- why the crew went ----------
   const REASONS = [
-    { key: 'traffic', label: 'Dopravní nehoda', text: 'k dopravní nehodě', injury: 'fracture', care: ['collar', 'vacuum', 'board', 'iv'], meds: ['Fentanyl', 'Kyselina tranexamová'] },
-    { key: 'gunshot', label: 'Střelné poranění', text: 'ke střelnému poranění', injury: 'gunshot', care: ['tourniquet', 'packing', 'pressure', 'iv'], meds: ['Kyselina tranexamová', 'Fentanyl', 'Ringerův roztok'] },
-    { key: 'stab', label: 'Bodné / řezné poranění', text: 'k bodnému poranění', injury: 'stab', care: ['pressure', 'packing', 'tourniquet', 'iv'], meds: ['Kyselina tranexamová', 'Fentanyl'] },
-    { key: 'fall', label: 'Pád', text: 'k pádu', injury: 'fracture', care: ['collar', 'splint', 'vacuum'], meds: ['Fentanyl', 'Paracetamol'] },
-    { key: 'assault', label: 'Napadení / rvačka', text: 'k napadení', injury: 'bruise', care: ['pressure', 'collar'], meds: ['Paracetamol'] },
-    { key: 'unconscious', label: 'Bezvědomí', text: 'k osobě v bezvědomí', injury: '', care: ['recovery', 'oxygen', 'airway'], meds: ['Glukóza 40 %', 'Naloxon'] },
-    { key: 'arrest', label: 'Zástava oběhu', text: 'k zástavě oběhu', injury: '', care: ['cpr', 'aed', 'bvm', 'airway', 'io'], meds: ['Adrenalin', 'Amiodaron'] },
-    { key: 'overdose', label: 'Předávkování / otrava', text: 'k předávkování', injury: '', care: ['recovery', 'oxygen', 'bvm'], meds: ['Naloxon', 'Aktivní uhlí'] },
-    { key: 'illness', label: 'Nemoc / bolest', text: 'k náhlému zhoršení zdravotního stavu', injury: '', care: ['oxygen', 'iv'], meds: ['Paracetamol', 'Kyslík'] },
-    { key: 'burn', label: 'Popálení', text: 'k popálení', injury: 'burn', care: ['cooling', 'thermal', 'iv'], meds: ['Morfin', 'Ringerův roztok'] },
-    { key: 'drowning', label: 'Tonutí', text: 'k tonutí', injury: '', care: ['bvm', 'oxygen', 'thermal', 'cpr'], meds: ['Kyslík'] },
-    { key: 'other', label: 'Jiné', text: 'k události', injury: 'wound', care: [], meds: [] },
+    { key: 'traffic', label: 'Dopravní nehoda', text: 'k dopravní nehodě', trauma: true, energy: true, injury: 'fracture' },
+    { key: 'gunshot', label: 'Střelné poranění', text: 'ke střelnému poranění', trauma: true, injury: 'gunshot' },
+    { key: 'stab', label: 'Bodné / řezné poranění', text: 'k bodnému poranění', trauma: true, injury: 'stab' },
+    { key: 'fall', label: 'Pád', text: 'k pádu', trauma: true, energy: true, injury: 'fracture' },
+    { key: 'assault', label: 'Napadení / rvačka', text: 'k napadení', trauma: true, injury: 'contusion' },
+    { key: 'burn', label: 'Popálení', text: 'k popálení', trauma: true, injury: 'burn' },
+    { key: 'unconscious', label: 'Bezvědomí', text: 'k osobě v bezvědomí', dx: ['R40.2'] },
+    { key: 'arrest', label: 'Zástava oběhu', text: 'k náhlé zástavě oběhu', dx: ['I46.9'] },
+    { key: 'overdose', label: 'Předávkování / otrava', text: 'k intoxikaci', dx: ['T50.9'] },
+    { key: 'seizure', label: 'Křeče', text: 'ke křečovému stavu', dx: ['R56.8'] },
+    { key: 'chestpain', label: 'Bolest na hrudi', text: 'k bolesti na hrudi', dx: ['R07.4'] },
+    { key: 'dyspnea', label: 'Dušnost', text: 'k dušnosti', dx: ['R06.0'] },
+    { key: 'illness', label: 'Jiné onemocnění', text: 'k náhlému zhoršení zdravotního stavu', dx: ['R69'] },
+    { key: 'drowning', label: 'Tonutí', text: 'k tonutí', dx: ['T75.1'] },
+    { key: 'other', label: 'Jiné', text: 'k události', injury: 'laceration' },
   ];
 
-  // the patient's state on scene, in everyday words; `text` is how it reads in the description
-  const STATE = [
-    { key: 'consc', label: 'Vědomí', options: [
-      ['alert', 'Při vědomí, ví co se děje', 'při vědomí a orientovan{ý}'],
-      ['confused', 'Zmatený, neví kde je', 'při vědomí, ale zmaten{ý} a dezorientovan{ý}'],
-      ['voice', 'Reaguje jen na oslovení', 'reagující pouze na oslovení'],
-      ['pain', 'Reaguje jen na bolest', 'reagující pouze na bolestivý podnět'],
-      ['none', 'Nereaguje (bezvědomí)', 'v bezvědomí, bez reakce na podněty'],
+  // ---------- primary survey: [value, what the crew clicks, how the record says it] ----------
+  const SURVEY = [
+    { key: 'x', letter: 'X', label: 'Krvácení', options: [
+      ['none', 'Nekrvácí', 'bez zevního krvácení'],
+      ['mild', 'Mírně krvácí', 'mírné zevní krvácení'],
+      ['heavy', 'Silně krvácí', 'silné zevní krvácení'],
+      ['massive', 'Masivně, krev stříká', 'masivní (život ohrožující) zevní krvácení'],
     ] },
-    { key: 'breath', label: 'Dýchání', options: [
-      ['normal', 'Dýchá normálně', 'dýchání bylo klidné a pravidelné'],
-      ['hard', 'Dýchá ztěžka, rychle', 'dýchání bylo ztížené a zrychlené'],
-      ['weak', 'Dýchá slabě, pomalu', 'dýchání bylo povrchní a zpomalené'],
-      ['none', 'Nedýchá', 'nedýchal{a}'],
+    { key: 'a', letter: 'A', label: 'Dýchací cesty', options: [
+      ['open', 'Volné, mluví', 'dýchací cesty průchodné'],
+      ['risk', 'Chrčí, krev / zvratky v ústech', 'dýchací cesty ohrožené (chrčivé dýchání, krev či zvratky v dutině ústní)'],
+      ['blocked', 'Neprůchodné', 'dýchací cesty neprůchodné'],
     ] },
-    { key: 'bleed', label: 'Krvácení', options: [
-      ['none', 'Nekrvácí', 'bez známek zevního krvácení'],
-      ['mild', 'Trochu krvácí', 'mírně krvácel{a}'],
-      ['heavy', 'Silně krvácí', 'silně krvácel{a}'],
-      ['massive', 'Krev stříká / masivní', 'masivně krvácel{a}, krvácení ohrožovalo život'],
+    { key: 'b', letter: 'B', label: 'Dýchání', options: [
+      ['normal', 'Normální', 'dýchání spontánní, klidné a pravidelné'],
+      ['fast', 'Rychlé, namáhavé', 'dýchání zrychlené a namáhavé'],
+      ['slow', 'Pomalé, povrchní', 'dýchání povrchní a zpomalené'],
+      ['none', 'Nedýchá', 'bez spontánní dechové aktivity'],
     ] },
-    { key: 'pulse', label: 'Puls', options: [
-      ['normal', 'Normální', 'puls hmatný, pravidelný'],
-      ['fast', 'Rychlý', 'puls zrychlený'],
-      ['weak', 'Slabý, sotva hmatný', 'puls slabý, špatně hmatný'],
+    { key: 'c', letter: 'C', label: 'Puls', options: [
+      ['normal', 'Normální', 'puls na periferii dobře hmatný, pravidelný'],
+      ['fast', 'Rychlý', 'puls zrychlený (tachykardie)'],
+      ['weak', 'Slabý, sotva hmatný', 'puls slabý, nitkovitý, na periferii obtížně hmatný'],
       ['none', 'Nehmatný', 'puls nehmatný'],
     ] },
-    { key: 'pain', label: 'Bolest', options: [
-      ['none', 'Nebolí ho nic', 'byl{a} bez bolesti'],
-      ['mild', 'Mírná', 'udával{a} mírnou bolest'],
-      ['strong', 'Silná', 'udával{a} silnou bolest'],
-      ['unknown', 'Nejde zjistit', ''],
+    { key: 'skin', letter: 'C', label: 'Kůže', options: [
+      ['normal', 'Normální', 'kůže růžová a teplá'],
+      ['pale', 'Bledá, studená, opocená', 'kůže bledá, chladná a opocená'],
+      ['blue', 'Promodralá', 'kůže cyanotická'],
+    ] },
+    { key: 'd', letter: 'D', label: 'Vědomí', options: [
+      ['alert', 'Při vědomí, ví co se děje', 'při vědomí, orientovan{ý} (AVPU: A)'],
+      ['confused', 'Při vědomí, zmatený', 'při vědomí, dezorientovan{ý} (AVPU: A)'],
+      ['voice', 'Reaguje jen na oslovení', 'reaguje pouze na oslovení (AVPU: V)'],
+      ['pain', 'Reaguje jen na bolest', 'reaguje pouze na bolestivý podnět (AVPU: P)'],
+      ['none', 'Nereaguje', 'v bezvědomí, bez reakce na podněty (AVPU: U)'],
+    ] },
+    { key: 'pain', letter: 'E', label: 'Bolest', options: [
+      ['none', 'Nebolí', 'bez bolesti'],
+      ['mild', 'Mírná', 'udává mírnou bolest'],
+      ['strong', 'Silná', 'udává silnou bolest'],
+      ['unknown', 'Nelze zjistit', ''],
     ] },
   ];
+  // [key, label, unit, sample]
+  const VITALS = [['bp', 'TK', 'mmHg', '120/80'], ['hr', 'P', '/min', '80'], ['rr', 'DF', '/min', '16'], ['spo2', 'SpO₂', '%', '98'], ['gcs', 'GCS', '/15', '15'], ['glu', 'Glykémie', 'mmol/l', '5,5'], ['temp', 'TT', '°C', '36,6']];
 
-  // [key, button label, how it reads before the body part (genitive form follows)]
+  // ---------- injuries ----------
+  // [key, label, how the record says it, MKN-10 column, penetrating (can reach a body cavity)]
   const INJURY_TYPES = [
-    ['gunshot', 'Střelná rána', 'střelné poranění'],
-    ['stab', 'Bodná rána', 'bodné poranění'],
-    ['cut', 'Řezná rána', 'řezné poranění'],
-    ['wound', 'Tržná rána', 'tržná rána'],
-    ['fracture', 'Zlomenina (podezření)', 'podezření na zlomeninu'],
-    ['bruise', 'Modřina / naražení', 'pohmoždění'],
-    ['graze', 'Odřenina', 'oděrka'],
-    ['burn', 'Popálenina', 'popálenina'],
-    ['other', 'Jiné poranění', 'poranění'],
+    ['gunshot', 'Střelná rána', 'střelné poranění', 'wound', true],
+    ['stab', 'Bodná rána', 'bodné poranění', 'wound', true],
+    ['cut', 'Řezná rána', 'řezná rána', 'wound', false],
+    ['laceration', 'Tržná rána', 'tržná rána', 'wound', false],
+    ['fracture', 'Zlomenina (podezření)', 'suspektní zlomenina', 'fracture', false],
+    ['contusion', 'Zhmoždění / modřina', 'kontuze', 'contusion', false],
+    ['graze', 'Odřenina', 'oděrka', 'superficial', false],
+    ['burn', 'Popálenina', 'popálenina', 'burn', false],
+    ['other', 'Jiné poranění', 'poranění', 'other', false],
   ];
-  // [key, button label, genitive for the description]
+  // [key, label, genitive, zone]
   const BODY_PARTS = [
-    ['head', 'Hlava', 'hlavy'], ['face', 'Obličej', 'obličeje'], ['neck', 'Krk', 'krku'],
-    ['chest', 'Hrudník', 'hrudníku'], ['belly', 'Břicho', 'břicha'], ['back', 'Záda', 'zad'], ['pelvis', 'Pánev', 'pánve'],
-    ['armL', 'Levá paže', 'levé paže'], ['armR', 'Pravá paže', 'pravé paže'],
-    ['handL', 'Levá ruka', 'levé ruky'], ['handR', 'Pravá ruka', 'pravé ruky'],
-    ['thighL', 'Levé stehno', 'levého stehna'], ['thighR', 'Pravé stehno', 'pravého stehna'],
-    ['legL', 'Levý bérec', 'levého bérce'], ['legR', 'Pravý bérec', 'pravého bérce'],
-    ['footL', 'Levá noha (chodidlo)', 'levé nohy'], ['footR', 'Pravá noha (chodidlo)', 'pravé nohy'],
+    ['head', 'Hlava', 'hlavy', 'head'], ['face', 'Obličej', 'obličeje', 'face'], ['neck', 'Krk', 'krku', 'neck'],
+    ['chest', 'Hrudník', 'hrudníku', 'chest'], ['back', 'Záda (hrudní)', 'zad', 'back'], ['belly', 'Břicho', 'břicha', 'belly'], ['pelvis', 'Pánev / třísla', 'pánve', 'pelvis'],
+    ['armL', 'Levá paže', 'levé paže', 'arm'], ['armR', 'Pravá paže', 'pravé paže', 'arm'],
+    ['handL', 'Levá ruka', 'levé ruky', 'hand'], ['handR', 'Pravá ruka', 'pravé ruky', 'hand'],
+    ['thighL', 'Levé stehno', 'levého stehna', 'thigh'], ['thighR', 'Pravé stehno', 'pravého stehna', 'thigh'],
+    ['legL', 'Levý bérec', 'levého bérce', 'leg'], ['legR', 'Pravý bérec', 'pravého bérce', 'leg'],
+    ['footL', 'Levá noha (chodidlo)', 'levé nohy', 'foot'], ['footR', 'Pravá noha (chodidlo)', 'pravé nohy', 'foot'],
   ];
+  const LIMB = new Set(['arm', 'hand', 'thigh', 'leg', 'foot']);
+  const JUNCTION = new Set(['neck', 'pelvis']);
+  const CAVITY = new Set(['chest', 'back']);
+  // MKN-10 per zone: wound, fracture, contusion, superficial, burn, other (null = not offered)
+  const ZONE_DX = {
+    head: ['S01.0', 'S02.0', 'S00.0', 'S00.0', 'T20.0', 'S09.9'],
+    face: ['S01.8', 'S02.9', 'S00.8', 'S00.8', 'T20.0', 'S09.9'],
+    neck: ['S11.9', 'S12.9', 'S10.9', 'S10.9', 'T20.0', 'S19.9'],
+    chest: ['S21.1', 'S22.3', 'S20.2', 'S20.8', 'T21.0', 'S29.9'],
+    back: ['S21.2', 'S22.0', 'S20.2', 'S20.8', 'T21.0', 'S29.9'],
+    belly: ['S31.1', null, 'S30.1', 'S30.8', 'T21.0', 'S39.9'],
+    pelvis: ['S31.0', 'S32.8', 'S30.0', 'S30.8', 'T21.0', 'S39.9'],
+    arm: ['S41.1', 'S42.3', 'S40.0', 'S40.8', 'T22.0', 'S49.9'],
+    hand: ['S61.9', 'S62.8', 'S60.2', 'S60.8', 'T23.0', 'S69.9'],
+    thigh: ['S71.1', 'S72.3', 'S70.1', 'S70.8', 'T24.0', 'S79.9'],
+    leg: ['S81.9', 'S82.2', 'S80.1', 'S80.8', 'T24.0', 'S89.9'],
+    foot: ['S91.3', 'S92.9', 'S90.3', 'S90.8', 'T25.0', 'S99.9'],
+  };
+  const GROUP_COLUMN = { wound: 0, fracture: 1, contusion: 2, superficial: 3, burn: 4, other: 5 };
+  // the official names (ÚZIS), so the record never paraphrases a diagnosis
+  const DX_NAMES = {
+    'S01.0': 'Otevřená rána vlasové části hlavy', 'S01.8': 'Otevřená rána jiných částí hlavy', 'S11.9': 'Otevřená rána krku, část NS',
+    'S21.1': 'Otevřená rána přední stěny hrudníku', 'S21.2': 'Otevřená rána zadní stěny hrudníku', 'S31.1': 'Otevřená rána břišní stěny',
+    'S31.0': 'Otevřená rána dolní části zad a pánve', 'S41.1': 'Otevřená rána paže (nadloktí)', 'S61.9': 'Otevřená rána zápěstí a ruky, část NS',
+    'S71.1': 'Otevřená rána stehna', 'S81.9': 'Otevřená rána bérce, část NS', 'S91.3': 'Otevřená rána jiných částí nohy pod kotníkem',
+    'S02.0': 'Zlomenina lebeční klenby [fractura calvae]', 'S02.9': 'Zlomenina kostí lebky nebo obličeje, část NS', 'S12.9': 'Zlomenina krku, část NS',
+    'S22.3': 'Zlomenina žebra [fractura costae]', 'S22.0': 'Zlomenina hrudního obratle', 'S32.8': 'Zlomenina jiných a neurčených částí bederní páteře a pánve',
+    'S42.3': 'Zlomenina diafýzy pažní kosti (humeru)', 'S62.8': 'Zlomenina jiných a neurčených částí zápěstí a ruky', 'S72.3': 'Zlomenina diafýzy kosti stehenní',
+    'S82.2': 'Zlomenina diafýzy holenní kosti', 'S92.9': 'Zlomenina nohy pod kotníkem NS',
+    'S00.0': 'Povrchní poranění vlasové části hlavy', 'S00.8': 'Povrchní poranění jiných částí hlavy', 'S10.9': 'Povrchní poranění krku, část NS',
+    'S20.2': 'Zhmoždění (kontuze) hrudníku', 'S20.8': 'Povrchní poranění jiných a neurčených částí hrudníku', 'S30.1': 'Zhmoždění (kontuze) břišní stěny',
+    'S30.0': 'Zhmoždění (kontuze) dolní části zad a pánve', 'S30.8': 'Jiná povrchní poranění břicha, dolní části zad a pánve',
+    'S40.0': 'Zhmoždění (kontuze) ramene a paže (nadloktí)', 'S40.8': 'Jiná povrchní poranění ramene a paže (nadloktí)',
+    'S60.2': 'Zhmoždění (kontuze) jiných částí zápěstí a ruky', 'S60.8': 'Jiná povrchní poranění zápěstí a ruky',
+    'S70.1': 'Zhmoždění stehna', 'S70.8': 'Jiná povrchní poranění kyčle a stehna', 'S80.1': 'Zhmoždění (kontuze) jiných a neurčených částí bérce',
+    'S80.8': 'Jiná povrchní poranění bérce', 'S90.3': 'Zhmoždění jiných a neurčených částí nohy pod kotníkem', 'S90.8': 'Jiná povrchní poranění kotníku a nohy pod ním',
+    'T20.0': 'Popálenina neurčeného stupně hlavy a krku', 'T21.0': 'Popálenina neurčeného stupně trupu', 'T22.0': 'Popálenina neurčeného stupně ramene a horní končetiny, kromě zápěstí a ruky',
+    'T23.0': 'Popálenina neurčeného stupně zápěstí a ruky', 'T24.0': 'Popálenina neurčeného stupně kyčelní krajiny a dolní končetiny, kromě kotníku a nohy pod ním', 'T25.0': 'Popálenina neurčeného stupně kotníku a nohy pod ním',
+    'S09.9': 'Neurčené poranění hlavy', 'S19.9': 'Neurčené poranění krku', 'S29.9': 'Neurčené poranění hrudníku', 'S39.9': 'Neurčené poranění břicha, dolní části zad a pánve',
+    'S49.9': 'Neurčené poranění ramene a paže (nadloktí)', 'S69.9': 'Neurčené poranění zápěstí a ruky', 'S79.9': 'Neurčené poranění kyčle a stehna', 'S89.9': 'Neurčená poranění bérce', 'S99.9': 'Neurčené poranění kotníku a nohy pod ním',
+    'S06.0': 'Otřes mozku', 'S06.9': 'Nitrolební poranění NS', 'S27.0': 'Úrazový pneumotorax', 'S36.9': 'Poranění neurčeného nitrobřišního orgánu', 'T79.4': 'Úrazový šok',
+    'I46.9': 'Srdeční zástava NS', 'R40.2': 'Bezvědomí (kóma) NS', 'R55': 'Mdloba (synkopa) a zhroucení (kolaps)', 'T50.9': 'Otrava léčivy - jiné a neurčené léky, léčiva, návykové a biologické látky',
+    'R56.8': 'Jiné a neurčené křeče', 'R07.4': 'Bolest hrudi NS', 'R06.0': 'Dušnost [dyspnoe]', 'R69': 'Neznámé a neurčené příčiny nemocnosti', 'T75.1': 'Tonutí a utonutí', 'E16.2': 'Hypoglykemie NS',
+  };
 
-  // what the crew did; `text` reads after "Na místě:" in the description
+  // ---------- care, grouped along XABCDE: [key, label, how the record says it] ----------
   const CARE = [
-    { group: 'Krvácení', items: [
-      ['tourniquet', 'Turniket', 'zástava krvácení turniketem'],
-      ['pressure', 'Tlakový obvaz', 'přiložení tlakového obvazu'],
-      ['packing', 'Vyplnění rány (packing)', 'tamponáda rány'],
-      ['dressing', 'Krytí rány', 'sterilní krytí rány'],
+    { group: 'X · Zástava krvácení', items: [
+      ['tourniquet', 'Turniket', 'aplikace turniketu'],
+      ['pressure', 'Tlakový obvaz', 'tlakový obvaz'],
+      ['packing', 'Tamponáda rány (packing)', 'tamponáda rány hemostatickým obvazem'],
+      ['pelvic', 'Pánevní pás', 'stabilizace pánve pánevním pásem'],
     ] },
-    { group: 'Dýchání', items: [
-      ['oxygen', 'Kyslík maskou', 'podání kyslíku maskou'],
-      ['airway', 'Vzduchovod', 'zajištění dýchacích cest vzduchovodem'],
-      ['bvm', 'Dýchání vakem (AMBU)', 'ventilace samorozpínacím vakem'],
+    { group: 'A · Dýchací cesty', items: [
+      ['suction', 'Odsátí', 'odsátí z dutiny ústní'],
+      ['airway', 'Vzduchovod', 'zavedení vzduchovodu'],
+      ['sga', 'Supraglotická pomůcka (i-gel)', 'zajištění dýchacích cest supraglotickou pomůckou'],
       ['intubation', 'Intubace', 'orotracheální intubace'],
-      ['decompression', 'Dekomprese hrudníku', 'jehlová dekomprese hrudníku'],
     ] },
-    { group: 'Oběh a resuscitace', items: [
-      ['iv', 'Kanyla a infuze', 'zajištění žilního vstupu a infuze'],
+    { group: 'B · Dýchání', items: [
+      ['bvm', 'Dýchání vakem (AMBU)', 'ventilace samorozpínacím vakem'],
+      ['chestseal', 'Okluzivní krytí hrudníku', 'okluzivní krytí rány hrudníku (chest seal)'],
+      ['decompression', 'Dekomprese hrudníku jehlou', 'jehlová dekomprese hrudníku'],
+    ] },
+    { group: 'C · Oběh', items: [
+      ['iv', 'Žilní vstup (kanyla)', 'zajištění periferního žilního vstupu'],
       ['io', 'Vstup do kosti (IO)', 'zajištění intraoseálního vstupu'],
       ['cpr', 'Resuscitace (KPR)', 'kardiopulmonální resuscitace'],
       ['aed', 'Defibrilace', 'defibrilace'],
+      ['shockpos', 'Protišoková poloha', 'protišoková poloha'],
+      ['monitor', 'Monitorace (EKG, SpO₂, TK)', 'monitorace vitálních funkcí'],
     ] },
-    { group: 'Znehybnění', items: [
+    { group: 'D · Neurologie a páteř', items: [
       ['collar', 'Krční límec', 'fixace krční páteře límcem'],
-      ['splint', 'Dlaha', 'fixace končetiny dlahou'],
-      ['vacuum', 'Vakuová matrace', 'uložení do vakuové matrace'],
-      ['board', 'Páteřní deska', 'transport na páteřní desce'],
+      ['vacuum', 'Vakuová matrace', 'imobilizace ve vakuové matraci'],
+      ['scoop', 'Scoop rám / páteřní deska', 'přesun na scoop rámu'],
+      ['headup', 'Zvýšená poloha hlavy (30°)', 'poloha se zvýšenou horní polovinou těla'],
+      ['recovery', 'Zotavovací poloha', 'zotavovací poloha'],
+      ['glucose', 'Změření glykémie', 'měření glykémie'],
     ] },
-    { group: 'Ostatní', items: [
-      ['recovery', 'Zotavovací poloha', 'uložení do zotavovací polohy'],
-      ['thermal', 'Izotermická fólie', 'tepelný komfort izotermickou fólií'],
-      ['cooling', 'Chlazení popáleniny', 'chlazení popálených ploch'],
-      ['calm', 'Uklidnění', 'psychická podpora a uklidnění'],
+    { group: 'E · Rány, zlomeniny, prostředí', items: [
+      ['dressing', 'Sterilní krytí rány', 'sterilní krytí rány'],
+      ['moist', 'Vlhké sterilní krytí (břicho)', 'krytí rány břicha vlhkým sterilním obvazem'],
+      ['splint', 'Dlaha', 'fixace končetiny dlahou'],
+      ['cooling', 'Chlazení popáleniny', 'chlazení popálených ploch vodou'],
+      ['burndressing', 'Krytí popálenin', 'sterilní krytí popálenin'],
+      ['thermal', 'Izotermická fólie', 'ochrana před podchlazením izotermickou fólií'],
     ] },
   ];
   const CARE_TEXT = Object.fromEntries(CARE.flatMap((g) => g.items.map(([key, , text]) => [key, text])));
+  const CARE_LABEL = Object.fromEntries(CARE.flatMap((g) => g.items.map(([key, label]) => [key, label])));
 
-  const MEDS = ['Fentanyl', 'Morfin', 'Paracetamol', 'Kyselina tranexamová', 'Ringerův roztok', 'Fyziologický roztok', 'Kyslík', 'Adrenalin', 'Amiodaron', 'Naloxon', 'Glukóza 40 %', 'Midazolam', 'Ketamin', 'Ondansetron', 'Aktivní uhlí'];
+  // [name, default dose, route]
+  const MEDS = [
+    ['Kyslík', '15 l/min', 'maskou'], ['Fentanyl', '100 µg', 'i.v.'], ['Morfin', '5 mg', 'i.v.'], ['Ketamin', '25 mg', 'i.v.'], ['Paracetamol', '1 g', 'i.v.'],
+    ['Kyselina tranexamová', '1 g', 'i.v.'], ['Ringerův roztok', '500 ml', 'i.v.'], ['Fyziologický roztok', '500 ml', 'i.v.'],
+    ['Adrenalin', '1 mg', 'i.v.'], ['Amiodaron', '300 mg', 'i.v.'], ['Naloxon', '0,4 mg', 'i.v.'], ['Glukóza 40 %', '40 ml', 'i.v.'],
+    ['Midazolam', '5 mg', 'i.m.'], ['Ondansetron', '4 mg', 'i.v.'], ['Kyselina acetylsalicylová', '500 mg', 'p.o.'], ['Nitroglycerin', '0,4 mg', 's.l.'],
+    ['Salbutamol', '2,5 mg', 'inhalačně'], ['Aktivní uhlí', '50 g', 'p.o.'],
+  ];
 
   const OUTCOMES = [
-    ['transport', 'Převezen do nemocnice', 'Pacient{ka} byl{a} převezen{a} do Pillbox Medical Centre'],
-    ['scene', 'Ošetřen na místě', 'Pacient{ka} byl{a} ošetřen{a} na místě, převoz nebyl nutný'],
-    ['refused', 'Odmítl převoz', 'Pacient{ka} převoz odmítl{a} (negativní reverz), byl{a} poučen{a} o rizicích'],
-    ['police', 'Předán policii', 'Pacient{ka} byl{a} po ošetření předán{a} policii (PD)'],
-    ['fire', 'Předán hasičům', 'Pacient{ka} byl{a} předán{a} hasičům (FD)'],
-    ['deceased', 'Zemřel', 'Pacient{ka} na místě zemřel{a}, byla konstatována smrt'],
+    ['transport', 'Převezen do nemocnice'], ['scene', 'Ošetřen na místě'], ['refused', 'Odmítl převoz'],
+    ['police', 'Předán policii'], ['fire', 'Předán hasičům'], ['deceased', 'Zemřel'],
   ];
-  const PRIORITY = [['normal', 'Bez spěchu', ''], ['urgent', 'Urgentně (Code 3)', 'urgentně se zvukovým a světelným výstražným zařízením']];
-  const HANDOVER = [['better', 'Lepší', 'zlepšený'], ['stable', 'Stabilní', 'stabilizovaný'], ['same', 'Beze změny', 'nezměněný'], ['worse', 'Horší', 'zhoršený']];
+  const PRIORITY = [['normal', 'Bez výstražného zařízení', ''], ['urgent', 'S výstražným zařízením (Code 3)', ' s použitím výstražného zařízení']];
+  const HANDOVER = [['better', 'Zlepšený', 'zlepšeném'], ['stable', 'Stabilizovaný', 'stabilizovaném'], ['same', 'Nezměněný', 'nezměněném'], ['worse', 'Zhoršený', 'zhoršeném']];
+  const TRIAGE = {
+    red: 'I · Kritický stav (červená)', yellow: 'II · Závažný stav (žlutá)', green: 'III · Lehké poranění / onemocnění (zelená)', black: 'Bez známek života (černá)',
+  };
 
   const find = (list, key) => list.find((item) => (Array.isArray(item) ? item[0] : item.key) === key);
   const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
   const list = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} a ${items[items.length - 1]}`);
+  const typeOf = (key) => find(INJURY_TYPES, key);
+  const partOf = (key) => find(BODY_PARTS, key);
+  const zoneOf = (key) => partOf(key)?.[3] || '';
+  // a body part where this kind of injury makes sense (no fracture of the belly)
+  const allowed = (type, part) => { const t = typeOf(type); const z = zoneOf(part); return Boolean(t && z && ZONE_DX[z][GROUP_COLUMN[t[3]]]); };
+  const injuriesOf = (a) => (a.injuries || []).filter((i) => allowed(i.type, i.part));
+  const num = (value) => { const n = parseFloat(String(value || '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
+  const injuryText = (i) => `${typeOf(i.type)[2]} ${partOf(i.part)[2]}`;
+  const penetrating = (i) => Boolean(typeOf(i.type)[4]);
 
-  // a = answers: { sex, location, reason, reasonOther, state: {…}, injuries: [{ type, part }],
-  // care: [keys], meds: [names], medsOther, outcome, priority, handover }
-  function describe(a = {}) {
-    const woman = a.sex === 'žena';
-    // {ý}/{a}/{ka} endings for the patient's sex
-    const g = (text) => text.replace(/\{ý\}/g, woman ? 'á' : 'ý').replace(/\{a\}/g, woman ? 'a' : '').replace(/\{ka\}/g, woman ? 'ka' : '');
-    const out = [];
+  // ---------- what to do, and why ----------
+  function recommend(a = {}) {
+    const s = a.survey || {};
+    const v = a.vitals || {};
     const reason = find(REASONS, a.reason);
-    const why = a.reason === 'other' && a.reasonOther ? `k události: ${a.reasonOther}` : reason ? reason.text : '';
-    if (why || a.location) out.push(`Výjezd ${why}${a.location ? `${why ? ', ' : ''}místo: ${a.location}` : ''}.`.replace('Výjezd ,', 'Výjezd,'));
+    const care = new Map();
+    const meds = new Map();
+    const add = (map, key, why) => { if (!map.has(key)) map.set(key, []); if (why && !map.get(key).includes(why)) map.get(key).push(why); };
+    const injuries = injuriesOf(a);
+    const bleeding = ['heavy', 'massive'].includes(s.x);
+    const noPulse = s.c === 'none';
+    const sys = num(String(v.bp || '').split('/')[0]);
+    const shock = s.c === 'weak' || s.skin === 'pale' || (sys !== null && sys < 90);
+    const spo2 = num(v.spo2);
+    const trauma = Boolean(reason?.trauma) || injuries.length > 0;
+    const reduced = ['confused', 'voice', 'pain', 'none'].includes(s.d);
 
-    const s = a.state || {};
-    const said = (key) => { const q = find(STATE, key); const o = q && find(q.options, s[key]); return o ? g(o[2]) : ''; };
-    const who = woman ? 'žena' : 'muž';
-    const state = [said('consc')].filter(Boolean);
-    if (state.length || s.breath || s.bleed || s.pulse) {
-      const first = `Na místě nalezen${woman ? 'a' : ''} ${who}${state.length ? `, ${state[0]}` : ''}.`;
-      const rest = [said('breath'), said('pulse')].filter(Boolean);
-      out.push(first + (rest.length ? ` ${cap(list(rest))}.` : '') + (said('bleed') ? ` ${cap(said('bleed'))}.` : ''));
+    // no pulse: resuscitation first
+    if (noPulse || reason?.key === 'arrest') {
+      add(care, 'cpr', 'zástava oběhu – nehmatný puls');
+      add(care, 'aed', 'analýza rytmu, výboj při defibrilovatelném rytmu');
+      add(care, 'sga', 'zajištění dýchacích cest při KPR');
+      add(care, 'bvm', 'ventilace při KPR');
+      add(care, 'io', 'rychlý cévní přístup při KPR');
+      add(meds, 'Adrenalin', 'KPR – 1 mg každých 3–5 minut');
+      if ((a.care || []).includes('aed')) add(meds, 'Amiodaron', 'po 3. výboji při defibrilovatelném rytmu');
     }
-    const pain = said('pain');
-    if (pain) out.push(`${woman ? 'Pacientka' : 'Pacient'} ${pain}.`);
-
-    const injuries = (a.injuries || []).map((injury) => {
-      const type = find(INJURY_TYPES, injury.type);
-      const part = find(BODY_PARTS, injury.part);
-      if (!type || !part) return '';
-      return `${type[2]} ${part[2]}`;
-    }).filter(Boolean);
-    if (injuries.length) out.push(`Zjištěno: ${list(injuries)}.`);
-
-    const care = (a.care || []).map((key) => CARE_TEXT[key]).filter(Boolean);
-    if (care.length) out.push(`Na místě provedeno: ${list(care)}.`);
-    const meds = [...(a.meds || []).filter((name) => MEDS.includes(name)), ...String(a.medsOther || '').split(',').map((x) => x.trim()).filter(Boolean)];
-    if (meds.length) out.push(`Podáno: ${meds.join(', ')}.`);
-
-    const outcome = find(OUTCOMES, a.outcome);
-    if (outcome) {
-      let end = g(outcome[2]);
-      const priority = find(PRIORITY, a.priority);
-      if (a.outcome === 'transport' && priority?.[2]) end += ` ${priority[2]}`;
-      const handover = find(HANDOVER, a.handover);
-      if (handover && a.outcome !== 'deceased') end += a.outcome === 'transport' ? `, stav při předání ${handover[2]}` : `, stav ${handover[2]}`;
-      out.push(`${end}.`);
+    // X: where it bleeds decides how to stop it
+    for (const i of injuries) {
+      const zone = zoneOf(i.part);
+      if (typeOf(i.type)[3] !== 'wound') continue;
+      if (LIMB.has(zone)) add(care, bleeding ? 'tourniquet' : 'pressure', bleeding ? `${injuryText(i)} se silným krvácením` : injuryText(i));
+      else if (JUNCTION.has(zone)) {
+        if (bleeding) add(care, 'packing', `${injuryText(i)} – turniket zde přiložit nelze`);
+        add(care, 'pressure', injuryText(i));
+      } else if (zone === 'belly') add(care, 'moist', `${injuryText(i)} – nic nevytahovat, nic ústy`);
+      else if (CAVITY.has(zone) && penetrating(i)) {
+        add(care, 'chestseal', `penetrující poranění ${partOf(i.part)[2]}`);
+        if (['fast', 'slow', 'none'].includes(s.b) || (spo2 !== null && spo2 < 90)) add(care, 'decompression', 'penetrující poranění hrudníku se zhoršeným dýcháním – podezření na tenzní pneumotorax');
+      } else add(care, bleeding ? 'pressure' : 'dressing', injuryText(i));
     }
-    return out.join(' ');
+    // A
+    if (s.a === 'risk') add(care, 'suction', 'krev nebo zvratky v dýchacích cestách');
+    if (s.a === 'risk' || s.a === 'blocked' || (['pain', 'none'].includes(s.d) && !noPulse)) add(care, 'airway', s.a === 'blocked' ? 'neprůchodné dýchací cesty' : 'porucha vědomí – riziko zapadnutí jazyka');
+    // B
+    if (s.b === 'none' && !noPulse) add(care, 'bvm', 'nedýchá');
+    if (!noPulse && (['fast', 'slow'].includes(s.b) || (spo2 !== null && spo2 < 94) || s.skin === 'blue' || shock)) add(meds, 'Kyslík', spo2 !== null && spo2 < 94 ? `SpO₂ ${spo2} %` : shock ? 'známky šoku' : 'zhoršené dýchání');
+    if (s.b === 'slow' && ['voice', 'pain', 'none'].includes(s.d) && (reason?.key === 'overdose' || !trauma)) add(meds, 'Naloxon', 'porucha vědomí s pomalým dýcháním – podezření na opioidy');
+    // C
+    if ((shock || bleeding) && !noPulse) {
+      add(care, 'iv', bleeding ? 'krvácení – náhrada objemu' : 'známky šoku');
+      if (trauma && bleeding) add(meds, 'Kyselina tranexamová', 'úraz se silným krvácením – do 3 hodin od úrazu');
+      add(meds, 'Ringerův roztok', trauma ? 'permisivní hypotenze – cíl TK sys. 80–90 mmHg' : 'známky šoku');
+      add(care, 'thermal', 'prevence podchlazení při krvácení / šoku');
+      if (!injuries.some((i) => ['head', 'face', 'neck', 'chest', 'back'].includes(zoneOf(i.part)))) add(care, 'shockpos', 'známky šoku bez poranění hlavy a hrudníku');
+    }
+    // D: the spine, the head, the sugar
+    const headHit = injuries.some((i) => ['head', 'face'].includes(zoneOf(i.part)));
+    if (reason?.energy) { add(care, 'collar', 'vysokoenergetický mechanismus úrazu'); add(care, 'vacuum', 'vysokoenergetický mechanismus úrazu'); add(care, 'scoop', 'šetrný přesun při podezření na poranění páteře'); }
+    if (headHit && reduced) { add(care, 'collar', 'poranění hlavy s poruchou vědomí – riziko poranění krční páteře'); if (!noPulse) add(care, 'headup', 'poranění hlavy – prevence nitrolebního otoku'); }
+    for (const i of injuries) {
+      if (i.type !== 'fracture') continue;
+      const zone = zoneOf(i.part);
+      if (LIMB.has(zone)) add(care, 'splint', injuryText(i));
+      if (zone === 'pelvis') add(care, 'pelvic', 'podezření na zlomeninu pánve');
+      if (['neck', 'back'].includes(zone)) { add(care, 'collar', injuryText(i)); add(care, 'vacuum', injuryText(i)); add(care, 'scoop', injuryText(i)); }
+    }
+    if (!trauma && ['pain', 'none'].includes(s.d) && ['normal', 'fast', 'slow'].includes(s.b) && !noPulse) add(care, 'recovery', 'bezvědomí se zachovaným dýcháním');
+    if (!trauma && !noPulse && (reduced || ['unconscious', 'seizure'].includes(reason?.key))) add(care, 'glucose', 'porucha vědomí – vyloučit hypoglykémii');
+    const glu = num(v.glu);
+    if (glu !== null && glu < 3.5) add(meds, 'Glukóza 40 %', `glykémie ${String(v.glu).trim()} mmol/l`);
+    if (reason?.key === 'seizure') add(meds, 'Midazolam', 'křeče trvající déle než 5 minut');
+    if (reason?.key === 'overdose' && s.d === 'alert') add(meds, 'Aktivní uhlí', 'perorální intoxikace u pacienta při vědomí');
+    if (reason?.key === 'chestpain') {
+      add(care, 'monitor', 'bolest na hrudi – EKG');
+      add(meds, 'Kyselina acetylsalicylová', 'bolest na hrudi – podezření na akutní koronární syndrom');
+      if (!shock) add(meds, 'Nitroglycerin', 'bolest na hrudi při TK sys. nad 90 mmHg');
+    }
+    if (reason?.key === 'dyspnea') { add(meds, 'Kyslík', 'dušnost'); add(meds, 'Salbutamol', 'dušnost s pískoty – astma / CHOPN'); }
+    // E: burns, warmth, pain
+    if (injuries.some((i) => i.type === 'burn')) { add(care, 'cooling', 'popálenina – chladit vodou max. 10 minut'); add(care, 'burndressing', 'popálenina'); add(care, 'thermal', 'popálenina – riziko podchlazení'); }
+    if (reason?.key === 'drowning') { add(care, 'thermal', 'tonutí – podchlazení'); if (!noPulse) add(meds, 'Kyslík', 'tonutí'); }
+    if (s.pain === 'strong' && !noPulse && ['alert', 'confused'].includes(s.d)) add(meds, shock ? 'Ketamin' : 'Fentanyl', shock ? 'silná bolest při známkách šoku – ketamin nesnižuje tlak' : 'silná bolest');
+    if (s.pain === 'mild' && !noPulse) add(meds, 'Paracetamol', 'mírná bolest');
+    if ((trauma || reduced || shock) && !noPulse) add(care, 'monitor', 'kontrola vitálních funkcí během transportu');
+    return {
+      care: [...care].map(([key, why]) => ({ key, label: CARE_LABEL[key], why: why.join('; ') })),
+      meds: [...meds].map(([name, why]) => ({ name, why: why.join('; ') })),
+    };
   }
 
-  root.EMS_CALL_BUILDER = { REASONS, STATE, INJURY_TYPES, BODY_PARTS, CARE, MEDS, OUTCOMES, PRIORITY, HANDOVER, describe };
+  // ---------- working diagnoses (MKN-10) ----------
+  function diagnoses(a = {}) {
+    const s = a.survey || {};
+    const out = [];
+    const add = (code, note = '') => { if (DX_NAMES[code] && !out.some((d) => d.code === code)) out.push({ code, name: DX_NAMES[code], note }); };
+    const injuries = injuriesOf(a);
+    for (const i of injuries) add(ZONE_DX[zoneOf(i.part)][GROUP_COLUMN[typeOf(i.type)[3]]], injuryText(i));
+    for (const i of injuries) {
+      const zone = zoneOf(i.part);
+      if (CAVITY.has(zone) && penetrating(i) && ['fast', 'slow', 'none'].includes(s.b)) add('S27.0', 'suspektní');
+      if (zone === 'belly' && penetrating(i)) add('S36.9', 'suspektní');
+      if (['head', 'face'].includes(zone) && ['confused', 'voice'].includes(s.d)) add('S06.0', 'suspektní');
+      if (['head', 'face'].includes(zone) && ['pain', 'none'].includes(s.d)) add('S06.9', 'suspektní');
+    }
+    if (injuries.length && ['heavy', 'massive'].includes(s.x) && (s.c === 'weak' || s.skin === 'pale')) add('T79.4');
+    const reasonDx = (find(REASONS, a.reason)?.dx || []).map((code) => (code === 'R40.2' && ['alert', 'confused'].includes(s.d) ? 'R55' : code));
+    for (const code of reasonDx) add(code);
+    const glu = num(a.vitals?.glu);
+    if (glu !== null && glu < 3.5) add('E16.2');
+    return out;
+  }
+
+  // ---------- triage ----------
+  function triage(a = {}) {
+    const s = a.survey || {};
+    if (a.outcome === 'deceased') return 'black';
+    const injuries = injuriesOf(a);
+    const sys = num(String(a.vitals?.bp || '').split('/')[0]);
+    const spo2 = num(a.vitals?.spo2);
+    const shock = s.c === 'weak' || (s.skin === 'pale' && (s.c === 'fast' || ['heavy', 'massive'].includes(s.x))) || (sys !== null && sys < 90);
+    if (s.c === 'none' || ['none', 'slow'].includes(s.b) || shock || ['pain', 'none'].includes(s.d) || s.x === 'massive' || ['risk', 'blocked'].includes(s.a) || (spo2 !== null && spo2 < 90) || a.reason === 'arrest') return 'red';
+    if (s.x === 'heavy' || s.b === 'fast' || s.c === 'fast' || s.skin === 'pale' || ['confused', 'voice'].includes(s.d)
+      || injuries.some((i) => penetrating(i) && ['head', 'neck', 'chest', 'back', 'belly', 'pelvis'].includes(zoneOf(i.part)))
+      || injuries.some((i) => i.type === 'fracture' && ['thigh', 'pelvis', 'neck', 'back'].includes(zoneOf(i.part)))
+      || injuries.some((i) => i.type === 'burn') || ['chestpain', 'dyspnea', 'overdose', 'seizure', 'drowning', 'unconscious'].includes(a.reason)) return 'yellow';
+    return 'green';
+  }
+
+  // ---------- the description ----------
+  // a = { sex, location, occurredAt, times: { arrived, handed }, reason, reasonOther,
+  //       survey, vitals, injuries, care, meds: [{ name, dose, route }], medsOther, outcome, priority, handover }
+  function describe(a = {}) {
+    const woman = a.sex === 'žena';
+    const g = (text) => text.replace(/\{ý\}/g, woman ? 'á' : 'ý');
+    const P = woman ? 'Pacientka' : 'Pacient';
+    const end = (base) => `${base}${woman ? 'a' : ''}`; // transportován → transportována
+    const s = a.survey || {};
+    const v = a.vitals || {};
+    const out = [];
+    const reason = find(REASONS, a.reason);
+    const why = a.reason === 'other' && a.reasonOther ? `k události (${a.reasonOther})` : reason ? reason.text : '';
+    const callAt = /T(\d{2}:\d{2})/.exec(a.occurredAt || '')?.[1];
+    const head = [why && `výjezd ${why}`, a.location && `místo zásahu ${a.location}`].filter(Boolean).join(', ');
+    const times = [callAt && `výzva v ${callAt}`, a.times?.arrived && `na místě v ${a.times.arrived}`].filter(Boolean).join(', ');
+    if (head || times) out.push(`${cap([head, times].filter(Boolean).join('; '))}.`);
+
+    const said = (key) => { const q = find(SURVEY, key); const o = q && find(q.options, s[key]); return o ? g(o[2]) : ''; };
+    if (s.d) out.push(`Při příjezdu posádky nalezen${woman ? 'a' : ''} ${woman ? 'žena' : 'muž'}, ${said('d')}.`);
+    const survey = [
+      said('x') && `X – ${said('x')}`, said('a') && `A – ${said('a')}`, said('b') && `B – ${said('b')}`,
+      (said('c') || said('skin')) && `C – ${[said('c'), said('skin')].filter(Boolean).join(', ')}`,
+    ].filter(Boolean);
+    if (survey.length) out.push(`Primární vyšetření: ${survey.join('; ')}.`);
+    const vitals = VITALS.filter(([key]) => String(v[key] || '').trim()).map(([key, label, unit]) => `${label} ${String(v[key]).trim()}${key === 'gcs' ? '' : unit.startsWith('/') ? unit : ` ${unit}`}`);
+    if (vitals.length) out.push(`Vitální funkce: ${vitals.join(', ')}.`);
+    const injuries = injuriesOf(a).map(injuryText);
+    const pain = said('pain');
+    if (injuries.length) out.push(`E – zjištěno: ${list(injuries)}${pain ? `; ${pain}` : ''}.`);
+    else if (pain) out.push(`${P} ${pain}.`);
+
+    const care = (a.care || []).map((key) => CARE_TEXT[key]).filter(Boolean);
+    if (care.length) out.push(`Ošetření: ${list(care)}.`);
+    const meds = [...(a.meds || []).filter((m) => m && m.name).map((m) => [m.name, m.dose, m.route].filter(Boolean).join(' ')), ...String(a.medsOther || '').split(',').map((x) => x.trim()).filter(Boolean)];
+    if (meds.length) out.push(`Farmakoterapie: ${meds.join(', ')}.`);
+
+    const at = a.times?.handed ? ` v ${a.times.handed}` : '';
+    const state = find(HANDOVER, a.handover);
+    const priority = find(PRIORITY, a.priority);
+    const after = state ? `; stav při ukončení ${state[1].toLowerCase()}` : '';
+    switch (a.outcome) {
+      case 'transport': out.push(`${P} ${end('transportován')} do Pillbox Medical Centre${priority?.[2] || ''}, ${end('předán')} na urgentním příjmu${at}${state ? ` ve stavu ${state[2]}` : ''}.`); break;
+      case 'scene': out.push(`${P} ${end('ošetřen')} na místě, transport nebyl indikován${after}.`); break;
+      case 'refused': out.push(`${P} transport ${woman ? 'odmítla' : 'odmítl'}, ${end('poučen')} o možných následcích, sepsán negativní reverz${after}.`); break;
+      case 'police': out.push(`${P} po ošetření ${end('předán')} hlídce LSPD${at}${state ? ` ve stavu ${state[2]}` : ''}.`); break;
+      case 'fire': out.push(`${P} ${end('předán')} jednotce LSFD${at}${state ? ` ve stavu ${state[2]}` : ''}.`); break;
+      case 'deceased': out.push((a.care || []).includes('cpr') ? `Přes zahájenou resuscitaci se nepodařilo obnovit známky života, smrt konstatována${at}.` : `Na místě konstatována smrt${at}.`); break;
+      default: break;
+    }
+    return out.join(' ').replace(/\.\./g, '.'); // a dose like "i.v." ends a sentence on its own
+  }
+
+  root.EMS_CALL_BUILDER = { REASONS, SURVEY, VITALS, INJURY_TYPES, BODY_PARTS, CARE, MEDS, OUTCOMES, PRIORITY, HANDOVER, TRIAGE, DX_NAMES, allowed, recommend, diagnoses, triage, describe };
 })(typeof window !== 'undefined' ? window : globalThis); // the worker imports it too, for the sheet

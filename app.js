@@ -7801,63 +7801,72 @@
         existing = detail.record;
       } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     }
+    const blank = { survey: {}, vitals: {}, times: {}, injuries: [], care: [], meds: [] };
     const d = existing
-      ? { patientName: existing.patientName, patientUnknown: !existing.patientName, patientSex: existing.sex || 'muž', location: existing.location, occurredAt: existing.occurredAt, team: existing.team.map((m) => m.id), answers: { state: {}, injuries: [], care: [], meds: [], ...existing.answers }, description: existing.description, note: existing.note }
-      : { patientName: '', patientUnknown: false, patientSex: 'muž', location: '', occurredAt: crNow(), team: [], answers: { state: {}, injuries: [], care: [], meds: [] }, description: '', note: '' };
+      ? { patientName: existing.patientName, patientUnknown: !existing.patientName, patientSex: existing.sex || 'muž', location: existing.location, occurredAt: existing.occurredAt, team: existing.team.map((m) => m.id), answers: { ...blank, ...existing.answers }, description: existing.description, note: existing.note }
+      : { patientName: '', patientUnknown: false, patientSex: 'muž', location: '', occurredAt: crNow(), team: [], answers: blank, description: '', note: '' };
     const a = d.answers;
+    const medDefaults = Object.fromEntries(Bld.MEDS.map(([name, dose, route]) => [name, { dose, route }]));
+    const forDescribe = () => ({ ...a, sex: d.patientSex, location: $('#crLocation')?.value.trim() || d.location, occurredAt: $('#crWhen')?.value || d.occurredAt });
     // the description follows the clicks until the author rewrites it by hand
-    let descTouched = Boolean(existing && existing.description && existing.description !== Bld.describe({ ...a, sex: d.patientSex, location: d.location }));
-    let injuryType = (Bld.REASONS.find((r) => r.key === a.reason)?.injury) || 'wound';
+    let descTouched = Boolean(existing && existing.description && existing.description !== Bld.describe(forDescribe()));
+    let injuryType = Bld.REASONS.find((r) => r.key === a.reason)?.injury || 'laceration';
     const reason = () => Bld.REASONS.find((r) => r.key === a.reason) || null;
     const seg = (name, options, value) => `<div class="cr-seg" role="group" data-cr-seg="${name}">${options.map(([key, label]) => `<button type="button" class="cr-opt" data-value="${escapeHtml(key)}" aria-pressed="${key === value}">${escapeHtml(label)}</button>`).join('')}</div>`;
     const staffName = (id) => { const p = data.staff.find((s) => s.discordId === id); return p ? `${p.callsign ? `${p.callsign} ` : ''}${p.name}` : id; };
+    const timeVal = (key) => escapeHtml(a.times[key] || '');
 
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${existing ? `#runs/${encodeURIComponent(existing.id)}` : '#runs'}">← ${existing ? 'Zpět na zápis' : 'Přehled výjezdů'}</a></p>
       <div class="cr-layout">
         <form class="ct-form cr-form" id="crForm" onsubmit="return false">
           <div class="ct-auto"><span>${existing ? `Opravuješ výjezd <b>${escapeHtml(existing.number)}</b> (zapsal/a ${escapeHtml(existing.authorName)})` : `Zapisuješ jako <b>${data.author.callsign ? `${escapeHtml(data.author.callsign)} ` : ''}${escapeHtml(data.author.name)}</b> — v posádce jsi automaticky`}</span></div>
-          <fieldset><legend>1 · Kdo a kde</legend>
+          <fieldset><legend>1 · Výjezd a pacient</legend>
             <div class="mr-field-grid">
               <label class="mr-f"><span class="mr-flabel">Jméno pacienta</span><input id="crPatient" maxlength="80" placeholder="např. John Smith" value="${escapeHtml(d.patientName)}"${d.patientUnknown ? ' disabled' : ''}></label>
               <div class="mr-f"><span class="mr-flabel">Pohlaví</span>${seg('sex', [['muž', 'Muž'], ['žena', 'Žena']], d.patientSex)}</div>
               <label class="pw-check cr-unknown wide"><input type="checkbox" id="crUnknown"${d.patientUnknown ? ' checked' : ''}> Neznámá osoba (jméno nezjištěno)</label>
-              <label class="mr-f"><span class="mr-flabel">Místo zásahu</span><input id="crLocation" maxlength="80" list="crPlaces" placeholder="např. Legion Square" value="${escapeHtml(d.location)}"><datalist id="crPlaces">${data.places.map((p) => `<option value="${escapeHtml(p)}">`).join('')}</datalist></label>
-              <label class="mr-f"><span class="mr-flabel">Datum a čas</span><input type="datetime-local" id="crWhen" value="${escapeHtml(d.occurredAt)}"></label>
+              <label class="mr-f wide"><span class="mr-flabel">Místo zásahu</span><input id="crLocation" maxlength="80" list="crPlaces" placeholder="např. Legion Square" value="${escapeHtml(d.location)}"><datalist id="crPlaces">${data.places.map((p) => `<option value="${escapeHtml(p)}">`).join('')}</datalist></label>
+              <label class="mr-f"><span class="mr-flabel">Výzva (datum a čas)</span><input type="datetime-local" id="crWhen" value="${escapeHtml(d.occurredAt)}"></label>
+              <label class="mr-f"><span class="mr-flabel">Na místě v <span class="optional">(nepovinné)</span></span><input type="time" id="crArrived" value="${timeVal('arrived')}"></label>
               <div class="mr-f wide"><span class="mr-flabel">Další členové posádky</span>
                 <div class="cr-chips" id="crTeam"></div>
                 <select id="crTeamAdd" aria-label="Přidat člena posádky"><option value="">+ přidat ze zaměstnanců…</option>${data.staff.map((p) => `<option value="${escapeHtml(p.discordId)}">${escapeHtml(p.name)}${p.callsign ? ` (${escapeHtml(p.callsign)})` : ''}</option>`).join('')}</select>
               </div>
             </div>
           </fieldset>
-          <fieldset><legend>2 · Proč se jelo</legend>
+          <fieldset><legend>2 · Důvod výjezdu</legend>
             <div class="cr-tiles" data-cr-seg="reason">${Bld.REASONS.map((r) => `<button type="button" class="cr-tile" data-value="${r.key}" aria-pressed="${r.key === a.reason}">${escapeHtml(r.label)}</button>`).join('')}</div>
             <input id="crReasonOther" maxlength="120" placeholder="Co se stalo? (krátce)" value="${escapeHtml(a.reasonOther || '')}"${a.reason === 'other' ? '' : ' hidden'}>
           </fieldset>
-          <fieldset><legend>3 · Stav pacienta na místě</legend>
-            <div class="cr-state">${Bld.STATE.map((q) => `<div class="cr-q"><span class="mr-flabel">${escapeHtml(q.label)}</span>${seg(`state.${q.key}`, q.options, a.state[q.key])}</div>`).join('')}</div>
+          <fieldset><legend>3 · Primární vyšetření (XABCDE)</legend>
+            <div class="cr-state">${Bld.SURVEY.map((q) => `<div class="cr-q cr-survey-q"><span class="cr-letter">${q.letter}</span><span class="mr-flabel">${escapeHtml(q.label)}</span>${seg(`survey.${q.key}`, q.options, a.survey[q.key])}</div>`).join('')}</div>
+            <details class="cr-vitals"${Object.keys(a.vitals).length ? ' open' : ''}><summary>Vitální funkce <span class="optional">(nepovinné — co jsi změřil)</span></summary>
+              <div class="mr-vitals-in">${Bld.VITALS.map(([key, label, unit, sample]) => `<label><span>${escapeHtml(label)}</span><span class="mr-unit"><input data-vital="${key}" maxlength="12" inputmode="decimal" placeholder="${escapeHtml(sample)}" value="${escapeHtml(a.vitals[key] || '')}"><small>${escapeHtml(unit)}</small></span></label>`).join('')}</div>
+            </details>
           </fieldset>
-          <fieldset><legend>4 · Zranění</legend>
-            <p class="mr-preset-hint">Vyber druh zranění a klikni, kde je. Každé kliknutí přidá jedno zranění.</p>
-            ${seg('injuryType', Bld.INJURY_TYPES, injuryType)}
+          <fieldset><legend>4 · Poranění</legend>
+            <p class="mr-preset-hint">Vyber druh a klikni, kde je. Každé kliknutí přidá jedno poranění; místa, kde druh nedává smysl, jsou vypnutá.</p>
+            ${seg('injuryType', Bld.INJURY_TYPES.map(([key, label]) => [key, label]), injuryType)}
             <div class="cr-body-grid">${Bld.BODY_PARTS.map(([key, label]) => `<button type="button" class="cr-part" data-part="${key}">${escapeHtml(label)}</button>`).join('')}</div>
             <div class="cr-chips" id="crInjuries"></div>
           </fieldset>
-          <fieldset><legend>5 · Co jsme udělali</legend>
+          <fieldset><legend>5 · Ošetření a léky</legend>
             <div class="cr-reco" id="crReco"></div>
-            <div class="cr-care">${Bld.CARE.map((group) => `<div class="cr-q"><span class="mr-flabel">${escapeHtml(group.group)}</span><div class="cr-checks">${group.items.map(([key, label]) => `<label class="cr-check" data-care="${key}"><input type="checkbox" value="${key}"${a.care.includes(key) ? ' checked' : ''}> ${escapeHtml(label)}</label>`).join('')}</div></div>`).join('')}</div>
-            <div class="cr-q"><span class="mr-flabel">Podané léky <span class="optional">(jen ty, které jsi opravdu dal)</span></span><div class="cr-checks" id="crMeds">${Bld.MEDS.map((name) => `<label class="cr-check" data-med="${escapeHtml(name)}"><input type="checkbox" value="${escapeHtml(name)}"${a.meds.includes(name) ? ' checked' : ''}> ${escapeHtml(name)}</label>`).join('')}</div>
-              <input id="crMedsOther" maxlength="200" placeholder="Jiné léky (oddělené čárkou)" value="${escapeHtml(a.medsOther || '')}"></div>
+            <details class="cr-all" id="crAll"><summary>Všechna ošetření a léky</summary><div id="crAllBody"></div></details>
+            <input id="crMedsOther" maxlength="200" placeholder="Jiné léky — název, dávka, cesta (oddělené čárkou)" value="${escapeHtml(a.medsOther || '')}">
           </fieldset>
-          <fieldset><legend>6 · Jak to skončilo</legend>
+          <fieldset><legend>6 · Předání</legend>
             <div class="cr-tiles" data-cr-seg="outcome">${Bld.OUTCOMES.map(([key, label]) => `<button type="button" class="cr-tile" data-value="${key}" aria-pressed="${key === a.outcome}">${escapeHtml(label)}</button>`).join('')}</div>
-            <div class="cr-q" id="crPriorityBox"><span class="mr-flabel">Převoz</span>${seg('priority', Bld.PRIORITY, a.priority)}</div>
-            <div class="cr-q" id="crHandoverBox"><span class="mr-flabel" id="crHandoverLabel">Stav při předání</span>${seg('handover', Bld.HANDOVER, a.handover)}</div>
+            <div class="cr-q" id="crPriorityBox"><span class="mr-flabel">Transport</span>${seg('priority', Bld.PRIORITY.map(([k, l]) => [k, l]), a.priority)}</div>
+            <div class="cr-q" id="crHandoverBox"><span class="mr-flabel">Stav při předání</span>${seg('handover', Bld.HANDOVER.map(([k, l]) => [k, l]), a.handover)}</div>
+            <label class="mr-f cr-time"><span class="mr-flabel" id="crHandedLabel">Čas předání</span><input type="time" id="crHanded" value="${timeVal('handed')}"></label>
           </fieldset>
-          <fieldset><legend>Popis výjezdu <small>(napíše se sám, můžeš ho upravit)</small></legend>
-            <textarea id="crDesc" rows="6" maxlength="4000"></textarea>
+          <div class="cr-summary" id="crSummary"></div>
+          <fieldset><legend>Průběh výjezdu <small>(napíše se sám, můžeš ho upravit)</small></legend>
+            <textarea id="crDesc" rows="7" maxlength="4000"></textarea>
             <button type="button" class="btn ghost small" id="crRegen" hidden>↺ Napsat znovu podle výběru</button>
-            <label class="mr-f"><span class="mr-flabel">Poznámka <span class="optional">(nepovinné)</span></span><textarea id="crNote" rows="2" maxlength="2000" placeholder="Cokoli navíc — třeba co říkali svědci.">${escapeHtml(d.note)}</textarea></label>
+            <label class="mr-f"><span class="mr-flabel">Poznámka <span class="optional">(nepovinné)</span></span><textarea id="crNote" rows="2" maxlength="2000" placeholder="Cokoli navíc — anamnéza, výpověď svědků, předané věci…">${escapeHtml(d.note)}</textarea></label>
           </fieldset>
           <div class="cr-dup" id="crDup" hidden></div>
           <p class="content-editor-error" id="crError" role="alert" hidden></p>
@@ -7871,25 +7880,45 @@
     const drawTeam = () => { $('#crTeam').innerHTML = d.team.map((id) => `<span class="cr-chip">${escapeHtml(staffName(id))}<button type="button" data-team-remove="${escapeHtml(id)}" aria-label="Odebrat">×</button></span>`).join(''); };
     const drawInjuries = () => {
       $('#crInjuries').innerHTML = a.injuries.map((i, n) => `<span class="cr-chip">${escapeHtml(Bld.INJURY_TYPES.find((t) => t[0] === i.type)?.[1] || '')} — ${escapeHtml(Bld.BODY_PARTS.find((p) => p[0] === i.part)?.[1] || '')}<button type="button" data-injury-remove="${n}" aria-label="Odebrat">×</button></span>`).join('');
+      $$('[data-part]', form).forEach((b) => { b.disabled = !Bld.allowed(injuryType, b.dataset.part); });
     };
-    // recommendations for the reason: highlighted, never ticked on their own
-    const drawReco = () => {
-      const r = reason();
-      $$('[data-care]', form).forEach((el) => el.classList.toggle('reco', Boolean(r?.care.includes(el.dataset.care))));
-      $$('[data-med]', form).forEach((el) => el.classList.toggle('reco', Boolean(r?.meds.includes(el.dataset.med))));
-      $('#crReco').innerHTML = r && (r.care.length || r.meds.length) ? `<span>U „${escapeHtml(r.label)}“ se obvykle dělá to, co je <b class="cr-reco-mark">zvýrazněné</b>. Zaškrtni jen to, co jsi opravdu udělal.</span><button type="button" class="btn ghost small" id="crRecoAll">Zaškrtnout doporučené ošetření</button>` : '';
-      $('#crRecoAll')?.addEventListener('click', () => { r.care.forEach((key) => { const box = $(`[data-care="${key}"] input`, form); if (box) box.checked = true; }); changed(); });
+    // one care / drug row: a checkbox, the reason it's recommended, the dose for a drug that was given
+    const medOf = (name) => a.meds.find((m) => m.name === name);
+    const careRow = (key, label, why = '') => `<label class="cr-check${why ? ' reco' : ''}"><input type="checkbox" data-care="${key}"${a.care.includes(key) ? ' checked' : ''}><span>${escapeHtml(label)}${why ? `<small>${escapeHtml(why)}</small>` : ''}</span></label>`;
+    const medRow = (name, why = '') => {
+      const given = medOf(name);
+      return `<label class="cr-check cr-med${why ? ' reco' : ''}"><input type="checkbox" data-med="${escapeHtml(name)}"${given ? ' checked' : ''}><span>${escapeHtml(name)} <em>${escapeHtml(medDefaults[name].route)}</em>${why ? `<small>${escapeHtml(why)}</small>` : ''}</span>${given ? `<input class="cr-dose" data-dose="${escapeHtml(name)}" value="${escapeHtml(given.dose)}" maxlength="30" aria-label="Dávka ${escapeHtml(name)}">` : ''}</label>`;
+    };
+    const drawCare = () => {
+      const r = Bld.recommend(a);
+      const recoCare = new Set(r.care.map((c) => c.key));
+      const recoMeds = new Set(r.meds.map((m) => m.name));
+      $('#crReco').innerHTML = r.care.length || r.meds.length
+        ? `<div class="cr-reco-head"><b>Doporučený postup</b><span>podle poranění a stavu pacienta — zaškrtni, co jsi opravdu udělal</span>${r.care.some((c) => !a.care.includes(c.key)) ? '<button type="button" class="btn ghost small" id="crRecoAll">Potvrdit všechna doporučená ošetření</button>' : ''}</div>
+          ${r.care.length ? `<div class="cr-checks column">${r.care.map((c) => careRow(c.key, c.label, c.why)).join('')}</div>` : ''}
+          ${r.meds.length ? `<span class="mr-flabel">Léky ke zvážení <span class="optional">(zaškrtni jen podané)</span></span><div class="cr-checks column">${r.meds.map((m) => medRow(m.name, m.why)).join('')}</div>` : ''}`
+        : '<p class="mr-preset-hint">Doporučení se ukážou, až vyplníš důvod výjezdu, vyšetření a poranění.</p>';
+      $('#crAllBody').innerHTML = `${Bld.CARE.map((group) => { const items = group.items.filter(([key]) => !recoCare.has(key)); return items.length ? `<div class="cr-q"><span class="mr-flabel">${escapeHtml(group.group)}</span><div class="cr-checks">${items.map(([key, label]) => careRow(key, label)).join('')}</div></div>` : ''; }).join('')}
+        <div class="cr-q"><span class="mr-flabel">Léky</span><div class="cr-checks">${Bld.MEDS.filter(([name]) => !recoMeds.has(name)).map(([name]) => medRow(name)).join('')}</div></div>`;
+      $('#crRecoAll')?.addEventListener('click', () => { r.care.forEach((c) => { if (!a.care.includes(c.key)) a.care.push(c.key); }); drawCare(); changed(); });
     };
     const drawOutcome = () => {
       $('#crPriorityBox').hidden = a.outcome !== 'transport';
       $('#crHandoverBox').hidden = !a.outcome || a.outcome === 'deceased';
-      $('#crHandoverLabel').textContent = a.outcome === 'transport' ? 'Stav při předání' : 'Stav pacienta';
+      $('#crHandedLabel').textContent = a.outcome === 'deceased' ? 'Čas konstatování smrti' : a.outcome === 'transport' ? 'Čas předání v nemocnici' : 'Čas ukončení výjezdu';
+    };
+    const drawSummary = () => {
+      const triage = Bld.triage(a);
+      const dx = Bld.diagnoses(a);
+      $('#crSummary').innerHTML = a.reason || a.injuries.length || Object.keys(a.survey).length
+        ? `<span class="cr-triage t-${triage}">${escapeHtml(Bld.TRIAGE[triage])}</span>${dx.length ? `<span class="cr-dx">${dx.map((x) => `<b>${escapeHtml(x.code)}</b> ${escapeHtml(x.name)}${x.note ? ` <em>(${escapeHtml(x.note)})</em>` : ''}`).join('<br>')}</span>` : ''}`
+        : '';
     };
     const read = () => ({
       id: existing?.id || undefined,
       patientName: $('#crPatient').value.trim(), patientUnknown: $('#crUnknown').checked, patientSex: d.patientSex,
       location: $('#crLocation').value.trim(), occurredAt: $('#crWhen').value, team: d.team,
-      answers: { ...a, reasonOther: $('#crReasonOther').value.trim(), care: $$('[data-care] input:checked', form).map((x) => x.value), meds: $$('[data-med] input:checked', form).map((x) => x.value), medsOther: $('#crMedsOther').value.trim() },
+      answers: { ...a, reasonOther: $('#crReasonOther').value.trim(), medsOther: $('#crMedsOther').value.trim() },
       description: $('#crDesc').value.trim(), note: $('#crNote').value.trim(),
     });
     let previewTimer = null;
@@ -7900,9 +7929,11 @@
       }, 300);
     };
     const changed = () => {
-      const current = read();
-      if (!descTouched) $('#crDesc').value = Bld.describe({ ...current.answers, sex: current.patientSex, location: current.location });
+      a.reasonOther = $('#crReasonOther').value.trim();
+      a.medsOther = $('#crMedsOther').value.trim();
+      if (!descTouched) $('#crDesc').value = Bld.describe(forDescribe());
       $('#crRegen').hidden = !descTouched;
+      drawSummary();
       preview();
     };
 
@@ -7911,35 +7942,59 @@
       if (opt) {
         const group = opt.closest('[data-cr-seg]').dataset.crSeg;
         const value = opt.dataset.value;
+        if (group.startsWith('survey.')) {
+          const key = group.slice(7);
+          a.survey[key] = a.survey[key] === value ? undefined : value; // a second click clears it
+          if (!a.survey[key]) delete a.survey[key];
+          setPressed(group, a.survey[key]);
+          drawCare(); changed(); return;
+        }
         if (group === 'sex') d.patientSex = value;
         else if (group === 'reason') {
           a.reason = value;
           $('#crReasonOther').hidden = value !== 'other';
           injuryType = reason()?.injury || injuryType;
           setPressed('injuryType', injuryType);
-          drawReco();
-        } else if (group === 'injuryType') injuryType = value;
+          drawInjuries(); drawCare();
+        } else if (group === 'injuryType') { injuryType = value; setPressed(group, value); drawInjuries(); return; }
         else if (group === 'outcome') { a.outcome = value; drawOutcome(); }
         else if (group === 'priority') a.priority = value;
         else if (group === 'handover') a.handover = value;
-        else if (group.startsWith('state.')) { const key = group.slice(6); a.state[key] = a.state[key] === value ? undefined : value; setPressed(group, a.state[key]); changed(); return; }
         setPressed(group, value);
         changed();
         return;
       }
       const part = event.target.closest('[data-part]');
-      if (part) {
+      if (part && !part.disabled) {
         if (!a.injuries.some((i) => i.type === injuryType && i.part === part.dataset.part) && a.injuries.length < 12) a.injuries.push({ type: injuryType, part: part.dataset.part });
-        drawInjuries(); changed(); return;
+        drawInjuries(); drawCare(); changed(); return;
       }
       const injuryRemove = event.target.closest('[data-injury-remove]');
-      if (injuryRemove) { a.injuries.splice(Number(injuryRemove.dataset.injuryRemove), 1); drawInjuries(); changed(); return; }
+      if (injuryRemove) { a.injuries.splice(Number(injuryRemove.dataset.injuryRemove), 1); drawInjuries(); drawCare(); changed(); return; }
       const teamRemove = event.target.closest('[data-team-remove]');
       if (teamRemove) { d.team = d.team.filter((id) => id !== teamRemove.dataset.teamRemove); drawTeam(); preview(); }
     });
-    form.addEventListener('change', (event) => { if (event.target.matches('[data-care] input, [data-med] input')) changed(); });
+    form.addEventListener('change', (event) => {
+      const care = event.target.closest('[data-care]');
+      const med = event.target.closest('[data-med]');
+      if (care) { a.care = care.checked ? [...new Set([...a.care, care.dataset.care])] : a.care.filter((k) => k !== care.dataset.care); }
+      else if (med) {
+        const name = med.dataset.med;
+        a.meds = med.checked ? [...a.meds.filter((m) => m.name !== name), { name, dose: medDefaults[name].dose, route: medDefaults[name].route }] : a.meds.filter((m) => m.name !== name);
+      } else return;
+      const open = $('#crAll').open;
+      drawCare(); $('#crAll').open = open;
+      changed();
+    });
+    form.addEventListener('input', (event) => {
+      const dose = event.target.closest('[data-dose]');
+      if (dose) { const m = medOf(dose.dataset.dose); if (m) m.dose = dose.value.trim(); changed(); return; }
+      const vital = event.target.closest('[data-vital]');
+      if (vital) { const v = vital.value.trim(); if (v) a.vitals[vital.dataset.vital] = v; else delete a.vitals[vital.dataset.vital]; drawCare(); changed(); }
+    });
     $('#crTeamAdd').onchange = (event) => { const id = event.target.value; if (id && !d.team.includes(id)) d.team.push(id); event.target.value = ''; drawTeam(); preview(); };
     $('#crUnknown').onchange = (event) => { $('#crPatient').disabled = event.target.checked; preview(); };
+    ['#crArrived', '#crHanded'].forEach((sel) => $(sel).addEventListener('input', (event) => { const key = sel === '#crArrived' ? 'arrived' : 'handed'; if (event.target.value) a.times[key] = event.target.value; else delete a.times[key]; changed(); }));
     ['#crPatient', '#crLocation', '#crWhen', '#crReasonOther', '#crMedsOther'].forEach((sel) => $(sel).addEventListener('input', changed));
     $('#crNote').addEventListener('input', preview);
     $('#crDesc').addEventListener('input', () => { descTouched = true; $('#crRegen').hidden = false; preview(); });
@@ -7970,7 +8025,7 @@
     };
     $('#crSave').onclick = () => save(false);
 
-    drawTeam(); drawInjuries(); drawReco(); drawOutcome();
+    drawTeam(); drawInjuries(); drawCare(); drawOutcome();
     $('#crDesc').value = d.description || '';
     changed();
   }
@@ -8006,7 +8061,14 @@
     $('[data-cr-copy-text]', body).onclick = () => copy(r.description, 'Popis zkopírován.');
     $('#crToRecord')?.addEventListener('click', () => {
       const reasonLabel = r.answers.reason === 'other' && r.answers.reasonOther ? r.answers.reasonOther : r.reasonLabel;
-      mrDraft = { kind: 'report', patientName: r.patientName, patientSex: r.sex || 'muž', fields: { examAt: crNow(), admission: 'EMS', chief: `${reasonLabel} — přivezen${r.sex === 'žena' ? 'a' : ''} posádkou EMS (výjezd ${r.number}).`, hpi: r.description } };
+      // what the crew found carries over: vitals, the working diagnoses, what they gave
+      const dx = window.EMS_CALL_BUILDER?.diagnoses(r.answers) || [];
+      const vitals = Object.fromEntries(['bp', 'hr', 'rr', 'spo2', 'temp', 'gcs'].filter((key) => r.answers.vitals?.[key]).map((key) => [key, r.answers.vitals[key]]));
+      mrDraft = { kind: 'report', patientName: r.patientName, patientSex: r.sex || 'muž', fields: {
+        examAt: crNow(), admission: 'EMS', chief: `${reasonLabel} — přivezen${r.sex === 'žena' ? 'a' : ''} posádkou EMS (výjezd ${r.number}).`, hpi: r.description,
+        ...(Object.keys(vitals).length ? { vitals } : {}),
+        ...(dx.length ? { mainDx: { code: dx[0].code, name: dx[0].name }, otherDx: dx.slice(1).map((x) => ({ code: x.code, name: x.name })) } : {}),
+      } };
       location.hash = 'records/new';
     });
     const publish = async (on) => {
