@@ -115,11 +115,16 @@ main { display: block; }
 .ph-er-addr { margin: 0; font-size: 14px; }
 
 /* stats overlap the bottom of the hero */
-.ph-stats { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: -58px; border: 1px solid var(--line); border-radius: var(--r); background: #fff; box-shadow: var(--shadow); overflow: hidden; }
+.ph-stats { position: relative; display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); margin-top: -58px; border: 1px solid var(--line); border-radius: var(--r); background: #fff; box-shadow: var(--shadow); overflow: hidden; }
 .ph-stats > div { display: grid; gap: 2px; padding: 24px 26px; border-left: 1px solid var(--line); }
 .ph-stats > div:first-child { border-left: 0; }
 .ph-stats b { font-size: 34px; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; background: linear-gradient(120deg, var(--navy-2), var(--brand)); -webkit-background-clip: text; background-clip: text; color: transparent; font-variant-numeric: tabular-nums; }
 .ph-stats span { color: var(--muted); font-size: 14px; font-weight: 500; }
+.ph-stats .ph-live { display: inline-flex; align-items: center; gap: 7px; margin-top: 6px; color: #15803d; font-size: 13px; font-weight: 600; }
+.ph-live i { position: relative; width: 8px; height: 8px; border-radius: 50%; background: #22c55e; }
+.ph-live i::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid #22c55e; opacity: 0; animation: ph-live 1.8s ease-out infinite; }
+@keyframes ph-live { 0% { transform: scale(.4); opacity: .8; } 100% { transform: scale(1.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ph-live i::after { animation: none; } }
 
 /* ---------- sections ---------- */
 .ph-section { padding-block: 96px; }
@@ -592,3 +597,4 @@ html, body { overflow-x: clip; }
 .ph-team-lead-photo.ph-person-initials { font-size: 56px; }
 .ph-team-photo.ph-person-initials { font-size: 22px; }
 @media (max-width: 760px) { .ph-team-lead-photo { max-width: 220px; } }
+@media (max-width: 640px) { .ph-stats > div:last-child:nth-child(odd) { grid-column: 1 / -1; } }

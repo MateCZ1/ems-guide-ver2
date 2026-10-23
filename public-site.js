@@ -331,15 +331,51 @@ ${head}</head><body class="ph-site">
   const field = (label, control, hint = '') => `<label class="ph-field"><span>${label}</span>${control}${hint ? `<small>${hint}</small>` : ''}</label>`;
   const errorBox = (error) => (error ? `<div class="ph-error" role="alert">${esc(error)}</div>` : '');
 
+  // ---------- live numbers on the home page ----------
+  // Only totals, never who or where. A number shows once it's big enough to
+  // mean something (a near-empty month would look worse than none).
+  async function liveStats(env, since) {
+    const one = (sql, ...args) => env.DB.prepare(sql).bind(...args).first().catch(() => null);
+    const [runs, treated, onDuty, times] = await Promise.all([
+      one('SELECT COUNT(*) AS n FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL', since),
+      one("SELECT COUNT(*) AS n FROM medical_records WHERE created_at >= ?1 AND cancelled_at IS NULL AND kind IN ('report', 'surgery')", since),
+      one('SELECT COUNT(*) AS n FROM duty_shifts WHERE ended_at IS NULL'),
+      env.DB.prepare("SELECT occurred_at, json_extract(answers_json, '$.times.arrived') AS arrived FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL AND json_extract(answers_json, '$.times.arrived') IS NOT NULL").bind(since).all().then((r) => r.results || []).catch(() => []),
+    ]);
+    // the call → on scene time; over midnight wraps, anything over 2 hours is a typo
+    const minutes = times.map((row) => {
+      const call = /T(\d{2}):(\d{2})/.exec(row.occurred_at || '');
+      const at = /^(\d{2}):(\d{2})$/.exec(row.arrived || '');
+      if (!call || !at) return null;
+      const diff = (Number(at[1]) * 60 + Number(at[2]) - Number(call[1]) * 60 - Number(call[2]) + 1440) % 1440;
+      return diff <= 120 ? diff : null;
+    }).filter((n) => n !== null).sort((x, y) => x - y);
+    const median = minutes.length ? minutes[Math.floor(minutes.length / 2)] : null;
+    return { runs: Number(runs?.n) || 0, treated: Number(treated?.n) || 0, onDuty: Number(onDuty?.n) || 0, response: minutes.length >= 10 ? median : null };
+  }
+  const STAT_MIN = 10;
+  function statsStrip(live, staff, departments) {
+    const tiles = [
+      '<div><b>24/7</b><span>urgentní příjem a výjezdy</span></div>',
+      live.runs >= STAT_MIN ? `<div><b>${live.runs}</b><span>výjezdů za posledních 30 dní</span></div>` : '',
+      live.treated >= STAT_MIN ? `<div><b>${live.treated}</b><span>ošetřených pacientů za 30 dní</span></div>` : '',
+      live.response !== null ? `<div><b>${Math.max(1, live.response)} min</b><span>obvyklá doba dojezdu</span></div>` : '',
+      `<div><b>${staff}</b><span>lidí v týmu SAMS${live.onDuty ? `</span><span class="ph-live"><i aria-hidden="true"></i>${live.onDuty} ${live.onDuty === 1 ? 'je' : 'jsou'} právě ve službě` : ''}</span></div>`,
+    ].filter(Boolean);
+    // with few live numbers, the departments keep the strip full
+    if (tiles.length < 4) tiles.push(`<div><b>${departments}</b><span>specializovaných oddělení</span></div>`);
+    return `<div class="ph-stats" style="--n: ${tiles.length}">${tiles.join('')}</div>`;
+  }
+
   // ---------- pages ----------
   async function home(env) {
     const settings = await loadSettings(env);
     const monthAgo = new Date(Date.now() - 30 * 86400e3).toISOString();
-    const [news, departments, { n: staff } = { n: 0 }, calls] = await Promise.all([
+    const [news, departments, { n: staff } = { n: 0 }, live] = await Promise.all([
       publishedNews(env, { limit: 3 }),
       publicDepartments(env),
       env.DB.prepare('SELECT COUNT(*) AS n FROM roster_members WHERE active = 1').first(),
-      env.DB.prepare('SELECT (SELECT COUNT(*) FROM call_records WHERE created_at >= ?1) + (SELECT COUNT(*) FROM agency_treatments WHERE created_at >= ?1) AS n').bind(monthAgo).first().catch(() => null),
+      liveStats(env, monthAgo),
     ]);
     const visible = departments.filter((d) => d.visible);
     const ecg = '<div class="ph-ecg-glass" data-g-ecg></div>';
@@ -362,12 +398,7 @@ ${head}</head><body class="ph-site">
     </aside>
   </div>
 </div>
-<div class="ph-wrap"><div class="ph-stats">
-  <div><b>24/7</b><span>urgentní příjem a výjezdy</span></div>
-  ${Number(calls?.n) >= 10 ? `<div><b>${Number(calls.n)}</b><span>zásahů za posledních 30 dní</span></div>` : ''}
-  <div><b>${Number(staff) || 0}</b><span>lidí v týmu SAMS</span></div>
-  <div><b>${visible.length}</b><span>specializovaných oddělení</span></div>
-</div></div></section>
+<div class="ph-wrap">${statsStrip(live, Number(staff) || 0, visible.length)}</div></section>
 ${news.length ? `<section class="ph-section"><div class="ph-wrap">
   <div class="ph-section-head"><div><p class="ph-eyebrow">Aktuality</p><h2>Co je u nás nového</h2></div><a class="ph-link" href="/aktuality">Všechny aktuality <span aria-hidden="true">→</span></a></div>
   <div class="ph-grid ph-news-grid">${news.map(newsCard).join('')}</div>

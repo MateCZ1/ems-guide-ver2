@@ -1084,3 +1084,8 @@ h1 .ph-dept-en { font-size: 16px; }
 .cr-injury-sum { flex: 1; min-width: 0; color: var(--g-muted, var(--muted)); font-size: 12.5px; }
 .cr-part[aria-pressed="true"] { background: color-mix(in srgb, var(--g-accent, #3b82f6) 18%, transparent); border-color: var(--g-accent, #3b82f6); box-shadow: inset 0 0 0 1px var(--g-accent, #3b82f6); }
 #crInjuryAdd { justify-self: start; }
+/* veřejný web: čísla na mobilu po dvou, liché poslední přes celou šířku */
+@media (max-width: 640px) {
+  :root[data-look] .ph-site .ph-stats { grid-template-columns: 1fr 1fr; gap: 10px; }
+  :root[data-look] .ph-site .ph-stats > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
