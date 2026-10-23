@@ -906,3 +906,23 @@ h1 .ph-dept-en { font-size: 16px; }
 .dash-segments { position: absolute; left: 18px; right: 18px; bottom: 14px; display: flex; gap: 2px; height: 8px; }
 .dash-segments i { border-radius: 4px; min-width: 4px; }
 .dash-kpi:has(.dash-segments) { padding-bottom: 34px; }
+
+/* veřejný web, mobilní menu: rozbalená lišta je karta (ne kapsle → elipsa),
+   skupiny jsou jen nadpisy a odkazy pod nimi, žádné vnořené skleněné karty */
+@media (max-width: 1080px) {
+  :root[data-look] .ph-site .ph-header-bar:has(.ph-menu-toggle:checked) { border-radius: 26px; background-color: var(--g-glass-strong); padding-bottom: 12px; }
+  :root[data-look] .ph-site .ph-nav .ph-dd-menu { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root[data-look] .ph-site .ph-dd > .ph-dd-btn, :root[data-look] .ph-site .ph-dd.is-current > .ph-dd-btn, :root[data-look] .ph-site .ph-dd-btn:hover { padding: 14px 14px 4px; background: none; color: var(--g-muted); }
+  :root[data-look] .ph-site .ph-nav a { border-radius: 14px; }
+}
+
+/* mobilní horní lišta: kulatá tlačítka jsou opravdu kruhy a ikony v nich na středu */
+@media (max-width: 860px) {
+  :root[data-look] .topbar :is(.menu-btn, .search-trigger, .notifications-wrap > .icon-btn) { flex: none; width: 42px; height: 42px; min-width: 0; padding: 0; display: grid; place-items: center; border-radius: 50%; }
+  :root[data-look] .topbar .search-trigger-inner { width: auto; gap: 0; justify-content: center; }
+  :root[data-look] .topbar .user-panel { flex: none; width: 42px; height: 42px; padding: 0; justify-content: center; border-radius: 50%; }
+  :root[data-look] .topbar .user-panel .user-avatar { flex: none; width: 34px; height: 34px; aspect-ratio: 1; border-radius: 50%; }
+  :root[data-look] .topbar .user-panel .user-caret { display: none; }
+}
+/* šipky (předchozí/další) jsou kruhy, ne zploštělé ovály */
+:root[data-look] :is(#calPrev, #calNext, [data-exp-week]) { width: 34px; height: 34px; min-width: 0; padding: 0; display: inline-grid; place-items: center; border-radius: 50%; }
