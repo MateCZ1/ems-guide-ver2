@@ -2420,6 +2420,7 @@
     else if (type === 'calls') renderCalls(arg);
     else if (type === 'records') renderMedicalRecords(arg);
     else if (type === 'runs') renderCallReports(arg);
+    else if (type === 'patients') renderPatients(arg);
     else if (type === 'inbox') renderInbox(arg);
     else if (type === 'msu') renderMsu();
     else if (type === 'requests') renderRequests();
@@ -7606,7 +7607,7 @@
       const fields = {};
       $$('#mrFields [data-mr-field]', body).forEach((box) => { fields[box.dataset.mrField] = mrReadField(box); });
       const team = $$('#mrTeam .mr-team-row', body).map((row) => ({ discordId: $('.mr-team-who', row).value })).filter((member) => member.discordId);
-      const draft = { id: existing?.id || '', team, kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, patientSex: $('#mrSex').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields };
+      const draft = { id: existing?.id || '', team, kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, patientSex: $('#mrSex').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields, callReportId: d.callReportId || '' };
       if (!existing) mrDraft = draft;
       return draft;
     };
@@ -7703,9 +7704,12 @@
           <a class="btn ghost small" href="${escapeHtml(r.publicUrl)}" target="_blank" rel="noopener">Otevřít jako pacient</a>
         </div>
       </div>
+      ${detail.callReport ? `<p class="ct-signed-note cr-linked">🚑 Navazuje na <a href="#runs/${encodeURIComponent(detail.callReport.id)}">výjezd ${escapeHtml(detail.callReport.number)}</a></p>` : ''}
+      ${detail.bonusExcluded ? '<p class="ct-signed-note bad">Vyřazeno z prémií (Prémie → Kontrola zápisů).</p>' : ''}
       ${r.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
       <div class="ct-actions ct-detail-actions">
         ${detail.canEdit ? `<a class="btn ghost small" href="#records/edit-${encodeURIComponent(r.id)}">Opravit</a>` : ''}
+        <a class="btn ghost small" href="#patients/${encodeURIComponent(r.patientName)}">Historie pacienta</a>
         ${detail.canCancel ? '<button type="button" class="btn ghost small" data-mr-cancel>Zrušit záznam</button>' : ''}
         ${detail.canDelete ? '<button type="button" class="btn ghost small danger" data-mr-delete>Smazat</button>' : ''}
       </div>
@@ -7805,11 +7809,18 @@
     const d = existing
       ? { patientName: existing.patientName, patientUnknown: !existing.patientName, patientSex: existing.sex || 'muž', location: existing.location, occurredAt: existing.occurredAt, team: existing.team.map((m) => m.id), answers: { ...blank, ...existing.answers }, description: existing.description, note: existing.note }
       : { patientName: '', patientUnknown: false, patientSex: 'muž', location: '', occurredAt: crNow(), team: [], answers: blank, description: '', note: '' };
+    // a new record in progress survives a closed tab: kept in this browser for 24 h
+    const draftKey = `ems-cr-draft:${state.userId || ''}`;
+    let restored = null;
+    if (!existing) {
+      try { const saved = JSON.parse(localStorage.getItem(draftKey) || 'null'); if (saved && Date.now() - saved.at < 24 * 3600e3) restored = saved; } catch { /* no storage */ }
+      if (restored) Object.assign(d, restored.d, { answers: { ...blank, ...restored.d.answers } });
+    }
     const a = d.answers;
     const medDefaults = Object.fromEntries(Bld.MEDS.map(([name, dose, route]) => [name, { dose, route }]));
     const forDescribe = () => ({ ...a, sex: d.patientSex, location: $('#crLocation')?.value.trim() || d.location, occurredAt: $('#crWhen')?.value || d.occurredAt });
     // the description follows the clicks until the author rewrites it by hand
-    let descTouched = Boolean(existing && existing.description && existing.description !== Bld.describe(forDescribe()));
+    let descTouched = restored ? Boolean(restored.descTouched) : Boolean(existing && existing.description && existing.description !== Bld.describe(forDescribe()));
     const reason = () => Bld.REASONS.find((r) => r.key === a.reason) || null;
     const seg = (name, options, value) => `<div class="cr-seg" role="group" data-cr-seg="${name}">${options.map(([key, label]) => `<button type="button" class="cr-opt" data-value="${escapeHtml(key)}" aria-pressed="${key === value}">${escapeHtml(label)}</button>`).join('')}</div>`;
     const staffName = (id) => { const p = data.staff.find((s) => s.discordId === id); return p ? `${p.callsign ? `${p.callsign} ` : ''}${p.name}` : id; };
@@ -7819,6 +7830,7 @@
       <p><a class="back-link ct-back" href="${existing ? `#runs/${encodeURIComponent(existing.id)}` : '#runs'}">← ${existing ? 'Zpět na zápis' : 'Přehled výjezdů'}</a></p>
       <div class="cr-layout">
         <form class="ct-form cr-form" id="crForm" onsubmit="return false">
+          ${restored ? `<div class="cr-restored" id="crRestored"><span>Pokračuješ v rozpracovaném zápisu z ${escapeHtml(new Date(restored.at).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }))}.</span><button type="button" class="btn ghost small" id="crDiscard">Zahodit a začít znovu</button></div>` : ''}
           <div class="ct-auto"><span>${existing ? `Opravuješ výjezd <b>${escapeHtml(existing.number)}</b> (zapsal/a ${escapeHtml(existing.authorName)})` : `Zapisuješ jako <b>${data.author.callsign ? `${escapeHtml(data.author.callsign)} ` : ''}${escapeHtml(data.author.name)}</b> — v posádce jsi automaticky`}</span></div>
           <fieldset><legend>1 · Výjezd a pacient</legend>
             <div class="mr-field-grid">
@@ -7939,7 +7951,13 @@
       description: $('#crDesc').value.trim(), note: $('#crNote').value.trim(),
     });
     let previewTimer = null;
+    const keepDraft = () => {
+      if (existing) return;
+      const now = read();
+      try { localStorage.setItem(draftKey, JSON.stringify({ at: Date.now(), descTouched, d: { patientName: now.patientName, patientUnknown: now.patientUnknown, patientSex: now.patientSex, location: now.location, occurredAt: now.occurredAt, team: now.team, answers: now.answers, description: now.description, note: now.note } })); } catch { /* full or blocked */ }
+    };
     const preview = () => {
+      keepDraft();
       clearTimeout(previewTimer);
       previewTimer = setTimeout(async () => {
         try { const result = await postJson('/api/call-reports/preview', read()); $('#crPreview').innerHTML = result.html; fitContractPaper($('#crPreview')); } catch (error) { $('#crPreview').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
@@ -8042,21 +8060,58 @@
           $('#crDup').hidden = false;
           $('#crDup').innerHTML = `<b>${dup.mine ? 'Tenhle výjezd už jsi možná zapsal/a' : `Tenhle výjezd už možná zapsal${dup.authorCallsign ? ` ${escapeHtml(dup.authorCallsign)}` : ''} ${escapeHtml(dup.authorName)}`}</b><span>Stejný pacient, zapsáno ${escapeHtml(formatEditDate(dup.createdAt))} (${escapeHtml(dup.number)}). ${dup.mine ? '' : dup.inCrew ? 'V jeho posádce už jsi.' : 'Jestli jste jeli spolu, stačí se přidat do jeho posádky — prémii dostaneš stejně.'}</span>
             <div class="ct-actions">${dup.inCrew ? `<a class="btn primary small" href="#runs/${encodeURIComponent(dup.id)}">Otevřít ${dup.mine ? 'zápis' : 'jeho zápis'}</a>` : '<button type="button" class="btn primary small" id="crJoin">Přidat se do jeho posádky</button>'}<button type="button" class="btn ghost small" id="crForce">Je to jiný výjezd — uložit</button></div>`;
-          $('#crJoin')?.addEventListener('click', async () => { try { await postJson('/api/call-reports/join', { id: dup.id }); showToast('Přidán/a do posádky.'); location.hash = `runs/${dup.id}`; } catch (e) { alert(e.message); } });
+          $('#crJoin')?.addEventListener('click', async () => { try { await postJson('/api/call-reports/join', { id: dup.id }); try { localStorage.removeItem(draftKey); } catch { /* no storage */ } showToast('Přidán/a do posádky.'); location.hash = `runs/${dup.id}`; } catch (e) { alert(e.message); } });
           $('#crForce').onclick = () => save(true);
           $('#crDup').scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
         }
         if (!response.ok || !result.ok) throw new Error(result.error || 'Výjezd se nepodařilo uložit.');
+        if (!existing) try { localStorage.removeItem(draftKey); } catch { /* no storage */ }
         showToast(existing ? 'Oprava uložena.' : `Výjezd ${result.number} uložen.`);
         location.hash = `runs/${result.id}`;
       } catch (e) { error.textContent = e.message; error.hidden = false; } finally { $('#crSave').disabled = false; }
     };
     $('#crSave').onclick = () => save(false);
 
+    $('#crDiscard')?.addEventListener('click', () => { try { localStorage.removeItem(draftKey); } catch { /* no storage */ } crForm(body, null); });
     drawTeam(); drawInjuries(); drawCare(); drawOutcome();
     $('#crDesc').value = d.description || '';
     changed();
+  }
+
+  // ---------- Pacienti: one patient's history across calls and medical records ----------
+  let patientsQuery = '';
+  async function renderPatients(name) {
+    document.title = 'Pacienti · EMS Internal System';
+    const view = $('#specialView');
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Zápisy</div><h1>Pacienti</h1><p>Celá historie pacienta na jednom místě — výjezdy i lékařské záznamy, nejnovější nahoře. Hledá se podle jména bez ohledu na velká písmena a diakritiku.</p></header>
+      <div class="calls-toolbar"><div class="calls-toolbar-main"><input type="search" class="admin-search" id="ptSearch" placeholder="Jméno pacienta…" value="${escapeHtml(name || patientsQuery)}" autocomplete="off"></div></div>
+      <div id="ptBody"></div>`;
+    const body = $('#ptBody');
+    const showList = async () => {
+      const q = $('#ptSearch').value.trim();
+      patientsQuery = q;
+      if (q.length < 2) { body.innerHTML = '<div class="empty-card">Napiš aspoň dvě písmena jména.</div>'; return; }
+      try {
+        const data = await fetchJson(`/api/patients?q=${encodeURIComponent(q)}`);
+        if ($('#ptSearch')?.value.trim() !== q) return;
+        body.innerHTML = data.patients.length ? `<div class="ct-list">${data.patients.map((p) => `<a class="ct-row" href="#patients/${encodeURIComponent(p.name)}"><span class="ct-row-main"><b>${escapeHtml(p.name)}</b><small>${[p.calls ? czechCount(p.calls, 'výjezd', 'výjezdy', 'výjezdů') : '', p.records ? czechCount(p.records, 'lékařský záznam', 'lékařské záznamy', 'lékařských záznamů') : ''].filter(Boolean).join(' · ')}</small></span><span class="ct-row-date">${escapeHtml(formatEditDate(p.last))}<small>naposledy</small></span></a>`).join('')}</div>` : '<div class="empty-card">Nikoho takového nemáme.</div>';
+      } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
+    };
+    let timer = null;
+    $('#ptSearch').oninput = () => { clearTimeout(timer); timer = setTimeout(() => { if (location.hash !== '#patients') history.replaceState(null, '', '#patients'); showList(); }, 250); };
+    if (!name) { showList(); return; }
+    body.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
+    try {
+      const data = await fetchJson(`/api/patients/history?name=${encodeURIComponent(name)}`);
+      document.title = `${data.name} · Pacienti · EMS Internal System`;
+      const calls = data.items.filter((item) => item.kind === 'call').length;
+      body.innerHTML = `<div class="ct-detail-head pt-head"><div><h2>${escapeHtml(data.name)}</h2><small>${data.birth ? `nar. ${escapeHtml(new Date(`${data.birth}T12:00:00Z`).toLocaleDateString('cs-CZ'))} · ` : ''}${czechCount(calls, 'výjezd', 'výjezdy', 'výjezdů')} · ${czechCount(data.items.length - calls, 'lékařský záznam', 'lékařské záznamy', 'lékařských záznamů')}</small></div></div>
+        <ol class="pt-timeline">${data.items.map((item) => `<li class="pt-item k-${item.kind}${item.cancelled ? ' cancelled' : ''}">
+          <time>${escapeHtml(formatEditDate(item.at))}</time>
+          <a href="${item.kind === 'call' ? `#runs/${encodeURIComponent(item.id)}` : `#records/${encodeURIComponent(item.id)}`}"><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.number)}${item.detail ? ` · ${escapeHtml(item.detail)}` : ''}</span><small>${escapeHtml(item.by || '')}${item.cancelled ? ' · zrušený' : ''}${item.callReportId ? ' · navazuje na výjezd' : ''}</small></a>
+        </li>`).join('')}</ol>`;
+    } catch (error) { body.innerHTML = `<p><a class="back-link" href="#patients">← Hledat pacienta</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; }
   }
 
   async function crDetail(body, id) {
@@ -8069,7 +8124,9 @@
         <div><h2>${escapeHtml(r.patientName || 'Neznámá osoba')}</h2><small>${escapeHtml(r.reasonLabel)} · ${escapeHtml(r.number)} · zapsal/a ${escapeHtml(r.authorName)} ${escapeHtml(formatEditDate(r.createdAt))}</small></div>
         <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
       </div>
-      ${r.outcome === 'transport' && !r.cancelledAt ? `<div class="ct-link-box cr-next"><div><b>Pacient jede do nemocnice?</b><small>Lékařská zpráva se otevře s vyplněným pacientem a popisem z výjezdu.</small></div><div class="ct-actions"><button type="button" class="btn primary small" id="crToRecord">Pokračovat lékařskou zprávou</button></div></div>` : ''}
+      ${detail.medicalRecords?.length ? `<p class="ct-signed-note cr-linked">🏥 Navazuje: ${detail.medicalRecords.map((m) => `<a href="#records/${encodeURIComponent(m.id)}">lékařská zpráva ${escapeHtml(m.number)}</a>${m.cancelled ? ' (zrušená)' : ''}`).join(', ')}</p>` : ''}
+      ${detail.bonusExcluded ? '<p class="ct-signed-note bad">Vyřazeno z prémií (Prémie → Kontrola zápisů).</p>' : ''}
+      ${r.outcome === 'transport' && !r.cancelledAt && !detail.medicalRecords?.length ? `<div class="ct-link-box cr-next"><div><b>Pacient jede do nemocnice?</b><small>Lékařská zpráva se otevře s vyplněným pacientem a popisem z výjezdu.</small></div><div class="ct-actions"><button type="button" class="btn primary small" id="crToRecord">Pokračovat lékařskou zprávou</button></div></div>` : ''}
       ${r.publicUrl ? `<div class="ct-link-box">
         <div><b>Zveřejněno odkazem</b><small>Kdo má odkaz, záznam otevře bez přihlášení${r.publishedBy ? ` · zveřejnil/a ${escapeHtml(r.publishedBy)}` : ''}${r.publishedAt ? ` ${escapeHtml(formatEditDate(r.publishedAt))}` : ''}.</small></div>
         <input type="text" readonly value="${escapeHtml(r.publicUrl)}" aria-label="Odkaz na záznam">
@@ -8079,6 +8136,7 @@
       <div class="ct-actions ct-detail-actions">
         ${detail.canEdit ? `<a class="btn ghost small" href="#runs/edit-${encodeURIComponent(r.id)}">Opravit</a>` : ''}
         ${detail.canPublish && !r.publicUrl ? '<button type="button" class="btn ghost small" data-cr-publish>Zveřejnit odkazem</button>' : ''}
+        ${r.patientName ? `<a class="btn ghost small" href="#patients/${encodeURIComponent(r.patientName)}">Historie pacienta</a>` : ''}
         <button type="button" class="btn ghost small" data-cr-copy-text>Kopírovat popis</button>
         ${detail.canCancel ? '<button type="button" class="btn ghost small" data-cr-cancel>Zrušit zápis</button>' : ''}
         ${detail.canDelete ? '<button type="button" class="btn ghost small danger" data-cr-delete>Smazat</button>' : ''}
@@ -8093,7 +8151,7 @@
       // what the crew found carries over: vitals, the working diagnoses, what they gave
       const dx = window.EMS_CALL_BUILDER?.diagnoses(r.answers) || [];
       const vitals = Object.fromEntries(['bp', 'hr', 'rr', 'spo2', 'temp', 'gcs'].filter((key) => r.answers.vitals?.[key]).map((key) => [key, r.answers.vitals[key]]));
-      mrDraft = { kind: 'report', patientName: r.patientName, patientSex: r.sex || 'muž', fields: {
+      mrDraft = { kind: 'report', callReportId: r.id, patientName: r.patientName, patientSex: r.sex || 'muž', fields: {
         examAt: crNow(), admission: 'EMS', chief: `${reasonLabel} — přivezen${r.sex === 'žena' ? 'a' : ''} posádkou EMS (výjezd ${r.number}).`, hpi: r.description,
         ...(Object.keys(vitals).length ? { vitals } : {}),
         ...(dx.length ? { mainDx: { code: dx[0].code, name: dx[0].name }, otherDx: dx.slice(1).map((x) => ({ code: x.code, name: x.name })) } : {}),
@@ -8734,6 +8792,7 @@
     const tab = section ? adminSubTab(section) : 'list';
     if (tab === 'calc') return renderDutyAdmin(section, 'bonuses');
     if (tab === 'rates') return renderDutyAdmin(section, 'rates');
+    if (tab === 'check') return renderRecordCheck(section);
     const list = $('#adminList');
     let data;
     try {
@@ -10119,6 +10178,39 @@
 
   // ----- Administrace → Služby -----
   let dutyAdminPeriod = null;
+  // Prémie → Kontrola zápisů: every record that pays a bonus in the period, the odd ones
+  // first; leadership takes one out of the bonuses (it stays, just doesn't pay)
+  let recordCheckAll = false;
+  async function renderRecordCheck(section) {
+    const list = $('#adminList');
+    let data;
+    try { data = await fetchJson(`/api/admin/duty/records${dutyAdminPeriod ? `?period=${dutyAdminPeriod}` : ''}`); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    const shown = recordCheckAll ? data.items : data.items.filter((item) => item.flags.length || item.excluded);
+    const href = (item) => (item.kind === 'call' ? `#runs/${encodeURIComponent(item.id)}` : `#records/${encodeURIComponent(item.id)}`);
+    list.innerHTML = `<div class="duty-period">
+        <button type="button" class="btn ghost small" data-duty-period="${escapeHtml(data.prev)}">← Předchozí</button>
+        <b>${day(data.period.start)} – ${day(data.period.end)}${data.current ? ' <em>(probíhá)</em>' : ''}</b>
+        ${data.current ? '<span></span>' : `<button type="button" class="btn ghost small" data-duty-period="${escapeHtml(data.next)}">Další →</button>`}
+      </div>
+      <p class="edit-note">Zápisy, za které se v období platí prémie (lékařské zprávy a zápisy výjezdů). Podezřelé jsou označené: <b>mimo službu</b> (autor neměl zapnutou službu, hodina po konci se toleruje), <b>bez vyšetření a ošetření</b> / <b>skoro bez textu</b>, <b>víc než 6 zápisů za den</b> od jednoho člověka a <b>stejný pacient do 45 min</b>. Vyřazený zápis zůstane, jen se za něj neplatí — celé posádce.</p>
+      <div class="rc-bar"><span>${data.flagged ? `<b>${czechCount(data.flagged, 'zápis', 'zápisy', 'zápisů')} ke kontrole</b>` : 'Nic podezřelého'} · ${czechCount(data.items.length, 'zápis', 'zápisy', 'zápisů')} celkem${data.excluded ? ` · ${data.excluded} vyřazeno` : ''}</span>
+        <label class="calls-mine"><input type="checkbox" id="rcAll"${recordCheckAll ? ' checked' : ''}> Ukázat všechny zápisy</label></div>
+      ${shown.length ? `<div class="ct-list">${shown.map((item) => `<div class="ct-row rc-row${item.excluded ? ' excluded' : ''}">
+        <span class="ct-row-main"><b><a href="${href(item)}">${escapeHtml(item.patient || 'Neznámá osoba')}</a></b><small>${item.kind === 'call' ? 'Výjezd' : 'Lékařská zpráva'} · ${escapeHtml(item.number)} · ${escapeHtml(item.authorName)}${item.crew > 1 ? ` +${item.crew - 1}` : ''} · ${escapeHtml(formatEditDate(item.createdAt))}</small>
+          ${item.flags.length ? `<span class="rc-flags">${item.flags.map((f) => `<em class="rc-flag f-${f.key}">${escapeHtml(f.label)}</em>`).join('')}</span>` : ''}
+          ${item.excluded ? `<small class="rc-note">Vyřazeno z prémií: ${escapeHtml(item.note)}</small>` : ''}</span>
+        <button type="button" class="btn ${item.excluded ? 'ghost' : 'ghost danger'} small" data-rc-kind="${item.kind}" data-rc-id="${escapeHtml(item.id)}" data-rc-excluded="${item.excluded}">${item.excluded ? 'Vrátit do prémií' : 'Vyřadit z prémií'}</button>
+      </div>`).join('')}</div>` : `<div class="empty-card">${data.items.length ? 'Žádný zápis nevypadá podezřele. Všechny zobrazíš zaškrtnutím „Ukázat všechny zápisy“.' : 'V tomhle období nejsou žádné zápisy.'}</div>`}`;
+    $$('[data-duty-period]', list).forEach((button) => button.onclick = () => { dutyAdminPeriod = button.dataset.dutyPeriod; renderRecordCheck(section); });
+    $('#rcAll').onchange = (event) => { recordCheckAll = event.target.checked; renderRecordCheck(section); };
+    $$('[data-rc-id]', list).forEach((button) => button.onclick = async () => {
+      const exclude = button.dataset.rcExcluded !== 'true';
+      let note = '';
+      if (exclude) { note = prompt('Proč zápis vyřazuješ z prémií? (uvidí to vedení)', ''); if (note === null) return; }
+      try { await postJson('/api/admin/duty/exclude', { kind: button.dataset.rcKind, id: button.dataset.rcId, excluded: exclude, note }); showToast(exclude ? 'Zápis vyřazen z prémií.' : 'Zápis vrácen do prémií.'); renderRecordCheck(section); } catch (error) { showToast(error.message); }
+    });
+  }
   // also draws Prémie → Výpočet za období ('bonuses') and Sazby ('rates') — they read the same data
   async function renderDutyAdmin(section, forcedTab = null) {
     const list = $('#adminList');
@@ -10189,7 +10281,7 @@
       const s = data.settings;
       const finished = !data.current;
       list.innerHTML = `${periodNav}
-        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři + <b>za výjezdy</b> ${formatDollars(s.callRate || 0)} za každý zápis výjezdu — každému z posádky (zrušené zápisy se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
+        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři + <b>za výjezdy</b> ${formatDollars(s.callRate || 0)} za každý zápis výjezdu — každému z posádky (zrušené zápisy a zápisy vyřazené v Kontrole zápisů se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
         ${data.pending ? `<div class="leave-banner warn"><b>V období čeká ${czechCount(data.pending, 'služba', 'služby', 'služeb')} na schválení.</b><span>Než vytvoříš prémie, vyřiď je v záložce Ke schválení — jinak se nezapočítají.</span></div>` : ''}
         <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Za službu</th><th>Lékařské zprávy</th><th>Za zprávy</th><th>Výjezdy</th><th>Za výjezdy</th><th>Celkem</th></tr></thead><tbody>
           ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${row.minutes ? dutyHours(row.minutes) : '—'}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td>${row.calls || '—'}</td><td>${formatDollars(row.callAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 9 : 8}">V tomhle období nikdo nesloužil ani nic nezapsal.</td></tr>`}
@@ -10836,7 +10928,7 @@
     { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
     { key: 'msu', label: 'Zkoušky MSU', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
     { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období a automaticky ukončené služby ke schválení. Prémie za službu se počítají v sekci Prémie.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['settings', 'Nastavení', 'super']] },
-    { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co, výpočet prémií za období (za odsloužený čas i za lékařské zprávy) a sazby. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.', tabs: [['list', 'Seznam prémií'], ['calc', 'Výpočet za období'], ['rates', 'Sazby', 'super']] },
+    { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co, výpočet prémií za období (za odsloužený čas i za lékařské zprávy) a sazby. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.', tabs: [['list', 'Seznam prémií'], ['calc', 'Výpočet za období'], ['check', 'Kontrola zápisů'], ['rates', 'Sazby', 'super']] },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['kinds', 'Kategorie', 'super']] },
     { key: 'agencytreatments', label: 'Ošetření složek', desc: 'Ošetření policie, vlády a dalších složek zapsaná z kalkulačky v Ceníku. Složka neplatí nic, vláda proplácí materiál (procento z ceny).', tabs: [['list', 'Přehled'], ['settings', 'Složky a procento']] },
@@ -10933,6 +11025,7 @@
       <div class="nav-heading">Zápisy</div>
       ${link('runs', 'runs', 'clipboard', 'Zápisy výjezdů')}
       ${link('records', 'records', 'stethoscope', 'Lékařské záznamy')}
+      ${link('patients', 'patients', 'users', 'Pacienti')}
       <div class="nav-heading">Tým</div>
       ${link('calendar', 'calendar', 'calendar', 'Kalendář')}
       ${link('staff', 'staff', 'users', 'Zaměstnanci')}
@@ -14425,12 +14518,19 @@
       deptCan('tests') ? `<a class="btn ghost small" href="${departmentHref('tests')}">Zadat test</a>` : '',
       canEdit ? `<a class="btn ghost small" href="${departmentHref('public-page')}">Stránka na webu</a>` : '',
     ].filter(Boolean).join('');
+    const week = data.week || [];
+    const idle = week.filter((m) => !m.calls && !m.records);
+    const workTable = week.length ? `<section class="pw-card dm-week"><h3>Zápisy za posledních 7 dní <small>${idle.length ? `${czechCount(idle.length, 'člověk nezapsal', 'lidé nezapsali', 'lidí nezapsalo')} nic` : 'každý něco zapsal'}</small></h3>
+        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Člen</th><th>Výjezdy</th><th>Lékařské zprávy</th></tr></thead><tbody>
+        ${week.map((m) => `<tr class="${m.calls || m.records ? '' : 'dm-idle'}"><td>${m.callsign ? `<b>${escapeHtml(m.callsign)}</b> ` : ''}${escapeHtml(m.name)}</td><td>${m.calls || '—'}</td><td>${m.records || '—'}</td></tr>`).join('')}
+        </tbody></table></div><p class="edit-note">Počítá se zápis jako autor i jako člen posádky / zúčastněný lékař; zrušené se nepočítají.</p></section>` : '';
     $('#deptExtraBody').innerHTML = `
       <div class="dh-cards">${cards.join('') || '<div class="empty-card">Nic k vyřízení.</div>'}</div>
       <div class="dm-row">
         <section class="pw-card"><h3>Ve službě teď <small>${czechCount(data.onDuty.length, 'člověk', 'lidé', 'lidí')} z ${data.members}</small></h3>${duty}</section>
         ${actions ? `<section class="pw-card"><h3>Rychlé akce</h3><div class="dm-actions">${actions}</div></section>` : ''}
-      </div>`;
+      </div>
+      ${workTable}`;
   }
 
   function deptNodeShell(activeId, title, intro) {
@@ -16190,7 +16290,7 @@
     const arcs = parts.map((part, i) => {
       const sweep = (part.value / total) * Math.PI * 2;
       const a0 = angle + gap; const a1 = angle + sweep - gap; angle += sweep;
-      const color = `--dash-${i + 1}`;
+      const color = part.color || `--dash-${i + 1}`;
       if (parts.length === 1) return `<circle class="dash-slice" data-i="${i}" cx="80" cy="80" r="${R}" style="fill:none;stroke:var(${color});stroke-width:${W}"/>`;
       const large = a1 - a0 > Math.PI ? 1 : 0;
       return `<path class="dash-slice" data-i="${i}" d="M${point(a0, R + W / 2)} A${R + W / 2},${R + W / 2} 0 ${large} 1 ${point(a1, R + W / 2)} L${point(a1, R - W / 2)} A${R - W / 2},${R - W / 2} 0 ${large} 0 ${point(a0, R - W / 2)} Z" style="fill:var(${color})"/>`;
@@ -16200,7 +16300,7 @@
       <header><div><h3>${href ? `<a href="#${href}">${escapeHtml(title)}</a>` : escapeHtml(title)}</h3>${note ? `<p>${note}</p>` : ''}</div></header>
       <div class="dash-donut">
         <svg viewBox="0 0 160 160" role="img" aria-label="${escapeHtml(title)}">${arcs}<text class="dash-donut-value" x="80" y="80" text-anchor="middle">${escapeHtml(format(total))}</text><text class="dash-donut-label" x="80" y="99" text-anchor="middle">${escapeHtml(center)}</text></svg>
-        <ul class="dash-donut-legend">${parts.map((part, i) => `<li data-i="${i}"><i style="background:var(--dash-${i + 1})"></i><span>${escapeHtml(part.label)}</span><b>${escapeHtml(format(part.value))}</b><small>${pct(part.value)}</small></li>`).join('')}</ul>
+        <ul class="dash-donut-legend">${parts.map((part, i) => `<li data-i="${i}"><i style="background:var(${part.color || `--dash-${i + 1}`})"></i><span>${escapeHtml(part.label)}</span><b>${escapeHtml(format(part.value))}</b><small>${pct(part.value)}</small></li>`).join('')}</ul>
       </div>
     </section>`;
   }
@@ -16285,7 +16385,8 @@
       const charts = {
         hours: { kind: 'area', title: 'Hodiny služby po dnech', labels: daily.map((p) => dashDay(p.day)), series: [{ name: 'Hodiny služby', color: '--dash-1', values: daily.map((p) => Math.round(p.minutes / 6) / 10) }], format: (v) => `${String(v).replace('.', ',')} h`, axisFormat: (v) => `${v} h`, tableHead: 'Den' },
         money: { kind: 'columns', title: 'Příjmy a výdaje po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Příjmy', color: '--dash-1', values: d.finance.income }, { name: 'Výdaje', color: '--dash-2', values: d.finance.expenses }], format: dashMoney, axisFormat: (v) => (v >= 1000 ? `${v / 1000}k $` : `${v} $`), tableHead: 'Týden' },
-        work: { kind: 'columns', title: 'Výjezdy a ošetření složek po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Výjezdy', color: '--dash-1', values: d.activity.calls }, { name: 'Ošetření složek', color: '--dash-2', values: d.activity.treatments }], format: dashCount, tableHead: 'Týden' },
+        work: { kind: 'columns', title: 'Výjezdy, lékařské zprávy a ošetření složek po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Výjezdy', color: '--dash-1', values: d.activity.runs || d.weeks.map(() => 0) }, { name: 'Lékařské zprávy', color: '--dash-2', values: d.activity.medical || d.weeks.map(() => 0) }, { name: 'Ošetření složek', color: '--dash-3', values: d.activity.treatments }], format: dashCount, tableHead: 'Týden' },
+        response: { kind: 'columns', title: 'Obvyklá doba dojezdu po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Doba dojezdu (medián)', color: '--dash-1', values: d.activity.response || d.weeks.map(() => null) }], format: (v) => (v ? `${v} min` : '— (méně než 3 výjezdy s časem)'), axisFormat: (v) => `${v} min`, tableHead: 'Týden' },
         apps: { kind: 'columns', title: 'Přihlášky z webu po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Přihlášky', color: '--dash-1', values: d.activity.applications }], format: dashCount, tableHead: 'Týden' },
       };
       const period = duty.period ? `${czDay(duty.period.start)} – ${czDay(duty.period.end)}` : '';
@@ -16299,7 +16400,10 @@
           ${dashDonutCard({ title: 'Odkud jdou peníze', note: 'Příjmy podle kategorií za 8 týdnů', href: 'admin/finance', items: d.finance.incomeByCategory.map((c) => ({ label: c.label, value: c.total })), format: dashMoney, center: 'příjmy celkem', empty: 'Za 8 týdnů žádné příjmy.' })}
           ${dashDonutCard({ title: 'Co čeká na rozhodnutí', note: 'Fronta Ke schválení podle druhu', href: 'admin/approvals', items: Object.entries(d.approvals.byKind).sort((a, b) => b[1] - a[1]).map(([kind, n]) => ({ label: DASH_KIND_LABELS[kind] || kind, value: n })), format: dashCount, center: 'položek', empty: 'Nic nečeká — vše vyřízeno.' })}
           ${dashHeatCard(duty.heat || [])}
-          ${dashChartCard({ id: 'work', title: 'Provoz', note: 'Zapsané výjezdy a ošetření policie, vlády a dalších složek', spec: charts.work })}
+          ${dashChartCard({ id: 'work', title: 'Provoz', note: 'Zápisy výjezdů, lékařské zprávy a ošetření policie, vlády a dalších složek', spec: charts.work })}
+          ${dashChartCard({ id: 'response', title: 'Doba dojezdu', note: 'Od výzvy po příjezd na místo — prostřední hodnota týdne (zápisy s vyplněným časem „Na místě“)', spec: charts.response })}
+          ${dashDonutCard({ title: 'S čím se jezdí', note: 'Důvody výjezdů za posledních 28 dní', href: 'runs', items: (d.activity.reasons || []).map((r) => ({ label: r.label, value: r.value })), format: dashCount, center: 'výjezdů', empty: 'Za 28 dní žádný zápis výjezdu.' })}
+          ${dashDonutCard({ title: 'Závažnost výjezdů', note: 'Triáž ze zápisů výjezdů za posledních 28 dní', href: 'runs', items: (d.activity.triage || []).map((t) => ({ label: t.label, value: t.value, color: { red: '--dash-8', yellow: '--dash-4', green: '--dash-6', black: '--dash-black' }[t.key] })), format: dashCount, center: 'výjezdů', empty: 'Za 28 dní žádný zápis výjezdu.' })}
           ${dashDonutCard({ title: 'Personál podle hodností', note: `${dashCount(d.staff.active)} aktivních v sestavě`, href: 'staff', items: d.staff.ranks.map((r) => ({ label: r.name, value: r.count })), format: dashCount, center: 'lidí v sestavě', empty: 'Sestava je prázdná.' })}
           ${dashBarsCard({ title: 'Nejvíc hodin v období', note: escapeHtml(period), rows: (duty.top || []).map((row) => ({ label: row.name, value: row.minutes })), format: dashHours, empty: 'V tomto období zatím nikdo neodsloužil ukončenou službu.' })}
           ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na veřejném webu', spec: charts.apps })}
@@ -18532,7 +18636,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Můj profil', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['requests', 'Žádosti', 'checklist'], ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['runs', 'Zápisy výjezdů', 'clipboard'], ['calls', 'Výjezdy z XABCDE', 'bolt'], ['records', 'Lékařské záznamy', 'stethoscope'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['requests', 'Žádosti', 'checklist'], ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['runs', 'Zápisy výjezdů', 'clipboard'], ['calls', 'Výjezdy z XABCDE', 'bolt'], ['records', 'Lékařské záznamy', 'stethoscope'], ['patients', 'Pacienti', 'users'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -18637,6 +18741,7 @@
       if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'records' || hash.startsWith('records/')) return renderSpecial('records', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'runs' || hash.startsWith('runs/')) return renderSpecial('runs', decodeURIComponent(hash.split('/')[1] || '') || null);
+      if (hash === 'patients' || hash.startsWith('patients/')) return renderSpecial('patients', decodeURIComponent(hash.slice('patients/'.length)) || null);
       if (hash === 'inbox' || hash.startsWith('inbox/')) return renderSpecial('inbox', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/') || hash === 'settings' || hash.startsWith('settings/')) {

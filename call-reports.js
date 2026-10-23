@@ -220,7 +220,8 @@ export function createCallReports(h) {
       const row = await load(url.searchParams.get('id'));
       if (!row) return h.json({ ok: false, error: 'Záznam nenalezen.' }, 404);
       const record = view(row, env, request);
-      return h.json({ ok: true, record, html: sheetHtml(record, env, request), canEdit: mayChange(row) && !row.cancelled_at, canCancel: mayChange(row) && !row.cancelled_at, canDelete: h.isSuperAdmin(session), canPublish: admin && !row.cancelled_at });
+      const { results: reports } = await env.DB.prepare('SELECT id, number, kind, cancelled_at FROM medical_records WHERE call_report_id = ?1 ORDER BY created_at ASC').bind(row.id).all().catch(() => ({ results: [] }));
+      return h.json({ ok: true, record, medicalRecords: (reports || []).map((r) => ({ id: r.id, number: r.number, cancelled: Boolean(r.cancelled_at) })), bonusExcluded: Boolean(row.bonus_excluded), html: sheetHtml(record, env, request), canEdit: mayChange(row) && !row.cancelled_at, canCancel: mayChange(row) && !row.cancelled_at, canDelete: h.isSuperAdmin(session), canPublish: admin && !row.cancelled_at });
     }
     if (path === '/api/call-reports/preview' && method === 'POST') {
       const author = await authorOf(env, session);
@@ -325,6 +326,63 @@ export function createCallReports(h) {
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
+  // ---------- Historie pacienta: calls and medical records by the patient's name ----------
+  // Names are compared without case and accents ("John Smith" = "john smith").
+  async function patients(request, env, session, url) {
+    if (!url.pathname.startsWith('/api/patients')) return null;
+    if (!env.DB) return h.json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+    const json = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
+    if (url.pathname === '/api/patients' && request.method === 'GET') {
+      const q = h.foldText(line(url.searchParams.get('q'), 60));
+      if (q.length < 2) return h.json({ ok: true, patients: [] });
+      const [{ results: calls }, { results: records }] = await Promise.all([
+        env.DB.prepare("SELECT patient_name, created_at FROM call_reports WHERE patient_name != '' AND cancelled_at IS NULL ORDER BY created_at DESC LIMIT 3000").all(),
+        env.DB.prepare('SELECT patient_name, created_at FROM medical_records WHERE cancelled_at IS NULL ORDER BY created_at DESC LIMIT 3000').all(),
+      ]);
+      const by = new Map();
+      const add = (row, kind) => {
+        const key = h.foldText(row.patient_name).trim();
+        if (!key.includes(q)) return;
+        const entry = by.get(key) || { name: row.patient_name, calls: 0, records: 0, last: row.created_at };
+        entry[kind] += 1;
+        if (row.created_at > entry.last) entry.last = row.created_at;
+        by.set(key, entry);
+      };
+      for (const row of calls || []) add(row, 'calls');
+      for (const row of records || []) add(row, 'records');
+      return h.json({ ok: true, patients: [...by.values()].sort((x, y) => String(y.last).localeCompare(String(x.last))).slice(0, 20) });
+    }
+    if (url.pathname === '/api/patients/history' && request.method === 'GET') {
+      const name = line(url.searchParams.get('name'), 80);
+      const key = h.foldText(name).trim();
+      if (!key) return h.json({ ok: false, error: 'Chybí jméno pacienta.' }, 400);
+      // a prefilter in SQL (case-insensitive for ASCII), the exact accent-free match below
+      const like = `%${name.split(/\s+/).pop().slice(0, 3).replace(/[%_]/g, '')}%`;
+      const [{ results: calls }, { results: records }] = await Promise.all([
+        env.DB.prepare('SELECT id, number, patient_name, occurred_at, reason, outcome, answers_json, author_name, created_at, cancelled_at FROM call_reports WHERE patient_name LIKE ?1 ORDER BY created_at DESC LIMIT 500').bind(like).all(),
+        env.DB.prepare('SELECT id, number, kind, patient_name, patient_birth, fields_json, issued_by_name, created_at, cancelled_at, call_report_id FROM medical_records WHERE patient_name LIKE ?1 ORDER BY created_at DESC LIMIT 500').bind(like).all(),
+      ]);
+      const same = (row) => h.foldText(row.patient_name).trim() === key;
+      const KIND = { report: 'Lékařská zpráva', surgery: 'Operační protokol', discharge: 'Propouštěcí zpráva', sickleave: 'Pracovní neschopnost' };
+      const items = [
+        ...(calls || []).filter(same).map((row) => {
+          const a = json(row.answers_json, {});
+          const dx = B.diagnoses(a)[0];
+          return { kind: 'call', id: row.id, number: row.number, at: row.created_at, title: `Výjezd — ${pick(B.REASONS, row.reason)?.label || 'výjezd'}`, detail: [dx ? `${dx.code} ${dx.name}` : '', pick(B.OUTCOMES, row.outcome)?.[1] || ''].filter(Boolean).join(' · '), by: row.author_name, cancelled: Boolean(row.cancelled_at) };
+        }),
+        ...(records || []).filter(same).map((row) => {
+          const f = json(row.fields_json, {});
+          const dx = f.mainDx || f.preDx;
+          return { kind: 'record', id: row.id, number: row.number, at: row.created_at, title: KIND[row.kind] || 'Lékařský záznam', detail: [dx && (dx.code || dx.name) ? `${dx.code || ''} ${dx.name || ''}`.trim() : '', row.kind === 'report' && f.treatment ? `řešeno ${String(f.treatment).split(' ')[0].toLowerCase()}` : ''].filter(Boolean).join(' · '), by: row.issued_by_name, cancelled: Boolean(row.cancelled_at), callReportId: row.call_report_id || '', birth: row.patient_birth || '' };
+        }),
+      ].sort((x, y) => String(y.at).localeCompare(String(x.at)));
+      if (!items.length) return h.json({ ok: false, error: 'O tomhle pacientovi nic nemáme.' }, 404);
+      const birth = items.find((item) => item.birth)?.birth || '';
+      return h.json({ ok: true, name: (records || []).find(same)?.patient_name || (calls || []).find(same)?.patient_name || name, birth, items });
+    }
+    return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
+  }
+
   // ---------- public (only while leadership has it published) ----------
   async function publicPage(request, env, token) {
     const site = h.publicSite();
@@ -342,5 +400,5 @@ export function createCallReports(h) {
     return site.shell(env, { title: `Záznam o výjezdu ${r.number}`, body, head: `<link rel="stylesheet" href="/contract.css?v=${site.assetVersion()}"><script src="/contract.js?v=${site.assetVersion()}" defer></script><meta name="robots" content="noindex">` });
   }
 
-  return { route, publicPage };
+  return { route, patients, publicPage };
 }

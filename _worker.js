@@ -408,6 +408,8 @@ async function route(request, env) {
   if (medicalRecordResponse) return medicalRecordResponse;
   const callReportResponse = await callReports().route(request, env, session, url);
   if (callReportResponse) return callReportResponse;
+  const patientsResponse = await callReports().patients(request, env, session, url);
+  if (patientsResponse) return patientsResponse;
   // fotky zaměstnanců (nahraje každý sám, schvaluje vedení)
   const staffPhotoResponse = await staffPhotos().route(request, env, session, url);
   if (staffPhotoResponse) return staffPhotoResponse;
@@ -2080,7 +2082,7 @@ async function getAdminDashboard(env, session) {
   const isoFrom = `${addDaysYmd(from, -1)}T00:00:00.000Z`;
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
   const one = (sql, ...args) => env.DB.prepare(sql).bind(...args).first().catch(() => null);
-  const [dutyStats, money, calls, treatments, applications, positions, staff, absent, owed, approvals, medical] = await Promise.all([
+  const [dutyStats, money, calls, treatments, applications, positions, staff, absent, owed, approvals, medical, runs] = await Promise.all([
     duty().dashboard(env).catch(() => null),
     all("SELECT spent_on, COALESCE(direction, 'out') AS direction, amount, category FROM expenses WHERE spent_on >= ?1", from),
     all('SELECT started_at, created_at FROM call_records WHERE created_at >= ?1', isoFrom),
@@ -2092,6 +2094,7 @@ async function getAdminDashboard(env, session) {
     one("SELECT (SELECT COALESCE(SUM(amount), 0) FROM staff_expenses WHERE status = 'claimed') + (SELECT COALESCE(SUM(total), 0) FROM agency_treatments WHERE status = 'claimed') AS n"),
     getApprovals(env, session).then((r) => r.json()).catch(() => null),
     all("SELECT kind, created_at FROM medical_records WHERE created_at >= ?1 AND cancelled_at IS NULL UNION ALL SELECT 'call' AS kind, created_at FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL", isoFrom),
+    all('SELECT created_at, occurred_at, reason, answers_json FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL', isoFrom),
   ]);
 
   const bucket = () => new Map(weeks.map((w) => [w, 0]));
@@ -2114,6 +2117,33 @@ async function getAdminDashboard(env, session) {
   }
   const series = (map) => weeks.map((w) => map.get(w));
 
+  // Zápisy výjezdů: per week, the typical response time (median call → on scene), and
+  // over the last 28 days why the crews went and how serious it was (triage)
+  const B = globalThis.EMS_CALL_BUILDER;
+  const runCount = bucket(); const medicalCount = bucket(); const responseBy = new Map(weeks.map((w) => [w, []]));
+  const reasons = new Map(); const triage = new Map();
+  const monthAgo = new Date(Date.now() - 28 * 86400e3).toISOString();
+  for (const row of medical) if (row.kind !== 'call') add(medicalCount, pragueDate(new Date(row.created_at)));
+  for (const row of runs) {
+    const week = weekOf(pragueDate(new Date(row.created_at)));
+    if (runCount.has(week)) runCount.set(week, runCount.get(week) + 1);
+    let answers = {};
+    try { answers = JSON.parse(row.answers_json || '{}') || {}; } catch { answers = {}; }
+    const call = /T(\d{2}):(\d{2})/.exec(row.occurred_at || '');
+    const at = /^(\d{2}):(\d{2})$/.exec(answers.times?.arrived || '');
+    if (call && at && responseBy.has(week)) {
+      const diff = (Number(at[1]) * 60 + Number(at[2]) - Number(call[1]) * 60 - Number(call[2]) + 1440) % 1440;
+      if (diff <= 120) responseBy.get(week).push(diff);
+    }
+    if (row.created_at >= monthAgo) {
+      const reason = B?.REASONS.find((r) => r.key === row.reason)?.label || 'Jiné';
+      reasons.set(reason, (reasons.get(reason) || 0) + 1);
+      if (B) { const t = B.triage(answers); triage.set(t, (triage.get(t) || 0) + 1); }
+    }
+  }
+  const median = (list) => { if (list.length < 3) return null; const sorted = [...list].sort((x, y) => x - y); return sorted[Math.floor(sorted.length / 2)]; };
+  const TRIAGE_ORDER = [['red', 'Kritický'], ['yellow', 'Závažný'], ['green', 'Lehký'], ['black', 'Bez známek života']];
+
   // members carry only a tag (several positions can share one), so count per tag in position order
   const countByTag = new Map(staff.map((row) => [row.tag || '', row.n]));
   const ranks = [];
@@ -2127,7 +2157,12 @@ async function getAdminDashboard(env, session) {
     duty: dutyStats,
     staff: { active: staff.reduce((sum, row) => sum + row.n, 0), absentToday: absent?.n || 0, ranks },
     finance: { income: series(income), expenses: series(spent), govOwed: owed?.n || 0, incomeByCategory: byCategory('in'), expensesByCategory: byCategory('out') },
-    activity: { calls: series(callCount), treatments: series(treatCount), applications: series(appCount), records: series(recordCount), recordKinds },
+    activity: {
+      calls: series(callCount), treatments: series(treatCount), applications: series(appCount), records: series(recordCount), recordKinds,
+      runs: series(runCount), medical: series(medicalCount), response: weeks.map((w) => median(responseBy.get(w))),
+      reasons: [...reasons].map(([label, value]) => ({ label, value })).sort((x, y) => y.value - x.value),
+      triage: TRIAGE_ORDER.filter(([key]) => triage.get(key)).map(([key, label]) => ({ key, label, value: triage.get(key) })),
+    },
     approvals: { total: approvals?.total || 0, alerts: approvals?.alerts || [], byKind: (approvals?.items || []).reduce((acc, item) => { acc[item.kind] = (acc[item.kind] || 0) + 1; return acc; }, {}) },
   });
 }
@@ -5631,9 +5666,23 @@ async function departmentManageOverview(request, env, session) {
                     JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC`).bind(departmentId).all().then((r) => r.results || []).catch(() => []),
     count('SELECT COUNT(*) AS n FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.department_id = ?1'),
   ]);
+  // who of the department wrote what in the last 7 days (as author or crew / team)
+  const since = new Date(Date.now() - 7 * 86400e3).toISOString();
+  const [{ results: people }, { results: weekCalls }, { results: weekRecords }] = await Promise.all([
+    env.DB.prepare('SELECT m.discord_id, m.tag, m.number, m.full_name FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.department_id = ?1 ORDER BY m.full_name COLLATE NOCASE').bind(departmentId).all(),
+    env.DB.prepare('SELECT author_id, team_json FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL').bind(since).all().catch(() => ({ results: [] })),
+    env.DB.prepare("SELECT issued_by_id, fields_json FROM medical_records WHERE created_at >= ?1 AND cancelled_at IS NULL AND kind IN ('report', 'surgery')").bind(since).all().catch(() => ({ results: [] })),
+  ]);
+  const tally = new Map((people || []).map((row) => [String(row.discord_id), { calls: 0, records: 0 }]));
+  const bump = (id, key) => { const entry = tally.get(String(id)); if (entry) entry[key] += 1; };
+  const parse = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
+  for (const row of weekCalls || []) for (const id of new Set([row.author_id, ...parse(row.team_json, []).map((m) => m.id)])) bump(id, 'calls');
+  for (const row of weekRecords || []) for (const id of new Set([row.issued_by_id, ...(parse(row.fields_json, {})._team || []).map((m) => m.id)])) bump(id, 'records');
   return json({
     ok: true, members, openMessages, pendingAccreditations, formsWaiting, publicWaiting, testsToGrade,
     onDuty: onDuty.map((row) => ({ callsign: row.tag ? `${row.tag}-${row.number}` : '', name: row.full_name })),
+    week: (people || []).map((row) => ({ callsign: row.tag ? `${row.tag}-${row.number}` : '', name: row.full_name, ...tally.get(String(row.discord_id)) }))
+      .sort((x, y) => (y.calls + y.records) - (x.calls + x.records) || x.name.localeCompare(y.name, 'cs')),
   });
 }
 

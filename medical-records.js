@@ -453,7 +453,9 @@ export function createMedicalRecords(h) {
       if (!department) departmentId = '';
       else { departmentName = department.name_cs || department.name; fields._departmentEn = department.name; }
     }
-    return { kind, patientName, patientBirth, fields, departmentId, departmentName, departmentNameEn: fields._departmentEn || '', issuedByRole: line(input.issuedByRole, 120) };
+    // the call this report continues from (Zápisy výjezdů → Pokračovat lékařskou zprávou)
+    const callReportId = input.callReportId ? (await env.DB.prepare('SELECT id FROM call_reports WHERE id = ?1').bind(String(input.callReportId)).first().catch(() => null))?.id || '' : '';
+    return { kind, patientName, patientBirth, fields, departmentId, departmentName, departmentNameEn: fields._departmentEn || '', issuedByRole: line(input.issuedByRole, 120), callReportId };
   }
 
   // ---------- intranet API ----------
@@ -507,7 +509,8 @@ export function createMedicalRecords(h) {
       const row = await load(url.searchParams.get('id'));
       if (!row) return h.json({ ok: false, error: 'Záznam nenalezen.' }, 404);
       const record = view(row, env, request);
-      return h.json({ ok: true, record, html: sheetHtml(record, env, request), canEdit: mayChange(row) && !row.cancelled_at && await canIssue(env, session), canCancel: mayChange(row) && !row.cancelled_at, canDelete: h.isSuperAdmin(session) });
+      const call = row.call_report_id ? await env.DB.prepare('SELECT id, number FROM call_reports WHERE id = ?1').bind(row.call_report_id).first().catch(() => null) : null;
+      return h.json({ ok: true, record, callReport: call ? { id: call.id, number: call.number } : null, bonusExcluded: Boolean(row.bonus_excluded), html: sheetHtml(record, env, request), canEdit: mayChange(row) && !row.cancelled_at && await canIssue(env, session), canCancel: mayChange(row) && !row.cancelled_at, canDelete: h.isSuperAdmin(session) });
     }
     if (path === '/api/medical-records/preview' && method === 'POST') {
       if (!(await canIssue(env, session))) return h.json({ ok: false, error: 'Lékařské záznamy vystavují lékaři.' }, 403);
@@ -547,9 +550,9 @@ export function createMedicalRecords(h) {
         const code = newCode();
         try {
           await env.DB.prepare(`INSERT INTO medical_records (id, number, code, public_token, kind, patient_name, patient_birth, department_id, department_name, fields_json,
-              issued_by_id, issued_by_name, issued_by_role, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)`)
+              issued_by_id, issued_by_name, issued_by_role, created_at, updated_at, call_report_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15)`)
             .bind(id, number, code, token, draft.kind, draft.patientName, draft.patientBirth || null, draft.departmentId || null, draft.departmentName || null,
-              JSON.stringify(draft.fields), String(session.sub), name, role, at).run();
+              JSON.stringify(draft.fields), String(session.sub), name, role, at, draft.callReportId || null).run();
         } catch (error) {
           if (/UNIQUE/i.test(String(error?.message || error))) continue; // the number or the ID was just taken; try the next one
           throw error;

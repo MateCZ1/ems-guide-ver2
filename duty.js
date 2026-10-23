@@ -246,10 +246,10 @@ export function createDuty(h) {
       env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1').all(),
       env.DB.prepare('SELECT * FROM duty_bonus_runs WHERE period_start = ?1').bind(period.start).first(),
       // medical reports (incl. the older operation reports, now part of them); cancelled ones don't count
-      env.DB.prepare("SELECT issued_by_id, issued_by_name, fields_json, created_at FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2")
+      env.DB.prepare("SELECT issued_by_id, issued_by_name, fields_json, created_at FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND bonus_excluded = 0 AND created_at >= ?1 AND created_at < ?2")
         .bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all().catch(() => ({ results: [] })),
       // call reports (not the XABCDE guide's records); cancelled ones don't count
-      env.DB.prepare('SELECT author_id, author_name, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2')
+      env.DB.prepare('SELECT author_id, author_name, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND bonus_excluded = 0 AND created_at >= ?1 AND created_at < ?2')
         .bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all().catch(() => ({ results: [] })),
     ]);
     void from;
@@ -304,6 +304,52 @@ export function createDuty(h) {
       return { ...entry, records, calls: callsCount, name: member ? memberLabel(member) : entry.name, tag, coef, dutyAmount, recordAmount, callAmount, amount: dutyAmount + recordAmount + callAmount };
     }).sort((a, b) => b.amount - a.amount || b.minutes - a.minutes);
     return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total } : null };
+  }
+
+  // Every record of the period that pays a bonus, flagged when it looks off:
+  //   offduty — written while its author wasn't on duty (an hour after the end still counts),
+  //   thin    — a call without any survey, injury or care / a report with almost no text,
+  //   many    — more than MANY_PER_DAY records by one person on one day,
+  //   twin    — a call for the same patient within 45 minutes of another one.
+  const MANY_PER_DAY = 6;
+  async function recordReview(env, period) {
+    const from = `${h.addDaysYmd(period.start, -1)}T00:00:00.000Z`;
+    const to = `${h.addDaysYmd(period.end, 2)}T00:00:00.000Z`;
+    const [{ results: records }, { results: calls }, { results: shifts }] = await Promise.all([
+      env.DB.prepare("SELECT id, number, patient_name, issued_by_id, issued_by_name, fields_json, created_at, bonus_excluded, bonus_note FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2").bind(from, to).all().catch(() => ({ results: [] })),
+      env.DB.prepare('SELECT id, number, patient_name, author_id, author_name, team_json, answers_json, created_at, bonus_excluded, bonus_note FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2').bind(from, to).all().catch(() => ({ results: [] })),
+      env.DB.prepare('SELECT discord_id, started_at, ended_at FROM duty_shifts WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)').bind(`${h.addDaysYmd(period.start, -2)}T00:00:00.000Z`, to).all(),
+    ]);
+    const json = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
+    const inPeriod = (row) => { const day = pragueDay(row.created_at); return day >= period.start && day <= period.end; };
+    const items = [
+      ...(records || []).filter(inPeriod).map((row) => {
+        const fields = json(row.fields_json, {});
+        const text = Object.entries(fields).filter(([key, value]) => !key.startsWith('_') && typeof value === 'string').reduce((sum, [, value]) => sum + value.trim().length, 0);
+        return { kind: 'record', id: row.id, number: row.number, patient: row.patient_name, authorId: String(row.issued_by_id), authorName: row.issued_by_name, crew: 1 + (fields._team || []).length, createdAt: row.created_at, excluded: Boolean(row.bonus_excluded), note: row.bonus_note || '', thin: text < 150 };
+      }),
+      ...(calls || []).filter(inPeriod).map((row) => {
+        const a = json(row.answers_json, {});
+        const empty = !Object.keys(a.survey || {}).length && !(a.injuries || []).length && !(a.care || []).length && !(a.meds || []).length;
+        return { kind: 'call', id: row.id, number: row.number, patient: row.patient_name, authorId: String(row.author_id), authorName: row.author_name, crew: 1 + json(row.team_json, []).length, createdAt: row.created_at, excluded: Boolean(row.bonus_excluded), note: row.bonus_note || '', thin: empty };
+      }),
+    ].sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)));
+    const shiftsBy = new Map();
+    for (const shift of (shifts || [])) { if (!shiftsBy.has(shift.discord_id)) shiftsBy.set(shift.discord_id, []); shiftsBy.get(shift.discord_id).push(shift); }
+    const onDuty = (id, at) => (shiftsBy.get(id) || []).some((shift) => shift.started_at <= at && (!shift.ended_at || Date.parse(shift.ended_at) + HOUR >= Date.parse(at)));
+    const perDay = new Map();
+    for (const item of items) { const key = `${item.authorId}|${pragueDay(item.createdAt)}`; perDay.set(key, (perDay.get(key) || 0) + 1); }
+    const fold = (text) => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    for (const item of items) {
+      item.flags = [];
+      if (!onDuty(item.authorId, item.createdAt)) item.flags.push({ key: 'offduty', label: 'mimo službu' });
+      if (item.thin) item.flags.push({ key: 'thin', label: item.kind === 'call' ? 'bez vyšetření a ošetření' : 'skoro bez textu' });
+      const sameDay = perDay.get(`${item.authorId}|${pragueDay(item.createdAt)}`);
+      if (sameDay > MANY_PER_DAY) item.flags.push({ key: 'many', label: `${sameDay} zápisů za den` });
+      if (item.kind === 'call' && item.patient && items.some((other) => other !== item && other.kind === 'call' && fold(other.patient) === fold(item.patient) && Math.abs(Date.parse(other.createdAt) - Date.parse(item.createdAt)) < 45 * MINUTE)) item.flags.push({ key: 'twin', label: 'stejný pacient do 45 min' });
+      delete item.thin;
+    }
+    return { items, flagged: items.filter((item) => item.flags.length && !item.excluded).length, excluded: items.filter((item) => item.excluded).length };
   }
 
   // "Období 05.10.–18.10.: služba 12 h 30 min ($450) + 4 lékařské zprávy ($200)"
@@ -449,6 +495,24 @@ export function createDuty(h) {
         shifts: (shifts || []).filter((row) => { const day = pragueDay(row.started_at); return day >= period.start && day <= period.end; }).map(shiftJson),
         settings: { ...settings }, canConfigure: h.isSuperAdmin(session), ranks: (tags || []).map((row) => row.tag),
       });
+    }
+    // ----- Kontrola zápisů: records that pay a bonus, with what looks off -----
+    if (path === '/api/admin/duty/records' && method === 'GET') {
+      const asked = url.searchParams.get('period');
+      const period = periodOf(settings, h.isYmd(asked) ? asked : h.pragueDate());
+      return h.json({ ok: true, period, prev: h.addDaysYmd(period.start, -1), next: h.addDaysYmd(period.end, 1), current: periodOf(settings, h.pragueDate()).start === period.start, ...await recordReview(env, period) });
+    }
+    if (path === '/api/admin/duty/exclude' && method === 'POST') {
+      const input = await readJson(request);
+      const table = input.kind === 'call' ? 'call_reports' : input.kind === 'record' ? 'medical_records' : '';
+      if (!table) return h.json({ ok: false, error: 'Neznámý druh zápisu.' }, 400);
+      const row = await env.DB.prepare(`SELECT id, number FROM ${table} WHERE id = ?1`).bind(String(input.id || '')).first();
+      if (!row) return h.json({ ok: false, error: 'Zápis nenalezen.' }, 404);
+      const excluded = input.excluded === true;
+      const note = excluded ? `${String(input.note || '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'bez udání důvodu'} (${session.displayName || 'vedení'}, ${pragueDay(nowIso())})` : null;
+      await env.DB.prepare(`UPDATE ${table} SET bonus_excluded = ?2, bonus_note = ?3 WHERE id = ?1`).bind(row.id, excluded ? 1 : 0, note).run();
+      await h.logActivity(env, session, excluded ? 'duty.record_exclude' : 'duty.record_include', `${row.number}${excluded ? ` — ${note}` : ''}`, { id: row.id });
+      return h.json({ ok: true });
     }
     if (path === '/api/admin/duty/review' && method === 'POST') {
       const input = await readJson(request);

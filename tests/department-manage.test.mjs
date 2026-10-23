@@ -17,5 +17,9 @@ test('správa oddělení: chief vidí, co čeká; člen dostane 403', async () =
   assert.equal(res.body.openMessages, 1);
   assert.equal(res.body.pendingAccreditations, 1);
   assert.equal(res.body.members, 1);
+  assert.deepEqual(res.body.week.map((m) => [m.calls, m.records]), [[0, 0]], 'člen bez zápisů za 7 dní');
   assert.equal((await call(ctx, member, 'GET', '/api/department/manage?departmentId=ems')).status, 403);
+  const written = await call(ctx, member, 'POST', '/api/call-reports', { patientName: 'Pat', location: 'Davis', occurredAt: now.slice(0, 16), answers: { reason: 'fall', outcome: 'scene' } });
+  assert.equal(written.status, 200, JSON.stringify(written.body));
+  assert.deepEqual((await call(ctx, admin, 'GET', '/api/department/manage?departmentId=ems')).body.week.map((m) => [m.calls, m.records]), [[1, 0]]);
 });
