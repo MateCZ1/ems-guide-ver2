@@ -930,3 +930,17 @@ h1 .ph-dept-en { font-size: 16px; }
 :root[data-look] .ph-site .ph-team-lead figcaption span, :root[data-look] .ph-site .ph-team-head small, :root[data-look] .ph-site .ph-team li small { color: var(--g-muted); }
 :root[data-look] .ph-site .ph-team li > span { color: var(--g-ink-2); }
 :root[data-look] .ph-site .ph-team-head { border-top-color: var(--g-hairline); }
+
+/* Veřejný web → Lidé: tituly zaměstnanců (jen super admin) */
+.pw-titles .pw-card-head small { color: var(--g-muted, var(--muted)); font-size: 12px; }
+.pw-title-list { display: grid; gap: 6px; margin-top: 10px; }
+.pw-title-row { display: grid; grid-template-columns: minmax(150px, 1.4fr) minmax(80px, .8fr) minmax(70px, .7fr) auto; grid-template-areas: "who before after save" "who preview preview preview"; align-items: center; gap: 4px 8px; padding: 8px 10px; border-radius: 14px; background: var(--g-hover, rgba(127, 127, 127, .08)); }
+.pw-title-row[hidden] { display: none; }
+.pw-title-who { grid-area: who; display: grid; min-width: 0; }
+.pw-title-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-title-who small { color: var(--g-muted, var(--muted)); font-size: 12px; }
+.pw-title-row [name="before"] { grid-area: before; min-width: 0; }
+.pw-title-row [name="after"] { grid-area: after; min-width: 0; }
+.pw-title-row button { grid-area: save; }
+.pw-title-preview { grid-area: preview; color: var(--g-muted, var(--muted)); font-size: 12px; }
+@media (max-width: 560px) { .pw-title-row { grid-template-columns: 1fr 1fr auto; grid-template-areas: "who who who" "before after save" "preview preview preview"; } }

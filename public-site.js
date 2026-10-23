@@ -219,6 +219,28 @@ ${head}</head><body class="ph-site">
     return (discordId, personName) => staff.get(String(discordId || '')) || staff.get(idByName.get(personKey(personName)) || '') || '';
   }
 
+  // academic titles (set by a super admin, public website only): "MUDr. Jan Novák, Ph.D."
+  async function personTitles(env) {
+    const [{ results: titles }, { results: roster }] = await Promise.all([
+      env.DB.prepare('SELECT discord_id, title_before, title_after FROM person_titles').all().catch(() => ({ results: [] })),
+      env.DB.prepare('SELECT discord_id, full_name FROM roster_members WHERE active = 1').all(),
+    ]);
+    const byId = new Map((titles || []).map((row) => [String(row.discord_id), row]));
+    const idByName = new Map();
+    for (const row of roster || []) if (!idByName.has(personKey(row.full_name))) idByName.set(personKey(row.full_name), String(row.discord_id));
+    return (discordId, personName) => {
+      const t = byId.get(String(discordId || '')) || byId.get(idByName.get(personKey(personName)) || '');
+      return titledName(personName, t?.title_before, t?.title_after);
+    };
+  }
+  function titledName(name, before, after) {
+    let text = String(name || '').trim();
+    // a name typed by hand on "Vedení" may already carry the title
+    if (before && !text.startsWith(`${before} `)) text = `${before} ${text}`;
+    if (after && !text.endsWith(after)) text = `${text}, ${after}`;
+    return text;
+  }
+
   async function publicDepartments(env) {
     const [{ results: departments }, { results: settings }, { results: chiefs }, { results: counts }, photos] = await Promise.all([
       env.DB.prepare('SELECT id, name, sort_order, logo_key, logo_updated_at FROM roster_departments ORDER BY sort_order ASC, name ASC').all(),
@@ -227,12 +249,13 @@ ${head}</head><body class="ph-site">
       env.DB.prepare('SELECT d.department_id, COUNT(*) AS n FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 GROUP BY d.department_id').all(),
       personPhotos(env),
     ]);
+    const titled = await personTitles(env);
     const bySetting = new Map((settings || []).map((row) => [row.department_id, row]));
     const chiefOf = new Map(); const chiefIdOf = new Map();
     for (const row of (chiefs || [])) if (!chiefOf.has(row.department_id)) { chiefOf.set(row.department_id, row.full_name); chiefIdOf.set(row.department_id, row.discord_id); }
     const chiefPhotoOf = (id) => (chiefOf.has(id) ? photos(chiefIdOf.get(id), chiefOf.get(id)) : '');
     const countOf = new Map((counts || []).map((row) => [row.department_id, row.n]));
-    return (departments || []).map((d) => ({ id: d.id, name: bySetting.get(d.id)?.name_cs || d.name, nameEn: bySetting.get(d.id)?.name_cs ? d.name : '', nameCs: bySetting.get(d.id)?.name_cs || '', visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', chiefPhoto: chiefPhotoOf(d.id), members: countOf.get(d.id) || 0,
+    return (departments || []).map((d) => ({ id: d.id, name: bySetting.get(d.id)?.name_cs || d.name, nameEn: bySetting.get(d.id)?.name_cs ? d.name : '', nameCs: bySetting.get(d.id)?.name_cs || '', visible: bySetting.has(d.id) ? Boolean(bySetting.get(d.id).visible) : true, description: bySetting.get(d.id)?.description || '', summary: bySetting.get(d.id)?.summary || '', photoKey: bySetting.get(d.id)?.photo_key || '', chief: chiefOf.get(d.id) || '', chiefTitled: chiefOf.has(d.id) ? titled(chiefIdOf.get(d.id), chiefOf.get(d.id)) : '', chiefPhoto: chiefPhotoOf(d.id), members: countOf.get(d.id) || 0,
       // the logo the Chief set in the intranet; the version in the URL lets browsers keep it for good
       logoUrl: d.logo_key ? `/oddeleni/${encodeURIComponent(d.id)}/logo?v=${encodeURIComponent(d.logo_updated_at || '')}` : '' }));
   }
@@ -281,7 +304,7 @@ ${head}</head><body class="ph-site">
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
   };
   const deptMark = (d) => (d.logoUrl ? `<span class="ph-dept-ico has-logo"><img src="${esc(d.logoUrl)}" alt="" width="52" height="52" loading="lazy"></span>` : `<span class="ph-dept-ico">${deptIcon(d.name)}</span>`);
-  const chiefLine = (d) => `<div class="ph-dept-chief${d.chiefPhoto ? ' has-photo' : ''}">${d.chiefPhoto ? `<img class="ph-chief-photo" src="${esc(d.chiefPhoto)}" alt="" width="64" height="64" loading="lazy">` : ''}<p><span>Vedoucí oddělení</span>${esc(d.chief)}</p></div>`;
+  const chiefLine = (d) => `<div class="ph-dept-chief${d.chiefPhoto ? ' has-photo' : ''}">${d.chiefPhoto ? `<img class="ph-chief-photo" src="${esc(d.chiefPhoto)}" alt="" width="64" height="64" loading="lazy">` : ''}<p><span>Vedoucí oddělení</span>${esc(d.chiefTitled || d.chief)}</p></div>`;
   const deptCard = (d, full = false) => `<article class="ph-card ph-dept">
     ${deptMark(d)}
     <h3><a class="ph-dept-link" href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a>${d.nameEn ? `<small class="ph-dept-en">${esc(d.nameEn)}</small>` : ''}</h3>
@@ -406,12 +429,13 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   // the department's people on its page: the Chief large on top, everyone else
   // smaller underneath (Chiefs first, then by name), photos from the staff photo database
   async function departmentTeam(env, departmentId) {
-    const [{ results }, photos] = await Promise.all([
+    const [{ results }, photos, titled] = await Promise.all([
       env.DB.prepare('SELECT m.discord_id, m.full_name, d.is_chief FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.department_id = ?1').bind(departmentId).all(),
       personPhotos(env),
+      personTitles(env),
     ]);
     return (results || [])
-      .map((row) => ({ name: row.full_name, chief: Boolean(row.is_chief), photo: photos(row.discord_id, row.full_name) }))
+      .map((row) => ({ name: row.full_name, title: titled(row.discord_id, row.full_name), chief: Boolean(row.is_chief), photo: photos(row.discord_id, row.full_name) }))
       .sort((a, b) => (b.chief - a.chief) || a.name.localeCompare(b.name, 'cs'));
   }
   const personPhoto = (person, cls) => (person.photo
@@ -421,9 +445,9 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const [lead, ...rest] = team[0].chief ? team : [null, ...team];
     const count = team.length;
     return `<div class="ph-card ph-dept-side ph-dept-team">
-      ${lead ? `<figure class="ph-team-lead">${personPhoto(lead, 'ph-team-lead-photo')}<figcaption><span>Vedoucí oddělení</span><b>${esc(lead.name)}</b></figcaption></figure>` : ''}
+      ${lead ? `<figure class="ph-team-lead">${personPhoto(lead, 'ph-team-lead-photo')}<figcaption><span>Vedoucí oddělení</span><b>${esc(lead.title)}</b></figcaption></figure>` : ''}
       ${rest.length ? `<div class="ph-team-head"><span>Tým oddělení</span><small>${count} ${count === 1 ? 'člověk' : count < 5 ? 'lidé' : 'lidí'}</small></div>
-      <ul class="ph-team">${rest.map((person) => `<li>${personPhoto(person, 'ph-team-photo')}<span>${esc(person.name)}${person.chief ? '<small>Vedoucí</small>' : ''}</span></li>`).join('')}</ul>` : ''}
+      <ul class="ph-team">${rest.map((person) => `<li>${personPhoto(person, 'ph-team-photo')}<span>${esc(person.title)}${person.chief ? '<small>Vedoucí</small>' : ''}</span></li>`).join('')}</ul>` : ''}
     </div>`;
   }
 
@@ -963,7 +987,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
 
   async function leadershipPage(env) {
     const settings = await loadSettings(env);
-    const people = await leaders(env);
+    const [rows, titled] = await Promise.all([leaders(env), personTitles(env)]);
+    const people = rows.map((row) => ({ ...row, name: titled(row.discord_id, row.name) }));
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">O nemocnici</p><h1>Vedení nemocnice</h1><p class="ph-lead">Lidé, kteří odpovídají za chod nemocnice, kvalitu péče a za tým, který se o vás stará.</p></div></section>
 <section class="ph-section"><div class="ph-wrap">
   ${people.length ? `<div class="ph-grid four">${people.map(person).join('')}</div>` : '<p class="ph-muted">Seznam vedení připravujeme.</p>'}
@@ -1520,6 +1545,27 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return h.json({ ok: true, url: media(key) });
   }
 
+  // titles are for the super admin only (the website is the only place they show)
+  const TITLE_MAX = 40;
+  async function titlesApi(request, env, session, method) {
+    if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Tituly upravuje jen super admin.' }, 403);
+    if (method === 'GET') {
+      const { results } = await env.DB.prepare('SELECT m.discord_id, m.tag, m.number, m.full_name, t.title_before, t.title_after FROM roster_members m LEFT JOIN person_titles t ON t.discord_id = m.discord_id WHERE m.active = 1 ORDER BY m.full_name COLLATE NOCASE').all();
+      return h.json({ ok: true, people: (results || []).map((row) => ({ discordId: String(row.discord_id), callsign: row.tag ? `${row.tag}-${row.number}` : '', name: row.full_name, before: row.title_before || '', after: row.title_after || '' })) });
+    }
+    if (method !== 'POST') return h.json({ ok: false, error: 'Nepodporovaná metoda.' }, 405);
+    const body = await request.json().catch(() => ({}));
+    const discordId = String(body.discordId || '');
+    const clean = (value) => String(value || '').replace(/[<>"]/g, '').replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX);
+    const before = clean(body.before); const after = clean(body.after).replace(/^,\s*/, '');
+    const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
+    if (!member) return h.json({ ok: false, error: 'Zaměstnanec nenalezen.' }, 404);
+    if (!before && !after) await env.DB.prepare('DELETE FROM person_titles WHERE discord_id = ?1').bind(discordId).run();
+    else await env.DB.prepare('INSERT INTO person_titles (discord_id, title_before, title_after, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(discord_id) DO UPDATE SET title_before = ?2, title_after = ?3, updated_at = ?4, updated_by_name = ?5')
+      .bind(discordId, before, after, new Date().toISOString(), session.displayName || null).run();
+    return h.json({ ok: true, before, after, display: titledName(member.full_name, before, after) });
+  }
+
   async function saveLeader(request, env, session, method) {
     const input = await body(request);
     if (method === 'DELETE') {
@@ -1806,6 +1852,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (p === '/api/admin/public/image' && m === 'POST') return uploadImage(request, env, session);
     if (p === '/api/admin/public/leaders' && ['POST', 'DELETE'].includes(m)) return saveLeader(request, env, session, m);
     if (p === '/api/admin/public/departments' && m === 'POST') return saveDepartment(request, env);
+    if (p === '/api/admin/public/titles') return titlesApi(request, env, session, m);
     if (p === '/api/admin/public/positions' && ['POST', 'DELETE'].includes(m)) return savePosition(request, env, session, m);
     const inbox = p.match(/^\/api\/admin\/public\/(applications|complaints|messages)$/);
     if (inbox && m === 'GET') return listInbox(env, inbox[1]);

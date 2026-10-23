@@ -10457,6 +10457,59 @@
       postJson('/api/admin/public/departments', { id: form.dataset.pwDept, visible: form.elements.visible.checked, nameCs: form.elements.nameCs.value, summary: form.elements.summary.value }).then(() => showToast('Uloženo.')).catch(pwFail);
     });
     pwBindUploads(list);
+    if (state.isSuperAdmin) await renderPublicTitles(list);
+  }
+
+  // --- tituly (jen super admin, ukazují se jen na veřejném webu) ---
+  const TITLES_BEFORE = ['Bc.', 'BcA.', 'Mgr.', 'MgA.', 'Ing.', 'MUDr.', 'MDDr.', 'MVDr.', 'PharmDr.', 'PhDr.', 'RNDr.', 'JUDr.', 'doc. MUDr.', 'prof. MUDr.'];
+  const TITLES_AFTER = ['Ph.D.', 'DiS.', 'CSc.', 'MBA', 'LL.M.', 'MPH'];
+  async function renderPublicTitles(list) {
+    const card = document.createElement('section');
+    card.className = 'pw-card pw-titles';
+    // right under Vedení nemocnice, before the long list of departments
+    const first = $('.pw-card', list);
+    if (first) first.after(card); else list.appendChild(card);
+    let people = [];
+    try {
+      const response = await fetch('/api/admin/public/titles', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst tituly.');
+      people = data.people;
+    } catch (error) { card.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const preview = (name, before, after) => `${before ? `${before} ` : ''}${name}${after ? `, ${after}` : ''}`;
+    card.innerHTML = `
+      <div class="pw-card-head"><h3>Tituly zaměstnanců</h3><small class="pw-only-super">jen super admin</small></div>
+      <p class="edit-note">Akademické tituly se ukazují jen na veřejném webu — u vedoucího a týmu na stránce oddělení a na stránce Vedení (v intranetu ne). Titul <b>před jménem</b> (např. MUDr.) a <b>za jménem</b> (např. Ph.D.) se vypíše jako „MUDr. Jan Novák, Ph.D.“. Prázdná pole titul odeberou.</p>
+      <datalist id="titlesBefore">${TITLES_BEFORE.map((t) => `<option value="${t}">`).join('')}</datalist>
+      <datalist id="titlesAfter">${TITLES_AFTER.map((t) => `<option value="${t}">`).join('')}</datalist>
+      <input type="search" class="pw-search" id="pwTitlesSearch" placeholder="Hledat zaměstnance…" aria-label="Hledat zaměstnance">
+      <label class="pw-check"><input type="checkbox" id="pwTitlesOnly"> Jen lidé s titulem</label>
+      <div class="pw-list pw-title-list">${people.map((m) => `
+        <form class="pw-title-row" data-pw-title="${escapeHtml(m.discordId)}" data-name="${escapeHtml(m.name)}" data-search="${escapeHtml(`${m.callsign} ${m.name}`.toLocaleLowerCase('cs'))}" data-has="${m.before || m.after ? '1' : ''}">
+          <div class="pw-title-who"><b>${escapeHtml(m.name)}</b><small>${escapeHtml(m.callsign)}</small></div>
+          <input name="before" maxlength="40" list="titlesBefore" value="${escapeHtml(m.before)}" placeholder="před" aria-label="Titul před jménem — ${escapeHtml(m.name)}">
+          <input name="after" maxlength="40" list="titlesAfter" value="${escapeHtml(m.after)}" placeholder="za" aria-label="Titul za jménem — ${escapeHtml(m.name)}">
+          <button type="submit" class="btn ghost small">Uložit</button>
+          <span class="pw-title-preview">${escapeHtml(preview(m.name, m.before, m.after))}</span>
+        </form>`).join('') || '<div class="empty-card">V sestavě nikdo není.</div>'}</div>`;
+    const filter = () => {
+      const query = $('#pwTitlesSearch', card).value.trim().toLocaleLowerCase('cs');
+      const only = $('#pwTitlesOnly', card).checked;
+      $$('.pw-title-row', card).forEach((row) => { row.hidden = (query && !row.dataset.search.includes(query)) || (only && !row.dataset.has); });
+    };
+    $('#pwTitlesSearch', card).oninput = filter;
+    $('#pwTitlesOnly', card).onchange = filter;
+    $$('.pw-title-row', card).forEach((form) => {
+      const f = form.elements;
+      const show = () => { $('.pw-title-preview', form).textContent = preview(form.dataset.name, f.before.value.trim(), f.after.value.trim().replace(/^,\s*/, '')); };
+      f.before.oninput = show; f.after.oninput = show;
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        postJson('/api/admin/public/titles', { discordId: form.dataset.pwTitle, before: f.before.value, after: f.after.value })
+          .then((result) => { f.before.value = result.before; f.after.value = result.after; form.dataset.has = result.before || result.after ? '1' : ''; show(); showToast(result.before || result.after ? 'Titul uložen.' : 'Titul odebrán.'); })
+          .catch(pwFail);
+      };
+    });
   }
 
   // --- volná místa ---
