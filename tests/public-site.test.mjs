@@ -101,9 +101,9 @@ test('stížnost na zaměstnance: propojí se se seznamem, správce ji zapíše 
 test('aktuality: koncept na webu není, zveřejněný článek ano; vedení a oddělení podle správy', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);
-  const draft = (await call(ctx, admin, 'POST', '/api/admin/public/news', { title: 'Den otevřených dveří', body: 'V sobotu otevíráme **dveře** veřejnosti.', published: false })).body;
+  const draft = (await call(ctx, admin, 'POST', '/api/newsroom', { title: 'Den otevřených dveří', body: 'V sobotu otevíráme **dveře** veřejnosti.', action: 'draft' })).body;
   assert.equal((await visit(ctx, `/aktuality/${draft.slug}`)).status, 404);
-  await call(ctx, admin, 'POST', '/api/admin/public/news', { id: draft.id, title: 'Den otevřených dveří', body: 'V sobotu otevíráme **dveře** veřejnosti.', published: true });
+  await call(ctx, admin, 'POST', '/api/newsroom', { id: draft.id, title: 'Den otevřených dveří', body: 'V sobotu otevíráme **dveře** veřejnosti.', action: 'publish' });
   const article = await visit(ctx, `/aktuality/${draft.slug}`);
   assert.equal(article.status, 200);
   assert.match(article.text, /<strong>dveře<\/strong>/);

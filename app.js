@@ -216,7 +216,7 @@
       .trim();
   }
 
-  const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "contrast": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 3.5v17a8.5 8.5 0 0 0 0-17z\" fill=\"currentColor\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
+  const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
   ICON_PATHS.lock = '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>';
   ICON_PATHS.globe = '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5z"/>';
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
@@ -10025,8 +10025,6 @@
   const dutyDate = (iso) => new Date(iso).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' });
   const dutyHours = (minutes) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
   const dutyElapsed = (iso) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
-  // <input type="datetime-local"> works in local time; the API in ISO
-  const fromLocalInput = (value) => (value ? new Date(value).toISOString() : '');
   const DUTY_REASON = { manual: 'ukončeno', earlier: 'ukončeno zpětně', discord: 'ukončeno na Discordu', timeout: 'bez odpovědi na kontrolu', max: 'překročena max. délka', admin: 'ukončilo vedení', replaced: 'nahrazeno' };
   const DUTY_REVIEW = { pending: ['Čeká na schválení', 'warn'], approved: ['Schváleno', 'ok'], rejected: ['Nezapočítáno', 'bad'] };
 
@@ -12450,14 +12448,14 @@
   // home, each holding pages. The home also shows the widgets the Chief picked.
   let departmentPageCache = null;
 
-  const DEPARTMENT_WIDGETS = [
-    { key: 'announcement', label: 'Oznámení oddělení', icon: 'megaphone' },
-    { key: 'members', label: 'Členové', icon: 'users' },
-    { key: 'recent', label: 'Naposledy upraveno', icon: 'clock' },
-    { key: 'recruitment', label: 'Nábor', icon: 'plus' },
-    { key: 'chief', label: 'Kontakt na chiefa', icon: 'user' },
-    { key: 'links', label: 'Rychlé odkazy', icon: 'star' },
-    { key: 'files', label: 'Nové soubory', icon: 'folder' },
+  // the blocks a Chief can put on the department home (Správa → Vzhled přehledu);
+  // stored keys outside this list ('announcement', 'chief' from before) are ignored
+  const DEPT_BLOCKS = [
+    { key: 'members', label: 'Členové', icon: 'users', desc: 'Prvních 8 lidí z oddělení, chief a zástupci nahoře.' },
+    { key: 'recent', label: 'Naposledy upraveno', icon: 'clock', desc: 'Pět stránek, které se naposledy měnily.' },
+    { key: 'links', label: 'Rychlé odkazy', icon: 'star', desc: 'Stránky, které připneš níž — nejvýš 8.' },
+    { key: 'recruitment', label: 'Nábor', icon: 'plus', desc: 'Inzeráty oddělení z Nástěnky a čekající žádosti.' },
+    { key: 'files', label: 'Nové soubory', icon: 'folder', desc: 'Pět naposledy nahraných příloh ze sekcí.' },
   ];
 
   function czechCount(count, one, few, many) {
@@ -12620,10 +12618,6 @@
   // ----- department home: widgets + section tiles -----
   function departmentWidgetBody(key) {
     const { department, members, recruitment, canEdit } = departmentPageCache;
-    if (key === 'announcement') {
-      if (department.announcement) return `<div class="dept-widget-text">${markdownToHtml(department.announcement, 'dept-announcement')}</div>`;
-      return canEdit ? '<p class="dept-widget-empty">Zatím bez oznámení — napíšeš ho ve Správě → Vzhled přehledu.</p>' : null;
-    }
     if (key === 'members') {
       if (!members.length) return '<p class="dept-widget-empty">Zatím tu nikdo není.</p>';
       const shown = members.slice(0, 8);
@@ -12643,12 +12637,6 @@
         : '<p class="dept-widget-empty">Oddělení teď nenabírá.</p>'}
         ${pending !== null && pending !== undefined ? `<a class="dept-widget-pending" href="#board">Čekající žádosti o akreditaci <span class="dept-chip">${pending}</span></a>` : ''}`;
     }
-    if (key === 'chief') {
-      const chief = members.find((member) => member.isChief);
-      if (!chief) return '<p class="dept-widget-empty">Oddělení zatím nemá chiefa.</p>';
-      return `<p class="dept-widget-contact"><b>${escapeHtml(chief.fullName)}</b><small>${escapeHtml(chief.callsign)}</small></p>
-        <p class="dept-widget-contact-line">${icon('phone')}${chief.phone ? escapeHtml(chief.phone) : '<span class="dept-widget-empty">telefon nezadán</span>'}</p>`;
-    }
     if (key === 'links') {
       const pages = department.pinned.map((id) => departmentPageCache.sections.find((node) => node.id === id)).filter(Boolean);
       if (!pages.length) return canEdit ? '<p class="dept-widget-empty">Žádné připnuté stránky — vybereš je ve Správě → Vzhled přehledu.</p>' : null;
@@ -12665,22 +12653,13 @@
     return null;
   }
 
-  function departmentWidgetsHtml() {
-    return departmentPageCache.department.widgets.map((key) => {
-      const meta = DEPARTMENT_WIDGETS.find((widget) => widget.key === key);
-      const body = meta ? departmentWidgetBody(key) : null;
-      if (body === null) return '';
-      return `<section class="dept-widget dept-widget-${key}"><h3>${icon(meta.icon)}${meta.label}</h3>${body}</section>`;
-    }).join('');
-  }
-
   function renderDepartmentHome() {
     const { department } = departmentPageCache;
     document.title = `${department.name} · EMS Internal System`;
     const tree = departmentTree();
-    // announcement text sits in the hero and the Chief has a card — the other widgets stay below
-    const widgets = department.widgets.filter((key) => !['announcement', 'chief'].includes(key)).map((key) => {
-      const meta = DEPARTMENT_WIDGETS.find((widget) => widget.key === key);
+    // the pinned note sits in the hero; the blocks the Chief picked stay below
+    const widgets = department.widgets.map((key) => {
+      const meta = DEPT_BLOCKS.find((block) => block.key === key);
       const body = meta ? departmentWidgetBody(key) : null;
       return body === null ? '' : `<section class="dept-widget dept-widget-${key}"><h3>${icon(meta.icon)}${meta.label}</h3>${body}</section>`;
     }).join('');
@@ -15246,13 +15225,6 @@
   // Chief picks widgets (on/off + order), the announcement and pinned pages.
   // Správa oddělení → Vzhled přehledu: how the department home looks to its members.
   // Every change shows in the preview at once; nothing is saved until "Uložit".
-  const DEPT_BLOCKS = [
-    { key: 'members', label: 'Členové', icon: 'users', desc: 'Prvních 8 lidí z oddělení, chief a zástupci nahoře.' },
-    { key: 'recent', label: 'Naposledy upraveno', icon: 'clock', desc: 'Pět stránek, které se naposledy měnily.' },
-    { key: 'links', label: 'Rychlé odkazy', icon: 'star', desc: 'Stránky, které připneš níž — nejvýš 8.' },
-    { key: 'recruitment', label: 'Nábor', icon: 'plus', desc: 'Inzeráty oddělení z Nástěnky a čekající žádosti.' },
-    { key: 'files', label: 'Nové soubory', icon: 'folder', desc: 'Pět naposledy nahraných příloh ze sekcí.' },
-  ];
   function renderDepartmentSettingsPage() {
     const { department, canEdit, id } = departmentPageCache;
     if (!canEdit) { location.hash = departmentHref(null).slice(1); return; }

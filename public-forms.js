@@ -15,7 +15,6 @@ export const QUESTION_TYPES = {
   consent: 'Souhlas',        // one checkbox: "I confirm the information is complete and true"
   section: 'Sekce',
 };
-export const CONSENT_DEFAULT = 'Potvrzuji, že jsem v dotazníku uvedl/a úplné a pravdivé informace.';
 const CONSENT_VALUE = 'Souhlasím';
 const CHOICE_TYPES = new Set(['radio', 'checkbox', 'dropdown']);
 export const RESPONSE_STATUS = { new: 'Nová', progress: 'Řeší se', done: 'Vyřízená', rejected: 'Zamítnutá' };

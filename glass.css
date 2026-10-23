@@ -650,7 +650,7 @@
 
 /* úvod: bez tmavého pozadí, EKG za sklem */
 :root[data-look] .ph-site .ph-hero { color: var(--g-ink); background: none; overflow: visible; }
-:root[data-look] .ph-site .ph-hero::before, :root[data-look] .ph-site .ph-ecg { display: none; }
+:root[data-look] .ph-site .ph-hero::before { display: none; }
 :root[data-look] .ph-site .ph-hero.has-photo { background: linear-gradient(100deg, color-mix(in srgb, var(--g-base) 94%, transparent) 0%, color-mix(in srgb, var(--g-base) 70%, transparent) 50%, transparent 100%), var(--hero) center / cover no-repeat; border-radius: var(--g-r-xl); overflow: hidden; }
 :root[data-look] .ph-site .ph-hero h1 { color: var(--g-ink); }
 :root[data-look] .ph-site .ph-hero .ph-lead { color: var(--g-ink-2); }
@@ -1001,7 +1001,6 @@ h1 .ph-dept-en { font-size: 16px; }
 .mr-preset { border-color: color-mix(in srgb, var(--g-accent, #3b82f6) 45%, transparent) !important; background: color-mix(in srgb, var(--g-accent, #3b82f6) 8%, transparent); }
 .mr-preset .ct-actions { margin-top: 8px; }
 .mr-preset-hint { margin: 0 0 8px; font-size: 12.5px; color: var(--g-muted, var(--muted)); }
-#mrPresetParams:empty { display: none; }
 .mr-checks .pw-check { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .mr-checks .pw-check input { flex: none; width: 16px; height: 16px; min-width: 0; margin: 0; padding: 0; }
 #mrPresetEntries { display: grid; gap: 10px; }

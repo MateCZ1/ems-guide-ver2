@@ -137,7 +137,7 @@ h1, h2, h3 { font-family: var(--display); letter-spacing: -.025em; font-weight: 
 .sidebar .nav-link { border-radius: 12px; font-weight: 600; }
 .sidebar .nav-link.active { color: #fff; background: rgba(255, 255, 255, .12); box-shadow: inset 3px 0 0 #7fe3d8; }
 .sidebar .nav-sublink.active { color: #fff; background: rgba(255, 255, 255, .1); }
-.sidebar .nav-heading, .sidebar .nav-label, .sidebar .nav-sub-heading { color: rgba(255, 255, 255, .42); }
+.sidebar .nav-heading, .sidebar .nav-label { color: rgba(255, 255, 255, .42); }
 .sidebar .sidebar-search { border-color: rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .07); color: rgba(255, 255, 255, .7); }
 .sidebar .sidebar-search-icon { color: #7fe3d8; }
 .sidebar kbd { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .16); color: rgba(255, 255, 255, .7); }
@@ -165,8 +165,7 @@ h1, h2, h3 { font-family: var(--display); letter-spacing: -.025em; font-weight: 
 .special-head p { color: var(--muted); font-size: 16.5px; }
 
 /* ---------- karty: bílé s měkkým stínem ---------- */
-.content-block, .empty-card, .pw-card, .pw-item, .pw-row, .discipline-item, .roster-row, .guide-roles div, .perm-wrap,
-.home-card, .dash-card, .dept-card, .vehicle-card, .calendar-event, .admin-card, .bot-settings-group, .stat-card, .widget, .dept-widget, .profile-card,
+.content-block, .empty-card, .pw-card, .pw-item, .pw-row, .discipline-item, .roster-row, .guide-roles div, .perm-wrap, .dash-card, .dept-card, .vehicle-card, .bot-settings-group, .widget, .dept-widget,
 [class$="-card"]:not(.ph-card):not(.empty-card) {
   box-shadow: var(--u-card-shadow);
 }
@@ -248,8 +247,6 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
 .home-today::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(rgba(255, 255, 255, .14) 1px, transparent 1px); background-size: 24px 24px; -webkit-mask-image: radial-gradient(ellipse at 80% 0%, #000, transparent 70%); mask-image: radial-gradient(ellipse at 80% 0%, #000, transparent 70%); }
 .home-today .today-ecg { top: 14px; height: 120px; }
 .home-today .today-ecg polyline { stroke: #7fe3d8; }
-.home-today .today-ecg-base { opacity: .14; }
-.home-today .today-ecg-trace { opacity: .75 !important; filter: drop-shadow(0 0 6px #7fe3d8) !important; }
 .today-hello h1 { color: #fff; font-size: clamp(32px, 4.4vw, 52px); }
 .today-hello p { color: rgba(255, 255, 255, .72); font-size: 15px; }
 .home-today .today-grid { margin-top: 22px; gap: 18px; }
@@ -273,8 +270,8 @@ a:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, va
 
 /* --- cards: lift on hover --- */
 .roster-row, .pw-row, .pw-item, .bot-settings-group, .content-block, .today-card { border-radius: 20px; }
-.roster-row, .pw-row, .duty-card, .category-card, .realm-card, .bookmark-card, .vehicle-card, .dept-card, .calendar-event, a[class*="-card"] { transition: transform .22s cubic-bezier(.16, 1, .3, 1), box-shadow .22s, border-color .22s; }
-.roster-row:hover, .pw-row:hover, .category-card:hover, .realm-card:hover, .bookmark-card:hover, .vehicle-card:hover, .dept-card:hover, a[class*="-card"]:hover { transform: translateY(-3px); box-shadow: 0 24px 44px -24px rgba(11, 23, 38, .38); }
+.roster-row, .pw-row, .duty-card, .category-card, .realm-card, .vehicle-card, .dept-card, a[class*="-card"] { transition: transform .22s cubic-bezier(.16, 1, .3, 1), box-shadow .22s, border-color .22s; }
+.roster-row:hover, .pw-row:hover, .category-card:hover, .realm-card:hover, .vehicle-card:hover, .dept-card:hover, a[class*="-card"]:hover { transform: translateY(-3px); box-shadow: 0 24px 44px -24px rgba(11, 23, 38, .38); }
 
 /* --- buttons: gradient + glow, shine on hover --- */
 .btn.primary, .btn-save { position: relative; overflow: hidden; border: 0; background: var(--u-grad); color: #fff; box-shadow: var(--u-glow); }

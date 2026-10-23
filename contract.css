@@ -81,8 +81,6 @@
 /* ---------- public page (no login) ---------- */
 body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .ct-shell { display: grid; gap: 14px; max-width: 900px; margin: 0 auto; padding: 18px 16px 48px; }
-.ct-brand { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(150, 177, 204, .2); color: #9db0c6; font-size: 13px; }
-.ct-brand b { color: #e8eef6; }
 .ct-banner { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid rgba(150, 177, 204, .25); border-radius: 14px; background: #0f1d2f; }
 .ct-banner > span { font-size: 24px; }
 .ct-banner b { display: block; font-size: 16px; }
@@ -100,19 +98,14 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .ct-signform p { margin: 0; color: #9db0c6; font-size: 13.5px; }
 .ct-signform label { display: grid; gap: 4px; color: #9db0c6; font-size: 12.5px; font-weight: 700; }
 .ct-signform input:not([type="checkbox"]) { min-height: 40px; padding: 0 12px; border: 1px solid rgba(150, 177, 204, .35); border-radius: 10px; background: #0b1626; color: #e8eef6; font: inherit; }
-.ct-signform .ct-check { display: flex; align-items: center; gap: 8px; color: #e8eef6; font-size: 14px; font-weight: 600; }
-.ct-signform .ct-check input { width: 18px; height: 18px; accent-color: #3ecfb4; }
 .ct-signform button { justify-self: start; min-height: 42px; padding: 0 18px; border: 0; border-radius: 11px; background: #3ecfb4; color: #062a24; font: inherit; font-weight: 800; cursor: pointer; }
 .ct-error { color: #ff6b74 !important; font-weight: 700; }
-.ct-note { margin: 0; color: #6f8399; font-size: 12px; text-align: center; }
 /* the other party only reads it online — no printing or saving the sheet */
 @media print {
   body.ct-public * { visibility: hidden !important; }
   body.ct-public::before { content: "Tuto smlouvu nelze tisknout — je dostupná pouze online."; visibility: visible; display: block; padding: 40px; font: 16pt Arial, sans-serif; color: #000; }
 }
 .ct-verified { color: #3ecf8e !important; font-weight: 800; }
-.ct-button { justify-self: start; display: inline-flex; align-items: center; min-height: 42px; padding: 0 18px; border-radius: 11px; background: #3ecfb4; color: #062a24; font-weight: 800; text-decoration: none; }
-.ct-button:hover { filter: brightness(1.08); }
 /* suspended member's page */
 .ct-signform .ct-appeal { display: grid; gap: 10px; }
 .ct-signform textarea { min-height: 120px; padding: 10px 12px; border: 1px solid rgba(150, 177, 204, .35); border-radius: 10px; background: #0b1626; color: #e8eef6; font: inherit; resize: vertical; }
@@ -241,7 +234,6 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .mr-closing { display: grid; gap: 1.2mm; font: 9pt/1.4 Arial, sans-serif; }
 .mr-closing span { color: #555; }
 .mr-confidential { margin-top: 6mm; text-align: center; color: #5a6275; font: italic 8pt/1.5 Arial, sans-serif; break-inside: avoid; }
-.mr-role { color: #5a6275; font-size: 8.5pt; }
 /* Záznam o výjezdu */
 .cr-survey th { width: 7mm; text-align: center; font-size: 10pt; letter-spacing: 0; }
 .cr-survey td:nth-child(2) { width: 38mm; color: #555; }

@@ -1502,42 +1502,6 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return h.json({ ok: true });
   }
 
-  async function saveNews(request, env, session) {
-    const input = await body(request);
-    const title = String(input.title || '').slice(0, 160).trim();
-    const text = String(input.body || '').slice(0, 30000).trim();
-    if (title.length < 3 || text.length < 10) return h.json({ ok: false, error: 'Vyplň nadpis a text článku.' }, 400);
-    const at = nowIso();
-    const perex = String(input.perex || '').slice(0, 300).trim() || null;
-    const category = String(input.category || '').slice(0, 40).trim() || null;
-    const published = Boolean(input.published);
-    if (input.id) {
-      const old = await env.DB.prepare('SELECT * FROM public_news WHERE id = ?1').bind(String(input.id)).first();
-      if (!old) return h.json({ ok: false, error: 'Článek nenalezen.' }, 404);
-      await env.DB.prepare('UPDATE public_news SET title = ?2, perex = ?3, body = ?4, category = ?5, published = ?6, published_at = ?7, updated_at = ?8 WHERE id = ?1')
-        .bind(old.id, title, perex, text, category, published ? 1 : 0, published ? (old.published_at || at) : old.published_at, at).run();
-      await h.logActivity(env, session, published && !old.published ? 'public.news.publish' : 'public.news.edit', title, { id: old.id });
-      return h.json({ ok: true, id: old.id, slug: old.slug });
-    }
-    let slug = slugify(title);
-    if (await env.DB.prepare('SELECT 1 AS x FROM public_news WHERE slug = ?1').bind(slug).first()) slug = `${slug}-${crypto.randomUUID().slice(0, 4)}`;
-    const id = crypto.randomUUID();
-    await env.DB.prepare('INSERT INTO public_news (id, slug, title, perex, body, category, published, published_at, created_by_id, created_by_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)')
-      .bind(id, slug, title, perex, text, category, published ? 1 : 0, published ? at : null, session.sub, session.displayName || null, at).run();
-    await h.logActivity(env, session, published ? 'public.news.publish' : 'public.news.draft', title, { id });
-    return h.json({ ok: true, id, slug });
-  }
-
-  async function deleteNews(request, env, session) {
-    const input = await body(request);
-    const row = await env.DB.prepare('SELECT * FROM public_news WHERE id = ?1').bind(String(input.id || '')).first();
-    if (!row) return h.json({ ok: false, error: 'Článek nenalezen.' }, 404);
-    await env.DB.prepare('DELETE FROM public_news WHERE id = ?1').bind(row.id).run();
-    if (row.cover_key && env.DEPT_FILES) await env.DEPT_FILES.delete(row.cover_key).catch(() => {});
-    await h.logActivity(env, session, 'public.news.delete', row.title, null);
-    return h.json({ ok: true });
-  }
-
   // one upload endpoint for every picture on the public site
   async function uploadImage(request, env, session) {
     if (!env.DEPT_FILES) return h.json({ ok: false, error: 'Úložiště souborů zatím není na serveru nastavené.' }, 503);
@@ -1893,8 +1857,6 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const p = url.pathname; const m = request.method;
     if (p === '/api/admin/public' && m === 'GET') return adminOverview(env);
     if (p === '/api/admin/public/settings' && m === 'POST') return saveSettings(request, env, session);
-    if (p === '/api/admin/public/news' && m === 'POST') return saveNews(request, env, session);
-    if (p === '/api/admin/public/news' && m === 'DELETE') return deleteNews(request, env, session);
     if (p === '/api/admin/public/image' && m === 'POST') return uploadImage(request, env, session);
     if (p === '/api/admin/public/leaders' && ['POST', 'DELETE'].includes(m)) return saveLeader(request, env, session, m);
     if (p === '/api/admin/public/departments' && m === 'POST') return saveDepartment(request, env);
