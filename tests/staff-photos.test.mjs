@@ -38,7 +38,7 @@ test('fotku si nahraje zaměstnanec, do schválení se neukazuje; po schválení
   assert.equal(mine.pending, true);
   assert.equal(mine.photoUrl, '');
   assert.doesNotMatch((await call(ctx, chief, 'GET', '/api/session')).body.user.avatarUrl || '', /\/media\//, 'v liště ještě ne');
-  assert.doesNotMatch(await (await publicGet(ctx, '/oddeleni/kardiotest')).text(), /ph-chief-photo/, 'na webu ještě ne');
+  assert.doesNotMatch(await (await publicGet(ctx, '/oddeleni/kardiotest')).text(), /<img class="ph-team-lead-photo"/, 'na webu ještě ne');
   assert.ok(ctx.db.prepare("SELECT 1 FROM notifications WHERE discord_id = '100'").get(), 'vedení dostalo upozornění');
   assert.equal((await call(ctx, chief, 'GET', '/api/admin/staff-photos')).status, 403, 'schvaluje jen vedení');
 
@@ -46,7 +46,7 @@ test('fotku si nahraje zaměstnanec, do schválení se neukazuje; po schválení
   const approved = (await call(ctx, chief, 'GET', '/api/staff-photos/me')).body;
   assert.match(approved.photoUrl, /^\/media\/staff\//);
   assert.equal((await call(ctx, chief, 'GET', '/api/session')).body.user.avatarUrl, approved.photoUrl, 'místo Discord avataru');
-  assert.match(await (await publicGet(ctx, '/oddeleni/kardiotest')).text(), new RegExp(`class="ph-chief-photo" src="${approved.photoUrl}"`));
+  assert.match(await (await publicGet(ctx, '/oddeleni/kardiotest')).text(), new RegExp(`class="ph-team-lead-photo" src="${approved.photoUrl}"`));
   assert.ok(![...stored.keys()].some((key) => key.startsWith('staff-pending/')), 'čekající soubor uklizen');
 
   // on "Vedení" by name (not picked from the roster) still gets the staff photo
