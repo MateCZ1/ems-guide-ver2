@@ -2419,6 +2419,7 @@
     else if (type === 'pricing') renderPricing();
     else if (type === 'calls') renderCalls(arg);
     else if (type === 'records') renderMedicalRecords(arg);
+    else if (type === 'runs') renderCallReports(arg);
     else if (type === 'inbox') renderInbox(arg);
     else if (type === 'msu') renderMsu();
     else if (type === 'requests') renderRequests();
@@ -7418,7 +7419,7 @@
     loadMkn10();
     const d = existing
       ? { kind: existing.kind, patientName: existing.patientName, patientBirth: existing.patientBirth, departmentId: existing.departmentId, issuedByRole: existing.issuedByRole, fields: { ...existing.fields }, team: (existing.fields._team || []).map((m) => ({ discordId: m.id })) }
-      : (mrDraft || { kind: data.kinds.find((k) => !k.legacy).key, patientName: '', patientBirth: '', departmentId: data.departments.length === 1 ? data.departments[0].id : '', issuedByRole: data.issuer?.role || '', fields: {} });
+      : { kind: data.kinds.find((k) => !k.legacy).key, patientName: '', patientBirth: '', departmentId: data.departments.length === 1 ? data.departments[0].id : '', issuedByRole: data.issuer?.role || '', ...mrDraft, fields: { ...mrDraft?.fields } };
     const kindOf = (key) => data.kinds.find((k) => k.key === key) || data.kinds[0];
     const autoDefaults = {}; // values the form filled in by itself — a preset may still replace them
     const drawFields = (kind) => {
@@ -7721,6 +7722,308 @@
     $('[data-mr-delete]', body)?.addEventListener('click', async () => {
       if (!confirm(`Smazat záznam ${r.number}? Odkaz i ID přestanou fungovat. Nejde to vzít zpátky.`)) return;
       try { await postJson('/api/medical-records', { id: r.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = 'records'; } catch (error) { alert(error.message); }
+    });
+  }
+
+  // ---------- Zápisy výjezdů ----------
+  // A record of a call written after it, in about two minutes: mostly clicks
+  // (call-report-builder.js), the description writes itself. Every EMS member
+  // writes them; the author and the crew they pick get the call bonus.
+  const crFilter = { q: '', mine: false };
+  let crData = null;
+
+  async function crLoad() {
+    const params = new URLSearchParams();
+    if (crFilter.q.trim()) params.set('q', crFilter.q.trim());
+    if (crFilter.mine) params.set('mine', '1');
+    const response = await fetch(`/api/call-reports?${params}`, { credentials: 'same-origin', cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Zápisy výjezdů se nepodařilo načíst.');
+    crData = data;
+    return data;
+  }
+
+  async function renderCallReports(arg) {
+    document.title = 'Zápisy výjezdů · EMS Internal System';
+    const view = $('#specialView');
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>V terénu</div><h1>Zápisy výjezdů</h1><p>Krátký záznam o každém výjezdu — skoro všechno se jen kliká a popis se napíše sám. Kdo výjezd zapíše, a koho přidá do posádky, dostane za něj prémii. Záznamy jsou interní; vedení může na požádání některý zpřístupnit odkazem.</p></header><div id="crBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
+    const body = $('#crBody');
+    try { await crLoad(); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    if (arg === 'new') return crForm(body, null);
+    if (arg && arg.startsWith('edit-')) return crForm(body, arg.slice(5));
+    if (arg) return crDetail(body, arg);
+    crList(body);
+  }
+
+  function crList(body) {
+    const data = crData;
+    body.innerHTML = `
+      <div class="calls-toolbar">
+        <div class="calls-toolbar-main">
+          <input type="search" class="admin-search" id="crSearch" placeholder="Pacient, místo, člen posádky nebo číslo výjezdu…" value="${escapeHtml(crFilter.q)}">
+          ${data.canWrite ? '<a class="btn primary small" href="#runs/new">+ Zapsat výjezd</a>' : ''}
+        </div>
+        <div class="calls-filters"><label class="calls-mine"><input type="checkbox" id="crMine"${crFilter.mine ? ' checked' : ''}> Jen moje (i jako posádka)</label></div>
+      </div>
+      <div id="crList">${crRows(data)}</div>`;
+    let timer = null;
+    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await crLoad(); $('#crList').innerHTML = crRows(crData); } catch (error) { $('#crList').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; } }, 250); };
+    $('#crSearch').oninput = (event) => { crFilter.q = event.target.value; reload(); };
+    $('#crMine').onchange = (event) => { crFilter.mine = event.target.checked; reload(); };
+  }
+
+  const crWhen = (value) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value || '') ? `${Number(value.slice(8, 10))}. ${Number(value.slice(5, 7))}. ${value.slice(11, 16)}` : '');
+  function crRows(data) {
+    if (!data.reports.length) return `<div class="empty-card">${crFilter.q || crFilter.mine ? 'Nic nenalezeno.' : 'Zatím žádný zápis. Po výjezdu ho uděláš tlačítkem „+ Zapsat výjezd“.'}</div>`;
+    return `<div class="ct-list">${data.reports.map((r) => `<a class="ct-row" href="#runs/${encodeURIComponent(r.id)}">
+      <span class="ct-row-main"><b>${escapeHtml(r.patientName || 'Neznámá osoba')}</b><small>${escapeHtml(r.reasonLabel)}${r.location ? ` · ${escapeHtml(r.location)}` : ''} · ${escapeHtml(r.outcomeLabel)} · ${escapeHtml(r.number)}${r.isPublic ? ' · 🔗 zveřejněný' : ''}</small></span>
+      <span class="ct-row-date">${escapeHtml(crWhen(r.occurredAt))}<small>${r.authorCallsign ? `${escapeHtml(r.authorCallsign)} ` : ''}${escapeHtml(r.authorName)}${r.crew > 1 ? ` +${r.crew - 1}` : ''}</small></span>
+      <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
+    </a>`).join('')}</div>`;
+  }
+
+  // the moment as a datetime-local value, in Prague time
+  function crNow() {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((p) => [p.type, p.value]));
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  }
+
+  async function crForm(body, editId) {
+    const data = crData;
+    const Bld = window.EMS_CALL_BUILDER;
+    if (!data.canWrite) { body.innerHTML = '<div class="empty-card">Výjezdy zapisují členové EMS.</div>'; return; }
+    if (!Bld) { body.innerHTML = '<div class="empty-card">Formulář se nenačetl — obnov prosím stránku.</div>'; return; }
+    let existing = null;
+    if (editId) {
+      try {
+        const detail = await fetchJson(`/api/call-reports/detail?id=${encodeURIComponent(editId)}`);
+        if (!detail.canEdit) throw new Error('Tento zápis opravit nemůžeš.');
+        existing = detail.record;
+      } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    }
+    const d = existing
+      ? { patientName: existing.patientName, patientUnknown: !existing.patientName, patientSex: existing.sex || 'muž', location: existing.location, occurredAt: existing.occurredAt, team: existing.team.map((m) => m.id), answers: { state: {}, injuries: [], care: [], meds: [], ...existing.answers }, description: existing.description, note: existing.note }
+      : { patientName: '', patientUnknown: false, patientSex: 'muž', location: '', occurredAt: crNow(), team: [], answers: { state: {}, injuries: [], care: [], meds: [] }, description: '', note: '' };
+    const a = d.answers;
+    // the description follows the clicks until the author rewrites it by hand
+    let descTouched = Boolean(existing && existing.description && existing.description !== Bld.describe({ ...a, sex: d.patientSex, location: d.location }));
+    let injuryType = (Bld.REASONS.find((r) => r.key === a.reason)?.injury) || 'wound';
+    const reason = () => Bld.REASONS.find((r) => r.key === a.reason) || null;
+    const seg = (name, options, value) => `<div class="cr-seg" role="group" data-cr-seg="${name}">${options.map(([key, label]) => `<button type="button" class="cr-opt" data-value="${escapeHtml(key)}" aria-pressed="${key === value}">${escapeHtml(label)}</button>`).join('')}</div>`;
+    const staffName = (id) => { const p = data.staff.find((s) => s.discordId === id); return p ? `${p.callsign ? `${p.callsign} ` : ''}${p.name}` : id; };
+
+    body.innerHTML = `
+      <p><a class="back-link ct-back" href="${existing ? `#runs/${encodeURIComponent(existing.id)}` : '#runs'}">← ${existing ? 'Zpět na zápis' : 'Přehled výjezdů'}</a></p>
+      <div class="cr-layout">
+        <form class="ct-form cr-form" id="crForm" onsubmit="return false">
+          <div class="ct-auto"><span>${existing ? `Opravuješ výjezd <b>${escapeHtml(existing.number)}</b> (zapsal/a ${escapeHtml(existing.authorName)})` : `Zapisuješ jako <b>${data.author.callsign ? `${escapeHtml(data.author.callsign)} ` : ''}${escapeHtml(data.author.name)}</b> — v posádce jsi automaticky`}</span></div>
+          <fieldset><legend>1 · Kdo a kde</legend>
+            <div class="mr-field-grid">
+              <label class="mr-f"><span class="mr-flabel">Jméno pacienta</span><input id="crPatient" maxlength="80" placeholder="např. John Smith" value="${escapeHtml(d.patientName)}"${d.patientUnknown ? ' disabled' : ''}></label>
+              <div class="mr-f"><span class="mr-flabel">Pohlaví</span>${seg('sex', [['muž', 'Muž'], ['žena', 'Žena']], d.patientSex)}</div>
+              <label class="pw-check cr-unknown wide"><input type="checkbox" id="crUnknown"${d.patientUnknown ? ' checked' : ''}> Neznámá osoba (jméno nezjištěno)</label>
+              <label class="mr-f"><span class="mr-flabel">Místo zásahu</span><input id="crLocation" maxlength="80" list="crPlaces" placeholder="např. Legion Square" value="${escapeHtml(d.location)}"><datalist id="crPlaces">${data.places.map((p) => `<option value="${escapeHtml(p)}">`).join('')}</datalist></label>
+              <label class="mr-f"><span class="mr-flabel">Datum a čas</span><input type="datetime-local" id="crWhen" value="${escapeHtml(d.occurredAt)}"></label>
+              <div class="mr-f wide"><span class="mr-flabel">Další členové posádky</span>
+                <div class="cr-chips" id="crTeam"></div>
+                <select id="crTeamAdd" aria-label="Přidat člena posádky"><option value="">+ přidat ze zaměstnanců…</option>${data.staff.map((p) => `<option value="${escapeHtml(p.discordId)}">${escapeHtml(p.name)}${p.callsign ? ` (${escapeHtml(p.callsign)})` : ''}</option>`).join('')}</select>
+              </div>
+            </div>
+          </fieldset>
+          <fieldset><legend>2 · Proč se jelo</legend>
+            <div class="cr-tiles" data-cr-seg="reason">${Bld.REASONS.map((r) => `<button type="button" class="cr-tile" data-value="${r.key}" aria-pressed="${r.key === a.reason}">${escapeHtml(r.label)}</button>`).join('')}</div>
+            <input id="crReasonOther" maxlength="120" placeholder="Co se stalo? (krátce)" value="${escapeHtml(a.reasonOther || '')}"${a.reason === 'other' ? '' : ' hidden'}>
+          </fieldset>
+          <fieldset><legend>3 · Stav pacienta na místě</legend>
+            <div class="cr-state">${Bld.STATE.map((q) => `<div class="cr-q"><span class="mr-flabel">${escapeHtml(q.label)}</span>${seg(`state.${q.key}`, q.options, a.state[q.key])}</div>`).join('')}</div>
+          </fieldset>
+          <fieldset><legend>4 · Zranění</legend>
+            <p class="mr-preset-hint">Vyber druh zranění a klikni, kde je. Každé kliknutí přidá jedno zranění.</p>
+            ${seg('injuryType', Bld.INJURY_TYPES, injuryType)}
+            <div class="cr-body-grid">${Bld.BODY_PARTS.map(([key, label]) => `<button type="button" class="cr-part" data-part="${key}">${escapeHtml(label)}</button>`).join('')}</div>
+            <div class="cr-chips" id="crInjuries"></div>
+          </fieldset>
+          <fieldset><legend>5 · Co jsme udělali</legend>
+            <div class="cr-reco" id="crReco"></div>
+            <div class="cr-care">${Bld.CARE.map((group) => `<div class="cr-q"><span class="mr-flabel">${escapeHtml(group.group)}</span><div class="cr-checks">${group.items.map(([key, label]) => `<label class="cr-check" data-care="${key}"><input type="checkbox" value="${key}"${a.care.includes(key) ? ' checked' : ''}> ${escapeHtml(label)}</label>`).join('')}</div></div>`).join('')}</div>
+            <div class="cr-q"><span class="mr-flabel">Podané léky <span class="optional">(jen ty, které jsi opravdu dal)</span></span><div class="cr-checks" id="crMeds">${Bld.MEDS.map((name) => `<label class="cr-check" data-med="${escapeHtml(name)}"><input type="checkbox" value="${escapeHtml(name)}"${a.meds.includes(name) ? ' checked' : ''}> ${escapeHtml(name)}</label>`).join('')}</div>
+              <input id="crMedsOther" maxlength="200" placeholder="Jiné léky (oddělené čárkou)" value="${escapeHtml(a.medsOther || '')}"></div>
+          </fieldset>
+          <fieldset><legend>6 · Jak to skončilo</legend>
+            <div class="cr-tiles" data-cr-seg="outcome">${Bld.OUTCOMES.map(([key, label]) => `<button type="button" class="cr-tile" data-value="${key}" aria-pressed="${key === a.outcome}">${escapeHtml(label)}</button>`).join('')}</div>
+            <div class="cr-q" id="crPriorityBox"><span class="mr-flabel">Převoz</span>${seg('priority', Bld.PRIORITY, a.priority)}</div>
+            <div class="cr-q" id="crHandoverBox"><span class="mr-flabel" id="crHandoverLabel">Stav při předání</span>${seg('handover', Bld.HANDOVER, a.handover)}</div>
+          </fieldset>
+          <fieldset><legend>Popis výjezdu <small>(napíše se sám, můžeš ho upravit)</small></legend>
+            <textarea id="crDesc" rows="6" maxlength="4000"></textarea>
+            <button type="button" class="btn ghost small" id="crRegen" hidden>↺ Napsat znovu podle výběru</button>
+            <label class="mr-f"><span class="mr-flabel">Poznámka <span class="optional">(nepovinné)</span></span><textarea id="crNote" rows="2" maxlength="2000" placeholder="Cokoli navíc — třeba co říkali svědci.">${escapeHtml(d.note)}</textarea></label>
+          </fieldset>
+          <div class="cr-dup" id="crDup" hidden></div>
+          <p class="content-editor-error" id="crError" role="alert" hidden></p>
+          <div class="ct-actions"><button type="button" class="btn primary" id="crSave">${existing ? 'Uložit opravu' : 'Uložit výjezd'}</button></div>
+        </form>
+        <div class="ct-sheet-wrap ct-preview cr-preview" id="crPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
+      </div>`;
+
+    const form = $('#crForm');
+    const setPressed = (group, value) => $$(`[data-cr-seg="${group}"] [data-value]`, form).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === value)));
+    const drawTeam = () => { $('#crTeam').innerHTML = d.team.map((id) => `<span class="cr-chip">${escapeHtml(staffName(id))}<button type="button" data-team-remove="${escapeHtml(id)}" aria-label="Odebrat">×</button></span>`).join(''); };
+    const drawInjuries = () => {
+      $('#crInjuries').innerHTML = a.injuries.map((i, n) => `<span class="cr-chip">${escapeHtml(Bld.INJURY_TYPES.find((t) => t[0] === i.type)?.[1] || '')} — ${escapeHtml(Bld.BODY_PARTS.find((p) => p[0] === i.part)?.[1] || '')}<button type="button" data-injury-remove="${n}" aria-label="Odebrat">×</button></span>`).join('');
+    };
+    // recommendations for the reason: highlighted, never ticked on their own
+    const drawReco = () => {
+      const r = reason();
+      $$('[data-care]', form).forEach((el) => el.classList.toggle('reco', Boolean(r?.care.includes(el.dataset.care))));
+      $$('[data-med]', form).forEach((el) => el.classList.toggle('reco', Boolean(r?.meds.includes(el.dataset.med))));
+      $('#crReco').innerHTML = r && (r.care.length || r.meds.length) ? `<span>U „${escapeHtml(r.label)}“ se obvykle dělá to, co je <b class="cr-reco-mark">zvýrazněné</b>. Zaškrtni jen to, co jsi opravdu udělal.</span><button type="button" class="btn ghost small" id="crRecoAll">Zaškrtnout doporučené ošetření</button>` : '';
+      $('#crRecoAll')?.addEventListener('click', () => { r.care.forEach((key) => { const box = $(`[data-care="${key}"] input`, form); if (box) box.checked = true; }); changed(); });
+    };
+    const drawOutcome = () => {
+      $('#crPriorityBox').hidden = a.outcome !== 'transport';
+      $('#crHandoverBox').hidden = !a.outcome || a.outcome === 'deceased';
+      $('#crHandoverLabel').textContent = a.outcome === 'transport' ? 'Stav při předání' : 'Stav pacienta';
+    };
+    const read = () => ({
+      id: existing?.id || undefined,
+      patientName: $('#crPatient').value.trim(), patientUnknown: $('#crUnknown').checked, patientSex: d.patientSex,
+      location: $('#crLocation').value.trim(), occurredAt: $('#crWhen').value, team: d.team,
+      answers: { ...a, reasonOther: $('#crReasonOther').value.trim(), care: $$('[data-care] input:checked', form).map((x) => x.value), meds: $$('[data-med] input:checked', form).map((x) => x.value), medsOther: $('#crMedsOther').value.trim() },
+      description: $('#crDesc').value.trim(), note: $('#crNote').value.trim(),
+    });
+    let previewTimer = null;
+    const preview = () => {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(async () => {
+        try { const result = await postJson('/api/call-reports/preview', read()); $('#crPreview').innerHTML = result.html; fitContractPaper($('#crPreview')); } catch (error) { $('#crPreview').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
+      }, 300);
+    };
+    const changed = () => {
+      const current = read();
+      if (!descTouched) $('#crDesc').value = Bld.describe({ ...current.answers, sex: current.patientSex, location: current.location });
+      $('#crRegen').hidden = !descTouched;
+      preview();
+    };
+
+    form.addEventListener('click', (event) => {
+      const opt = event.target.closest('[data-cr-seg] [data-value]');
+      if (opt) {
+        const group = opt.closest('[data-cr-seg]').dataset.crSeg;
+        const value = opt.dataset.value;
+        if (group === 'sex') d.patientSex = value;
+        else if (group === 'reason') {
+          a.reason = value;
+          $('#crReasonOther').hidden = value !== 'other';
+          injuryType = reason()?.injury || injuryType;
+          setPressed('injuryType', injuryType);
+          drawReco();
+        } else if (group === 'injuryType') injuryType = value;
+        else if (group === 'outcome') { a.outcome = value; drawOutcome(); }
+        else if (group === 'priority') a.priority = value;
+        else if (group === 'handover') a.handover = value;
+        else if (group.startsWith('state.')) { const key = group.slice(6); a.state[key] = a.state[key] === value ? undefined : value; setPressed(group, a.state[key]); changed(); return; }
+        setPressed(group, value);
+        changed();
+        return;
+      }
+      const part = event.target.closest('[data-part]');
+      if (part) {
+        if (!a.injuries.some((i) => i.type === injuryType && i.part === part.dataset.part) && a.injuries.length < 12) a.injuries.push({ type: injuryType, part: part.dataset.part });
+        drawInjuries(); changed(); return;
+      }
+      const injuryRemove = event.target.closest('[data-injury-remove]');
+      if (injuryRemove) { a.injuries.splice(Number(injuryRemove.dataset.injuryRemove), 1); drawInjuries(); changed(); return; }
+      const teamRemove = event.target.closest('[data-team-remove]');
+      if (teamRemove) { d.team = d.team.filter((id) => id !== teamRemove.dataset.teamRemove); drawTeam(); preview(); }
+    });
+    form.addEventListener('change', (event) => { if (event.target.matches('[data-care] input, [data-med] input')) changed(); });
+    $('#crTeamAdd').onchange = (event) => { const id = event.target.value; if (id && !d.team.includes(id)) d.team.push(id); event.target.value = ''; drawTeam(); preview(); };
+    $('#crUnknown').onchange = (event) => { $('#crPatient').disabled = event.target.checked; preview(); };
+    ['#crPatient', '#crLocation', '#crWhen', '#crReasonOther', '#crMedsOther'].forEach((sel) => $(sel).addEventListener('input', changed));
+    $('#crNote').addEventListener('input', preview);
+    $('#crDesc').addEventListener('input', () => { descTouched = true; $('#crRegen').hidden = false; preview(); });
+    $('#crRegen').onclick = () => { descTouched = false; changed(); };
+
+    const save = async (force = false) => {
+      const error = $('#crError');
+      error.hidden = true;
+      $('#crDup').hidden = true;
+      $('#crSave').disabled = true;
+      try {
+        const response = await fetch('/api/call-reports', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...read(), force }) });
+        const result = await response.json();
+        if (result.duplicate) {
+          const dup = result.duplicate;
+          $('#crDup').hidden = false;
+          $('#crDup').innerHTML = `<b>${dup.mine ? 'Tenhle výjezd už jsi možná zapsal/a' : `Tenhle výjezd už možná zapsal${dup.authorCallsign ? ` ${escapeHtml(dup.authorCallsign)}` : ''} ${escapeHtml(dup.authorName)}`}</b><span>Stejný pacient, zapsáno ${escapeHtml(formatEditDate(dup.createdAt))} (${escapeHtml(dup.number)}). ${dup.mine ? '' : dup.inCrew ? 'V jeho posádce už jsi.' : 'Jestli jste jeli spolu, stačí se přidat do jeho posádky — prémii dostaneš stejně.'}</span>
+            <div class="ct-actions">${dup.inCrew ? `<a class="btn primary small" href="#runs/${encodeURIComponent(dup.id)}">Otevřít ${dup.mine ? 'zápis' : 'jeho zápis'}</a>` : '<button type="button" class="btn primary small" id="crJoin">Přidat se do jeho posádky</button>'}<button type="button" class="btn ghost small" id="crForce">Je to jiný výjezd — uložit</button></div>`;
+          $('#crJoin')?.addEventListener('click', async () => { try { await postJson('/api/call-reports/join', { id: dup.id }); showToast('Přidán/a do posádky.'); location.hash = `runs/${dup.id}`; } catch (e) { alert(e.message); } });
+          $('#crForce').onclick = () => save(true);
+          $('#crDup').scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Výjezd se nepodařilo uložit.');
+        showToast(existing ? 'Oprava uložena.' : `Výjezd ${result.number} uložen.`);
+        location.hash = `runs/${result.id}`;
+      } catch (e) { error.textContent = e.message; error.hidden = false; } finally { $('#crSave').disabled = false; }
+    };
+    $('#crSave').onclick = () => save(false);
+
+    drawTeam(); drawInjuries(); drawReco(); drawOutcome();
+    $('#crDesc').value = d.description || '';
+    changed();
+  }
+
+  async function crDetail(body, id) {
+    let detail;
+    try { detail = await fetchJson(`/api/call-reports/detail?id=${encodeURIComponent(id)}`); } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="#runs">← Přehled výjezdů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const r = detail.record;
+    body.innerHTML = `
+      <p><a class="back-link ct-back" href="#runs">← Přehled výjezdů</a></p>
+      <div class="ct-detail-head">
+        <div><h2>${escapeHtml(r.patientName || 'Neznámá osoba')}</h2><small>${escapeHtml(r.reasonLabel)} · ${escapeHtml(r.number)} · zapsal/a ${escapeHtml(r.authorName)} ${escapeHtml(formatEditDate(r.createdAt))}</small></div>
+        <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
+      </div>
+      ${r.outcome === 'transport' && !r.cancelledAt ? `<div class="ct-link-box cr-next"><div><b>Pacient jede do nemocnice?</b><small>Lékařská zpráva se otevře s vyplněným pacientem a popisem z výjezdu.</small></div><div class="ct-actions"><button type="button" class="btn primary small" id="crToRecord">Pokračovat lékařskou zprávou</button></div></div>` : ''}
+      ${r.publicUrl ? `<div class="ct-link-box">
+        <div><b>Zveřejněno odkazem</b><small>Kdo má odkaz, záznam otevře bez přihlášení${r.publishedBy ? ` · zveřejnil/a ${escapeHtml(r.publishedBy)}` : ''}${r.publishedAt ? ` ${escapeHtml(formatEditDate(r.publishedAt))}` : ''}.</small></div>
+        <input type="text" readonly value="${escapeHtml(r.publicUrl)}" aria-label="Odkaz na záznam">
+        <div class="ct-actions"><button type="button" class="btn primary small" data-cr-copy>Kopírovat odkaz</button><a class="btn ghost small" href="${escapeHtml(r.publicUrl)}" target="_blank" rel="noopener">Otevřít</a>${detail.canPublish ? '<button type="button" class="btn ghost small danger" data-cr-unpublish>Zrušit zveřejnění</button>' : ''}</div>
+      </div>` : ''}
+      ${r.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
+      <div class="ct-actions ct-detail-actions">
+        ${detail.canEdit ? `<a class="btn ghost small" href="#runs/edit-${encodeURIComponent(r.id)}">Opravit</a>` : ''}
+        ${detail.canPublish && !r.publicUrl ? '<button type="button" class="btn ghost small" data-cr-publish>Zveřejnit odkazem</button>' : ''}
+        <button type="button" class="btn ghost small" data-cr-copy-text>Kopírovat popis</button>
+        ${detail.canCancel ? '<button type="button" class="btn ghost small" data-cr-cancel>Zrušit zápis</button>' : ''}
+        ${detail.canDelete ? '<button type="button" class="btn ghost small danger" data-cr-delete>Smazat</button>' : ''}
+      </div>
+      <div class="ct-sheet-wrap" id="crSheet">${detail.html}</div>`;
+    fitContractPaper($('#crSheet'));
+    const copy = async (value, done) => { try { await navigator.clipboard.writeText(value); showToast(done); } catch { prompt('Zkopíruj:', value); } };
+    $('[data-cr-copy]', body)?.addEventListener('click', () => copy(r.publicUrl, 'Odkaz zkopírován.'));
+    $('[data-cr-copy-text]', body).onclick = () => copy(r.description, 'Popis zkopírován.');
+    $('#crToRecord')?.addEventListener('click', () => {
+      const reasonLabel = r.answers.reason === 'other' && r.answers.reasonOther ? r.answers.reasonOther : r.reasonLabel;
+      mrDraft = { kind: 'report', patientName: r.patientName, patientSex: r.sex || 'muž', fields: { examAt: crNow(), admission: 'EMS', chief: `${reasonLabel} — přivezen${r.sex === 'žena' ? 'a' : ''} posádkou EMS (výjezd ${r.number}).`, hpi: r.description } };
+      location.hash = 'records/new';
+    });
+    const publish = async (on) => {
+      if (on && !confirm('Zveřejnit záznam odkazem? Kdo odkaz dostane, uvidí celý záznam bez přihlášení. Zveřejnění půjde kdykoli zrušit.')) return;
+      if (!on && !confirm('Zrušit zveřejnění? Odkaz přestane fungovat.')) return;
+      try { await postJson('/api/call-reports/publish', { id: r.id, public: on }); showToast(on ? 'Záznam je zveřejněný.' : 'Odkaz zrušen.'); crDetail(body, id); } catch (error) { alert(error.message); }
+    };
+    $('[data-cr-publish]', body)?.addEventListener('click', () => publish(true));
+    $('[data-cr-unpublish]', body)?.addEventListener('click', () => publish(false));
+    $('[data-cr-cancel]', body)?.addEventListener('click', async () => {
+      const reason = prompt('Proč zápis rušíš? (např. zapsáno omylem, duplicitní)', '');
+      if (reason === null) return;
+      try { await postJson('/api/call-reports/cancel', { id: r.id, reason }); showToast('Zápis zrušen.'); crDetail(body, id); } catch (error) { alert(error.message); }
+    });
+    $('[data-cr-delete]', body)?.addEventListener('click', async () => {
+      if (!confirm(`Smazat zápis ${r.number}? Nejde to vzít zpátky.`)) return;
+      try { await postJson('/api/call-reports', { id: r.id }, 'DELETE'); showToast('Zápis smazán.'); location.hash = 'runs'; } catch (error) { alert(error.message); }
     });
   }
 
@@ -9772,8 +10075,11 @@
             </fieldset>
             <div class="duty-coefs"${s.mode === 'time_rank' ? '' : ' hidden'}>${data.ranks.map((tag) => `<label class="qa-field"><span>${escapeHtml(tag)}</span><input type="number" step="0.05" min="0" max="100" data-coef="${escapeHtml(tag)}" value="${s.rankCoef[tag] ?? 1}"></label>`).join('')}</div>
           </section>
-          <section class="pw-card"><h3>Prémie za lékařské zprávy</h3>
-            <div class="duty-grid"><label class="qa-field"><span>Prémie za lékařskou zprávu ($)</span><input type="number" name="recordRate" min="0" step="1" value="${s.recordRate || 0}"><small>každému lékaři u zprávy — kdo ji vystavil i kdo se zúčastnil; 0 = vypnuto</small></label></div>
+          <section class="pw-card"><h3>Prémie za zápisy</h3>
+            <div class="duty-grid">
+              <label class="qa-field"><span>Prémie za lékařskou zprávu ($)</span><input type="number" name="recordRate" min="0" step="1" value="${s.recordRate || 0}"><small>každému lékaři u zprávy — kdo ji vystavil i kdo se zúčastnil; 0 = vypnuto</small></label>
+              <label class="qa-field"><span>Prémie za zápis výjezdu ($)</span><input type="number" name="callRate" min="0" step="1" value="${s.callRate || 0}"><small>každému z posádky — kdo výjezd zapsal i koho přidal; výjezdy z průvodce XABCDE se nepočítají; 0 = vypnuto</small></label>
+            </div>
           </section>
           <p class="edit-note">Délku a začátek období nastavíš v Docházka a služby → Nastavení (aktuálně ${s.periodDays} dní).</p>
           <div class="pw-save"><button type="button" class="btn primary" id="bonusRatesSave">Uložit sazby</button></div>
@@ -9783,7 +10089,7 @@
       $('#bonusRatesSave').onclick = async () => {
         const f = form.elements;
         const rankCoef = Object.fromEntries($$('[data-coef]', form).map((input) => [input.dataset.coef, Number(input.value)]));
-        try { await postJson('/api/admin/duty/settings', { rate: Number(f.rate.value), recordRate: Number(f.recordRate.value), mode: f.mode.value, rankCoef }); showToast('Sazby uloženy.'); } catch (error) { showToast(error.message); }
+        try { await postJson('/api/admin/duty/settings', { rate: Number(f.rate.value), recordRate: Number(f.recordRate.value), callRate: Number(f.callRate.value), mode: f.mode.value, rankCoef }); showToast('Sazby uloženy.'); } catch (error) { showToast(error.message); }
       };
       return;
     }
@@ -9792,11 +10098,11 @@
       const s = data.settings;
       const finished = !data.current;
       list.innerHTML = `${periodNav}
-        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři (zrušené se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
+        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři + <b>za výjezdy</b> ${formatDollars(s.callRate || 0)} za každý zápis výjezdu — každému z posádky (zrušené zápisy se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
         ${data.pending ? `<div class="leave-banner warn"><b>V období čeká ${czechCount(data.pending, 'služba', 'služby', 'služeb')} na schválení.</b><span>Než vytvoříš prémie, vyřiď je v záložce Ke schválení — jinak se nezapočítají.</span></div>` : ''}
-        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Za službu</th><th>Lékařské zprávy</th><th>Za zprávy</th><th>Celkem</th></tr></thead><tbody>
-          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${row.minutes ? dutyHours(row.minutes) : '—'}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 7 : 6}">V tomhle období nikdo nesloužil ani nevystavil lékařskou zprávu.</td></tr>`}
-        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.dutyAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.records || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.recordAmount || 0), 0))}</td><td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
+        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Za službu</th><th>Lékařské zprávy</th><th>Za zprávy</th><th>Výjezdy</th><th>Za výjezdy</th><th>Celkem</th></tr></thead><tbody>
+          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${row.minutes ? dutyHours(row.minutes) : '—'}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td>${row.calls || '—'}</td><td>${formatDollars(row.callAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 9 : 8}">V tomhle období nikdo nesloužil ani nic nezapsal.</td></tr>`}
+        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.dutyAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.records || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.recordAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.calls || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.callAmount || 0), 0))}</td><td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
         <div class="duty-apply">
           ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>`
             : !finished ? '<p class="edit-note">Prémie půjde vytvořit, až období skončí.</p>'
@@ -10527,7 +10833,8 @@
       ${myNavHtml()}
       ${link('requests', 'requests', 'checklist', 'Žádosti', 'requests')}
       <div class="nav-heading">V terénu</div>
-      ${link('calls', 'calls', 'clipboard', 'Výjezdy')}
+      ${link('runs', 'runs', 'clipboard', 'Zápisy výjezdů')}
+      ${link('calls', 'calls', 'bolt', 'Výjezdy z XABCDE')}
       ${link('meds', 'meds', 'pill', 'Dávkování léků')}
       ${link('pricing', 'pricing', 'receipt', 'Ceník a faktura')}
       ${link('vehicles', 'vehicles', 'car', 'Vozidla', 'vehicles')}
@@ -15815,13 +16122,13 @@
       const tile = (href, label, value, sub, tone = '', visual = '') => `<a class="dash-kpi g-lit${tone ? ` ${tone}` : ''}${visual.includes('dash-ring') ? ' has-ring' : ''}" href="#${href}"><span class="dash-kpi-label">${label}</span><span class="dash-kpi-value">${value}</span><span class="dash-kpi-sub">${sub}</span>${visual}</a>`;
       const bonus = duty.bonuses || { total: 0, duty: 0, records: 0, people: 0, previous: 0, configured: false };
       const records = d.activity.records || d.weeks.map(() => 0);
-      const RECORD_KIND_WORDS = { report: ['zpráva', 'zprávy', 'zpráv'], discharge: ['propouštěcí', 'propouštěcí', 'propouštěcích'], sickleave: ['neschopenka', 'neschopenky', 'neschopenek'], surgery: ['protokol', 'protokoly', 'protokolů'] };
+      const RECORD_KIND_WORDS = { report: ['zpráva', 'zprávy', 'zpráv'], discharge: ['propouštěcí', 'propouštěcí', 'propouštěcích'], sickleave: ['neschopenka', 'neschopenky', 'neschopenek'], surgery: ['protokol', 'protokoly', 'protokolů'], call: ['výjezd', 'výjezdy', 'výjezdů'] };
       const recordKindsText = Object.entries(d.activity.recordKinds || {}).sort((a, b) => b[1] - a[1]).map(([kind, n]) => `${n} ${dashPlural(n, RECORD_KIND_WORDS[kind] || ['', '', ''])}`).join(' · ');
       const kpis = [
         tile('admin/duty', `${duty.onDuty ? '<i class="dash-live"></i>' : ''}Ve službě teď`, dashCount(duty.onDuty), `${dashCount(d.staff.absentToday)} ${dashPlural(d.staff.absentToday, ['omluvený', 'omluvení', 'omluvených'])} dnes · ${dashCount(d.staff.active)} v sestavě`, '', dashRing(duty.onDuty, d.staff.active)),
         tile('admin/approvals', 'Čeká na rozhodnutí', dashCount(d.approvals.total), d.approvals.total ? escapeHtml(waitingKinds || 'upozornění') : 'Vše vyřízeno', d.approvals.total ? 'warn' : 'ok', dashSegments(Object.entries(d.approvals.byKind).sort((a, b) => b[1] - a[1]).map(([, n]) => n))),
         tile('admin/duty', 'Hodiny služby v období', dashHours(duty.minutes), `${dashTrend(duty.minutes, duty.previousSoFar)} proti minulému období ve stejný den · ${dashCount(duty.people)} ${dashPlural(duty.people, ['člověk', 'lidé', 'lidí'])}`, '', dashSpark((duty.daily || []).map((p) => p.minutes))),
-        tile('admin/bonuses/calc', 'Odhad prémií za období', bonus.configured ? dashMoney(bonus.total) : '—', bonus.configured ? `${bonus.duty && bonus.records ? `služba ${dashMoney(bonus.duty)} · zprávy ${dashMoney(bonus.records)}` : `${dashCount(bonus.people)} ${dashPlural(bonus.people, ['člověk', 'lidé', 'lidí'])}`} · do ${dashDay(duty.period?.end)} · minule ${dashMoney(bonus.previous)}` : 'sazby nejsou nastavené'),
+        tile('admin/bonuses/calc', 'Odhad prémií za období', bonus.configured ? dashMoney(bonus.total) : '—', bonus.configured ? `${[bonus.duty, bonus.records, bonus.calls].filter(Boolean).length > 1 ? [bonus.duty && `služba ${dashMoney(bonus.duty)}`, bonus.records && `zprávy ${dashMoney(bonus.records)}`, bonus.calls && `výjezdy ${dashMoney(bonus.calls)}`].filter(Boolean).join(' · ') : `${dashCount(bonus.people)} ${dashPlural(bonus.people, ['člověk', 'lidé', 'lidí'])}`} · do ${dashDay(duty.period?.end)} · minule ${dashMoney(bonus.previous)}` : 'sazby nejsou nastavené'),
         tile('records', 'Zápisy tento týden', dashCount(records[last]), `minulý týden ${dashCount(records[last - 1])}${recordKindsText ? ` · ${recordKindsText}` : ''}`, '', dashSpark(records)),
         tile('admin/govsettlements', 'Vláda dluží', dashMoney(d.finance.govOwed), d.finance.govOwed ? 'odeslaná, nezaplacená vyúčtování' : 'nic nevyřízeného'),
       ];
@@ -18077,7 +18384,7 @@
   // Site pages you can jump to by name.
   const SEARCH_PAGES = [
     ['me', 'Můj profil', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
-    ['requests', 'Žádosti', 'checklist'], ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['calls', 'Výjezdy', 'clipboard'], ['records', 'Lékařské záznamy', 'stethoscope'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
+    ['requests', 'Žádosti', 'checklist'], ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['runs', 'Zápisy výjezdů', 'clipboard'], ['calls', 'Výjezdy z XABCDE', 'bolt'], ['records', 'Lékařské záznamy', 'stethoscope'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
     ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
@@ -18181,6 +18488,7 @@
       }
       if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'records' || hash.startsWith('records/')) return renderSpecial('records', decodeURIComponent(hash.split('/')[1] || '') || null);
+      if (hash === 'runs' || hash.startsWith('runs/')) return renderSpecial('runs', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'inbox' || hash.startsWith('inbox/')) return renderSpecial('inbox', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/') || hash === 'settings' || hash.startsWith('settings/')) {
