@@ -34,3 +34,10 @@ test('tituly: jen super admin, na webu u vedoucího a v týmu oddělení, v intr
   await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', before: '', after: '' });
   assert.ok(!(await publicGet(ctx, '/oddeleni/kardiotest')).includes('FP-C'));
 });
+
+test('tituly za jménem: víc najednou, bez duplicit, v americkém pořadí (vzdělání → licence → certifikace → fellowship → kurzy)', async () => {
+  const ctx = makeEnv();
+  const sup = await login(ctx, '101', SUPER);
+  const saved = (await call(ctx, sup, 'POST', '/api/admin/public/titles', { discordId: '3', after: 'acls, FACEP, nrp, MD, Vlastní, FP-C, md' })).body;
+  assert.equal(saved.after, 'MD, NRP, FP-C, FACEP, ACLS, Vlastní');
+});

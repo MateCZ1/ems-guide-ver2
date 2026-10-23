@@ -10461,29 +10461,48 @@
   }
 
   // --- tituly (jen super admin, ukazují se jen na veřejném webu) ---
-  // US style: credentials go after the name, comma-separated ("Jane Doe, MD, FACEP")
+  // US style: credentials go after the name, comma-separated ("Jane Doe, MD, FACEP"),
+  // in the usual order: highest degree → licence → certifications → fellowships → courses.
+  // The lists below are in that order (keep public-site.js CREDENTIAL_ORDER in step).
   const TITLES_BEFORE = [['Dr.', 'lékař nebo držitel doktorátu (s MD/DO za jménem se nepíše)'], ['Prof.', 'profesor (univerzitní)']];
   const TITLE_GROUPS = [
-    ['Tituly (vzdělání)', [
+    ['Tituly (vzdělání)', 'after', [
       ['MD', 'Doctor of Medicine — lékař'], ['DO', 'Doctor of Osteopathic Medicine — lékař (osteopatická škola)'], ['PhD', 'Doctor of Philosophy — vědecký doktorát'],
       ['PharmD', 'Doctor of Pharmacy — farmaceut'], ['DNP', 'Doctor of Nursing Practice — doktorát v ošetřovatelství'], ['MSN', 'Master of Science in Nursing — magistr ošetřovatelství'],
-      ['BSN', 'Bachelor of Science in Nursing — bakalář ošetřovatelství'], ['MPH', 'Master of Public Health — veřejné zdravotnictví'], ['MBA', 'Master of Business Administration — management'],
+      ['MPH', 'Master of Public Health — veřejné zdravotnictví'], ['MBA', 'Master of Business Administration — management'], ['BSN', 'Bachelor of Science in Nursing — bakalář ošetřovatelství'],
     ]],
-    ['Licence a profese', [
-      ['RN', 'Registered Nurse — registrovaná sestra'], ['NP', 'Nurse Practitioner — sestra s pravomocí léčit'], ['APRN', 'Advanced Practice Registered Nurse — sestra pokročilé praxe'],
-      ['PA-C', 'Physician Assistant – Certified — asistent lékaře'], ['CRNA', 'Certified Registered Nurse Anesthetist — anesteziologická sestra'],
-      ['EMT', 'Emergency Medical Technician — záchranář (základní)'], ['AEMT', 'Advanced EMT — záchranář (rozšířený)'], ['NRP', 'Nationally Registered Paramedic — paramedik s národní registrací'],
+    ['Licence a profese', 'after', [
+      ['RN', 'Registered Nurse — registrovaná sestra'], ['APRN', 'Advanced Practice Registered Nurse — sestra pokročilé praxe'], ['NP', 'Nurse Practitioner — sestra s pravomocí léčit'],
+      ['CRNA', 'Certified Registered Nurse Anesthetist — anesteziologická sestra'], ['PA-C', 'Physician Assistant – Certified — asistent lékaře'],
+      ['NRP', 'Nationally Registered Paramedic — paramedik s národní registrací'], ['AEMT', 'Advanced EMT — záchranář (rozšířený)'], ['EMT', 'Emergency Medical Technician — záchranář (základní)'],
     ]],
-    ['Specializace a certifikace', [
+    ['Specializace a certifikace', 'after', [
       ['FP-C', 'Flight Paramedic – Certified — letecký paramedik'], ['CCP-C', 'Critical Care Paramedic – Certified — paramedik intenzivní péče'],
       ['CFRN', 'Certified Flight Registered Nurse — letecká sestra'], ['CEN', 'Certified Emergency Nurse — sestra urgentního příjmu'], ['CCRN', 'Critical Care Registered Nurse — sestra intenzivní péče'],
+    ]],
+    ['Členství a vyznamenání (fellowship)', 'after', [
       ['FACEP', 'Fellow, American College of Emergency Physicians — atestace urgentní medicína'], ['FACS', 'Fellow, American College of Surgeons — atestace chirurgie'], ['FACC', 'Fellow, American College of Cardiology — atestace kardiologie'],
     ]],
-    ['Kurzy podpory života', [
-      ['BLS', 'Basic Life Support — základní resuscitace'], ['ACLS', 'Advanced Cardiac Life Support — rozšířená resuscitace'], ['PALS', 'Pediatric Advanced Life Support — resuscitace dětí'],
-      ['ATLS', 'Advanced Trauma Life Support — péče o trauma (lékaři)'], ['PHTLS', 'Prehospital Trauma Life Support — přednemocniční trauma'], ['TNCC', 'Trauma Nursing Core Course — trauma pro sestry'],
+    ['Kurzy podpory života', 'course', [
+      ['ATLS', 'Advanced Trauma Life Support — péče o trauma (lékaři)'], ['ACLS', 'Advanced Cardiac Life Support — rozšířená resuscitace'], ['PALS', 'Pediatric Advanced Life Support — resuscitace dětí'],
+      ['PHTLS', 'Prehospital Trauma Life Support — přednemocniční trauma'], ['TNCC', 'Trauma Nursing Core Course — trauma pro sestry'], ['BLS', 'Basic Life Support — základní resuscitace'],
     ]],
   ];
+  const CREDENTIALS = TITLE_GROUPS.flatMap(([, , items]) => items.map(([code]) => code));
+  const credentialRank = (code) => { const i = CREDENTIALS.findIndex((c) => c.toLowerCase() === code.toLowerCase()); return i < 0 ? CREDENTIALS.length : i; };
+  // the canonical spelling, no duplicates, in the conventional order (own ones keep the order they were added in, at the end)
+  const sortCredentials = (list) => {
+    const seen = new Set(); const out = [];
+    for (const raw of list) {
+      const code = String(raw || '').trim(); if (!code) continue;
+      const known = CREDENTIALS.find((c) => c.toLowerCase() === code.toLowerCase()) || code;
+      if (seen.has(known.toLowerCase())) continue;
+      seen.add(known.toLowerCase()); out.push(known);
+    }
+    return out.map((code, i) => [code, i]).sort((a, b) => (credentialRank(a[0]) - credentialRank(b[0])) || (a[1] - b[1])).map(([code]) => code);
+  };
+  const splitCredentials = (text) => String(text || '').split(',').map((part) => part.trim()).filter(Boolean);
+
   async function renderPublicTitles(list) {
     const card = document.createElement('section');
     card.className = 'pw-card pw-titles';
@@ -10495,22 +10514,25 @@
       if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst tituly.');
       people = data.people;
     } catch (error) { card.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
-    const preview = (name, before, after) => `${before ? `${before} ` : ''}${name}${after ? `, ${after}` : ''}`;
+    const preview = (name, before, after) => `${before ? `${before} ` : ''}${name}${after.length ? `, ${after.join(', ')}` : ''}`;
+    const whereLabel = { before: 'před jméno', after: 'za jméno', course: 'za jméno (spíš do životopisu)' };
+    const addOptions = TITLE_GROUPS.map(([group, , items]) => `<optgroup label="${escapeHtml(group)}">${items.map(([code, desc]) => `<option value="${escapeHtml(code)}">${escapeHtml(code)} — ${escapeHtml(desc.split(' — ').pop())}</option>`).join('')}</optgroup>`).join('');
     card.innerHTML = `
       <div class="pw-card-head"><h3>Tituly zaměstnanců</h3><small class="pw-only-super">jen super admin</small></div>
-      <p class="edit-note">Tituly a certifikace se ukazují jen na veřejném webu — u vedoucího a týmu na stránce oddělení a na stránce Vedení (v intranetu ne). Píše se to po americku: <b>za jméno</b>, oddělené čárkou, bez teček — např. „Jane Doe, MD, FACEP“ nebo „John Smith, NRP, FP-C“. <b>Před jméno</b> jen Dr. nebo Prof. (u MD/DO se Dr. nepíše). Prázdná pole titul odeberou.</p>
-      <details class="pw-title-legend"><summary>Co znamenají zkratky a kam se píšou</summary>${[['Před jménem', TITLES_BEFORE, 'before'], ...TITLE_GROUPS.map(([group, items]) => [group, items, group === 'Kurzy podpory života' ? 'course' : 'after'])].map(([group, items, where]) => `<h4>${escapeHtml(group)}</h4><dl>${items.map(([code, desc]) => `<div><dt>${escapeHtml(code)}</dt><dd>${escapeHtml(desc)} <span class="pw-title-where ${where}">${where === 'before' ? 'před jméno' : where === 'course' ? 'za jméno (spíš do životopisu)' : 'za jméno'}</span></dd></div>`).join('')}</dl>`).join('')}</details>
-      <datalist id="titlesBefore">${TITLES_BEFORE.map(([code, desc]) => `<option value="${escapeHtml(code)}" label="${escapeHtml(desc)}">`).join('')}</datalist>
-      <datalist id="titlesAfter">${TITLE_GROUPS.flatMap(([, items]) => items).map(([code, desc]) => `<option value="${escapeHtml(code)}" label="${escapeHtml(desc)}">`).join('')}</datalist>
+      <p class="edit-note">Tituly a certifikace se ukazují jen na veřejném webu — u vedoucího a týmu na stránce oddělení a na stránce Vedení (v intranetu ne). Píše se to po americku: <b>za jméno</b>, oddělené čárkou — např. „Jane Doe, MD, FACEP“ nebo „John Smith, NRP, FP-C“. Za jméno jich jde přidat kolik chceš; samy se seřadí v obvyklém pořadí: <b>nejvyšší vzdělání → licence → certifikace → fellowship → kurzy</b>. <b>Před jméno</b> jen Dr. nebo Prof. (u MD/DO se Dr. nepíše).</p>
+      <details class="pw-title-legend"><summary>Co znamenají zkratky a kam se píšou</summary>${[['Před jménem', 'before', TITLES_BEFORE], ...TITLE_GROUPS].map(([group, where, items]) => `<h4>${escapeHtml(group)}</h4><dl>${items.map(([code, desc]) => `<div><dt>${escapeHtml(code)}</dt><dd>${escapeHtml(desc)} <span class="pw-title-where ${where}">${whereLabel[where]}</span></dd></div>`).join('')}</dl>`).join('')}</details>
       <input type="search" class="pw-search" id="pwTitlesSearch" placeholder="Hledat zaměstnance…" aria-label="Hledat zaměstnance">
       <label class="pw-check"><input type="checkbox" id="pwTitlesOnly"> Jen lidé s titulem</label>
       <div class="pw-list pw-title-list">${people.map((m) => `
-        <form class="pw-title-row" data-pw-title="${escapeHtml(m.discordId)}" data-name="${escapeHtml(m.name)}" data-search="${escapeHtml(`${m.callsign} ${m.name}`.toLocaleLowerCase('cs'))}" data-has="${m.before || m.after ? '1' : ''}">
+        <form class="pw-title-row" data-pw-title="${escapeHtml(m.discordId)}" data-name="${escapeHtml(m.name)}" data-after="${escapeHtml(m.after)}" data-search="${escapeHtml(`${m.callsign} ${m.name}`.toLocaleLowerCase('cs'))}" data-has="${m.before || m.after ? '1' : ''}">
           <div class="pw-title-who"><b>${escapeHtml(m.name)}</b><small>${escapeHtml(m.callsign)}</small></div>
-          <input name="before" maxlength="20" list="titlesBefore" value="${escapeHtml(m.before)}" placeholder="před, např. Dr." aria-label="Titul před jménem — ${escapeHtml(m.name)}">
-          <input name="after" maxlength="60" list="titlesAfter" value="${escapeHtml(m.after)}" placeholder="za, např. MD" aria-label="Titul za jménem — ${escapeHtml(m.name)}">
+          <select name="before" aria-label="Před jménem — ${escapeHtml(m.name)}"><option value="">před jménem —</option>${TITLES_BEFORE.map(([code]) => `<option value="${code}"${m.before === code ? ' selected' : ''}>${code}</option>`).join('')}${m.before && !TITLES_BEFORE.some(([code]) => code === m.before) ? `<option value="${escapeHtml(m.before)}" selected>${escapeHtml(m.before)}</option>` : ''}</select>
+          <div class="pw-cred-box">
+            <span class="pw-creds"></span>
+            <select class="pw-cred-add" aria-label="Přidat za jméno — ${escapeHtml(m.name)}"><option value="">+ přidat za jméno…</option>${addOptions}<option value="__own">Jiný (napsat vlastní)…</option></select>
+          </div>
           <button type="submit" class="btn ghost small">Uložit</button>
-          <span class="pw-title-preview">${escapeHtml(preview(m.name, m.before, m.after))}</span>
+          <span class="pw-title-preview"></span>
         </form>`).join('') || '<div class="empty-card">V sestavě nikdo není.</div>'}</div>`;
     const filter = () => {
       const query = $('#pwTitlesSearch', card).value.trim().toLocaleLowerCase('cs');
@@ -10521,12 +10543,27 @@
     $('#pwTitlesOnly', card).onchange = filter;
     $$('.pw-title-row', card).forEach((form) => {
       const f = form.elements;
-      const show = () => { $('.pw-title-preview', form).textContent = preview(form.dataset.name, f.before.value.trim(), f.after.value.trim().replace(/^,\s*/, '')); };
-      f.before.oninput = show; f.after.oninput = show;
+      let creds = sortCredentials(splitCredentials(form.dataset.after));
+      const draw = () => {
+        $('.pw-creds', form).innerHTML = creds.map((code) => `<span class="pw-cred">${escapeHtml(code)}<button type="button" data-cred-remove="${escapeHtml(code)}" aria-label="Odebrat ${escapeHtml(code)}">×</button></span>`).join('');
+        $$('.pw-cred-add option', form).forEach((option) => { if (option.value && option.value !== '__own') option.disabled = creds.some((c) => c.toLowerCase() === option.value.toLowerCase()); });
+        $('.pw-title-preview', form).textContent = preview(form.dataset.name, f.before.value, creds);
+        $$('[data-cred-remove]', form).forEach((button) => { button.onclick = () => { creds = creds.filter((c) => c !== button.dataset.credRemove); draw(); }; });
+      };
+      draw();
+      f.before.onchange = draw;
+      $('.pw-cred-add', form).onchange = (event) => {
+        let value = event.currentTarget.value;
+        event.currentTarget.value = '';
+        if (value === '__own') value = (prompt('Zkratka za jméno (např. CFRN):') || '').replace(/[<>",]/g, '').trim().slice(0, 15);
+        if (!value) return;
+        creds = sortCredentials([...creds, value]);
+        draw();
+      };
       form.onsubmit = (event) => {
         event.preventDefault();
-        postJson('/api/admin/public/titles', { discordId: form.dataset.pwTitle, before: f.before.value, after: f.after.value })
-          .then((result) => { f.before.value = result.before; f.after.value = result.after; form.dataset.has = result.before || result.after ? '1' : ''; show(); showToast(result.before || result.after ? 'Titul uložen.' : 'Titul odebrán.'); })
+        postJson('/api/admin/public/titles', { discordId: form.dataset.pwTitle, before: f.before.value, after: creds.join(', ') })
+          .then((result) => { creds = sortCredentials(splitCredentials(result.after)); form.dataset.has = result.before || result.after ? '1' : ''; draw(); showToast(result.before || result.after ? 'Titul uložen.' : 'Titul odebrán.'); })
           .catch(pwFail);
       };
     });

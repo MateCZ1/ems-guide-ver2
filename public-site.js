@@ -1546,7 +1546,22 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // titles are for the super admin only (the website is the only place they show)
-  const TITLE_MAX = 60;
+  const TITLE_MAX = 120;
+  // US order after the name: highest degree → licence → certifications → fellowships → courses
+  // (the same lists as the editor in app.js); own abbreviations go last, in the order added
+  const CREDENTIAL_ORDER = ['MD', 'DO', 'PhD', 'PharmD', 'DNP', 'MSN', 'MPH', 'MBA', 'BSN', 'RN', 'APRN', 'NP', 'CRNA', 'PA-C', 'NRP', 'AEMT', 'EMT',
+    'FP-C', 'CCP-C', 'CFRN', 'CEN', 'CCRN', 'FACEP', 'FACS', 'FACC', 'ATLS', 'ACLS', 'PALS', 'PHTLS', 'TNCC', 'BLS'];
+  function orderCredentials(text) {
+    const seen = new Set(); const out = [];
+    for (const part of String(text || '').split(',')) {
+      const raw = part.trim(); if (!raw) continue;
+      const code = CREDENTIAL_ORDER.find((c) => c.toLowerCase() === raw.toLowerCase()) || raw.slice(0, 15);
+      if (seen.has(code.toLowerCase())) continue;
+      seen.add(code.toLowerCase()); out.push(code);
+    }
+    const rank = (code) => { const i = CREDENTIAL_ORDER.indexOf(code); return i < 0 ? CREDENTIAL_ORDER.length : i; };
+    return out.map((code, i) => [code, i]).sort((a, b) => (rank(a[0]) - rank(b[0])) || (a[1] - b[1])).map(([code]) => code).join(', ');
+  }
   async function titlesApi(request, env, session, method) {
     if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Tituly upravuje jen super admin.' }, 403);
     if (method === 'GET') {
@@ -1557,7 +1572,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const body = await request.json().catch(() => ({}));
     const discordId = String(body.discordId || '');
     const clean = (value) => String(value || '').replace(/[<>"]/g, '').replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX);
-    const before = clean(body.before); const after = clean(body.after).replace(/^,\s*/, '');
+    const before = clean(body.before).slice(0, 20); const after = orderCredentials(clean(body.after)).slice(0, TITLE_MAX);
     const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(discordId).first();
     if (!member) return h.json({ ok: false, error: 'Zaměstnanec nenalezen.' }, 404);
     if (!before && !after) await env.DB.prepare('DELETE FROM person_titles WHERE discord_id = ?1').bind(discordId).run();

@@ -934,16 +934,21 @@ h1 .ph-dept-en { font-size: 16px; }
 /* Veřejný web → Lidé: tituly zaměstnanců (jen super admin) */
 .pw-titles .pw-card-head small { color: var(--g-muted, var(--muted)); font-size: 12px; }
 .pw-title-list { display: grid; gap: 6px; margin-top: 10px; }
-.pw-title-row { display: grid; grid-template-columns: minmax(150px, 1.4fr) minmax(80px, .8fr) minmax(70px, .7fr) auto; grid-template-areas: "who before after save" "who preview preview preview"; align-items: center; gap: 4px 8px; padding: 8px 10px; border-radius: 14px; background: var(--g-hover, rgba(127, 127, 127, .08)); }
+.pw-title-row { display: grid; grid-template-columns: minmax(140px, 1fr) 120px minmax(220px, 2.2fr) auto; grid-template-areas: "who before creds save" "who preview preview preview"; align-items: center; gap: 6px 10px; padding: 10px 12px; border-radius: 14px; background: var(--g-hover, rgba(127, 127, 127, .08)); }
 .pw-title-row[hidden] { display: none; }
 .pw-title-who { grid-area: who; display: grid; min-width: 0; }
 .pw-title-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pw-title-who small { color: var(--g-muted, var(--muted)); font-size: 12px; }
 .pw-title-row [name="before"] { grid-area: before; min-width: 0; }
-.pw-title-row [name="after"] { grid-area: after; min-width: 0; }
-.pw-title-row button { grid-area: save; }
+.pw-cred-box { grid-area: creds; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.pw-creds { display: contents; }
+.pw-cred { display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--g-accent-soft, rgba(20, 99, 255, .12)); color: var(--g-ink, var(--ink)); font-size: 12.5px; font-weight: 700; letter-spacing: .02em; }
+.pw-cred button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--g-muted, var(--muted)); font-size: 15px; line-height: 1; cursor: pointer; }
+.pw-cred button:hover { background: var(--g-hover, rgba(127, 127, 127, .15)); color: var(--g-bad, #d33); }
+.pw-cred-add { flex: 1 1 150px; min-width: 0; max-width: 240px; }
+.pw-title-row button[type="submit"] { grid-area: save; }
 .pw-title-preview { grid-area: preview; color: var(--g-muted, var(--muted)); font-size: 12px; }
-@media (max-width: 560px) { .pw-title-row { grid-template-columns: 1fr 1fr auto; grid-template-areas: "who who who" "before after save" "preview preview preview"; } }
+@media (max-width: 640px) { .pw-title-row { grid-template-columns: 110px 1fr auto; grid-template-areas: "who who who" "before creds creds" "preview preview save"; } }
 .pw-title-legend { margin: 4px 0 10px; font-size: 13px; }
 .pw-title-legend summary { cursor: pointer; font-weight: 600; color: var(--g-accent, var(--accent)); }
 .pw-title-legend h4 { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--g-muted, var(--muted)); }
