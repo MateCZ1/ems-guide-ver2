@@ -44,7 +44,12 @@ export function createCallReports(h) {
     for (const [key] of B.VITALS) { const value = line(a.vitals?.[key], 12); if (value) out.vitals[key] = value; }
     out.times = {};
     for (const key of ['arrived', 'handed']) if (TIME_RE.test(String(a.times?.[key] || ''))) out.times[key] = a.times[key];
-    out.injuries = (Array.isArray(a.injuries) ? a.injuries : []).slice(0, 12).filter((i) => B.allowed(i?.type, i?.part)).map((i) => ({ type: i.type, part: i.part }));
+    const bleeds = keysOf(B.SURVEY.find((q) => q.key === 'x').options);
+    out.injuries = (Array.isArray(a.injuries) ? a.injuries : []).slice(0, 12).filter((i) => B.allowed(i?.type, i?.part)).map((i) => ({
+      type: i.type, part: i.part,
+      ...(bleeds.includes(i.bleed) ? { bleed: i.bleed } : {}),
+      ...(i.type === 'fracture' && i.open === true ? { open: true } : {}),
+    }));
     out.care = CARE_KEYS.filter((key) => (Array.isArray(a.care) ? a.care : []).includes(key));
     const given = new Map((Array.isArray(a.meds) ? a.meds : []).filter((m) => m && typeof m === 'object').map((m) => [m.name, m]));
     out.meds = B.MEDS.filter(([name]) => given.has(name)).map(([name, dose, route]) => ({ name, dose: line(given.get(name).dose, 30) || dose, route }));
@@ -111,7 +116,7 @@ export function createCallReports(h) {
       ['Posádka', crew.map((m) => `${m.callsign ? `<b>${esc(m.callsign)}</b> ` : ''}${esc(m.name || '')}`).join('<br>')],
     ];
     const finding = (key) => { const q = B.SURVEY.find((x) => x.key === key); const o = q && pick(q.options, sv[key]); return o ? o[2].replace(/\{ý\}/g, r.sex === 'žena' ? 'á' : 'ý') : ''; };
-    const injuries = (a.injuries || []).map((i) => `${pick(B.INJURY_TYPES, i.type)?.[2] || ''} ${pick(B.BODY_PARTS, i.part)?.[2] || ''}`);
+    const injuries = (a.injuries || []).filter((i) => B.allowed(i.type, i.part)).map((i) => B.injuryFull(i));
     const surveyRows = [
       ['X', 'Masivní krvácení', finding('x')],
       ['A', 'Dýchací cesty', finding('a')],

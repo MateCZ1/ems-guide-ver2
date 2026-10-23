@@ -14,7 +14,7 @@ const report = (extra = {}) => ({
   patientName: 'John Smith', patientSex: 'muž', location: 'Legion Square', occurredAt: today(),
   answers: {
     reason: 'gunshot', survey: { d: 'alert', x: 'heavy', b: 'bogus' }, vitals: { bp: '100/60', hr: '118', spo2: '95' }, times: { arrived: '14:11', handed: 'later' },
-    injuries: [{ type: 'gunshot', part: 'thighL' }, { type: 'fracture', part: 'belly' }, { type: 'bogus', part: 'head' }],
+    injuries: [{ type: 'gunshot', part: 'thighL', bleed: 'heavy', open: true }, { type: 'fracture', part: 'belly' }, { type: 'bogus', part: 'head' }, { type: 'fracture', part: 'legR', open: true, bleed: 'nope' }],
     care: ['tourniquet', 'nonsense'], meds: [{ name: 'Fentanyl', dose: '50 µg' }, { name: 'Heroin', dose: '1 g' }], outcome: 'transport', priority: 'urgent', handover: 'stable',
   },
   ...extra,
@@ -30,13 +30,13 @@ test('zápis výjezdu: zapíše člen EMS, popis se napíše sám, neznámé odp
   assert.match(saved.body.number, /^SAMS-VJ-\d{4}-001$/);
   const detail = (await call(ctx, emt, 'GET', `/api/call-reports/detail?id=${saved.body.id}`)).body;
   const answers = detail.record.answers;
-  assert.deepEqual([...answers.injuries].map((i) => ({ ...i })), [{ type: 'gunshot', part: 'thighL' }], 'zlomenina břicha ani neznámý druh se neuloží');
+  assert.deepEqual([...answers.injuries].map((i) => ({ ...i })), [{ type: 'gunshot', part: 'thighL', bleed: 'heavy' }, { type: 'fracture', part: 'legR', open: true }], 'zlomenina břicha ani neznámý druh se neuloží');
   assert.deepEqual({ ...answers.survey }, { d: 'alert', x: 'heavy' });
   assert.deepEqual({ ...answers.times }, { arrived: '14:11' });
   assert.deepEqual([...answers.care], ['tourniquet']);
   assert.deepEqual([...answers.meds].map((m) => ({ ...m })), [{ name: 'Fentanyl', dose: '50 µg', route: 'i.v.' }]);
   assert.match(detail.record.description, /^Výjezd ke střelnému poranění, místo zásahu Legion Square; výzva v \d{2}:\d{2}, na místě v 14:11\./);
-  assert.match(detail.record.description, /E – zjištěno: střelné poranění levého stehna\./);
+  assert.match(detail.record.description, /E – zjištěno: střelné poranění levého stehna se silným krvácením a suspektní otevřená zlomenina pravého bérce\./);
   assert.match(detail.record.description, /Farmakoterapie: Fentanyl 50 µg i\.v\. Pacient transportován/);
   assert.match(detail.html, /Záznam o výjezdu/);
   assert.match(detail.html, /S71\.1<\/b> Otevřená rána stehna/);
@@ -135,6 +135,15 @@ test('zápis výjezdu: doporučení podle toho, KDE poranění je — turniket j
   assert.equal(B.triage(arrest), 'red');
   assert.equal(B.triage({ ...arrest, outcome: 'deceased' }), 'black');
   assert.equal(B.triage({ reason: 'fall', survey: { d: 'alert' }, injuries: [{ type: 'graze', part: 'handL' }] }), 'green');
+  // several injuries, each with its own bleeding: the tourniquet goes only where it bleeds heavily
+  const two = { reason: 'gunshot', survey: { d: 'alert' }, injuries: [{ type: 'gunshot', part: 'armL', bleed: 'massive' }, { type: 'gunshot', part: 'legR', bleed: 'mild' }, { type: 'fracture', part: 'legL', open: true, bleed: 'mild' }] };
+  const twoCare = B.recommend(two).care;
+  assert.match(twoCare.find((c) => c.key === 'tourniquet').why, /levé paže s masivním krvácením/);
+  assert.doesNotMatch(twoCare.find((c) => c.key === 'tourniquet').why, /bérce/);
+  assert.match(twoCare.find((c) => c.key === 'pressure').why, /pravého bérce s mírným krvácením/);
+  assert.match(twoCare.find((c) => c.key === 'dressing').why, /otevřená zlomenina levého bérce/);
+  assert.equal(B.triage(two), 'red', 'masivní krvácení z jednoho poranění');
+  assert.match(B.describe(two), /střelné poranění levé paže s masivním krvácením, střelné poranění pravého bérce s mírným krvácením a suspektní otevřená zlomenina levého bérce s mírným krvácením/);
   // nonsense combinations aren't offered
   assert.equal(B.allowed('fracture', 'belly'), false);
   assert.equal(B.allowed('gunshot', 'belly'), true);

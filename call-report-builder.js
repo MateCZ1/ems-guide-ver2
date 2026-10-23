@@ -10,7 +10,7 @@
      • the triage category,
      • the description in the usual clinical wording — editable.
 
-   root.EMS_CALL_BUILDER = { REASONS, SURVEY, VITALS, INJURY_TYPES, BODY_PARTS,
+   root.EMS_CALL_BUILDER = { injuryFull, REASONS, SURVEY, VITALS, INJURY_TYPES, BODY_PARTS,
    CARE, MEDS, OUTCOMES, PRIORITY, HANDOVER, allowed(type, part),
    recommend(a), diagnoses(a), triage(a), describe(a) } — the worker imports it
    too, for the sheet (on globalThis). */
@@ -227,8 +227,14 @@
   const allowed = (type, part) => { const t = typeOf(type); const z = zoneOf(part); return Boolean(t && z && ZONE_DX[z][GROUP_COLUMN[t[3]]]); };
   const injuriesOf = (a) => (a.injuries || []).filter((i) => allowed(i.type, i.part));
   const num = (value) => { const n = parseFloat(String(value || '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
-  const injuryText = (i) => `${typeOf(i.type)[2]} ${partOf(i.part)[2]}`;
   const penetrating = (i) => Boolean(typeOf(i.type)[4]);
+  const isWound = (i) => typeOf(i.type)[3] === 'wound';
+  // each injury may say how much it bleeds; the overall X answer stands in only
+  // while no injury says it (otherwise one heavy bleed would spill onto the rest)
+  const bleedOf = (i, s = {}, all = []) => (isWound(i) || (i.type === 'fracture' && i.open) ? i.bleed || (all.some((x) => x.bleed) ? '' : s.x || '') : '');
+  const BLEED_WORDS = { mild: 's mírným krvácením', heavy: 'se silným krvácením', massive: 's masivním krvácením' };
+  const injuryText = (i) => `${i.type === 'fracture' && i.open ? 'suspektní otevřená zlomenina' : typeOf(i.type)[2]} ${partOf(i.part)[2]}`;
+  const injuryFull = (i) => `${injuryText(i)}${i.bleed && BLEED_WORDS[i.bleed] && bleedOf(i) ? ` ${BLEED_WORDS[i.bleed]}` : ''}`;
 
   // ---------- what to do, and why ----------
   function recommend(a = {}) {
@@ -239,7 +245,8 @@
     const meds = new Map();
     const add = (map, key, why) => { if (!map.has(key)) map.set(key, []); if (why && !map.get(key).includes(why)) map.get(key).push(why); };
     const injuries = injuriesOf(a);
-    const bleeding = ['heavy', 'massive'].includes(s.x);
+    const heavy = (i) => ['heavy', 'massive'].includes(bleedOf(i, s, injuries));
+    const bleeding = ['heavy', 'massive'].includes(s.x) || injuries.some((i) => ['heavy', 'massive'].includes(i.bleed) && bleedOf(i));
     const noPulse = s.c === 'none';
     const sys = num(String(v.bp || '').split('/')[0]);
     const shock = s.c === 'weak' || s.skin === 'pale' || (sys !== null && sys < 90);
@@ -260,16 +267,21 @@
     // X: where it bleeds decides how to stop it
     for (const i of injuries) {
       const zone = zoneOf(i.part);
-      if (typeOf(i.type)[3] !== 'wound') continue;
-      if (LIMB.has(zone)) add(care, bleeding ? 'tourniquet' : 'pressure', bleeding ? `${injuryText(i)} se silným krvácením` : injuryText(i));
+      const openFracture = i.type === 'fracture' && i.open;
+      if (!isWound(i) && !openFracture) continue;
+      const strong = heavy(i);
+      const lvl = BLEED_WORDS[bleedOf(i, s, injuries)];
+      const injuryFull = () => `${injuryText(i)}${lvl ? ` ${lvl}` : ''}`; // with the overall X when the injury itself doesn't say
+      if (openFracture) add(care, strong ? 'pressure' : 'dressing', `${injuryFull()} – kostní úlomky nezatlačovat`);
+      else if (LIMB.has(zone)) add(care, strong ? 'tourniquet' : 'pressure', injuryFull());
       else if (JUNCTION.has(zone)) {
-        if (bleeding) add(care, 'packing', `${injuryText(i)} – turniket zde přiložit nelze`);
-        add(care, 'pressure', injuryText(i));
-      } else if (zone === 'belly') add(care, 'moist', `${injuryText(i)} – nic nevytahovat, nic ústy`);
+        if (strong) add(care, 'packing', `${injuryFull()} – turniket zde přiložit nelze`);
+        add(care, 'pressure', injuryFull());
+      } else if (zone === 'belly') add(care, 'moist', `${injuryFull()} – nic nevytahovat, nic ústy`);
       else if (CAVITY.has(zone) && penetrating(i)) {
         add(care, 'chestseal', `penetrující poranění ${partOf(i.part)[2]}`);
         if (['fast', 'slow', 'none'].includes(s.b) || (spo2 !== null && spo2 < 90)) add(care, 'decompression', 'penetrující poranění hrudníku se zhoršeným dýcháním – podezření na tenzní pneumotorax');
-      } else add(care, bleeding ? 'pressure' : 'dressing', injuryText(i));
+      } else add(care, strong ? 'pressure' : 'dressing', injuryFull());
     }
     // A
     if (s.a === 'risk') add(care, 'suction', 'krev nebo zvratky v dýchacích cestách');
@@ -327,7 +339,7 @@
     const out = [];
     const add = (code, note = '') => { if (DX_NAMES[code] && !out.some((d) => d.code === code)) out.push({ code, name: DX_NAMES[code], note }); };
     const injuries = injuriesOf(a);
-    for (const i of injuries) add(ZONE_DX[zoneOf(i.part)][GROUP_COLUMN[typeOf(i.type)[3]]], injuryText(i));
+    for (const i of injuries) add(ZONE_DX[zoneOf(i.part)][GROUP_COLUMN[typeOf(i.type)[3]]], injuryFull(i));
     for (const i of injuries) {
       const zone = zoneOf(i.part);
       if (CAVITY.has(zone) && penetrating(i) && ['fast', 'slow', 'none'].includes(s.b)) add('S27.0', 'suspektní');
@@ -335,7 +347,7 @@
       if (['head', 'face'].includes(zone) && ['confused', 'voice'].includes(s.d)) add('S06.0', 'suspektní');
       if (['head', 'face'].includes(zone) && ['pain', 'none'].includes(s.d)) add('S06.9', 'suspektní');
     }
-    if (injuries.length && ['heavy', 'massive'].includes(s.x) && (s.c === 'weak' || s.skin === 'pale')) add('T79.4');
+    if (injuries.length && (['heavy', 'massive'].includes(s.x) || injuries.some((i) => ['heavy', 'massive'].includes(bleedOf(i, s, injuries)))) && (s.c === 'weak' || s.skin === 'pale')) add('T79.4');
     const reasonDx = (find(REASONS, a.reason)?.dx || []).map((code) => (code === 'R40.2' && ['alert', 'confused'].includes(s.d) ? 'R55' : code));
     for (const code of reasonDx) add(code);
     const glu = num(a.vitals?.glu);
@@ -351,8 +363,8 @@
     const sys = num(String(a.vitals?.bp || '').split('/')[0]);
     const spo2 = num(a.vitals?.spo2);
     const shock = s.c === 'weak' || (s.skin === 'pale' && (s.c === 'fast' || ['heavy', 'massive'].includes(s.x))) || (sys !== null && sys < 90);
-    if (s.c === 'none' || ['none', 'slow'].includes(s.b) || shock || ['pain', 'none'].includes(s.d) || s.x === 'massive' || ['risk', 'blocked'].includes(s.a) || (spo2 !== null && spo2 < 90) || a.reason === 'arrest') return 'red';
-    if (s.x === 'heavy' || s.b === 'fast' || s.c === 'fast' || s.skin === 'pale' || ['confused', 'voice'].includes(s.d)
+    if (s.c === 'none' || ['none', 'slow'].includes(s.b) || shock || ['pain', 'none'].includes(s.d) || s.x === 'massive' || injuries.some((i) => bleedOf(i, s, injuries) === 'massive') || ['risk', 'blocked'].includes(s.a) || (spo2 !== null && spo2 < 90) || a.reason === 'arrest') return 'red';
+    if (s.x === 'heavy' || injuries.some((i) => bleedOf(i, s, injuries) === 'heavy') || s.b === 'fast' || s.c === 'fast' || s.skin === 'pale' || ['confused', 'voice'].includes(s.d)
       || injuries.some((i) => penetrating(i) && ['head', 'neck', 'chest', 'back', 'belly', 'pelvis'].includes(zoneOf(i.part)))
       || injuries.some((i) => i.type === 'fracture' && ['thigh', 'pelvis', 'neck', 'back'].includes(zoneOf(i.part)))
       || injuries.some((i) => i.type === 'burn') || ['chestpain', 'dyspnea', 'overdose', 'seizure', 'drowning', 'unconscious'].includes(a.reason)) return 'yellow';
@@ -386,7 +398,7 @@
     if (survey.length) out.push(`Primární vyšetření: ${survey.join('; ')}.`);
     const vitals = VITALS.filter(([key]) => String(v[key] || '').trim()).map(([key, label, unit]) => `${label} ${String(v[key]).trim()}${key === 'gcs' ? '' : unit.startsWith('/') ? unit : ` ${unit}`}`);
     if (vitals.length) out.push(`Vitální funkce: ${vitals.join(', ')}.`);
-    const injuries = injuriesOf(a).map(injuryText);
+    const injuries = injuriesOf(a).map(injuryFull);
     const pain = said('pain');
     if (injuries.length) out.push(`E – zjištěno: ${list(injuries)}${pain ? `; ${pain}` : ''}.`);
     else if (pain) out.push(`${P} ${pain}.`);
@@ -412,5 +424,5 @@
     return out.join(' ').replace(/\.\./g, '.'); // a dose like "i.v." ends a sentence on its own
   }
 
-  root.EMS_CALL_BUILDER = { REASONS, SURVEY, VITALS, INJURY_TYPES, BODY_PARTS, CARE, MEDS, OUTCOMES, PRIORITY, HANDOVER, TRIAGE, DX_NAMES, allowed, recommend, diagnoses, triage, describe };
+  root.EMS_CALL_BUILDER = { injuryFull, REASONS, SURVEY, VITALS, INJURY_TYPES, BODY_PARTS, CARE, MEDS, OUTCOMES, PRIORITY, HANDOVER, TRIAGE, DX_NAMES, allowed, recommend, diagnoses, triage, describe };
 })(typeof window !== 'undefined' ? window : globalThis); // the worker imports it too, for the sheet

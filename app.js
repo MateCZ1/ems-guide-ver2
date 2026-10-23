@@ -7810,7 +7810,6 @@
     const forDescribe = () => ({ ...a, sex: d.patientSex, location: $('#crLocation')?.value.trim() || d.location, occurredAt: $('#crWhen')?.value || d.occurredAt });
     // the description follows the clicks until the author rewrites it by hand
     let descTouched = Boolean(existing && existing.description && existing.description !== Bld.describe(forDescribe()));
-    let injuryType = Bld.REASONS.find((r) => r.key === a.reason)?.injury || 'laceration';
     const reason = () => Bld.REASONS.find((r) => r.key === a.reason) || null;
     const seg = (name, options, value) => `<div class="cr-seg" role="group" data-cr-seg="${name}">${options.map(([key, label]) => `<button type="button" class="cr-opt" data-value="${escapeHtml(key)}" aria-pressed="${key === value}">${escapeHtml(label)}</button>`).join('')}</div>`;
     const staffName = (id) => { const p = data.staff.find((s) => s.discordId === id); return p ? `${p.callsign ? `${p.callsign} ` : ''}${p.name}` : id; };
@@ -7846,10 +7845,9 @@
             </details>
           </fieldset>
           <fieldset><legend>4 · Poranění</legend>
-            <p class="mr-preset-hint">Vyber druh a klikni, kde je. Každé kliknutí přidá jedno poranění; místa, kde druh nedává smysl, jsou vypnutá.</p>
-            ${seg('injuryType', Bld.INJURY_TYPES.map(([key, label]) => [key, label]), injuryType)}
-            <div class="cr-body-grid">${Bld.BODY_PARTS.map(([key, label]) => `<button type="button" class="cr-part" data-part="${key}">${escapeHtml(label)}</button>`).join('')}</div>
-            <div class="cr-chips" id="crInjuries"></div>
+            <p class="mr-preset-hint">Každé poranění zvlášť — druh, kde je a jak krvácí. První je hlavní. Místa, kde druh nedává smysl, jsou vypnutá.</p>
+            <div class="cr-injuries" id="crInjuries"></div>
+            <button type="button" class="btn ghost small" id="crInjuryAdd">+ Přidat poranění</button>
           </fieldset>
           <fieldset><legend>5 · Ošetření a léky</legend>
             <div class="cr-reco" id="crReco"></div>
@@ -7878,10 +7876,29 @@
     const form = $('#crForm');
     const setPressed = (group, value) => $$(`[data-cr-seg="${group}"] [data-value]`, form).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === value)));
     const drawTeam = () => { $('#crTeam').innerHTML = d.team.map((id) => `<span class="cr-chip">${escapeHtml(staffName(id))}<button type="button" data-team-remove="${escapeHtml(id)}" aria-label="Odebrat">×</button></span>`).join(''); };
+    // one card per injury, like the hospital record: type, where, how it bleeds
+    const BLEEDS = Bld.SURVEY.find((q) => q.key === 'x').options;
+    const bleedsOf = (i) => Bld.INJURY_TYPES.find((t) => t[0] === i.type)?.[3] === 'wound' || (i.type === 'fracture' && i.open);
     const drawInjuries = () => {
-      $('#crInjuries').innerHTML = a.injuries.map((i, n) => `<span class="cr-chip">${escapeHtml(Bld.INJURY_TYPES.find((t) => t[0] === i.type)?.[1] || '')} — ${escapeHtml(Bld.BODY_PARTS.find((p) => p[0] === i.part)?.[1] || '')}<button type="button" data-injury-remove="${n}" aria-label="Odebrat">×</button></span>`).join('');
-      $$('[data-part]', form).forEach((b) => { b.disabled = !Bld.allowed(injuryType, b.dataset.part); });
+      $('#crInjuries').innerHTML = a.injuries.map((i, n) => {
+        const done = Bld.allowed(i.type, i.part);
+        return `<div class="cr-injury" data-injury="${n}">
+          <div class="mr-injury-head"><b>Poranění ${n + 1}${n === 0 ? ' · hlavní' : ''}</b><span class="cr-injury-sum">${done ? escapeHtml(Bld.injuryFull(i)) : 'vyber, kde je'}</span><button type="button" class="btn ghost small" data-injury-remove="${n}" aria-label="Odebrat poranění">Odebrat</button></div>
+          <div class="cr-seg" role="group">${Bld.INJURY_TYPES.map(([key, label]) => `<button type="button" class="cr-opt" data-inj-type="${key}" aria-pressed="${key === i.type}">${escapeHtml(label)}</button>`).join('')}</div>
+          <div class="cr-body-grid">${Bld.BODY_PARTS.map(([key, label]) => `<button type="button" class="cr-part" data-inj-part="${key}" aria-pressed="${key === i.part}"${Bld.allowed(i.type, key) ? '' : ' disabled'}>${escapeHtml(label)}</button>`).join('')}</div>
+          ${i.type === 'fracture' ? `<label class="pw-check cr-unknown"><input type="checkbox" data-inj-open${i.open ? ' checked' : ''}> Otevřená zlomenina (kost v ráně / krvácí)</label>` : ''}
+          ${bleedsOf(i) ? `<div class="cr-q"><span class="mr-flabel">Krvácení z tohoto poranění</span><div class="cr-seg" role="group">${BLEEDS.map(([key, label]) => `<button type="button" class="cr-opt" data-inj-bleed="${key}" aria-pressed="${key === i.bleed}">${escapeHtml(label)}</button>`).join('')}</div></div>` : ''}
+        </div>`;
+      }).join('');
+      $('#crInjuryAdd').textContent = a.injuries.length ? '+ Přidat další poranění' : '+ Přidat poranění';
     };
+    // the overall X follows the worst bleeding injury
+    const RANK = ['none', 'mild', 'heavy', 'massive'];
+    const syncX = () => {
+      const worst = a.injuries.filter(bleedsOf).map((i) => i.bleed).filter(Boolean).sort((x, y) => RANK.indexOf(y) - RANK.indexOf(x))[0];
+      if (worst && RANK.indexOf(worst) > RANK.indexOf(a.survey.x || 'none')) { a.survey.x = worst; setPressed('survey.x', worst); }
+    };
+    const newInjury = () => ({ type: reason()?.injury || 'laceration', part: '' });
     // one care / drug row: a checkbox, the reason it's recommended, the dose for a drug that was given
     const medOf = (name) => a.meds.find((m) => m.name === name);
     const careRow = (key, label, why = '') => `<label class="cr-check${why ? ' reco' : ''}"><input type="checkbox" data-care="${key}"${a.care.includes(key) ? ' checked' : ''}><span>${escapeHtml(label)}${why ? `<small>${escapeHtml(why)}</small>` : ''}</span></label>`;
@@ -7953,10 +7970,9 @@
         else if (group === 'reason') {
           a.reason = value;
           $('#crReasonOther').hidden = value !== 'other';
-          injuryType = reason()?.injury || injuryType;
-          setPressed('injuryType', injuryType);
+          if (reason()?.trauma && !a.injuries.length) a.injuries.push(newInjury());
           drawInjuries(); drawCare();
-        } else if (group === 'injuryType') { injuryType = value; setPressed(group, value); drawInjuries(); return; }
+        }
         else if (group === 'outcome') { a.outcome = value; drawOutcome(); }
         else if (group === 'priority') a.priority = value;
         else if (group === 'handover') a.handover = value;
@@ -7964,17 +7980,30 @@
         changed();
         return;
       }
-      const part = event.target.closest('[data-part]');
-      if (part && !part.disabled) {
-        if (!a.injuries.some((i) => i.type === injuryType && i.part === part.dataset.part) && a.injuries.length < 12) a.injuries.push({ type: injuryType, part: part.dataset.part });
+      const card = event.target.closest('[data-injury]');
+      const injury = card ? a.injuries[Number(card.dataset.injury)] : null;
+      const injType = event.target.closest('[data-inj-type]');
+      const injPart = event.target.closest('[data-inj-part]');
+      const injBleed = event.target.closest('[data-inj-bleed]');
+      if (injury && (injType || injPart || injBleed)) {
+        if (injType) { injury.type = injType.dataset.injType; if (!Bld.allowed(injury.type, injury.part)) injury.part = ''; if (injury.type !== 'fracture') delete injury.open; if (!bleedsOf(injury)) delete injury.bleed; }
+        if (injPart && !injPart.disabled) injury.part = injPart.dataset.injPart;
+        if (injBleed) { injury.bleed = injury.bleed === injBleed.dataset.injBleed ? undefined : injBleed.dataset.injBleed; if (!injury.bleed) delete injury.bleed; syncX(); }
         drawInjuries(); drawCare(); changed(); return;
       }
       const injuryRemove = event.target.closest('[data-injury-remove]');
       if (injuryRemove) { a.injuries.splice(Number(injuryRemove.dataset.injuryRemove), 1); drawInjuries(); drawCare(); changed(); return; }
+      if (event.target.closest('#crInjuryAdd')) { if (a.injuries.length < 12) a.injuries.push(newInjury()); drawInjuries(); $('#crInjuries .cr-injury:last-child')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
       const teamRemove = event.target.closest('[data-team-remove]');
       if (teamRemove) { d.team = d.team.filter((id) => id !== teamRemove.dataset.teamRemove); drawTeam(); preview(); }
     });
     form.addEventListener('change', (event) => {
+      const openBox = event.target.closest('[data-inj-open]');
+      if (openBox) {
+        const injury = a.injuries[Number(openBox.closest('[data-injury]').dataset.injury)];
+        if (openBox.checked) injury.open = true; else { delete injury.open; delete injury.bleed; }
+        drawInjuries(); drawCare(); changed(); return;
+      }
       const care = event.target.closest('[data-care]');
       const med = event.target.closest('[data-med]');
       if (care) { a.care = care.checked ? [...new Set([...a.care, care.dataset.care])] : a.care.filter((k) => k !== care.dataset.care); }
