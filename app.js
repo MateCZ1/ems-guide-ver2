@@ -12384,7 +12384,7 @@
     return Boolean(departmentPageCache && (departmentPageCache.canEdit || departmentPageCache.isDeputy || departmentPageCache.publicFormHandler));
   }
   function deptManageNode(nodeId) {
-    if (nodeId === 'manage' || ['duty', 'certificates', 'deputies', 'public-page', 'public-forms', 'tests', 'activity', 'ranks'].includes(nodeId)) return true;
+    if (nodeId === 'manage' || ['settings', 'duty', 'certificates', 'deputies', 'public-page', 'public-forms', 'tests', 'activity', 'ranks'].includes(nodeId)) return true;
     return ['people', 'progress', 'messages'].includes(nodeId) && deptCan(nodeId);
   }
 
@@ -12498,6 +12498,7 @@
     if (nodeId === 'uniforms' && department.uniformsEnabled) return renderDepartmentUniforms();
     if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
     if (nodeId === 'manage' && deptCanManage()) return renderDepartmentManage();
+    if (nodeId === 'settings' && departmentPageCache.canEdit) return renderDepartmentSettingsPage();
     if (nodeId === 'progress') return renderDepartmentProgress(departmentPageCache.subId);
     if (nodeId === 'news') return renderDepartmentNews();
     if (nodeId === 'people') return renderDepartmentPeople(departmentPageCache.subId);
@@ -12528,7 +12529,7 @@
     const { department, members, recruitment, canEdit } = departmentPageCache;
     if (key === 'announcement') {
       if (department.announcement) return `<div class="dept-widget-text">${markdownToHtml(department.announcement, 'dept-announcement')}</div>`;
-      return canEdit ? '<p class="dept-widget-empty">Zatím bez oznámení — napíšeš ho v „Upravit hlavní stranu“.</p>' : null;
+      return canEdit ? '<p class="dept-widget-empty">Zatím bez oznámení — napíšeš ho ve Správě → Vzhled přehledu.</p>' : null;
     }
     if (key === 'members') {
       if (!members.length) return '<p class="dept-widget-empty">Zatím tu nikdo není.</p>';
@@ -12557,7 +12558,7 @@
     }
     if (key === 'links') {
       const pages = department.pinned.map((id) => departmentPageCache.sections.find((node) => node.id === id)).filter(Boolean);
-      if (!pages.length) return canEdit ? '<p class="dept-widget-empty">Žádné připnuté stránky — vybereš je v „Upravit hlavní stranu“.</p>' : null;
+      if (!pages.length) return canEdit ? '<p class="dept-widget-empty">Žádné připnuté stránky — vybereš je ve Správě → Vzhled přehledu.</p>' : null;
       return `<ul class="dept-widget-list">${pages.map((page) => `<li><a href="${departmentHref(page.id)}">${escapeHtml(page.title)}</a><small>${escapeHtml(departmentSectionTitle(page.parentId))}</small></li>`).join('')}</ul>`;
     }
     if (key === 'files') {
@@ -12800,7 +12801,7 @@
         ${deptCan('messages') ? link('messages', 'mail', 'Zprávy od členů') : ''}
         ${deptCan('forms') || departmentPageCache.publicFormHandler ? link('public-forms', 'globe', 'Veřejné formuláře') : ''}
         ${canEdit ? `<div class="nav-heading">Nastavení</div>
-        <button type="button" class="nav-link" data-dept-tool="settings"><span>${icon('sliders')}</span>Upravit přehled</button>
+        ${link('settings', 'sliders', 'Vzhled přehledu')}
         <button type="button" class="nav-link" data-dept-tool="section"><span>${icon('plus')}</span>Nová sekce</button>
         ${link('deputies', 'star', 'Zástupci')}
         ${link('public-page', 'globe', 'Stránka na webu')}
@@ -12827,8 +12828,7 @@
       closeSidebar();
       const tool = button.dataset.deptTool;
       const run = () => {
-        if (tool === 'settings') openDepartmentSettings();
-        else if (tool === 'section') openDepartmentNodeEditor({ kind: 'section' });
+        if (tool === 'section') openDepartmentNodeEditor({ kind: 'section' });
         else toggleDepartmentLogs();
       };
       if (departmentPageCache.nodeId) { location.hash = departmentHref(null).slice(1); setTimeout(run, 400); } else run();
@@ -15144,156 +15144,144 @@
   }
 
   // Chief picks widgets (on/off + order), the announcement and pinned pages.
-  function openDepartmentSettings() {
-    if ($('.content-editor')) return;
-    const anchor = $('#deptEditorPanel');
-    if (!anchor) return;
-    const { department } = departmentPageCache;
-    const enabled = new Set(department.widgets);
-    let order = [...department.widgets, ...DEPARTMENT_WIDGETS.map((widget) => widget.key).filter((key) => !enabled.has(key))];
-    const pinned = new Set(department.pinned);
-
-    const editor = document.createElement('div');
-    editor.className = 'content-editor dept-settings-editor';
-    editor.innerHTML = `
-      <div class="content-editor-head"><b>Hlavní strana oddělení</b><span>Nastavení platí pro všechny členy oddělení.</span></div>
-      <fieldset class="dept-settings-group">
-        <legend>Logo oddělení</legend>
-        <div class="dept-logo-row">
-          <span id="deptLogoPreview">${departmentMarkHtml(department, 'dh-mark')}</span>
-          <div class="dept-logo-actions">
-            <label class="btn ghost small">Nahrát obrázek<input type="file" id="deptLogoFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
-            <button type="button" class="btn ghost small danger" id="deptLogoRemove"${department.logoUrl ? '' : ' hidden'}>Odebrat logo</button>
-            <small>Obrázek se ořízne na čtverec. Bez loga se ukazují počáteční písmena názvu. Logo se uloží hned.</small>
-          </div>
-        </div>
-      </fieldset>
-      <fieldset class="dept-settings-group">
-        <legend>Widgety — zaškrtni, co se má zobrazit, a šipkami urči pořadí</legend>
-        <ol class="dept-widget-picker" id="deptWidgetPicker"></ol>
-      </fieldset>
-      <fieldset class="dept-settings-group">
-        <legend>Oznámení oddělení</legend>
-        <textarea class="content-editor-text dept-announcement-input" id="deptAnnouncementInput" maxlength="500" placeholder="Např. Od pondělí platí nový postup u STEMI — viz Protokoly.">${escapeHtml(department.announcement)}</textarea>
-      </fieldset>
-      <fieldset class="dept-settings-group">
-        <legend>Oblečení</legend>
-        <label class="dept-uniforms-toggle"><input type="checkbox" id="deptUniformsEnabled"${department.uniformsEnabled ? ' checked' : ''}> Zobrazit sekci „Oblečení“ s uniformami oddělení</label>
-      </fieldset>
-      <fieldset class="dept-settings-group">
-        <legend>Hodnosti</legend>
-        <label class="dept-uniforms-toggle"><input type="checkbox" id="deptRanksEnabled"${department.ranksEnabled ? ' checked' : ''}> Používat hodnosti v oddělení (např. Učeň, Junior…). U sekcí, formulářů, oznámení a předpisů pak jde vybrat, které hodnosti je uvidí. Hodnosti se ukazují jen uvnitř oddělení a nedávají žádná práva.</label>
-      </fieldset>
-      ${state.isAdmin ? `<fieldset class="dept-settings-group">
-        <legend>Záznamy o úmrtí</legend>
-        <label class="dept-uniforms-toggle"><input type="checkbox" id="deptCoronerEnabled"${department.coronerEnabled ? ' checked' : ''}> Zobrazit sekci „Záznamy o úmrtí“ (pitevní zprávy koronerů — vidí je jen členové tohoto oddělení a admini; zapnout může jen admin)</label>
-      </fieldset>` : ''}
-      <fieldset class="dept-settings-group">
-        <legend>Rychlé odkazy — připnuté stránky (nejvýš 8)</legend>
-        ${departmentTree().filter((section) => section.pages.length).map((section) => `<div class="dept-pin-group"><b>${escapeHtml(section.title)}</b>
-          ${section.pages.map((page) => `<label><input type="checkbox" value="${escapeHtml(page.id)}"${pinned.has(page.id) ? ' checked' : ''}> ${escapeHtml(page.title)}</label>`).join('')}
-        </div>`).join('') || '<p class="dept-widget-empty">Oddělení zatím nemá žádné stránky.</p>'}
-      </fieldset>
-      <p class="content-editor-error" role="alert" hidden></p>
-      <div class="content-editor-actions">
-        <button class="btn primary small" type="button" data-ce="save">Uložit</button>
-        <button class="btn ghost small" type="button" data-ce="cancel">Zrušit</button>
-      </div>`;
-    anchor.appendChild(editor);
-    enhanceMarkdownEditor(editor, '#deptAnnouncementInput', { compact: true });
-
-    const refreshLogo = () => {
-      $('#deptLogoPreview', editor).innerHTML = departmentMarkHtml(department, 'dh-mark');
-      $('#deptLogoRemove', editor).hidden = !department.logoUrl;
-      const hero = $('.dh-hero .dh-mark');
-      if (hero) hero.outerHTML = departmentMarkHtml(department, 'dh-mark');
-      renderDepartmentSidebar();
+  // Správa oddělení → Vzhled přehledu: how the department home looks to its members.
+  // Every change shows in the preview at once; nothing is saved until "Uložit".
+  const DEPT_BLOCKS = [
+    { key: 'members', label: 'Členové', icon: 'users', desc: 'Prvních 8 lidí z oddělení, chief a zástupci nahoře.' },
+    { key: 'recent', label: 'Naposledy upraveno', icon: 'clock', desc: 'Pět stránek, které se naposledy měnily.' },
+    { key: 'links', label: 'Rychlé odkazy', icon: 'star', desc: 'Stránky, které připneš níž — nejvýš 8.' },
+    { key: 'recruitment', label: 'Nábor', icon: 'plus', desc: 'Inzeráty oddělení z Nástěnky a čekající žádosti.' },
+    { key: 'files', label: 'Nové soubory', icon: 'folder', desc: 'Pět naposledy nahraných příloh ze sekcí.' },
+  ];
+  function renderDepartmentSettingsPage() {
+    const { department, canEdit, id } = departmentPageCache;
+    if (!canEdit) { location.hash = departmentHref(null).slice(1); return; }
+    deptNodeShell('settings', 'Vzhled přehledu', 'Jak vypadá úvodní stránka oddělení pro jeho členy. Změny vidíš vpravo hned, uloží se až tlačítkem.');
+    const blockKeys = DEPT_BLOCKS.map((b) => b.key);
+    const initial = {
+      announcement: department.announcement || '',
+      order: [...department.widgets.filter((k) => blockKeys.includes(k)), ...blockKeys.filter((k) => !department.widgets.includes(k))],
+      on: department.widgets.filter((k) => blockKeys.includes(k)),
+      pinned: [...department.pinned],
+      uniformsEnabled: department.uniformsEnabled, ranksEnabled: department.ranksEnabled, coronerEnabled: department.coronerEnabled,
     };
-    $('#deptLogoFile', editor).onchange = async (event) => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (!file) return;
+    const d = JSON.parse(JSON.stringify(initial));
+    const pageTitle = (pageId) => departmentPageCache.sections.find((n) => n.id === pageId)?.title || '';
+    const sw = (attrs, checked, label) => `<label class="ds-switch"><input type="checkbox" ${attrs}${checked ? ' checked' : ''}><span aria-hidden="true"></span><b class="sr-only">${escapeHtml(label)}</b></label>`;
+    const tree = departmentTree().filter((section) => section.pages.length);
+    const features = [
+      ['uniformsEnabled', 'shirt', 'Oblečení', 'Sekce s uniformami oddělení (ženy / muži, fotky).'],
+      ['ranksEnabled', 'award', 'Hodnosti', 'Hodnosti uvnitř oddělení (Učeň, Junior…). U sekcí, formulářů a oznámení pak vybereš, kdo je uvidí. Nedávají žádná práva.'],
+      ...(state.isAdmin ? [['coronerEnabled', 'clipboard', 'Záznamy o úmrtí', 'Pitevní zprávy koronerů. Vidí je jen členové oddělení a admini; zapnout může jen admin.']] : []),
+    ];
+    $('#deptExtraBody').innerHTML = `
+      <div class="ds-layout">
+        <div class="ds-main">
+          <section class="pw-card ds-card"><h3>Logo a vzkaz</h3>
+            <div class="ds-logo">
+              <span id="dsLogo">${departmentMarkHtml(department, 'dh-mark')}</span>
+              <div><div class="ds-logo-btns"><label class="btn ghost small">Nahrát logo<input type="file" id="dsLogoFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label><button type="button" class="btn ghost small danger" id="dsLogoRemove"${department.logoUrl ? '' : ' hidden'}>Odebrat</button></div>
+              <small>Ořízne se na čtverec a uloží hned. Bez loga se ukazují počáteční písmena.</small></div>
+            </div>
+            <label class="ds-field"><span>Vzkaz nahoře na přehledu <small>nepovinné — vidí ho každý člen hned pod názvem oddělení</small></span>
+              <textarea id="dsAnnouncement" maxlength="500" placeholder="Např. Od pondělí platí nový postup u STEMI — viz Protokoly.">${escapeHtml(d.announcement)}</textarea></label>
+          </section>
+          <section class="pw-card ds-card"><h3>Bloky na přehledu <small>přetáhni za ⋮⋮ nebo posuň šipkami</small></h3>
+            <ol class="ds-blocks" id="dsBlocks"></ol>
+          </section>
+          <section class="pw-card ds-card"><h3>Rychlé odkazy <small id="dsPinCount"></small></h3>
+            ${tree.length ? tree.map((section) => `<div class="ds-pins"><span>${escapeHtml(section.title)}</span><div>${section.pages.map((page) => `<button type="button" class="cr-opt" data-pin="${escapeHtml(page.id)}">${escapeHtml(page.title)}</button>`).join('')}</div></div>`).join('') : '<p class="exp-muted">Oddělení zatím nemá žádné stránky — vytvoříš je přes Nová sekce.</p>'}
+          </section>
+          <section class="pw-card ds-card"><h3>Funkce oddělení</h3>
+            ${features.map(([key, iconName, label, desc]) => `<div class="ds-row"><span class="ds-row-icon">${icon(iconName)}</span><div><b>${label}</b><small>${desc}</small></div>${sw(`data-feature="${key}"`, d[key], label)}</div>`).join('')}
+          </section>
+        </div>
+        <aside class="ds-preview" aria-label="Náhled přehledu"><p class="ds-preview-label">Jak to uvidí členové</p><div id="dsPreview"></div></aside>
+      </div>
+      <div class="ds-savebar" id="dsSave" hidden><span>Máš neuložené změny</span><button type="button" class="btn ghost small" id="dsReset">Vrátit</button><button type="button" class="btn primary small" id="dsSaveBtn">Uložit</button></div>`;
+    const blockMeta = (key) => DEPT_BLOCKS.find((b) => b.key === key);
+    const drawBlocks = () => {
+      $('#dsBlocks').innerHTML = d.order.map((key, i) => { const b = blockMeta(key); const on = d.on.includes(key); return `<li class="ds-block${on ? '' : ' off'}" draggable="true" data-block="${key}">
+        <span class="ds-grip" aria-hidden="true">⋮⋮</span><span class="ds-row-icon">${icon(b.icon)}</span><div><b>${b.label}</b><small>${b.desc}</small></div>
+        <span class="ds-move"><button type="button" data-move="${i}" data-dir="-1" aria-label="Posunout ${b.label} nahoru"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" data-move="${i}" data-dir="1" aria-label="Posunout ${b.label} dolů"${i === d.order.length - 1 ? ' disabled' : ''}>↓</button></span>
+        ${sw(`data-block-on="${key}"`, on, b.label)}</li>`; }).join('');
+    };
+    const drawPins = () => {
+      $$('[data-pin]').forEach((b) => { const on = d.pinned.includes(b.dataset.pin); b.setAttribute('aria-pressed', String(on)); b.disabled = !on && d.pinned.length >= 8; });
+      const count = $('#dsPinCount'); if (count) count.textContent = `${d.pinned.length} / 8 připnuto${d.on.includes('links') ? '' : ' · blok Rychlé odkazy je vypnutý'}`;
+    };
+    const drawPreview = () => {
+      const tiles = [...(d.coronerEnabled ? ['Záznamy o úmrtí'] : []), ...(d.uniformsEnabled ? ['Oblečení'] : []), ...departmentTree().map((s) => s.title)];
+      $('#dsPreview').innerHTML = `
+        <div class="dsp-hero">${departmentMarkHtml(department, 'dsp-mark')}<div><b>${escapeHtml(department.name)}</b>${d.announcement ? `<p>${escapeHtml(d.announcement.replace(/[*_#>`~]/g, '').slice(0, 140))}</p>` : ''}</div></div>
+        <div class="dsp-cards"><i></i><i></i><i></i></div>
+        <div class="dsp-block dsp-news">${icon('megaphone')}Oznámení</div>
+        <div class="dsp-grid">${d.order.filter((k) => d.on.includes(k)).map((k) => `<div class="dsp-block">${icon(blockMeta(k).icon)}${blockMeta(k).label}${k === 'links' && d.pinned.length ? `<small>${d.pinned.slice(0, 3).map((p) => escapeHtml(pageTitle(p))).join(' · ')}${d.pinned.length > 3 ? ' …' : ''}</small>` : ''}</div>`).join('') || '<p class="dsp-empty">Žádné bloky</p>'}</div>
+        ${tiles.length ? `<div class="dsp-tiles">${tiles.slice(0, 6).map((t) => `<span>${escapeHtml(t)}</span>`).join('')}</div>` : ''}`;
+    };
+    const dirty = () => JSON.stringify(d) !== JSON.stringify(initial);
+    const changed = () => { $('#dsSave').hidden = !dirty(); drawPreview(); drawPins(); };
+    const box = $('#deptExtraBody');
+    box.addEventListener('input', (e) => { if (e.target.id === 'dsAnnouncement') { d.announcement = e.target.value; changed(); } });
+    box.addEventListener('change', (e) => {
+      const block = e.target.dataset.blockOn; const feature = e.target.dataset.feature;
+      if (block) { d.on = e.target.checked ? [...d.on, block] : d.on.filter((k) => k !== block); drawBlocks(); changed(); }
+      if (feature) { d[feature] = e.target.checked; changed(); }
+    });
+    box.addEventListener('click', (e) => {
+      const move = e.target.closest('[data-move]');
+      if (move) { const from = Number(move.dataset.move); const to = from + Number(move.dataset.dir); [d.order[from], d.order[to]] = [d.order[to], d.order[from]]; drawBlocks(); changed(); return; }
+      const pin = e.target.closest('[data-pin]');
+      if (pin) { const pid = pin.dataset.pin; d.pinned = d.pinned.includes(pid) ? d.pinned.filter((p) => p !== pid) : [...d.pinned, pid].slice(0, 8); changed(); }
+    });
+    // drag & drop of the blocks
+    let dragKey = null;
+    box.addEventListener('dragstart', (e) => { const li = e.target.closest('[data-block]'); if (!li) return; dragKey = li.dataset.block; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+    box.addEventListener('dragend', () => { dragKey = null; $$('.ds-block.dragging').forEach((li) => li.classList.remove('dragging')); });
+    box.addEventListener('dragover', (e) => {
+      const li = e.target.closest('[data-block]');
+      if (!li || !dragKey || li.dataset.block === dragKey) return;
+      e.preventDefault();
+      const rect = li.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      d.order = d.order.filter((k) => k !== dragKey);
+      d.order.splice(d.order.indexOf(li.dataset.block) + (after ? 1 : 0), 0, dragKey);
+      drawBlocks(); $(`[data-block="${dragKey}"]`)?.classList.add('dragging'); changed();
+    });
+    // the logo saves at once, like before
+    const refreshLogo = () => { $('#dsLogo').innerHTML = departmentMarkHtml(department, 'dh-mark'); $('#dsLogoRemove').hidden = !department.logoUrl; drawPreview(); renderDepartmentSidebar(); };
+    $('#dsLogoFile').onchange = async (event) => {
+      const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;
       try {
         const blob = await departmentLogoBlob(file);
-        const form = new FormData();
-        form.append('departmentId', department.id);
-        form.append('file', blob, blob.type === 'image/webp' ? 'logo.webp' : 'logo.png');
+        const form = new FormData(); form.append('departmentId', id); form.append('file', blob, blob.type === 'image/webp' ? 'logo.webp' : 'logo.png');
         const response = await fetch('/api/department/logo', { method: 'POST', credentials: 'same-origin', body: form });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Logo se nepodařilo nahrát.');
-        department.logoUrl = result.logoUrl;
-        refreshLogo();
-        showToast('Logo uloženo.');
+        department.logoUrl = result.logoUrl; refreshLogo(); showToast('Logo uloženo.');
       } catch (error) { alert(error.message); }
     };
-    $('#deptLogoRemove', editor).onclick = async () => {
+    $('#dsLogoRemove').onclick = async () => {
       if (!confirm('Odebrat logo? Místo něj se zase ukážou počáteční písmena.')) return;
-      try {
-        await postJson('/api/department/logo', { departmentId: department.id }, 'DELETE');
-        department.logoUrl = '';
-        refreshLogo();
-        showToast('Logo odebráno.');
-      } catch (error) { alert(error.message); }
+      try { await postJson('/api/department/logo', { departmentId: id }, 'DELETE'); department.logoUrl = ''; refreshLogo(); showToast('Logo odebráno.'); } catch (error) { alert(error.message); }
     };
-
-    const picker = $('#deptWidgetPicker', editor);
-    const renderPicker = () => {
-      picker.innerHTML = order.map((key, index) => {
-        const meta = DEPARTMENT_WIDGETS.find((widget) => widget.key === key);
-        return `<li>
-          <label><input type="checkbox" data-widget-key="${key}"${enabled.has(key) ? ' checked' : ''}> ${icon(meta.icon)}${meta.label}</label>
-          <span class="dept-widget-move">
-            <button type="button" class="btn ghost small" data-move="${index}" data-dir="-1" aria-label="Posunout ${meta.label} nahoru"${index === 0 ? ' disabled' : ''}>↑</button>
-            <button type="button" class="btn ghost small" data-move="${index}" data-dir="1" aria-label="Posunout ${meta.label} dolů"${index === order.length - 1 ? ' disabled' : ''}>↓</button>
-          </span>
-        </li>`;
-      }).join('');
-      $$('[data-widget-key]', picker).forEach((input) => input.onchange = () => {
-        if (input.checked) enabled.add(input.dataset.widgetKey); else enabled.delete(input.dataset.widgetKey);
-      });
-      $$('[data-move]', picker).forEach((button) => button.onclick = () => {
-        const from = Number(button.dataset.move);
-        const to = from + Number(button.dataset.dir);
-        [order[from], order[to]] = [order[to], order[from]];
-        renderPicker();
-      });
-    };
-    renderPicker();
-
-    const errorBox = $('.content-editor-error', editor);
-    const showError = (text) => { errorBox.textContent = text; errorBox.hidden = !text; };
-    $('[data-ce="cancel"]', editor).onclick = () => editor.remove();
-    $('[data-ce="save"]', editor).onclick = async () => {
-      showError('');
-      const pinnedIds = $$('.dept-pin-group input:checked', editor).map((input) => input.value);
-      if (pinnedIds.length > 8) { showError('Připnout jde nejvýš 8 stránek.'); return; }
-      const buttons = $$('[data-ce]', editor);
-      buttons.forEach((button) => { button.disabled = true; });
+    $('#dsReset').onclick = () => { Object.assign(d, JSON.parse(JSON.stringify(initial))); $('#dsAnnouncement').value = d.announcement; $$('[data-feature]').forEach((x) => { x.checked = d[x.dataset.feature]; }); drawBlocks(); changed(); };
+    $('#dsSaveBtn').onclick = async () => {
+      $('#dsSaveBtn').disabled = true;
       try {
-        const response = await fetch('/api/department/settings', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            departmentId: departmentPageCache.id,
-            widgets: order.filter((key) => enabled.has(key)),
-            announcement: $('#deptAnnouncementInput', editor).value.trim(),
-            pinned: pinnedIds,
-            uniformsEnabled: $('#deptUniformsEnabled', editor).checked,
-            ranksEnabled: $('#deptRanksEnabled', editor).checked,
-            ...($('#deptCoronerEnabled', editor) ? { coronerEnabled: $('#deptCoronerEnabled', editor).checked } : {}),
-          }),
+        // keys this page no longer offers stay as they were
+        const kept = department.widgets.filter((k) => !blockKeys.includes(k));
+        const result = await postJson('/api/department/settings', {
+          departmentId: id, widgets: [...kept, ...d.order.filter((k) => d.on.includes(k))], announcement: d.announcement.trim(), pinned: d.pinned,
+          uniformsEnabled: d.uniformsEnabled, ranksEnabled: d.ranksEnabled, ...(state.isAdmin ? { coronerEnabled: d.coronerEnabled } : {}),
         });
-        const result = await response.json();
-        if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
-        editor.remove();
-        if (result.ranksEnabled && !department.ranksEnabled) showToast('Hodnosti zapnuté — vytvoříš je v menu „Hodnosti“.');
+        if (result.ranksEnabled && !department.ranksEnabled) showToast('Hodnosti zapnuté — vytvoříš je v menu „Hodnosti“.'); else showToast('Přehled uložen.');
         await rerenderDepartment();
-      } catch (error) {
-        showError(error.message);
-        buttons.forEach((button) => { button.disabled = false; });
-      }
+      } catch (error) { alert(error.message); $('#dsSaveBtn').disabled = false; }
     };
+    enhanceMarkdownEditor(box, '#dsAnnouncement', { compact: true });
+    d.announcement = $('#dsAnnouncement').value; // a draft restored by the editor counts as a change
+    drawBlocks(); changed();
   }
 
   // ---------- department recruitment board ----------
@@ -18380,7 +18368,7 @@
         ['🚑', 'Průvodce XABCDE', 'Tlačítko XABCDE nahoře tě provede vyšetřením krok za krokem: vždy jen jedna otázka nebo zásah, podle odpovědi pokračuje dál. Zapisuje časovou osu, podané léky a úkony, umí resuscitační režim a „Osoba se zhoršila“ (znovu od X). Na konci vygeneruje záznam a uloží ho do Záznamů výjezdů.'],
         ['📋', 'Výjezdy', 'Uložené záznamy z průvodce XABCDE. Hledat jde podle pacienta i ošetřujícího (i bez diakritiky), podle data nebo jen tvoje. Uložený záznam už nejde upravit, chybný smaže správce.'],
         ['🧾', 'Ceník a faktura', 'Ceny ošetření a úkonů po sekcích. Tlačítky + a − přidáš, co jsi pacientovi poskytl/a, případně zadáš slevu v %; kalkulačka spočítá celkovou částku a „Kopírovat fakturu“ ji zkopíruje jako text na Discord nebo do hry.'],
-        ['👕', 'Oblečení', 'Uniformy pro tvoji hodnost — zvlášť pro ženy a pro muže, s fotkami. Oddělení může mít navíc vlastní uniformy v sekci „Oblečení“ na své stránce (zapíná ji Chief v „Upravit hlavní stranu“).'],
+        ['👕', 'Oblečení', 'Uniformy pro tvoji hodnost — zvlášť pro ženy a pro muže, s fotkami. Oddělení může mít navíc vlastní uniformy v sekci „Oblečení“ na své stránce (zapíná ji Chief ve Správě oddělení → Vzhled přehledu).'],
         ['👥', 'Zaměstnanci', 'Seznam všech s volačkou a oddělením. Volačka a jméno se berou z přezdívky na Discordu, telefon si vyplníš sám/sama u svého řádku.'],
         ['📌', 'Nástěnka', 'Oddělení tu vyvěšují nábory; o přijetí požádáš tlačítkem „Žádost o akreditaci“ a výsledek ti přijde do zvonečku.'],
         ['🏥', 'Stránky oddělení', 'Každé oddělení, kam patříš, má v menu vlastní stránku s informacemi a postupy, kterou spravuje jeho Chief.'],

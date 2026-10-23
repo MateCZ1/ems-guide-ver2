@@ -1099,3 +1099,65 @@ h1 .ph-dept-en { font-size: 16px; }
 .dm-duty li { display: flex; align-items: center; gap: 8px; }
 .dm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .dm-duty .dash-live { display: inline-block; flex: none; }
+
+/* Správa oddělení → Vzhled přehledu */
+.ds-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .ds-layout { grid-template-columns: 1fr; } }
+.ds-main { display: grid; gap: 12px; }
+.ds-card { display: grid; gap: 12px; }
+.ds-card h3 { margin: 0; }
+.ds-card h3 small { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--g-muted, var(--muted)); }
+.ds-logo { display: flex; align-items: center; gap: 14px; }
+.ds-logo > div { display: grid; gap: 4px; }
+.ds-logo small { font-size: 12px; color: var(--g-muted, var(--muted)); }
+.ds-logo-btns { display: flex; gap: 6px; }
+.ds-field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.ds-field small { display: block; font-weight: 500; color: var(--g-muted, var(--muted)); }
+.ds-field textarea { min-height: 72px; resize: vertical; }
+.ds-blocks { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ds-block, .ds-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--g-edge, var(--line)); background: var(--g-fill, rgba(127, 127, 127, .05)); }
+.ds-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.ds-block > div, .ds-row > div { display: grid; gap: 2px; min-width: 0; }
+.ds-block b, .ds-row b { font-size: 13.5px; }
+.ds-block small, .ds-row small { font-size: 12px; color: var(--g-muted, var(--muted)); }
+.ds-block.off { opacity: .55; }
+.ds-block.dragging { outline: 2px dashed var(--g-accent, #3b82f6); opacity: .8; }
+.ds-grip { cursor: grab; color: var(--g-muted, var(--muted)); letter-spacing: -2px; user-select: none; }
+.ds-row-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: var(--g-accent, #3b82f6); background: color-mix(in srgb, var(--g-accent, #3b82f6) 13%, transparent); }
+.ds-row-icon .ico { width: 16px; height: 16px; }
+.ds-move { display: flex; gap: 2px; }
+.ds-move button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--g-muted, var(--muted)); font: inherit; cursor: pointer; }
+.ds-move button:hover:not(:disabled) { background: var(--g-hover, rgba(127, 127, 127, .14)); color: var(--g-ink, var(--ink)); }
+.ds-move button:disabled { opacity: .3; cursor: default; }
+.ds-switch { position: relative; display: inline-block; width: 40px; height: 24px; flex: none; cursor: pointer; }
+.ds-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ds-switch span { position: absolute; inset: 0; border-radius: 999px; background: color-mix(in srgb, var(--g-muted, #888) 35%, transparent); transition: background .2s; }
+.ds-switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .2s; }
+.ds-switch input:checked + span { background: var(--g-accent, #3b82f6); }
+.ds-switch input:checked + span::after { transform: translateX(16px); }
+.ds-switch input:focus-visible + span { outline: 2px solid var(--g-accent, #3b82f6); outline-offset: 2px; }
+.ds-pins { display: grid; gap: 6px; }
+.ds-pins > span { font-size: 12px; font-weight: 600; color: var(--g-muted, var(--muted)); }
+.ds-pins > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.ds-pins .cr-opt:disabled { opacity: .4; cursor: not-allowed; }
+.ds-preview { position: sticky; top: 76px; display: grid; gap: 8px; }
+.ds-preview-label { margin: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--g-muted, var(--muted)); }
+#dsPreview { display: grid; gap: 8px; padding: 12px; border-radius: 16px; border: 1px solid var(--g-edge, var(--line)); background: var(--g-fill, rgba(127, 127, 127, .05)); font-size: 11.5px; }
+.dsp-hero { display: flex; align-items: center; gap: 10px; }
+.dsp-hero b { font-size: 14px; }
+.dsp-hero p { margin: 2px 0 0; color: var(--g-muted, var(--muted)); line-height: 1.35; }
+.dsp-mark { display: grid; place-items: center; flex: none; width: 34px; height: 34px; overflow: hidden; border-radius: 10px; font-weight: 800; font-size: 12px; color: var(--g-accent-ink, #fff); background: var(--g-accent, #3b82f6); }
+.dsp-mark img { width: 100%; height: 100%; object-fit: cover; }
+.dsp-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.dsp-cards i { height: 22px; border-radius: 6px; background: color-mix(in srgb, var(--g-muted, #888) 18%, transparent); }
+.dsp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.dsp-block { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 6px; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--g-edge, var(--line)); font-weight: 600; }
+.dsp-block .ico { width: 13px; height: 13px; color: var(--g-accent, #3b82f6); }
+.dsp-block small { grid-column: 1 / -1; font-weight: 500; color: var(--g-muted, var(--muted)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsp-news { grid-template-columns: auto 1fr; }
+.dsp-empty { grid-column: 1 / -1; margin: 0; color: var(--g-muted, var(--muted)); }
+.dsp-tiles { display: flex; flex-wrap: wrap; gap: 4px; }
+.dsp-tiles span { padding: 4px 7px; border-radius: 6px; background: color-mix(in srgb, var(--g-accent, #3b82f6) 12%, transparent); font-weight: 600; }
+.ds-savebar { position: sticky; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 5; display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 10px 12px 10px 16px; border-radius: 16px; background: var(--g-solid, var(--panel)); border: 1px solid var(--g-edge, var(--line)); box-shadow: var(--g-shadow, 0 12px 30px rgba(0, 0, 0, .3)); font-size: 13px; font-weight: 600; }
+.ds-savebar span { margin-right: auto; }
+.ds-savebar[hidden] { display: none; }

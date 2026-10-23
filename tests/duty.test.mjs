@@ -268,13 +268,15 @@ test('připomínky nehlasujícím: po 2 dnech a 12 h před koncem, každá jen j
   ctx.sent.length = 0;
 
   await cron(ctx, new Date(created.getTime() + 47 * 3600e3));
-  assert.equal(ctx.sent.length, 0);
+  assert.equal(ctx.sent.filter((m) => /hlasoval/.test(m.content)).length, 0);
   await cron(ctx, new Date(created.getTime() + 49 * 3600e3));
   await cron(ctx, new Date(created.getTime() + 50 * 3600e3));
-  assert.deepEqual(ctx.sent.map((m) => m.channel), ['dm-101'], 'jen kdo nehlasoval, jen jednou');
+  // only the vote reminders — on some dates the cron also sends a Chief's weekly digest
+  const reminders = () => ctx.sent.filter((m) => /hlasoval/.test(m.content)).map((m) => m.channel);
+  assert.deepEqual(reminders(), ['dm-101'], 'jen kdo nehlasoval, jen jednou');
   await cron(ctx, new Date(deadline.getTime() - 11 * 3600e3));
   await cron(ctx, new Date(deadline.getTime() - 10 * 3600e3));
-  assert.deepEqual(ctx.sent.map((m) => m.channel), ['dm-101', 'dm-101']);
+  assert.deepEqual(reminders(), ['dm-101', 'dm-101']);
   assert.equal(notificationsOf(ctx, '101').filter((n) => n.kind === 'promotion_reminder').length, 2);
 });
 
