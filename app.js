@@ -7242,7 +7242,7 @@
   async function renderMedicalRecords(arg) {
     document.title = 'Lékařské záznamy · EMS Internal System';
     const view = $('#specialView');
-    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Nemocnice</div><h1>Lékařské záznamy</h1><p>Lékařské zprávy (od přijetí přes případnou operaci po doporučení), propouštěcí zprávy a potvrzení o pracovní neschopnosti. Pacient je otevře na odkazu bez přihlášení, nebo je najde podle ID na webu v Pro pacienty → Lékařské záznamy.</p></header><div id="mrBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Zápisy</div><h1>Lékařské záznamy</h1><p>Lékařské zprávy (od přijetí přes případnou operaci po doporučení), propouštěcí zprávy a potvrzení o pracovní neschopnosti. Pacient je otevře na odkazu bez přihlášení, nebo je najde podle ID na webu v Pro pacienty → Lékařské záznamy.</p></header><div id="mrBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#mrBody');
     try { await mrLoad(); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     if (arg === 'new') return mrForm(body, null);
@@ -7746,7 +7746,7 @@
   async function renderCallReports(arg) {
     document.title = 'Zápisy výjezdů · EMS Internal System';
     const view = $('#specialView');
-    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>V terénu</div><h1>Zápisy výjezdů</h1><p>Krátký záznam o každém výjezdu — skoro všechno se jen kliká a popis se napíše sám. Kdo výjezd zapíše, a koho přidá do posádky, dostane za něj prémii. Záznamy jsou interní; vedení může na požádání některý zpřístupnit odkazem.</p></header><div id="crBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Zápisy</div><h1>Zápisy výjezdů</h1><p>Krátký záznam o každém výjezdu — skoro všechno se jen kliká a popis se napíše sám. Kdo výjezd zapíše, a koho přidá do posádky, dostane za něj prémii. Záznamy jsou interní; vedení může na požádání některý zpřístupnit odkazem.</p></header><div id="crBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#crBody');
     try { await crLoad(); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     if (arg === 'new') return crForm(body, null);
@@ -10924,14 +10924,14 @@
       ${myNavHtml()}
       ${link('requests', 'requests', 'checklist', 'Žádosti', 'requests')}
       <div class="nav-heading">V terénu</div>
-      ${link('runs', 'runs', 'clipboard', 'Zápisy výjezdů')}
       ${link('calls', 'calls', 'bolt', 'Výjezdy z XABCDE')}
       ${link('meds', 'meds', 'pill', 'Dávkování léků')}
       ${link('pricing', 'pricing', 'receipt', 'Ceník a faktura')}
       ${link('vehicles', 'vehicles', 'car', 'Vozidla', 'vehicles')}
       ${link('costs', 'costs', 'dollar', 'Moje náklady')}
       ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
-      <div class="nav-heading">Nemocnice</div>
+      <div class="nav-heading">Zápisy</div>
+      ${link('runs', 'runs', 'clipboard', 'Zápisy výjezdů')}
       ${link('records', 'records', 'stethoscope', 'Lékařské záznamy')}
       <div class="nav-heading">Tým</div>
       ${link('calendar', 'calendar', 'calendar', 'Kalendář')}
