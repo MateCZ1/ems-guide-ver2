@@ -1089,3 +1089,13 @@ h1 .ph-dept-en { font-size: 16px; }
   :root[data-look] .ph-site .ph-stats { grid-template-columns: 1fr 1fr; gap: 10px; }
   :root[data-look] .ph-site .ph-stats > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
+
+/* Oddělení | Správa */
+.dept-mode-switch { margin: 4px 0 8px; }
+.dept-side-nav button.nav-link { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.dm-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.dm-row h3 small { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--g-muted, var(--muted)); }
+.dm-duty { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13.5px; }
+.dm-duty li { display: flex; align-items: center; gap: 8px; }
+.dm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.dm-duty .dash-live { display: inline-block; flex: none; }

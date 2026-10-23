@@ -491,6 +491,7 @@ async function route(request, env) {
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'GET') return getDepartmentSectionAttachment(request, env, session);
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'DELETE') return deleteDepartmentSectionAttachment(request, env, session);
   if (url.pathname === '/api/department/logs' && request.method === 'GET') return getDepartmentLogs(request, env, session);
+  if (url.pathname === '/api/department/manage' && request.method === 'GET') return departmentManageOverview(request, env, session);
   if (url.pathname === '/api/department-board' && request.method === 'GET') return getDepartmentBoard(request, env, session);
   if (url.pathname === '/api/department-board/postings' && request.method === 'POST') return createDepartmentPosting(request, env, session);
   if (url.pathname === '/api/department-board/postings' && request.method === 'DELETE') return deleteDepartmentPosting(request, env, session);
@@ -5607,6 +5608,33 @@ async function deleteDepartmentFormEntry(request, env, session) {
   await env.DB.prepare('DELETE FROM department_form_entries WHERE id = ?1').bind(entry.id).run();
   await logActivity(env, session, 'department.form_entry_delete', entry.form_title, { departmentId });
   return json({ ok: true });
+}
+
+// ---------- Správa oddělení: what waits for the Chief (and deputies, per their rights) ----------
+async function departmentManageOverview(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  const may = async (right) => canDepartment(env, session, departmentId, right);
+  const [chief, messages, accreditations, forms, tests] = await Promise.all([
+    canEditDepartment(env, session, departmentId), may('messages'), may('accreditations'), may('forms'), may('tests'),
+  ]);
+  const handler = !chief && Boolean(await env.DB.prepare('SELECT 1 FROM public_forms WHERE department_id = ?1 AND handlers LIKE ?2').bind(departmentId, `%"${session.sub}"%`).first());
+  if (!chief && !messages && !accreditations && !forms && !tests && !handler) return json({ ok: false, error: 'Správu oddělení vidí chief, jeho zástupci a vedení.' }, 403);
+  const count = (sql) => env.DB.prepare(sql).bind(departmentId).first().then((row) => row?.n || 0).catch(() => 0);
+  const [openMessages, pendingAccreditations, formsWaiting, publicWaiting, testsToGrade, onDuty, members] = await Promise.all([
+    messages ? count("SELECT COUNT(*) AS n FROM leadership_threads WHERE department_id = ?1 AND status = 'open'") : null,
+    accreditations ? count("SELECT COUNT(*) AS n FROM department_accreditation_requests WHERE department_id = ?1 AND status = 'pending'") : null,
+    forms ? count("SELECT COUNT(*) AS n FROM department_form_entries WHERE department_id = ?1 AND status = 'new'") : null,
+    forms || handler ? count("SELECT COUNT(*) AS n FROM public_form_responses WHERE department_id = ?1 AND status = 'new'") : null,
+    tests ? count("SELECT COUNT(*) AS n FROM tests WHERE department_id = ?1 AND status = 'submitted' AND grade IS NULL") : null,
+    env.DB.prepare(`SELECT m.tag, m.number, m.full_name FROM duty_shifts s JOIN roster_member_departments d ON d.discord_id = s.discord_id AND d.department_id = ?1
+                    JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC`).bind(departmentId).all().then((r) => r.results || []).catch(() => []),
+    count('SELECT COUNT(*) AS n FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.department_id = ?1'),
+  ]);
+  return json({
+    ok: true, members, openMessages, pendingAccreditations, formsWaiting, publicWaiting, testsToGrade,
+    onDuty: onDuty.map((row) => ({ callsign: row.tag ? `${row.tag}-${row.number}` : '', name: row.full_name })),
+  });
 }
 
 // ---------- Administrace → Přehled oddělení ----------
