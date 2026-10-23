@@ -7286,24 +7286,78 @@
     </a>`).join('')}</div>`;
   }
 
-  // MKN-10 (a curated list of common codes) for the diagnosis search
+  // MKN-10 (the full official list from ÚZIS, with the alphabetical index's terms
+  // as keywords) for the diagnosis search; the document always gets the official name
   let mkn10List = null;
-  async function loadMkn10() {
-    if (mkn10List) return mkn10List;
-    try {
-      const response = await fetch('/mkn10.json', { credentials: 'same-origin' });
-      mkn10List = (await response.json()).map(([code, name]) => ({ code, name, hay: `${code} ${name}`.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase() }));
-    } catch { mkn10List = []; }
-    return mkn10List;
+  let mkn10Loading = null;
+  const mkn10Norm = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  function loadMkn10() {
+    if (mkn10List) return Promise.resolve(mkn10List);
+    mkn10Loading ||= fetch('/mkn10.json', { credentials: 'same-origin' })
+      .then((response) => response.json())
+      .then((rows) => (mkn10List = rows.map(([code, name, keywords = '']) => ({ code, name, compact: code.replace('.', '').toLowerCase(), title: ` ${mkn10Norm(name)}`, extra: ` ${keywords}` }))))
+      .catch(() => (mkn10List = []));
+    return mkn10Loading;
   }
-  function searchMkn10(query) {
-    const words = String(query || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length || !mkn10List) return [];
-    const code = words[0].toUpperCase();
-    return mkn10List
-      .filter((item) => words.every((word) => item.hay.includes(word)))
-      .sort((a, b) => (b.code.startsWith(code) - a.code.startsWith(code)) || a.code.localeCompare(b.code))
-      .slice(0, 8);
+  // everyday words → the stems the official names and the index use
+  const MKN_LAY = {
+    zlomen: ['zlomen', 'fraktur'], fraktur: ['fraktur', 'zlomen'], ruk: ['ruk', 'horni koncetin', 'predlokt', 'zapest', 'paz'], noh: ['noh', 'dolni koncetin', 'berc', 'stehn', 'kotnik', 'chodidl'],
+    paz: ['paz', 'humer', 'ramen'], loket: ['loket', 'lokt'], koleno: ['kolen', 'cesk'], kotnik: ['kotnik', 'hlezn'], zapest: ['zapest', 'karp'], prst: ['prst'],
+    hlav: ['hlav', 'lebk', 'lebn', 'mozk'], lebk: ['lebk', 'lebn'], mozek: ['mozk', 'mozek', 'cerebr'], pater: ['pater', 'obratl', 'michy'], zebr: ['zebr'], hrudnik: ['hrudnik', 'hrudn', 'torak'],
+    bric: ['brisn', 'bric', 'abdom'], brich: ['brisn', 'bric', 'abdom'], srdc: ['srdc', 'kardi', 'myokard'], plic: ['plic', 'pulmon', 'pneumon'], ledvin: ['ledvin', 'ren', 'nefr'], jater: ['jater', 'hepat'], slezin: ['slezin', 'lien'],
+    strel: ['strel', 'otevren', 'vystrel'], postrel: ['strel', 'otevren', 'vystrel'], kulk: ['strel', 'vystrel', 'projektil'], bodn: ['bodn', 'otevren', 'ostr'], pobod: ['bodn', 'otevren', 'ostr'], nuz: ['bodn', 'ostr', 'rezn'],
+    rezn: ['rezn', 'otevren'], trzn: ['trzn', 'otevren'], ran: ['ran', 'otevren', 'poraneni'], modrin: ['pohmozd', 'kontuz', 'podlit'], podlit: ['podlit', 'pohmozd'], pohmozd: ['pohmozd', 'kontuz'],
+    podvrt: ['podvrt', 'distorz', 'natazen'], vyvrk: ['podvrt', 'distorz'], vykloub: ['vymknut', 'vykloub', 'luxac', 'dislok'], vymknut: ['vymknut', 'luxac', 'dislok'], otres: ['otres', 'komoc'], popal: ['popal', 'combust', 'oparen'], spal: ['popal'], oparen: ['oparen', 'popal'],
+    mrtvic: ['mrtvic', 'cevni mozkova prihod', 'mozkovy infarkt'], infarkt: ['infarkt'], slepak: ['apendic'], slep: ['apendic', 'slep'], apendix: ['apendic', 'apendix'],
+    cukrovk: ['diabet'], cukr: ['diabet', 'glyk'], tlak: ['hypertenz', 'hypotenz', 'tlak'], predavk: ['otrav', 'intoxik', 'predavk'], drog: ['intoxik', 'otrav', 'drog', 'zavislost'], alkohol: ['alkohol', 'ethanol', 'etanol'],
+    opil: ['alkohol', 'intoxik'], otrav: ['otrav', 'intoxik', 'toxick'], bezvedom: ['bezvedom', 'kom', 'synkop'], omdlen: ['synkop', 'kolaps'], mdlob: ['synkop', 'kolaps'], krec: ['krec', 'epilep', 'konvulz'],
+    zapal: ['pneumon', 'zanet'], chripk: ['chripk', 'influenz'], kasel: ['kasel', 'kasl'], horeck: ['horeck', 'febril'], zvrac: ['zvrac', 'nauze'], prujem: ['prujem', 'gastroenter', 'diare'],
+    tehot: ['tehot', 'gravid'], porod: ['porod'], potrat: ['potrat', 'abort'], sebevra: ['sebeposkoz', 'sebevra'], depres: ['depres'], uzkost: ['uzkost', 'anxiet', 'panick'], kousn: ['kousn', 'pokous'],
+    pes: ['pes', 'psem'], had: ['had'], tonut: ['tonut', 'ponoren'], elektr: ['elektr', 'proud'], podchlaz: ['podchlaz', 'hypoterm'], prehrat: ['upal', 'uzeh', 'prehrat'], dusen: ['dusen', 'asfyx', 'dusnost'],
+    krvacen: ['krvacen', 'hemorag'], nos: ['nos', 'nazal'], oko: ['oka', 'ocn', 'oko', 'oci'], ucho: ['ucha', 'usn', 'ucho', 'otit'], zub: ['zub', 'dent'], klicni: ['klicni', 'klavikul'], rameno: ['ramen', 'paz'],
+    kycl: ['kycl', 'femur', 'stehenni'], stehn: ['stehn', 'femur'], berc: ['berc', 'holen', 'tibi'], panev: ['panev', 'panv'], krk: ['krk', 'krcn'], zad: ['zad', 'bederni', 'lumb', 'krizov'],
+  };
+  function mkn10Terms(query) {
+    return mkn10Norm(query).split(/[^a-z0-9.]+/).filter((word) => word.length > 1).map((word) => {
+      if (/^[a-z][0-9]/.test(word)) return { code: word.replace('.', '') };
+      // a rough Czech stem: drop the ending, so "zlomeninu" finds "zlomenina"
+      const stem = word.length > 6 ? word.slice(0, -2) : word.length > 4 ? word.slice(0, -1) : word;
+      const lay = Object.entries(MKN_LAY).find(([key]) => word.startsWith(key) || stem.startsWith(key));
+      return { alts: [...new Set([stem, ...(lay ? lay[1] : [])])] };
+    });
+  }
+  function searchMkn10(query, limit = 15) {
+    const terms = mkn10Terms(query);
+    if (!terms.length || !mkn10List) return [];
+    const hits = [];
+    for (const item of mkn10List) {
+      let score = 0;
+      let ok = true;
+      for (const term of terms) {
+        if (term.code) {
+          if (!item.compact.startsWith(term.code)) { ok = false; break; }
+          score += 6 - Math.min(5, item.compact.length - term.code.length);
+          continue;
+        }
+        // a word counts in the official name most, at a word start more than inside one
+        let best = 0;
+        for (const alt of term.alts) {
+          // the name starting with the word ("Zlomenina …", "Luxace …") is the best match
+          if (item.title.startsWith(` ${alt}`)) best = Math.max(best, alt === term.alts[0] ? 7 : 6);
+          else if (item.title.includes(` ${alt}`)) best = Math.max(best, alt === term.alts[0] ? 5 : 4);
+          else if (item.title.includes(alt)) best = Math.max(best, 3);
+          else if (item.extra.includes(` ${alt}`)) best = Math.max(best, 2);
+          else if (item.extra.includes(alt)) best = Math.max(best, 1);
+        }
+        if (!best) { ok = false; break; }
+        score += best;
+      }
+      if (!ok) continue;
+      // categories and 4-character codes before the 5-character detail
+      score -= Math.max(0, item.compact.length - 4) * 0.6;
+      hits.push({ item, score });
+    }
+    return hits.sort((a, b) => b.score - a.score || a.item.compact.length - b.item.compact.length || a.item.code.localeCompare(b.item.code)).slice(0, limit).map((hit) => hit.item);
   }
 
   // one MKN-10 picker: a search box whose hit fills the code and the name (both stay editable)
@@ -7383,9 +7437,11 @@
               <label class="mr-f wide"><span class="mr-flabel">Druh záznamu</span><select id="mrKindSel">${data.kinds.map((k) => `<option value="${k.key}"${k.key === d.kind ? ' selected' : ''}>${escapeHtml(k.label)}</option>`).join('')}</select></label>
               <label class="mr-f"><span class="mr-flabel">Jméno a příjmení pacienta <span class="mr-req">*</span></span><input id="mrPatient" value="${escapeHtml(d.patientName || '')}" maxlength="80" placeholder="např. John Smith"></label>
               <label class="mr-f"><span class="mr-flabel">Datum narození</span><input type="date" id="mrBirth" value="${escapeHtml(d.patientBirth || '')}"></label>
+              <label class="mr-f"><span class="mr-flabel">Pohlaví <span class="optional">(jen pro tvary slov v textu)</span></span><select id="mrSex"><option value="muž">muž</option><option value="žena"${(d.patientSex || d.fields._sex) === 'žena' ? ' selected' : ''}>žena</option></select></label>
               <label class="mr-f wide"><span class="mr-flabel">Oddělení</span><select id="mrDept"><option value="">Emergency Medicine (bez oddělení)</option>${data.departments.map((dep) => `<option value="${escapeHtml(dep.id)}"${dep.id === d.departmentId ? ' selected' : ''}>${escapeHtml(dep.name)}</option>`).join('')}</select></label>
             </div>
           </fieldset>
+          <fieldset id="mrPresetBox" class="mr-preset"></fieldset>
           <div id="mrFields"></div>
           <p class="content-editor-error" id="mrError" role="alert" hidden></p>
           <div class="ct-actions"><button type="button" class="btn primary" id="mrSave">${existing ? 'Uložit opravu' : 'Vystavit záznam'}</button></div>
@@ -7393,10 +7449,57 @@
         <div class="ct-sheet-wrap ct-preview" id="mrPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
       </div>`;
     drawFields(d.kind);
+    // předvolby: the text writes itself from a common situation and a few answers
+    const presetsOf = (kind) => (window.EMS_MR_PRESETS || {})[kind] || [];
+    const drawPreset = (kind) => {
+      const presets = presetsOf(kind);
+      const box = $('#mrPresetBox');
+      box.hidden = !presets.length;
+      if (!presets.length) return;
+      box.innerHTML = `<legend>Předvolba — text se vypíše sám</legend>
+        <p class="mr-preset-hint">Vyber situaci a odpověz na pár otázek. Text zprávy, diagnózy a léky se doplní v obvyklém odborném znění; potom ho můžeš libovolně upravit. Co jsi už sám vyplnil, se nepřepíše.</p>
+        <div class="mr-field-grid"><label class="mr-f wide"><span class="mr-flabel">Situace</span><select id="mrPreset"><option value="">— vyber —</option>${presets.map((preset) => `<option value="${preset.key}">${escapeHtml(preset.label)}</option>`).join('')}</select></label></div>
+        <div class="mr-field-grid" id="mrPresetParams"></div>
+        <div class="ct-actions"><button type="button" class="btn primary small" id="mrPresetApply" disabled>Vypsat text</button></div>`;
+      $('#mrPreset').onchange = () => {
+        const preset = presets.find((item) => item.key === $('#mrPreset').value);
+        $('#mrPresetApply').disabled = !preset;
+        $('#mrPresetParams').innerHTML = preset ? preset.params.map((param) => `<label class="mr-f"><span class="mr-flabel">${escapeHtml(param.label)}</span><select data-preset-param="${param.key}">${param.options.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('')}</select></label>`).join('') : '';
+      };
+      $('#mrPresetApply').onclick = applyPreset;
+    };
+    const isEmpty = (value) => value == null || value === '' || (Array.isArray(value) && !value.filter((item) => (typeof item === 'object' ? Object.values(item).some(Boolean) : item)).length)
+      || (typeof value === 'object' && !Array.isArray(value) && !Object.values(value).some(Boolean));
+    const same = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
+    let generated = {};
+    async function applyPreset() {
+      const preset = presetsOf($('#mrKindSel').value).find((item) => item.key === $('#mrPreset').value);
+      if (!preset) return;
+      await loadMkn10();
+      const params = Object.fromEntries($$('[data-preset-param]', body).map((select) => [select.dataset.presetParam, select.value]));
+      const female = $('#mrSex').value === 'žena';
+      const byCode = new Map((mkn10List || []).map((item) => [item.code, item.name]));
+      const values = preset.build(params, {
+        g: (male, fem) => (female ? fem : male), P: female ? 'Pacientka' : 'Pacient',
+        dx: (code) => (code ? { code, name: byCode.get(code) || '' } : null),
+      });
+      const current = read().fields;
+      let skipped = 0;
+      for (const [key, value] of Object.entries(values)) {
+        if (value == null) continue;
+        const clean = Array.isArray(value) ? value.filter(Boolean) : value;
+        if (isEmpty(current[key]) || same(current[key], generated[key])) { d.fields[key] = clean; generated[key] = clean; } else { d.fields[key] = current[key]; skipped += 1; }
+      }
+      for (const [key, value] of Object.entries(current)) if (!(key in values)) d.fields[key] = value;
+      drawFields($('#mrKindSel').value);
+      preview();
+      showToast(skipped ? `Text vypsán. ${skipped} ${skipped === 1 ? 'pole jsi už upravil' : 'polí jsi už upravil'} — ta jsem nechal.` : 'Text vypsán — zkontroluj ho a uprav, co je potřeba.');
+    }
+    drawPreset(d.kind);
     const read = () => {
       const fields = {};
       $$('#mrFields [data-mr-field]', body).forEach((box) => { fields[box.dataset.mrField] = mrReadField(box); });
-      const draft = { id: existing?.id || '', kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields };
+      const draft = { id: existing?.id || '', kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, patientSex: $('#mrSex').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields };
       if (!existing) mrDraft = draft;
       return draft;
     };
@@ -7441,10 +7544,10 @@
       hits.hidden = !search.value.trim();
       hits.innerHTML = found.length
         ? found.map((item) => `<button type="button" data-mr-hit data-code="${escapeHtml(item.code)}" data-name="${escapeHtml(item.name)}"><b>${escapeHtml(item.code)}</b> ${escapeHtml(item.name)}</button>`).join('')
-        : '<p class="mr-icd-none">V seznamu MKN-10 nic — kód a název zadej ručně.</p>';
+        : '<p class="mr-icd-none">V MKN-10 nic nenalezeno — zkus jiné slovo (např. „zlomenina předloktí“, „střelná rána stehna“), nebo zadej kód ručně.</p>';
     });
     form.addEventListener('change', (event) => { if (!event.target.closest('.mr-icd-q')) preview(); });
-    $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); drawFields(draft.kind); preview(); };
+    $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); generated = {}; drawFields(draft.kind); drawPreset(draft.kind); preview(); };
     preview();
     $('#mrSave').onclick = async (event) => {
       const button = event.currentTarget;

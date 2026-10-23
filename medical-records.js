@@ -409,6 +409,8 @@ export function createMedicalRecords(h) {
       if (strict && field.required && value === undefined) return { error: `Vyplň: ${field.label || 'povinné pole'}.` };
       if (value !== undefined) fields[field.key] = value;
     }
+    // the patient's sex only shapes the generated wording ("přijat" / "přijata")
+    if (['muž', 'žena'].includes(input.patientSex)) fields._sex = input.patientSex;
     if (kind === 'sickleave' && fields.to && fields.from && fields.to < fields.from) return { error: 'Konec pracovní neschopnosti je dřív než začátek.' };
     if (kind === 'discharge' && fields.dischargedAt && fields.admittedAt && fields.dischargedAt < fields.admittedAt) return { error: 'Propuštění je dřív než přijetí.' };
     let departmentId = String(input.departmentId || '').trim();
