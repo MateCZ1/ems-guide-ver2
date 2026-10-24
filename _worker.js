@@ -2247,7 +2247,7 @@ async function getMonitor(env, session) {
   const dayStart = `${addDaysYmd(today, -1)}T00:00:00.000Z`;
   const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
-  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday, staffWeek, kinds] = await Promise.all([
+  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday, staffWeek, kinds, bonusToday, bonusWeek] = await Promise.all([
     all('SELECT s.discord_id, s.started_at, m.tag, m.number, m.full_name FROM duty_shifts s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC'),
     all('SELECT id, number, reason, outcome, occurred_at, answers_json, author_callsign, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC', weekAgo),
     all("SELECT id, number, kind, fields_json, issued_by_name, created_at FROM medical_records WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC", dayStart),
@@ -2255,14 +2255,18 @@ async function getMonitor(env, session) {
     all('SELECT started_at, ended_at, review FROM duty_shifts WHERE started_at >= ?1 OR ended_at IS NULL', dayStart),
     all(`SELECT COALESCE(p.name_cs, d.name) AS name, COUNT(DISTINCT s.discord_id) AS n FROM duty_shifts s JOIN roster_member_departments md ON md.discord_id = s.discord_id
          JOIN roster_departments d ON d.id = md.department_id LEFT JOIN public_departments p ON p.department_id = d.id WHERE s.ended_at IS NULL GROUP BY d.id ORDER BY n DESC`),
-    // Náklady dnes = costs incurred today, each counted once:
-    //   Finance out-rows, except payouts that reimburse employees (their costs count on the day they spent),
+    // Výdaje dnes = every cost that arose today, each counted once, on the day it arose:
+    //   Finance out-rows, except the payouts of something counted already — employee reimbursements
+    //   (the cost counts the day they spent) and bonuses from the Prémie list (they count the day awarded),
+    //   + bonuses awarded today (paid or not),
     //   + employee costs (Náklady zaměstnanců) not yet in Finance — one paid from the till already has its Finance row
-    all("SELECT category, SUM(amount) AS total, COUNT(*) AS n FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND category != 'reimbursement' AND spent_on = ?1 GROUP BY category ORDER BY total DESC", today),
-    all("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND category != 'reimbursement' AND spent_on >= ?1 AND spent_on < ?2", addDaysYmd(today, -7), today),
+    all("SELECT category, SUM(amount) AS total, COUNT(*) AS n FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND category != 'reimbursement' AND id NOT IN (SELECT expense_id FROM bonuses WHERE expense_id IS NOT NULL) AND spent_on = ?1 GROUP BY category ORDER BY total DESC", today),
+    all("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND category != 'reimbursement' AND id NOT IN (SELECT expense_id FROM bonuses WHERE expense_id IS NOT NULL) AND spent_on >= ?1 AND spent_on < ?2", addDaysYmd(today, -7), today),
     all("SELECT kind, SUM(amount) AS total, COUNT(*) AS n FROM staff_expenses WHERE spent_on = ?1 AND status != 'rejected' AND NOT (discord_id IS NULL AND expense_id IS NOT NULL) GROUP BY kind", today),
     all("SELECT COALESCE(SUM(amount), 0) AS total FROM staff_expenses WHERE spent_on >= ?1 AND spent_on < ?2 AND status != 'rejected' AND NOT (discord_id IS NULL AND expense_id IS NOT NULL)", addDaysYmd(today, -7), today),
     staffExpenses().loadKinds(env).catch(() => []),
+    all('SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM bonuses WHERE awarded_on = ?1', today),
+    all('SELECT COALESCE(SUM(amount), 0) AS total FROM bonuses WHERE awarded_on >= ?1 AND awarded_on < ?2', addDaysYmd(today, -7), today),
   ]);
   const B = globalThis.EMS_CALL_BUILDER;
   const parse = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
@@ -2317,6 +2321,7 @@ async function getMonitor(env, session) {
       const rows = [
         ...spendToday.map((row) => ({ label: FINANCE_LABELS[row.category] || row.category || 'Jiné', value: Number(row.total) || 0, n: row.n })),
         ...staffToday.map((row) => ({ label: kindLabel(row.kind), value: Number(row.total) || 0, n: row.n })),
+        ...(Number(bonusToday[0]?.total) ? [{ label: FINANCE_LABELS.bonus, value: Number(bonusToday[0].total), n: Number(bonusToday[0].n) || 0 }] : []),
       ];
       // one slice per label (an employee's "Jiný náklad" and Finance "Jiné" stay apart by name)
       const merged = new Map();
@@ -2326,7 +2331,8 @@ async function getMonitor(env, session) {
         total: byCategory.reduce((sum, row) => sum + row.value, 0),
         items: byCategory.reduce((sum, row) => sum + row.n, 0),
         byCategory: byCategory.map(({ label, value }) => ({ label, value })),
-        weekAverage: Math.round(((Number(spendWeek[0]?.total) || 0) + (Number(staffWeek[0]?.total) || 0)) / 7),
+        weekAverage: Math.round(((Number(spendWeek[0]?.total) || 0) + (Number(staffWeek[0]?.total) || 0) + (Number(bonusWeek[0]?.total) || 0)) / 7),
+        bonuses: Number(bonusToday[0]?.total) || 0,
         staff: { total: staffToday.reduce((sum, row) => sum + (Number(row.total) || 0), 0), items: staffToday.reduce((sum, row) => sum + row.n, 0) },
       };
     })(),

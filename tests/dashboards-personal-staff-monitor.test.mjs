@@ -70,4 +70,11 @@ test('monitor: kdo slouží a dnešní zápisy — nikdy jméno pacienta', async
   assert.equal(both.total, 2000, '1200 + 300 + 500 opravy, bez proplacení a bez dvojího tankování');
   assert.equal(both.staff.total, 500);
   assert.ok(both.byCategory.some((c) => c.label === 'Oprava vozidla' && c.value === 500));
+  // a bonus awarded today counts once — also after it is paid and synced into Finance
+  ctx.db.prepare("INSERT INTO bonuses (id, discord_id, member_name, amount, reason, awarded_on, created_by_id, created_at, updated_at, paid_on, expense_id) VALUES ('b1', '2', 'EMT', 700, 'výjezdy', ?, '100', ?, ?, ?, 'e4')").run(today, at, at, today);
+  ctx.db.prepare("INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, created_by_id, created_at, updated_at) VALUES ('e4', ?, 700, 'bonus', 'member', '100', ?, ?)").run(today, at, at);
+  const withBonus = (await call(ctx, admin, 'GET', '/api/monitor')).body.spend;
+  assert.equal(withBonus.total, 2700);
+  assert.equal(withBonus.bonuses, 700);
+  assert.ok(withBonus.byCategory.some((c) => c.label === 'Prémie' && c.value === 700));
 });
