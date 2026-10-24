@@ -2326,9 +2326,9 @@ async function getMonitor(env, session) {
         ...spendToday.map((row) => ({ label: FINANCE_LABELS[row.category] || row.category || 'Jiné', value: Number(row.total) || 0, n: row.n })),
         ...staffToday.map((row) => ({ label: kindLabel(row.kind), value: Number(row.total) || 0, n: row.n })),
         ...(Number(bonusToday[0]?.total) ? [{ label: FINANCE_LABELS.bonus, value: Number(bonusToday[0].total), n: Number(bonusToday[0].n) || 0 }] : []),
-        ...(accrued.duty ? [{ label: 'Prémie za službu', value: accrued.duty, n: 0 }] : []),
-        ...(accrued.records ? [{ label: 'Prémie za lékařské zprávy', value: accrued.records, n: 0 }] : []),
-        ...(accrued.calls ? [{ label: 'Prémie za výjezdy', value: accrued.calls, n: 0 }] : []),
+        ...(accrued.duty ? [{ label: 'Služba (odhad)', value: accrued.duty, n: 0 }] : []),
+        ...(accrued.records ? [{ label: 'Lékařské zprávy (odhad)', value: accrued.records, n: 0 }] : []),
+        ...(accrued.calls ? [{ label: 'Výjezdy (odhad)', value: accrued.calls, n: 0 }] : []),
       ];
       // one slice per label (an employee's "Jiný náklad" and Finance "Jiné" stay apart by name)
       const merged = new Map();
@@ -2339,7 +2339,7 @@ async function getMonitor(env, session) {
         items: byCategory.reduce((sum, row) => sum + row.n, 0),
         byCategory: byCategory.map(({ label, value }) => ({ label, value })),
         weekAverage: Math.round(((Number(spendWeek[0]?.total) || 0) + (Number(staffWeek[0]?.total) || 0) + (Number(bonusWeek[0]?.total) || 0) + accruedWeek.reduce((sum, v) => sum + v, 0)) / 7),
-        bonuses: (Number(bonusToday[0]?.total) || 0) + accrued.total,
+        bonuses: Number(bonusToday[0]?.total) || 0,
         accrued,
         staff: { total: staffToday.reduce((sum, row) => sum + (Number(row.total) || 0), 0), items: staffToday.reduce((sum, row) => sum + row.n, 0) },
       };

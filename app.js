@@ -16504,7 +16504,7 @@
           ${kpi('Lékařské zprávy dnes', d.today.records)}
           ${kpi('Hodiny služby dnes', `${(Math.round(d.today.minutes / 6) / 10).toLocaleString('cs-CZ')} h`)}
           ${kpi('Doba dojezdu', d.week.response === null ? '—' : `${d.week.response} min`, 'obvyklá, 7 dní')}
-          ${kpi('Výdaje dnes', formatDollars(d.spend.total), [d.spend.items ? czechCount(d.spend.items, 'položka', 'položky', 'položek') : 'zatím nic', d.spend.bonuses ? `prémie ${formatDollars(d.spend.bonuses)}` : '', d.spend.staff.total ? `zaměstnanci ${formatDollars(d.spend.staff.total)}` : '', d.spend.weekAverage ? `průměr ${formatDollars(d.spend.weekAverage)}/den` : ''].filter(Boolean).join(' · '))}
+          ${kpi('Výdaje dnes (odhad)', formatDollars(d.spend.total), [d.spend.accrued?.total ? `služba a zápisy ${formatDollars(d.spend.accrued.total)}` : '', d.spend.staff.total ? `náklady ${formatDollars(d.spend.staff.total)}` : '', d.spend.total - (d.spend.accrued?.total || 0) - d.spend.staff.total > 0 ? `finance a prémie ${formatDollars(d.spend.total - (d.spend.accrued?.total || 0) - d.spend.staff.total)}` : '', d.spend.weekAverage ? `průměr ${formatDollars(d.spend.weekAverage)}/den` : ''].filter(Boolean).join(' · ') || 'zatím nic')}
         </div>
         <div class="mon-main">
           <section class="mon-panel"><h2>Ve službě</h2>
@@ -16519,7 +16519,7 @@
           ${dashDonutCard({ title: 'S čím se jezdí', note: 'Důvody výjezdů, 7 dní', items: d.charts.reasons, format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
           ${dashDonutCard({ title: 'Závažnost', note: 'Triáž výjezdů, 7 dní', items: d.charts.triage.map((t) => ({ ...t, color: { red: '--dash-8', yellow: '--dash-4', green: '--dash-6', black: '--dash-black' }[t.key] })), format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
           ${dashDonutCard({ title: 'Jak výjezdy skončily', note: 'Výsledek výjezdu, 7 dní', items: d.charts.outcomes, format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
-          ${dashDonutCard({ title: 'Výdaje dnes', note: 'Všechno, co dnes vzniklo: výdaje z Financí, prémie (i ty, které dnes naskočily z výpočtu za službu, zprávy a výjezdy) a náklady zaměstnanců', items: d.spend.byCategory, format: formatDollars, center: 'dnes', empty: 'Dnes zatím žádný výdaj.' })}
+          ${dashDonutCard({ title: 'Výdaje dnes (odhad)', note: 'Dnešní služba a zápisy podle sazeb prémií (i běžící a neschválené), výdaje z Financí, ručně udělené prémie a náklady zaměstnanců', items: d.spend.byCategory, format: formatDollars, center: 'dnes', empty: 'Dnes zatím žádný výdaj.' })}
           ${dashDonutCard({ title: 'Ve službě podle oddělení', note: 'Právě teď; kdo je ve více odděleních, počítá se u každého', items: d.charts.departments, format: dashCount, center: 'v oddělení', empty: 'Teď nikdo neslouží.' })}
         </div>
         <footer class="mon-foot">${d.events.length ? `<b>Nadcházející akce</b>${d.events.map((e) => `<span>${escapeHtml(new Date(e.startsAt).toLocaleString('cs-CZ', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))} · ${escapeHtml(e.title)}${e.location ? ` · ${escapeHtml(e.location)}` : ''}</span>`).join('')}` : '<span>Žádné akce v příštích 36 hodinách</span>'}<em>obnoveno ${at(d.now)}</em></footer>`;
