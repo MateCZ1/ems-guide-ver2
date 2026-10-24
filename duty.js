@@ -744,11 +744,15 @@ export function createDuty(h) {
   // now, shifts still waiting for approval; only rejected ones don't), and every medical report
   // and call report that isn't cancelled, for everyone on it.
   async function accruedOn(env, ymd) {
+    return (await accruedRange(env, ymd, ymd))[ymd];
+  }
+  // the same for several days at once — one set of queries, not one per day (the Monitor refreshes often)
+  async function accruedRange(env, firstYmd, lastYmd) {
     const settings = await loadSettings(env);
-    const from = `${h.addDaysYmd(ymd, -2)}T00:00:00.000Z`;
-    const to = `${h.addDaysYmd(ymd, 2)}T00:00:00.000Z`;
+    const from = `${h.addDaysYmd(firstYmd, -2)}T00:00:00.000Z`;
+    const to = `${h.addDaysYmd(lastYmd, 2)}T00:00:00.000Z`;
     const [{ results: shifts }, { results: members }, { results: reports }, { results: calls }] = await Promise.all([
-      env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)').bind(from, to).all(),
+      env.DB.prepare('SELECT discord_id, started_at, ended_at, review FROM duty_shifts WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)').bind(from, to).all(),
       env.DB.prepare('SELECT discord_id, tag FROM roster_members').all(),
       env.DB.prepare("SELECT issued_by_id, fields_json, created_at FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2").bind(from, to).all().catch(() => ({ results: [] })),
       env.DB.prepare('SELECT author_id, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2').bind(from, to).all().catch(() => ({ results: [] })),
@@ -756,28 +760,32 @@ export function createDuty(h) {
     const tagOf = new Map((members || []).map((m) => [String(m.discord_id), m.tag || '']));
     const coef = (id) => (settings.mode === 'time_rank' ? Number(settings.rankCoef[tagOf.get(String(id))] ?? 1) : 1);
     const json = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
-    // the day's bounds in Prague time (summer or winter)
-    const probe = new Date(`${ymd}T12:00:00Z`);
-    const offset = Date.parse(probe.toLocaleString('en-US', { timeZone: 'Europe/Prague' })) - Date.parse(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
-    const dayStart = Date.parse(`${ymd}T00:00:00Z`) - offset;
-    const dayEnd = dayStart + 24 * HOUR;
-    const now = Date.now();
-    let minutes = 0;
-    let duty = 0;
-    for (const row of shifts || []) {
-      if (row.review === 'rejected') continue;
-      const a = Math.max(Date.parse(row.started_at), dayStart);
-      const b = Math.min(row.ended_at ? Date.parse(row.ended_at) : now, dayEnd);
-      if (b <= a) continue;
-      const m = (b - a) / MINUTE;
-      minutes += m;
-      duty += (m / 60) * Number(settings.rate || 0) * coef(row.discord_id);
-    }
     const people = (author, team) => new Set([String(author), ...(Array.isArray(team) ? team : []).map((m) => String(m.id))]).size;
-    const records = (reports || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.issued_by_id, json(row.fields_json, {})._team) * Number(settings.recordRate || 0), 0);
-    const callsTotal = (calls || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.author_id, json(row.team_json, [])) * Number(settings.callRate || 0), 0);
-    return { duty: Math.round(duty), records: Math.round(records), calls: Math.round(callsTotal), total: Math.round(duty) + Math.round(records) + Math.round(callsTotal), minutes: Math.round(minutes) };
+    const now = Date.now();
+    const out = {};
+    for (let ymd = firstYmd; ymd <= lastYmd; ymd = h.addDaysYmd(ymd, 1)) {
+      // the day's bounds in Prague time (summer or winter)
+      const probe = new Date(`${ymd}T12:00:00Z`);
+      const offset = Date.parse(probe.toLocaleString('en-US', { timeZone: 'Europe/Prague' })) - Date.parse(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
+      const dayStart = Date.parse(`${ymd}T00:00:00Z`) - offset;
+      const dayEnd = dayStart + 24 * HOUR;
+      let minutes = 0;
+      let duty = 0;
+      for (const row of shifts || []) {
+        if (row.review === 'rejected') continue;
+        const a = Math.max(Date.parse(row.started_at), dayStart);
+        const b = Math.min(row.ended_at ? Date.parse(row.ended_at) : now, dayEnd);
+        if (b <= a) continue;
+        const m = (b - a) / MINUTE;
+        minutes += m;
+        duty += (m / 60) * Number(settings.rate || 0) * coef(row.discord_id);
+      }
+      const records = (reports || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.issued_by_id, json(row.fields_json, {})._team) * Number(settings.recordRate || 0), 0);
+      const callsTotal = (calls || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.author_id, json(row.team_json, [])) * Number(settings.callRate || 0), 0);
+      out[ymd] = { duty: Math.round(duty), records: Math.round(records), calls: Math.round(callsTotal), total: Math.round(duty) + Math.round(records) + Math.round(callsTotal), minutes: Math.round(minutes) };
+    }
+    return out;
   }
 
-  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn };
+  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn, accruedRange };
 }

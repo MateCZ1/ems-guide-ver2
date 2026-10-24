@@ -2247,8 +2247,7 @@ async function getMonitor(env, session) {
   const dayStart = `${addDaysYmd(today, -1)}T00:00:00.000Z`;
   const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
-  const weekDays = Array.from({ length: 7 }, (_, i) => addDaysYmd(today, i - 7));
-  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday, staffWeek, kinds, bonusToday, bonusWeek, accrued, accruedWeek] = await Promise.all([
+  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday, staffWeek, kinds, bonusToday, bonusWeek, accruedDays] = await Promise.all([
     all('SELECT s.discord_id, s.started_at, m.tag, m.number, m.full_name FROM duty_shifts s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC'),
     all('SELECT id, number, reason, outcome, occurred_at, answers_json, author_callsign, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC', weekAgo),
     all("SELECT id, number, kind, fields_json, issued_by_name, created_at FROM medical_records WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC", dayStart),
@@ -2269,9 +2268,11 @@ async function getMonitor(env, session) {
     // bonuses written by hand; the ones the period calculation creates ("Období …") already count day by day below
     all("SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM bonuses WHERE awarded_on = ?1 AND reason NOT LIKE 'Období %'", today),
     all("SELECT COALESCE(SUM(amount), 0) AS total FROM bonuses WHERE awarded_on >= ?1 AND awarded_on < ?2 AND reason NOT LIKE 'Období %'", addDaysYmd(today, -7), today),
-    duty().accruedOn(env, today).catch(() => ({ duty: 0, records: 0, calls: 0, total: 0 })),
-    Promise.all(weekDays.map((ymd) => duty().accruedOn(env, ymd).then((a) => a.total).catch(() => 0))),
+    // today and the 7 days before (for the average) in one go
+    duty().accruedRange(env, addDaysYmd(today, -7), today).catch(() => ({})),
   ]);
+  const accrued = accruedDays[today] || { duty: 0, records: 0, calls: 0, total: 0 };
+  const accruedWeek = Object.entries(accruedDays).filter(([ymd]) => ymd < today).map(([, a]) => a.total);
   const B = globalThis.EMS_CALL_BUILDER;
   const parse = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
   const isToday = (iso) => pragueDate(new Date(iso)) === today;
