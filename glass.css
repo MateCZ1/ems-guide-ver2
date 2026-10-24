@@ -1296,3 +1296,9 @@ body.monitor-open { overflow: hidden; }
 .tb-try input[type="time"] { width: 110px; min-width: 0; }
 .tb-try select { width: auto; }
 .tb-cell { display: block; margin-top: 2px; font-size: 11px; color: var(--g-muted, var(--muted)); white-space: nowrap; }
+
+/* Správa oddělení → Návrhy na pochvalu */
+.cm-form { display: grid; gap: 10px; max-width: 640px; }
+.cm-form h3, .cm-list h3 { margin: 0; }
+.cm-list { display: grid; gap: 10px; margin-top: 18px; }
+.cm-note { display: block; margin-top: 3px; color: var(--g-muted, var(--muted)); font-style: italic; }

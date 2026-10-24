@@ -496,6 +496,9 @@ async function route(request, env) {
   if (url.pathname === '/api/department/sections/attachments' && request.method === 'DELETE') return deleteDepartmentSectionAttachment(request, env, session);
   if (url.pathname === '/api/department/logs' && request.method === 'GET') return getDepartmentLogs(request, env, session);
   if (url.pathname === '/api/department/manage' && request.method === 'GET') return departmentManageOverview(request, env, session);
+  if (url.pathname === '/api/department/commendations' && request.method === 'GET') return listCommendationProposals(request, env, session);
+  if (url.pathname === '/api/department/commendations' && request.method === 'POST') return proposeCommendation(request, env, session);
+  if (url.pathname === '/api/admin/commendations/decide' && request.method === 'POST') return decideCommendation(request, env, session);
   if (url.pathname === '/api/department-board' && request.method === 'GET') return getDepartmentBoard(request, env, session);
   if (url.pathname === '/api/department-board/postings' && request.method === 'POST') return createDepartmentPosting(request, env, session);
   if (url.pathname === '/api/department-board/postings' && request.method === 'DELETE') return deleteDepartmentPosting(request, env, session);
@@ -5835,6 +5838,71 @@ async function deleteDepartmentFormEntry(request, env, session) {
   if (!chief && !(entry.author_id === session.sub && entry.status !== 'checked')) return json({ ok: false, error: 'Tenhle záznam smazat nemůžeš.' }, 403);
   await env.DB.prepare('DELETE FROM department_form_entries WHERE id = ?1').bind(entry.id).run();
   await logActivity(env, session, 'department.form_entry_delete', entry.form_title, { departmentId });
+  return json({ ok: true });
+}
+
+// ---------- Návrhy na pochvalu: Chief → vedení ----------
+// Only members of the Chief's own department can be proposed; leadership decides in Ke schválení.
+async function listCommendationProposals(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const departmentId = String(new URL(request.url).searchParams.get('departmentId') || '');
+  if (!(await canDepartment(env, session, departmentId, 'people'))) return json({ ok: false, error: 'Navrhnout pochvalu může chief oddělení (nebo zástupce s oprávněním vést složky).' }, 403);
+  const [{ results: members }, { results: proposals }] = await Promise.all([
+    env.DB.prepare('SELECT m.discord_id, m.tag, m.number, m.full_name FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.department_id = ?1 ORDER BY m.full_name COLLATE NOCASE').bind(departmentId).all(),
+    env.DB.prepare('SELECT * FROM commendation_requests WHERE department_id = ?1 ORDER BY created_at DESC LIMIT 50').bind(departmentId).all(),
+  ]);
+  return json({
+    ok: true,
+    members: (members || []).filter((m) => String(m.discord_id) !== String(session.sub)).map((m) => ({ discordId: String(m.discord_id), name: m.full_name, callsign: m.tag ? `${m.tag}-${m.number}` : '' })),
+    proposals: (proposals || []).map((r) => ({ id: r.id, memberName: r.member_name, reason: r.reason, proposedBy: r.proposed_by_name || '', status: r.status, createdAt: r.created_at, decidedAt: r.decided_at, decidedBy: r.decided_by_name || '', note: r.decision_note || '' })),
+  });
+}
+
+async function proposeCommendation(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readJsonBody(request);
+  const departmentId = String(body?.departmentId || '');
+  if (!(await canDepartment(env, session, departmentId, 'people'))) return json({ ok: false, error: 'Navrhnout pochvalu může chief oddělení (nebo zástupce s oprávněním vést složky).' }, 403);
+  const discordId = String(body?.discordId || '');
+  const reason = String(body?.reason || '').replace(/\r/g, '').trim().slice(0, 1500);
+  if (!reason || reason.length < 10) return json({ ok: false, error: 'Napiš, za co pochvalu navrhuješ (aspoň pár slov).' }, 400);
+  if (discordId === String(session.sub)) return json({ ok: false, error: 'Sám sebe na pochvalu navrhnout nejde.' }, 400);
+  const member = await env.DB.prepare('SELECT m.full_name, m.tag, m.number FROM roster_member_departments d JOIN roster_members m ON m.discord_id = d.discord_id AND m.active = 1 WHERE d.department_id = ?1 AND d.discord_id = ?2').bind(departmentId, discordId).first();
+  if (!member) return json({ ok: false, error: 'Navrhnout jde jen člena tohoto oddělení.' }, 400);
+  const department = await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(departmentId).first();
+  const id = crypto.randomUUID();
+  const label = `${member.tag}-${member.number} ${member.full_name}`;
+  await env.DB.prepare('INSERT INTO commendation_requests (id, department_id, department_name, discord_id, member_name, reason, proposed_by_id, proposed_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)')
+    .bind(id, departmentId, department?.name || null, discordId, label, reason, session.sub, session.displayName || null, new Date().toISOString()).run();
+  await logActivity(env, session, 'commendation.propose', `${label} (${department?.name || 'oddělení'})`, { id, departmentId });
+  for (const adminId of await adminDiscordIds(env)) await notify(env, adminId, 'commendation_request', `🏅 ${session.displayName || 'Chief'} navrhuje pochvalu pro ${label} (${department?.name || 'oddělení'}).`, 'admin/approvals');
+  return json({ ok: true, id });
+}
+
+async function decideCommendation(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Pochvalu schvaluje vedení.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readJsonBody(request);
+  const row = await env.DB.prepare('SELECT * FROM commendation_requests WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Návrh nenalezen.' }, 404);
+  if (row.status !== 'pending') return json({ ok: false, error: 'O návrhu už je rozhodnuto.' }, 400);
+  const at = new Date().toISOString();
+  const note = String(body?.note || '').trim().slice(0, 500) || null;
+  if (body?.approve) {
+    const disciplineId = crypto.randomUUID();
+    const reason = `${row.reason}\n\n(Návrh: ${row.proposed_by_name || 'chief'}, ${row.department_name || 'oddělení'})`;
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO discipline_records (id, discord_id, member_name, kind, reason, created_by_id, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
+        .bind(disciplineId, row.discord_id, row.member_name.replace(/^[^ ]+ /, ''), 'commendation', reason, session.sub, session.displayName || null, at),
+      env.DB.prepare("UPDATE commendation_requests SET status = 'approved', decided_at = ?2, decided_by_name = ?3, decision_note = ?4, discipline_id = ?5 WHERE id = ?1").bind(row.id, at, session.displayName || null, note, disciplineId),
+    ]);
+    await notify(env, row.discord_id, 'commendation', `🏅 Dostal/a jsi pochvalu od vedení: ${row.reason.slice(0, 180)}`, 'me');
+    await notify(env, row.proposed_by_id, 'commendation_result', `✅ Vedení schválilo tvůj návrh na pochvalu pro ${row.member_name}.`, `department/${row.department_id}/commendations`);
+  } else {
+    await env.DB.prepare("UPDATE commendation_requests SET status = 'rejected', decided_at = ?2, decided_by_name = ?3, decision_note = ?4 WHERE id = ?1").bind(row.id, at, session.displayName || null, note).run();
+    await notify(env, row.proposed_by_id, 'commendation_result', `❌ Vedení neschválilo návrh na pochvalu pro ${row.member_name}${note ? `: ${note}` : '.'}`, `department/${row.department_id}/commendations`);
+  }
+  await logActivity(env, session, body?.approve ? 'commendation.approve' : 'commendation.reject', row.member_name, { id: row.id });
   return json({ ok: true });
 }
 
@@ -13418,7 +13486,7 @@ async function getApprovals(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const today = pragueDate();
   const safe = (promise) => promise.then((result) => result?.results || []).catch(() => []);
-  const [leaves, costs, photos, msu, accreditations, news, promotions, shifts, threads, kinds, waiting, cash, settlement] = await Promise.all([
+  const [leaves, costs, photos, msu, accreditations, news, promotions, shifts, threads, kinds, waiting, cash, settlement, commendations] = await Promise.all([
     safe(env.DB.prepare('SELECT id, member_name, starts_on, ends_on, reason, created_at FROM leave_notices WHERE acknowledged_at IS NULL AND cancelled_at IS NULL AND ends_on >= ?1 ORDER BY created_at ASC LIMIT 100').bind(today).all()),
     safe(env.DB.prepare("SELECT id, member_name, kind, vehicle_label, amount, spent_on, note, created_at FROM staff_expenses WHERE status = 'pending' ORDER BY created_at ASC LIMIT 100").all()),
     safe(env.DB.prepare('SELECT s.discord_id, s.pending_at, m.tag, m.number, m.full_name FROM staff_photos s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.pending_key IS NOT NULL ORDER BY s.pending_at ASC LIMIT 100').all()),
@@ -13432,6 +13500,7 @@ async function getApprovals(env, session) {
     publicSite().waitingCounts(env),
     cashDue(env).catch(() => null),
     govSettlements().dueStatus(env).catch(() => null),
+    safe(env.DB.prepare("SELECT id, member_name, department_name, reason, proposed_by_name, created_at FROM commendation_requests WHERE status = 'pending' ORDER BY created_at ASC LIMIT 100").all()),
   ]);
   const kindLabel = new Map((kinds || []).map((kind) => [kind.key, kind.label]));
   const items = [];
@@ -13440,6 +13509,7 @@ async function getApprovals(env, session) {
   for (const row of costs) push({ kind: 'cost', id: row.id, at: row.created_at, title: `${row.member_name || 'Zaměstnanec'} · ${kindLabel.get(row.kind) || row.kind} ${formatMoney(row.amount)}`, sub: [row.vehicle_label, row.note, czDay(row.spent_on)].filter(Boolean).join(' · '), actions: ['approve', 'reject'] });
   for (const row of photos) push({ kind: 'photo', id: row.discord_id, at: row.pending_at, title: `${row.tag ? `${row.tag}-${row.number} ` : ''}${row.full_name || 'Zaměstnanec'} · nová fotka`, sub: 'Ukáže se v horní liště, v profilu a na veřejném webu', image: `/api/staff-photos/pending?id=${encodeURIComponent(row.discord_id)}&v=${encodeURIComponent(row.pending_at || '')}`, actions: ['approve', 'reject'] });
   for (const row of accreditations) push({ kind: 'accreditation', id: row.id, at: row.created_at, title: `${row.applicant_name || 'Zaměstnanec'} → ${row.department || 'oddělení'}`, sub: row.message || 'Žádost o akreditaci z Nástěnky', actions: ['approve', 'reject'] });
+  for (const row of commendations) push({ kind: 'commendation', id: row.id, at: row.created_at, title: `Pochvala pro ${row.member_name}`, sub: `${row.department_name || 'Oddělení'} · navrhuje ${row.proposed_by_name || 'chief'}: „${row.reason.slice(0, 160)}${row.reason.length > 160 ? '…' : ''}“`, actions: ['approve', 'reject'] });
   for (const row of msu) push({ kind: 'msu', id: row.id, at: row.created_at, title: `${row.member_name || 'Zaměstnanec'} žádá o zkoušku MSU`, sub: row.note ? `„${row.note}“` : 'Bez poznámky', link: 'admin/msu', linkLabel: 'Zapsat jízdu' });
   for (const row of shifts) push({ kind: 'shift', id: row.id, at: row.started_at, title: `${row.member_name || 'Zaměstnanec'} · automaticky ukončená služba`, sub: `Začátek ${czDateTime(row.started_at)}`, link: 'admin/duty/review', linkLabel: 'Posoudit' });
   for (const row of promotions) push({ kind: 'promotion', id: row.id, at: row.decided_at, title: `Povýšení k provedení: ${row.applicant_name} → ${row.desired_position}`, sub: 'Schváleno hlasováním vedení', link: 'promotions', linkLabel: 'Provést' });

@@ -12638,7 +12638,7 @@
     return Boolean(departmentPageCache && (departmentPageCache.canEdit || departmentPageCache.isDeputy || departmentPageCache.publicFormHandler));
   }
   function deptManageNode(nodeId) {
-    if (nodeId === 'manage' || ['settings', 'duty', 'certificates', 'deputies', 'public-page', 'public-forms', 'tests', 'activity', 'ranks'].includes(nodeId)) return true;
+    if (nodeId === 'manage' || ['settings', 'commendations', 'duty', 'certificates', 'deputies', 'public-page', 'public-forms', 'tests', 'activity', 'ranks'].includes(nodeId)) return true;
     return ['people', 'progress', 'messages'].includes(nodeId) && deptCan(nodeId);
   }
 
@@ -12753,6 +12753,7 @@
     if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
     if (nodeId === 'manage' && deptCanManage()) return renderDepartmentManage();
     if (nodeId === 'settings' && departmentPageCache.canEdit) return renderDepartmentSettingsPage();
+    if (nodeId === 'commendations' && deptCan('people')) return renderDepartmentCommendations();
     if (nodeId === 'progress') return renderDepartmentProgress(departmentPageCache.subId);
     if (nodeId === 'news') return renderDepartmentNews();
     if (nodeId === 'people') return renderDepartmentPeople(departmentPageCache.subId);
@@ -13027,6 +13028,7 @@
         <div class="nav-heading">Lidé</div>
         ${deptCan('people') ? link('people', 'users', 'Zaměstnanci') : ''}
         ${deptCan('progress') ? link('progress', 'checklist', 'Postup členů') : ''}
+        ${deptCan('people') ? link('commendations', 'award', 'Návrhy na pochvalu') : ''}
         ${deptCan('activity') ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
         ${canEdit ? link('duty', 'clock', 'Služba') : ''}
         ${department.ranksEnabled && deptCan('ranks') ? link('ranks', 'award', 'Hodnosti') : ''}
@@ -14654,6 +14656,7 @@
       ? `<ul class="dm-duty">${data.onDuty.map((p) => `<li><i class="dash-live"></i>${p.callsign ? `<b>${escapeHtml(p.callsign)}</b> ` : ''}${escapeHtml(p.name)}</li>`).join('')}</ul>`
       : '<p class="exp-muted">Teď nikdo z oddělení neslouží.</p>';
     const actions = [
+      deptCan('people') ? `<a class="btn ghost small" href="${departmentHref('commendations')}">Navrhnout pochvalu</a>` : '',
       deptCan('news') ? `<a class="btn ghost small" href="${departmentHref('news')}">Napsat oznámení</a>` : '',
       deptCan('rules') ? `<a class="btn ghost small" href="${departmentHref('rules')}">Upravit předpisy</a>` : '',
       deptCan('activity') ? `<a class="btn ghost small" href="${departmentHref('activity')}">Vyhlásit kontrolu aktivity</a>` : '',
@@ -15386,6 +15389,37 @@
   }
 
   // Chief picks widgets (on/off + order), the announcement and pinned pages.
+  // Správa oddělení → Návrhy na pochvalu: the Chief proposes a member, leadership decides
+  async function renderDepartmentCommendations() {
+    const { department, id } = departmentPageCache;
+    deptNodeShell('commendations', 'Návrhy na pochvalu', 'Navrhni člena oddělení na pochvalu. Návrh dostane vedení nemocnice v Ke schválení; když ho schválí, pochvala se zapíše do záznamů zaměstnance a dostane o ní upozornění.');
+    let data;
+    try { data = await fetchJson(`/api/department/commendations?departmentId=${encodeURIComponent(id)}`); } catch (error) { $('#deptExtraBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const STATUS = { pending: ['Čeká na vedení', 'pending'], approved: ['Schváleno', 'approved'], rejected: ['Zamítnuto', 'rejected'] };
+    $('#deptExtraBody').innerHTML = `
+      <form class="pw-card cm-form" id="cmForm" onsubmit="return false">
+        <h3>Nový návrh</h3>
+        ${data.members.length ? `<label class="mr-f"><span class="mr-flabel">Koho navrhuješ</span><select id="cmWho"><option value="">— vyber člena ${escapeHtml(department.name)} —</option>${data.members.map((m) => `<option value="${escapeHtml(m.discordId)}">${m.callsign ? `${escapeHtml(m.callsign)} ` : ''}${escapeHtml(m.name)}</option>`).join('')}</select></label>
+        <label class="mr-f"><span class="mr-flabel">Za co <span class="optional">(uvidí vedení i zaměstnanec v pochvale)</span></span><textarea id="cmReason" rows="4" maxlength="1500" placeholder="Např. Při hromadné nehodě na dálnici převzal koordinaci posádek a všechny pacienty bezpečně předal."></textarea></label>
+        <p class="content-editor-error" id="cmError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary small" id="cmSend">Poslat vedení</button></div>` : '<p class="exp-muted">V oddělení zatím není nikdo jiný, koho by šlo navrhnout.</p>'}
+      </form>
+      <section class="cm-list"><h3>Odeslané návrhy</h3>
+        ${data.proposals.length ? `<div class="ct-list">${data.proposals.map((r) => `<div class="ct-row"><span class="ct-row-main"><b>${escapeHtml(r.memberName)}</b><small>${escapeHtml(r.reason)}</small>${r.note ? `<small class="cm-note">Vedení: ${escapeHtml(r.note)}</small>` : ''}</span>
+          <span class="ct-row-date">${escapeHtml(formatEditDate(r.createdAt))}<small>${escapeHtml(r.proposedBy)}${r.decidedBy ? ` · rozhodl/a ${escapeHtml(r.decidedBy)}` : ''}</small></span>
+          <span class="promo-status ${STATUS[r.status]?.[1] || ''}">${STATUS[r.status]?.[0] || r.status}</span></div>`).join('')}</div>` : '<div class="empty-card">Zatím žádný návrh.</div>'}
+      </section>`;
+    $('#cmSend')?.addEventListener('click', async () => {
+      const error = $('#cmError');
+      error.hidden = true;
+      try {
+        await postJson('/api/department/commendations', { departmentId: id, discordId: $('#cmWho').value, reason: $('#cmReason').value });
+        showToast('Návrh odeslán vedení.');
+        renderDepartmentCommendations();
+      } catch (e) { error.textContent = e.message; error.hidden = false; }
+    });
+  }
+
   // Správa oddělení → Vzhled přehledu: how the department home looks to its members.
   // Every change shows in the preview at once; nothing is saved until "Uložit".
   function renderDepartmentSettingsPage() {
@@ -16226,7 +16260,7 @@
   // ---------- Ke schválení: one queue of everything waiting for leadership ----------
   const APPROVAL_KINDS = {
     leave: ['Omluvenka', 'warn'], cost: ['Náklad', 'acc'], photo: ['Fotka', ''], accreditation: ['Akreditace', ''], msu: ['Zkouška MSU', 'warn'],
-    shift: ['Služba', ''], promotion: ['Povýšení', 'acc'], news: ['Článek', ''], message: ['Zpráva vedení', ''], web: ['Veřejný web', ''],
+    shift: ['Služba', ''], promotion: ['Povýšení', 'acc'], news: ['Článek', ''], message: ['Zpráva vedení', ''], web: ['Veřejný web', ''], commendation: ['Pochvala', 'acc'],
   };
   let approvalsFilter = 'all';
 
@@ -16266,7 +16300,7 @@
       const reject = button.dataset.approval === 'reject';
       let note = '';
       if (reject && kind !== 'accreditation') {
-        note = prompt(kind === 'cost' ? 'Proč náklad neschvaluješ? (zaměstnanec to uvidí)' : 'Důvod zamítnutí (uvidí ho zaměstnanec):', '');
+        note = prompt(kind === 'cost' ? 'Proč náklad neschvaluješ? (zaměstnanec to uvidí)' : kind === 'commendation' ? 'Proč pochvalu neschvaluješ? (uvidí to chief, který ji navrhl)' : 'Důvod zamítnutí (uvidí ho zaměstnanec):', '');
         if (note === null) return;
         if (kind === 'cost' && !note.trim()) { alert('U zamítnutého nákladu napiš důvod.'); return; }
       }
@@ -16276,6 +16310,7 @@
         else if (kind === 'cost') await postJson('/api/admin/staff-expenses/review', { ids: [id], decision: reject ? 'reject' : 'approve', note });
         else if (kind === 'photo') await postJson('/api/admin/staff-photos/review', { discordId: id, decision: reject ? 'reject' : 'approve', note });
         else if (kind === 'accreditation') await postJson('/api/department-board/requests/decide', { id, approve: !reject });
+        else if (kind === 'commendation') await postJson('/api/admin/commendations/decide', { id, approve: !reject, note });
         const row = button.closest('.approval-row');
         row?.classList.add('done');
         showToast(reject ? 'Zamítnuto.' : kind === 'leave' ? 'Omluvenka přijata.' : 'Schváleno.');
