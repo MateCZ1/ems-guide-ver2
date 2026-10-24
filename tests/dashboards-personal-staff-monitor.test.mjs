@@ -62,4 +62,12 @@ test('monitor: kdo slouží a dnešní zápisy — nikdy jméno pacienta', async
   assert.equal(spend.total, 1500);
   assert.equal(spend.items, 2);
   assert.equal(spend.byCategory[0].value, 1200);
+  // an employee's repair today counts in; one paid from the till already has its Finance row (not twice); a payout doesn't count
+  ctx.db.prepare("INSERT INTO staff_expenses (id, discord_id, member_name, kind, amount, spent_on, status, created_at, updated_at) VALUES ('s1', '2', 'EMT', 'repair', 500, ?, 'approved', ?, ?)").run(today, at, at);
+  ctx.db.prepare("INSERT INTO staff_expenses (id, discord_id, member_name, kind, amount, spent_on, status, created_at, updated_at, expense_id) VALUES ('s2', NULL, NULL, 'fuel', 300, ?, 'approved', ?, ?, 'e2')").run(today, at, at);
+  ctx.db.prepare("INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, created_by_id, created_at, updated_at) VALUES ('e3', ?, 900, 'reimbursement', 'member', '100', ?, ?)").run(today, at, at);
+  const both = (await call(ctx, admin, 'GET', '/api/monitor')).body.spend;
+  assert.equal(both.total, 2000, '1200 + 300 + 500 opravy, bez proplacení a bez dvojího tankování');
+  assert.equal(both.staff.total, 500);
+  assert.ok(both.byCategory.some((c) => c.label === 'Oprava vozidla' && c.value === 500));
 });
