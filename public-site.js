@@ -440,8 +440,9 @@ ${news.length ? `<section class="ph-section"><div class="ph-wrap">
     const more = (await publishedNews(env, { limit: 4 })).filter((x) => x.id !== n.id).slice(0, 3);
     const body = `<article class="ph-article">
   <header class="ph-wrap ph-narrow"><p class="ph-meta">${n.category ? `<span class="ph-tag">${esc(n.category)}</span>` : ''}<time datetime="${esc(n.published_at)}">${esc(czDate(n.published_at))}</time></p><h1>${esc(n.title)}</h1>${n.perex ? `<p class="ph-lead">${esc(n.perex)}</p>` : ''}</header>
-  ${n.cover_key ? `<figure class="ph-wrap ph-cover"><img src="${media(n.cover_key)}" alt=""></figure>` : ''}
-  <div class="ph-wrap ph-narrow ph-prose">${markdown(n.body)}<p class="ph-byline">${esc(n.created_by_name || 'Tiskové oddělení')} · ${SITE_NAME}</p></div>
+  ${n.cover_key && n.cover_position !== 'bottom' ? `<figure class="ph-wrap ph-cover"><img src="${media(n.cover_key)}" alt=""></figure>` : ''}
+  <div class="ph-wrap ph-narrow ph-prose">${markdown(n.body)}${n.cover_key && n.cover_position === 'bottom' ? '' : `<p class="ph-byline">${esc(n.created_by_name || 'Tiskové oddělení')} · ${SITE_NAME}</p>`}</div>
+  ${n.cover_key && n.cover_position === 'bottom' ? `<figure class="ph-wrap ph-cover bottom"><img src="${media(n.cover_key)}" alt=""></figure><div class="ph-wrap ph-narrow ph-prose"><p class="ph-byline">${esc(n.created_by_name || 'Tiskové oddělení')} · ${SITE_NAME}</p></div>` : ''}
 </article>
 ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div class="ph-section-head"><h2>Další aktuality</h2><a class="ph-link" href="/aktuality">Všechny →</a></div><div class="ph-grid three">${more.map(newsCard).join('')}</div></div></section>` : ''}`;
     return respond(page(env, settings, { title: n.title, path: '/aktuality', body, description: n.perex || plain(n.body, 155) }));
@@ -1912,7 +1913,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   const isNewsEditor = async (env, session) => (await newsAccess(env, session)).editor;
   const newsView = (n, session) => ({
     id: n.id, slug: n.slug, title: n.title, perex: n.perex || '', body: n.body, category: n.category || '', published: Boolean(n.published), publishedAt: n.published_at,
-    coverUrl: media(n.cover_key), authorId: n.created_by_id || '', authorName: n.created_by_name || '', mine: String(n.created_by_id || '') === String(session.sub),
+    coverUrl: media(n.cover_key), coverPosition: n.cover_position === 'bottom' ? 'bottom' : 'top', authorId: n.created_by_id || '', authorName: n.created_by_name || '', mine: String(n.created_by_id || '') === String(session.sub),
     review: n.review_status || null, reviewNote: n.review_note || '', reviewedBy: n.reviewed_by_name || '', updatedAt: n.updated_at, createdAt: n.created_at,
   });
 
@@ -2023,6 +2024,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         const text2 = review ? `📰 ${session.displayName || 'Redaktor'} poslal/a ke schválení článek „${title}“.` : `📰 ${session.displayName || 'Redaktor'} zveřejnil/a na webu článek „${title}“.`;
         for (const discordId of admins) await h.notify(env, discordId, 'public_news', text2, 'newsroom');
       }
+      if (['top', 'bottom'].includes(input.coverPosition)) await env.DB.prepare('UPDATE public_news SET cover_position = ?2 WHERE id = ?1').bind(row.id, input.coverPosition).run();
       return h.json({ ok: true, id: row.id, slug: row.slug, published: goesLive, pending: Boolean(review) });
     }
     if (p === '/api/newsroom/review' && m === 'POST') {
@@ -2076,6 +2078,14 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       await env.DB.prepare('UPDATE public_news SET cover_key = ?2, updated_at = ?3 WHERE id = ?1').bind(row.id, key, nowIso()).run();
       if (row.cover_key) await env.DEPT_FILES.delete(row.cover_key).catch(() => {});
       return h.json({ ok: true, url: media(key) });
+    }
+    if (p === '/api/newsroom/cover' && m === 'DELETE') {
+      const input = await body(request);
+      const row = await load(input.id);
+      if (!row || !own(row)) return h.json({ ok: false, error: 'Článek nenalezen.' }, 404);
+      await env.DB.prepare('UPDATE public_news SET cover_key = NULL, updated_at = ?2 WHERE id = ?1').bind(row.id, nowIso()).run();
+      if (row.cover_key && env.DEPT_FILES) await env.DEPT_FILES.delete(row.cover_key).catch(() => {});
+      return h.json({ ok: true });
     }
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }

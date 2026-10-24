@@ -1188,3 +1188,15 @@ h1 .ph-dept-en { font-size: 16px; }
 .dm-week { margin-top: 12px; }
 .dm-week h3 small { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--g-muted, var(--muted)); }
 .duty-table tr.dm-idle td { color: var(--g-warn, #b45309); }
+
+/* Redakce: obrázek článku */
+.nr-picture { display: grid; gap: 8px; margin: 0; padding: 12px; border-radius: 14px; border: 1px solid var(--g-edge, var(--line)); }
+.nr-picture legend { padding: 0 4px; font-weight: 600; }
+.nr-picture legend small { font-weight: 500; color: var(--g-muted, var(--muted)); }
+.nr-picture-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.nr-picture-preview { display: grid; place-items: center; width: 200px; max-width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: var(--g-fill, rgba(127, 127, 127, .08)); color: var(--g-muted, var(--muted)); font-size: 12.5px; }
+.nr-picture-preview img { width: 100%; height: 100%; object-fit: cover; }
+.nr-picture-tools { display: grid; gap: 8px; }
+.nr-picture-btns { display: flex; gap: 6px; }
+.nr-picture-where { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; }
+.nr-picture-tools small { font-size: 12px; color: var(--g-muted, var(--muted)); }

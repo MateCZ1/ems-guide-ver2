@@ -62,3 +62,26 @@ test('redaktor: role nastavená vedením, článek čeká na schválení, veden�
   const direct = (await call(ctx, editor, 'POST', '/api/newsroom', { title: 'Darujte krev', body: 'Krevní banka hledá dárce všech skupin.', action: 'publish' })).body;
   assert.equal(direct.published, true);
 });
+
+test('aktualita: obrázek na náhledu i v článku — nahoře, nebo dole podle volby; jde odebrat', async () => {
+  const ctx = makeEnv();
+  const stored = new Map();
+  ctx.env.DEPT_FILES = { async put(key, value) { stored.set(key, value); }, async get(key) { return stored.has(key) ? { body: stored.get(key), httpMetadata: { contentType: 'image/png' } } : null; }, async delete(key) { stored.delete(key); } };
+  const admin = await login(ctx, '100', ADMIN);
+  const visit = async (path) => (await worker.fetch(new Request(`https://ems.test${path}`), ctx.env, { waitUntil() {} })).text();
+  const saved = (await call(ctx, admin, 'POST', '/api/newsroom', { title: 'Nová sanitka', body: 'Dnes jsme převzali **novou** sanitku.', action: 'publish', coverPosition: 'bottom' })).body;
+  const form = new FormData();
+  form.append('id', saved.id);
+  form.append('file', new File([new Uint8Array([137, 80, 78, 71])], 'a.png', { type: 'image/png' }));
+  const upload = await worker.fetch(new Request('https://ems.test/api/newsroom/cover', { method: 'POST', headers: { Cookie: admin, Origin: 'https://ems.test', 'Sec-Fetch-Site': 'same-origin' }, body: form }), ctx.env, { waitUntil() {} });
+  assert.equal(upload.status, 200);
+  let page = await visit(`/aktuality/${saved.slug}`);
+  assert.match(page, /<figure class="ph-wrap ph-cover bottom">/);
+  assert.ok(page.indexOf('<strong>novou') < page.indexOf('ph-cover bottom'), 'obrázek až pod textem');
+  assert.match(await visit('/aktuality'), /<img src="\/media\/news\//, 'náhled má obrázek');
+  await call(ctx, admin, 'POST', '/api/newsroom', { id: saved.id, title: 'Nová sanitka', body: 'Dnes jsme převzali **novou** sanitku.', action: 'publish', coverPosition: 'top' });
+  page = await visit(`/aktuality/${saved.slug}`);
+  assert.ok(page.indexOf('<figure class="ph-wrap ph-cover">') < page.indexOf('<strong>novou') && page.includes('<figure class="ph-wrap ph-cover">'), 'obrázek nad textem');
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/newsroom/cover', { id: saved.id })).status, 200);
+  assert.doesNotMatch(await visit(`/aktuality/${saved.slug}`), /ph-cover/);
+});

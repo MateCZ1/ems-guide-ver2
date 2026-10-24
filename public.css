@@ -590,3 +590,4 @@ html, body { overflow-x: clip; }
 .ph-team-photo.ph-person-initials { font-size: 22px; }
 @media (max-width: 760px) { .ph-team-lead-photo { max-width: 220px; } }
 @media (max-width: 640px) { .ph-stats > div:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+.ph-cover.bottom { margin: 6px auto 18px; }

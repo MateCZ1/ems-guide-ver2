@@ -11261,14 +11261,25 @@
         <label>Rubrika <small>např. Záchranná služba, Akce, Pro pacienty</small><input name="category" maxlength="40" value="${escapeHtml(editing.category || '')}"></label>
         <label class="wide">Perex <small>krátké shrnutí pod nadpisem a v náhledu</small><textarea name="perex" maxlength="300" rows="2">${escapeHtml(editing.perex || '')}</textarea></label>
         <label class="wide">Text článku<textarea name="body" class="pw-news-body" maxlength="30000" rows="12" required>${escapeHtml(editing.body || '')}</textarea></label>
+        <fieldset class="wide nr-picture"><legend>Obrázek <small>na náhledu aktuality je vždy; PNG, JPEG nebo WEBP do 5 MB</small></legend>
+          <div class="nr-picture-row">
+            <div class="nr-picture-preview" id="nrCoverPreview">${editing.coverUrl ? `<img src="${escapeHtml(editing.coverUrl)}" alt="">` : '<span>Bez obrázku</span>'}</div>
+            <div class="nr-picture-tools">
+              <div class="nr-picture-btns"><label class="btn ghost small pw-upload"><span id="nrCoverLabel">${editing.coverUrl ? 'Vyměnit obrázek' : 'Vybrat obrázek'}</span><input type="file" accept="image/png,image/jpeg,image/webp" id="nrCover" hidden></label>
+                <button type="button" class="btn ghost small danger" id="nrCoverRemove"${editing.coverUrl ? '' : ' hidden'}>Odebrat</button></div>
+              <span class="nr-picture-where">V článku:
+                <label class="pw-check"><input type="radio" name="coverPosition" value="top"${editing.coverPosition !== 'bottom' ? ' checked' : ''}> nahoře pod perexem</label>
+                <label class="pw-check"><input type="radio" name="coverPosition" value="bottom"${editing.coverPosition === 'bottom' ? ' checked' : ''}> dole pod textem</label></span>
+              <small id="nrCoverNote">${editing.id ? 'Nový obrázek se nahraje hned.' : 'Obrázek se nahraje při uložení článku.'}</small>
+            </div>
+          </div>
+        </fieldset>
         <div class="wide pw-save">
           <button type="button" class="btn primary small" data-nr-save="publish">${publishLabel}</button>
           <button type="button" class="btn ghost small" data-nr-save="draft">${editing.published ? 'Uložit a stáhnout z webu' : 'Uložit jako koncept'}</button>
           <button type="button" class="btn ghost small" data-nr-cancel>Zrušit</button>
-          ${editing.id ? `<label class="btn ghost small pw-upload">${editing.coverUrl ? 'Vyměnit titulní fotku' : 'Nahrát titulní fotku'}<input type="file" accept="image/png,image/jpeg,image/webp" id="nrCover" hidden></label>` : '<small>Titulní fotku nahraješ po prvním uložení.</small>'}
         </div>
         <p class="content-editor-error wide" id="nrError" role="alert" hidden></p>
-        ${editing.coverUrl ? `<img class="pw-cover" src="${escapeHtml(editing.coverUrl)}" alt="">` : ''}
       </form>` : ''}
       <div class="pw-list">${data.news.length ? data.news.map((n) => {
         const [label, cls] = stateOf(n);
@@ -11304,25 +11315,50 @@
         error.hidden = true;
         button.disabled = true;
         try {
-          const result = await postJson('/api/newsroom', { id: editing.id, title: f.title.value, category: f.category.value, perex: f.perex.value, body: f.body.value, action: button.dataset.nrSave });
+          const result = await postJson('/api/newsroom', { id: editing.id, title: f.title.value, category: f.category.value, perex: f.perex.value, body: f.body.value, action: button.dataset.nrSave, coverPosition: f.coverPosition.value });
+          // a picture picked for a new article goes up once the article exists
+          if (pendingCover) await uploadCover(result.id, pendingCover);
+          pendingCover = null;
           showToast(result.published ? 'Článek je na webu.' : result.pending ? 'Odesláno ke schválení vedení.' : 'Koncept uložen.');
-          newsEditing = editing.id ? null : result.id; // a new article stays open for its cover photo
+          newsEditing = null;
           again();
         } catch (err) { error.textContent = err.message; error.hidden = false; button.disabled = false; }
       });
-      $('#nrCover')?.addEventListener('change', async () => {
-        const file = $('#nrCover').files[0];
-        if (!file) return;
+      // the picture: shown at once in the form; the text being written is never thrown away
+      let pendingCover = null;
+      const showCover = (url) => {
+        $('#nrCoverPreview').innerHTML = url ? `<img src="${escapeHtml(url)}" alt="">` : '<span>Bez obrázku</span>';
+        $('#nrCoverLabel').textContent = url ? 'Vyměnit obrázek' : 'Vybrat obrázek';
+        $('#nrCoverRemove').hidden = !url;
+      };
+      const uploadCover = async (id, file) => {
         const upload = new FormData();
-        upload.append('id', editing.id);
+        upload.append('id', id);
         upload.append('file', file);
-        try {
-          const response = await fetch('/api/newsroom/cover', { method: 'POST', credentials: 'same-origin', body: upload });
-          const result = await response.json();
-          if (!response.ok || !result.ok) throw new Error(result.error || 'Fotku se nepodařilo nahrát.');
-          showToast('Titulní fotka nahraná.');
-          again();
-        } catch (err) { alert(err.message); }
+        const response = await fetch('/api/newsroom/cover', { method: 'POST', credentials: 'same-origin', body: upload });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Obrázek se nepodařilo nahrát.');
+        return result.url;
+      };
+      $('#nrCover').addEventListener('change', async () => {
+        const file = $('#nrCover').files[0];
+        $('#nrCover').value = '';
+        if (!file) return;
+        if (file.size > 5 * 1024 * 1024) { alert('Obrázek je moc velký (max 5 MB).'); return; }
+        if (!editing.id) {
+          // the page's CSP allows data: pictures, not blob:
+          pendingCover = file;
+          const reader = new FileReader();
+          reader.onload = () => showCover(reader.result);
+          reader.readAsDataURL(file);
+          return;
+        }
+        try { const url = await uploadCover(editing.id, file); editing.coverUrl = url; showCover(url); showToast('Obrázek nahraný.'); } catch (err) { alert(err.message); }
+      });
+      $('#nrCoverRemove').addEventListener('click', async () => {
+        if (!editing.id) { pendingCover = null; showCover(''); return; }
+        if (!confirm('Odebrat obrázek z článku?')) return;
+        try { await postJson('/api/newsroom/cover', { id: editing.id }, 'DELETE'); editing.coverUrl = ''; showCover(''); showToast('Obrázek odebrán.'); } catch (err) { alert(err.message); }
       });
     }
     $$('[data-nr-approve]', host).forEach((button) => button.onclick = async () => {
