@@ -78,3 +78,24 @@ test('monitor: kdo slouží a dnešní zápisy — nikdy jméno pacienta', async
   assert.equal(withBonus.bonuses, 700);
   assert.ok(withBonus.byCategory.some((c) => c.label === 'Prémie' && c.value === 700));
 });
+
+test('monitor: výdaje dnes obsahují prémie, které dnes naskočily z výpočtu (služba, zprávy, výjezdy)', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const emt = await login(ctx, '2', READER);
+  const { SUPER } = await import('./support/real-worker.mjs');
+  const sup = await login(ctx, '101', SUPER);
+  await call(ctx, sup, 'POST', '/api/admin/duty/settings', { rate: 100, recordRate: 50, callRate: 30, mode: 'time' });
+  ctx.db.prepare('DELETE FROM duty_shifts').run();
+  const start = new Date(Date.now() - 3 * 3600e3).toISOString();
+  const end = new Date(Date.now() - 3600e3).toISOString();
+  ctx.db.prepare("INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, created_at) VALUES ('a1', '2', 'EMT', ?, ?, ?, ?)").run(start, end, end, start);
+  await call(ctx, emt, 'POST', '/api/call-reports', { patientName: 'Pat Doe', location: 'Davis', occurredAt: nowLocal(), team: ['100'], answers: { reason: 'fall', outcome: 'scene' } });
+  const spend = (await call(ctx, admin, 'GET', '/api/monitor')).body.spend;
+  assert.deepEqual({ ...spend.accrued }, { duty: 200, records: 0, calls: 60, total: 260 }, '2 h × 100 + výjezd × 30 pro 2 lidi');
+  assert.equal(spend.total, 260);
+  // a period bonus run later doesn't add the same money again
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
+  ctx.db.prepare("INSERT INTO bonuses (id, discord_id, member_name, amount, reason, awarded_on, created_by_id, created_at, updated_at) VALUES ('pb', '2', 'EMT', 999, 'Období 10.10.–23.10.: služba', ?, '100', ?, ?)").run(today, new Date().toISOString(), new Date().toISOString());
+  assert.equal((await call(ctx, admin, 'GET', '/api/monitor')).body.spend.total, 260);
+});

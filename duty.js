@@ -739,5 +739,29 @@ export function createDuty(h) {
     return { period, minutes };
   }
 
-  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes };
+  // the bonuses that arose on one day by the period calculation (Monitor → Výdaje dnes):
+  // that day's counted shift hours × rate (× rank), its medical reports and call reports × their rates
+  // for everyone on them — the same rules as periodSummary, just one day
+  async function accruedOn(env, ymd) {
+    const settings = await loadSettings(env);
+    const from = `${h.addDaysYmd(ymd, -1)}T00:00:00.000Z`;
+    const to = `${h.addDaysYmd(ymd, 2)}T00:00:00.000Z`;
+    const [{ results: shifts }, { results: members }, { results: reports }, { results: calls }] = await Promise.all([
+      env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at >= ?1 AND started_at < ?2').bind(from, to).all(),
+      env.DB.prepare('SELECT discord_id, tag FROM roster_members').all(),
+      env.DB.prepare("SELECT issued_by_id, fields_json, created_at FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND bonus_excluded = 0 AND created_at >= ?1 AND created_at < ?2").bind(from, to).all().catch(() => ({ results: [] })),
+      env.DB.prepare('SELECT author_id, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND bonus_excluded = 0 AND created_at >= ?1 AND created_at < ?2').bind(from, to).all().catch(() => ({ results: [] })),
+    ]);
+    const tagOf = new Map((members || []).map((m) => [String(m.discord_id), m.tag || '']));
+    const coef = (id) => (settings.mode === 'time_rank' ? Number(settings.rankCoef[tagOf.get(String(id))] ?? 1) : 1);
+    const json = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
+    let duty = 0;
+    for (const row of shifts || []) if (pragueDay(row.started_at) === ymd) duty += (countedMinutes(row) / 60) * Number(settings.rate || 0) * coef(row.discord_id);
+    const people = (author, team) => new Set([String(author), ...(Array.isArray(team) ? team : []).map((m) => String(m.id))]).size;
+    const records = (reports || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.issued_by_id, json(row.fields_json, {})._team) * Number(settings.recordRate || 0), 0);
+    const callsTotal = (calls || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.author_id, json(row.team_json, [])) * Number(settings.callRate || 0), 0);
+    return { duty: Math.round(duty), records: Math.round(records), calls: Math.round(callsTotal), total: Math.round(duty) + Math.round(records) + Math.round(callsTotal) };
+  }
+
+  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn };
 }
