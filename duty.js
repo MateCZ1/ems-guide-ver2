@@ -406,6 +406,43 @@ export function createDuty(h) {
       });
     }
 
+    // Moje → Můj přehled: my own hours and records (never money — the rates are still being tuned)
+    if (path === '/api/duty/stats' && method === 'GET') {
+      const settings = await loadSettings(env);
+      const today = h.pragueDate();
+      const heatFrom = h.addDaysYmd(today, -90);
+      const period = periodOf(settings, today);
+      const previous = periodOf(settings, h.addDaysYmd(period.start, -1));
+      const from = previous.start < heatFrom ? previous.start : heatFrom;
+      const recordsFrom = `${h.addDaysYmd(today, -56)}T00:00:00.000Z`;
+      const mine = `%"id":"${String(me).replace(/[%_"]/g, '')}"%`;
+      const [{ results: shifts }, { results: calls }, { results: records }] = await Promise.all([
+        env.DB.prepare('SELECT * FROM duty_shifts WHERE discord_id = ?1 AND started_at >= ?2 ORDER BY started_at ASC').bind(me, `${h.addDaysYmd(from, -1)}T00:00:00.000Z`).all(),
+        env.DB.prepare('SELECT created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 AND (author_id = ?2 OR team_json LIKE ?3)').bind(recordsFrom, me, mine).all().catch(() => ({ results: [] })),
+        env.DB.prepare("SELECT created_at FROM medical_records WHERE cancelled_at IS NULL AND kind IN ('report', 'surgery') AND created_at >= ?1 AND (issued_by_id = ?2 OR fields_json LIKE ?3)").bind(recordsFrom, me, mine).all().catch(() => ({ results: [] })),
+      ]);
+      const perDay = new Map();
+      for (const row of shifts || []) { const day = pragueDay(row.started_at); perDay.set(day, (perDay.get(day) || 0) + countedMinutes(row)); }
+      const sum = (a, b) => [...perDay].filter(([day]) => day >= a && day <= b).reduce((total, [, minutes]) => total + minutes, 0);
+      const elapsed = Math.round((Date.parse(today) - Date.parse(period.start)) / 864e5);
+      const days = (n) => Array.from({ length: n }, (_, i) => h.addDaysYmd(today, i - n + 1));
+      // eight 7-day weeks, the last one ending today
+      const weeks = Array.from({ length: 8 }, (_, i) => ({ start: h.addDaysYmd(today, (i - 7) * 7 - 6), calls: 0, records: 0 }));
+      const bucket = (iso, key) => { const back = Math.floor((Date.parse(today) - Date.parse(pragueDay(iso))) / (7 * 864e5)); if (back >= 0 && back < 8) weeks[7 - back][key] += 1; };
+      for (const row of calls || []) bucket(row.created_at, 'calls');
+      for (const row of records || []) bucket(row.created_at, 'records');
+      const monthAgo = h.addDaysYmd(today, -29);
+      return h.json({
+        ok: true, period, minutes: sum(period.start, today), previousSoFar: sum(previous.start, h.addDaysYmd(previous.start, elapsed)),
+        daily: days(28).map((day) => ({ day, minutes: perDay.get(day) || 0 })),
+        heat: days(91).map((day) => ({ day, minutes: perDay.get(day) || 0 })),
+        weeks,
+        month: {
+          minutes: sum(monthAgo, today), days: [...perDay].filter(([day, minutes]) => day >= monthAgo && minutes > 0).length,
+          calls: (calls || []).filter((row) => pragueDay(row.created_at) >= monthAgo).length, records: (records || []).filter((row) => pragueDay(row.created_at) >= monthAgo).length,
+        },
+      });
+    }
     if (path === '/api/duty' && method === 'GET') {
       const settings = await loadSettings(env);
       const [member, open, { results: recent }, { results: live }] = await Promise.all([
@@ -692,5 +729,15 @@ export function createDuty(h) {
     };
   }
 
-  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard };
+  // the current bonus period and every member's counted minutes in it (Personál dashboard)
+  async function periodMinutes(env) {
+    const settings = await loadSettings(env);
+    const period = periodOf(settings, h.pragueDate());
+    const { results } = await env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at >= ?1').bind(`${h.addDaysYmd(period.start, -1)}T00:00:00.000Z`).all();
+    const minutes = new Map();
+    for (const row of results || []) { const day = pragueDay(row.started_at); if (day >= period.start && day <= period.end) minutes.set(String(row.discord_id), (minutes.get(String(row.discord_id)) || 0) + countedMinutes(row)); }
+    return { period, minutes };
+  }
+
+  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes };
 }

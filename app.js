@@ -5392,6 +5392,61 @@
     photoBox.className = 'me-photo';
     $('.me-card', body).after(photoBox);
     drawMyPhoto(photoBox);
+    const statsBox = document.createElement('section');
+    statsBox.className = 'my-stats';
+    photoBox.after(statsBox);
+    drawMyStats(statsBox, me.departments);
+  }
+
+  // Můj přehled: my hours and records — deliberately without money (the rates are still being tuned)
+  async function drawMyStats(box, departments) {
+    box.innerHTML = `<div class="empty-card">${skeletonHtml(2)}</div>`;
+    let d;
+    try { d = await fetchJson('/api/duty/stats'); } catch (error) { box.innerHTML = ''; return; }
+    if (!box.isConnected) return;
+    const hours = (minutes) => `${(Math.round((minutes || 0) / 6) / 10).toLocaleString('cs-CZ')} h`;
+    const label = (ymd) => `${Number(ymd.slice(8))}. ${Number(ymd.slice(5, 7))}.`;
+    const kpi = (title, value, sub, visual = '') => `<div class="dash-kpi g-lit"><span class="dash-kpi-label">${title}</span><span class="dash-kpi-value">${value}</span><span class="dash-kpi-sub">${sub}</span>${visual}</div>`;
+    const charts = {
+      myHours: { kind: 'area', title: 'Moje hodiny po dnech', labels: d.daily.map((p) => label(p.day)), series: [{ name: 'Hodiny služby', color: '--dash-1', values: d.daily.map((p) => Math.round(p.minutes / 6) / 10) }], format: (v) => `${String(v).replace('.', ',')} h`, axisFormat: (v) => `${v} h`, tableHead: 'Den' },
+      myWork: { kind: 'columns', title: 'Moje zápisy po týdnech', labels: d.weeks.map((w) => label(w.start)), tipLabel: (i) => `${label(d.weeks[i].start)} – ${label(shiftYmd(d.weeks[i].start, 6))}`, series: [{ name: 'Výjezdy', color: '--dash-1', values: d.weeks.map((w) => w.calls) }, { name: 'Lékařské zprávy', color: '--dash-2', values: d.weeks.map((w) => w.records) }], format: dashCount, tableHead: 'Týden' },
+    };
+    // a GitHub-like grid: columns are weeks (Monday on top), darker = more hours that day
+    const firstDow = (new Date(`${d.heat[0].day}T12:00:00Z`).getUTCDay() + 6) % 7;
+    const cells = [...Array(firstDow).fill(null), ...d.heat];
+    const max = Math.max(60, ...d.heat.map((p) => p.minutes));
+    const level = (m) => (!m ? 0 : m < max * 0.25 ? 1 : m < max * 0.5 ? 2 : m < max * 0.75 ? 3 : 4);
+    const columns = [];
+    for (let i = 0; i < cells.length; i += 7) columns.push(cells.slice(i, i + 7));
+    const served = d.heat.filter((p) => p.minutes > 0).length;
+    const heat = `<section class="dash-card g-lit my-heat-card"><header><div><h3>Moje služba za 13 týdnů</h3><p>${czechCount(served, 'den', 'dny', 'dní')} ve službě · čím tmavší, tím víc hodin</p></div></header>
+      <div class="my-heat" role="img" aria-label="Odsloužené hodiny po dnech za posledních 13 týdnů">${columns.map((col) => `<div class="my-heat-col">${col.map((p) => (p ? `<i class="l${level(p.minutes)}" title="${escapeHtml(`${czDay(p.day)}: ${p.minutes ? hours(p.minutes) : 'bez služby'}`)}"></i>` : '<i class="pad"></i>')).join('')}</div>`).join('')}</div>
+      <div class="my-heat-legend"><span>méně</span><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>víc</span></div></section>`;
+    box.innerHTML = `<h2 class="my-stats-title">Můj přehled</h2>
+      <div class="dash-kpis my-kpis">
+        ${kpi('Hodiny v období', hours(d.minutes), `${dashTrend(d.minutes, d.previousSoFar)} proti minulému období ve stejný den`, dashSpark(d.daily.map((p) => p.minutes)))}
+        ${kpi('Za posledních 30 dní', hours(d.month.minutes), czechCount(d.month.days, 'den ve službě', 'dny ve službě', 'dní ve službě'))}
+        ${kpi('Výjezdy za 30 dní', dashCount(d.month.calls), 'jako autor i člen posádky', dashSpark(d.weeks.map((w) => w.calls)))}
+        ${kpi('Lékařské zprávy za 30 dní', dashCount(d.month.records), 'vystavené i jako zúčastněný lékař', dashSpark(d.weeks.map((w) => w.records), '--dash-2'))}
+      </div>
+      <div class="dash-grid my-grid">
+        ${dashChartCard({ id: 'myHours', title: 'Moje hodiny', note: 'Posledních 28 dní, jen ukončené a schválené služby', wide: true, spec: charts.myHours })}
+        ${heat}
+        ${dashChartCard({ id: 'myWork', title: 'Moje zápisy', note: 'Výjezdy a lékařské zprávy po týdnech, 8 týdnů', spec: charts.myWork })}
+        <section class="dash-card g-lit" id="myProgress"><header><div><h3>Postup v odděleních</h3><p>Úkoly, které ti chief nastavil</p></div></header><p class="dash-empty">${departments.length ? 'Načítám…' : 'Nejsi v žádném oddělení.'}</p></section>
+      </div>`;
+    $$('[data-dash-chart]', box).forEach((host) => dashDraw(host, charts[host.dataset.dashChart]));
+    // checklists of my departments — the same summary the department page shows
+    if (!departments.length) return;
+    const rows = await Promise.all(departments.map(async (dep) => {
+      const checklist = await fetchJson(`/api/department/checklist?departmentId=${encodeURIComponent(dep.id)}`).catch(() => null);
+      const member = checklist?.members?.find((m) => String(m.discordId) === String(state.userId));
+      if (!checklist?.tasks?.length || !member) return '';
+      const summary = checklistSummary(memberTasks(checklist, member), member.done);
+      return `<a class="my-progress-row" href="#department/${encodeURIComponent(dep.id)}/progress"><b>${escapeHtml(dep.name)}</b>${checklistProgressHtml(summary)}<small>${summary.complete ? 'Vše splněno 🎉' : `${summary.count} z ${summary.total} úkolů`}</small></a>`;
+    }));
+    const progress = $('#myProgress', box);
+    if (progress) progress.innerHTML = `<header><div><h3>Postup v odděleních</h3><p>Úkoly, které ti chief nastavil</p></div></header>${rows.filter(Boolean).join('') || '<p class="dash-empty">Tvoje oddělení zatím nemají nastavené úkoly.</p>'}`;
   }
 
   // ---------- Náklady zaměstnanců ----------
@@ -10919,6 +10974,7 @@
   // area 'settings' = shown under Nastavení instead of Administrace.
   const ADMIN_SECTIONS = [
     { key: 'approvals', label: 'Ke schválení', desc: 'Všechno, co čeká na rozhodnutí vedení, na jednom místě. Nejstarší nahoře; jednoduché věci vyřídíš rovnou v řádku.' },
+    { key: 'staffdash', label: 'Personál', desc: 'Jak se tým mění: nástupy a odchody, povýšení, kázeňské záznamy a pochvaly, omluvenky, kontroly aktivity a kdo v období skoro neslouží.' },
     { key: 'overview', label: 'Přehled správy', desc: 'Co vedení potřebuje vidět hned: kdo je ve službě, co čeká na rozhodnutí, hodiny, peníze a vývoj provozu za posledních 8 týdnů.' },
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
     { key: 'staffphotos', label: 'Fotky zaměstnanců', desc: 'Fotky, které si zaměstnanci nahráli v Moje. Ukážou se (v horní liště, v profilu a na veřejném webu) až po schválení tady.' },
@@ -11042,7 +11098,7 @@
   // Správa: the same sections as before, grouped by what they are about
   const ADMIN_MODE_GROUPS = [
     ['', [['admin', 'overview', 'gauge'], ['admin', 'approvals', 'checklist']]],
-    ['Lidé', [['admin', 'leaves', 'clock'], ['admin', 'activitycheck', 'users'], ['admin', 'departments', 'folder'], ['admin', 'staffphotos', 'user']]],
+    ['Lidé', [['admin', 'staffdash', 'gauge'], ['admin', 'leaves', 'clock'], ['admin', 'activitycheck', 'users'], ['admin', 'departments', 'folder'], ['admin', 'staffphotos', 'user']]],
     ['Služba', [['admin', 'duty', 'clock'], ['admin', 'msu', 'gauge'], ['admin', 'bonuses', 'star']]],
     ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
     ['Dokumenty a web', [['admin', 'contracts', 'note'], ['admin', 'certificates', 'award'], ['admin', 'web', 'globe']]],
@@ -11710,6 +11766,7 @@
     else if (state.adminTab === 'provoz') await renderOperationsSettings();
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
     else if (state.adminTab === 'departments') await renderDepartmentsOverview();
+    else if (state.adminTab === 'staffdash') await renderStaffDashboard();
     else if (state.adminTab === 'activitycheck') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : renderActivityCheckAdmin());
     else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
     else if (state.adminTab === 'certificates') await renderCertificatesAdmin(section);
@@ -16361,6 +16418,115 @@
     wrap.onpointerleave = () => { tip.hidden = true; };
   }
 
+  // Správa → Personál
+  async function renderStaffDashboard() {
+    const container = $('#adminList');
+    container.innerHTML = `<div class="empty-card">${skeletonHtml(4)}</div>`;
+    let d;
+    try { d = await fetchJson('/api/admin/staff-dashboard'); } catch (error) { container.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const n = d.now;
+    const weekLabel = (i) => `${dashDay(d.weeks[i])} – ${dashDay(shiftYmd(d.weeks[i], 6))}`;
+    const tile = (href, label, value, sub, tone = '', visual = '') => `<a class="dash-kpi g-lit${tone ? ` ${tone}` : ''}" href="#${href}"><span class="dash-kpi-label">${label}</span><span class="dash-kpi-value">${value}</span><span class="dash-kpi-sub">${sub}</span>${visual}</a>`;
+    const kpis = [
+      tile('staff', 'Zaměstnanci', dashCount(n.active), `za 30 dní +${n.joins30} nástupů · −${n.departures30} odchodů`, '', dashSpark(d.flow.joins.map((v, i) => v - d.flow.departures[i]))),
+      tile('admin/leaves', 'Omluveno dnes', dashCount(n.absentToday), `${n.active ? Math.round((n.absentToday / n.active) * 100) : 0} % týmu`, n.absentToday ? 'warn' : '', dashSpark(d.leaveDays.map((p) => p.people), '--dash-4')),
+      tile('promotions', 'Povýšení za 30 dní', dashCount(n.promotions30), 'provedená povýšení', '', dashSpark(d.conduct.promotions)),
+      tile('staff', 'Kázeňské záznamy za 30 dní', dashCount(n.warnings30), `pochvaly: ${n.commendations30}`, n.warnings30 ? 'warn' : '', dashSpark(d.conduct.warnings, '--dash-8')),
+    ];
+    const charts = {
+      flow: { kind: 'columns', title: 'Nástupy a odchody po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Nástupy', color: '--dash-3', values: d.flow.joins }, { name: 'Odchody', color: '--dash-8', values: d.flow.departures }], format: dashCount, tableHead: 'Týden' },
+      conduct: { kind: 'columns', title: 'Povýšení, napomenutí a pochvaly po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Povýšení', color: '--dash-1', values: d.conduct.promotions }, { name: 'Napomenutí a varování', color: '--dash-8', values: d.conduct.warnings }, { name: 'Pochvaly', color: '--dash-3', values: d.conduct.commendations }], format: dashCount, tableHead: 'Týden' },
+      leave: { kind: 'area', title: 'Lidé na omluvence po dnech', labels: d.leaveDays.map((p) => dashDay(p.day)), series: [{ name: 'Na omluvence', color: '--dash-4', values: d.leaveDays.map((p) => p.people) }], format: (v) => czechCount(v, 'člověk', 'lidé', 'lidí'), axisFormat: (v) => String(v), tableHead: 'Den' },
+    };
+    const period = d.lowHours ? `${czDay(d.lowHours.period.start)} – ${czDay(d.lowHours.period.end)}` : '';
+    const checks = d.checks.length
+      ? `<ol class="dash-hbars">${d.checks.map((c) => { const pct = c.of ? Math.round((c.acked / c.of) * 100) : 0; return `<li title="${escapeHtml(`${czDay(c.createdAt.slice(0, 10))}: ${c.acked} z ${c.of}`)}"><span class="dash-hbar-label">${escapeHtml(czDay(c.createdAt.slice(0, 10)))}${c.open ? ' · běží' : ''}</span><span class="dash-hbar-track"><span style="width:${Math.max(2, pct)}%"></span></span><b>${pct} %</b></li>`; }).join('')}</ol>`
+      : '<p class="dash-empty">Zatím žádná kontrola aktivity.</p>';
+    container.innerHTML = `<div class="dash">
+      <div class="dash-kpis">${kpis.join('')}</div>
+      <div class="dash-grid">
+        ${dashChartCard({ id: 'flow', title: 'Nástupy a odchody', note: 'Za 12 týdnů. Odchod = den, kdy byl člověk vyřazen ze sestavy.', spec: charts.flow })}
+        ${dashChartCard({ id: 'conduct', title: 'Povýšení a kázeň', note: 'Provedená povýšení, napomenutí a varování (bez poznámek) a pochvaly za 12 týdnů', spec: charts.conduct })}
+        ${dashChartCard({ id: 'leave', title: 'Omluvenky', note: 'Kolik lidí bylo na omluvence, posledních 28 dní', spec: charts.leave })}
+        ${dashBarsCard({ title: 'Nejméně hodin v období', note: `${escapeHtml(period)} · bez lidí, kteří jsou dnes omluvení`, rows: (d.lowHours?.rows || []).map((r) => ({ label: r.name, value: r.minutes })), format: dashHours, empty: 'Žádná data o službě.' })}
+        <section class="dash-card g-lit"><header><div><h3><a href="#admin/activitycheck">Kontroly aktivity</a></h3><p>Kolik procent týmu odpovědělo, posledních 6 kontrol celé nemocnice</p></div></header>${checks}</section>
+        <section class="dash-card g-lit"><header><div><h3>Opakovaně nereagují</h3><p>Neodpověděli aspoň na 2 z posledních ${Math.min(5, d.checks.filter((c) => !c.open).length) || 5} kontrol (omluvení se nepočítají)</p></div></header>
+          ${d.nonResponders.length ? `<ul class="dash-list">${d.nonResponders.map((r) => `<li><span>${escapeHtml(r.name)}</span><b>${r.missed} z ${r.of}</b></li>`).join('')}</ul>` : '<p class="dash-empty">Nikdo — všichni na kontroly reagují.</p>'}</section>
+        ${dashDonutCard({ title: 'Jak dlouho jsou u nás', note: 'Aktivní zaměstnanci podle doby od nástupu', href: 'staff', items: d.tenure, format: dashCount, center: 'lidí', empty: 'Sestava je prázdná.' })}
+      </div></div>`;
+    $$('[data-dash-chart]', container).forEach((host) => dashDraw(host, charts[host.dataset.dashChart]));
+    bindDonuts(container);
+  }
+
+  // ---------- Monitor: a full-screen operations board (second screen, stream) ----------
+  // Refreshes every 30 s, the clock and shift durations every second. Never shows patients.
+  let monitorTimers = [];
+  function closeMonitor() {
+    monitorTimers.forEach(clearInterval);
+    monitorTimers = [];
+    $('#monitorView')?.remove();
+    document.body.classList.remove('monitor-open');
+  }
+  function renderMonitor() {
+    closeMonitor();
+    document.title = 'Monitor · EMS Internal System';
+    const view = document.createElement('div');
+    view.id = 'monitorView';
+    view.className = 'mon';
+    view.innerHTML = `
+      <header class="mon-head">
+        <div class="mon-brand"><i class="mon-live"></i><b>SAMS</b><span>Operační přehled</span></div>
+        <div class="mon-clock" id="monClock">--:--:--</div>
+        <div class="mon-tools"><span id="monDate"></span><button type="button" id="monFull" title="Celá obrazovka">⛶</button><button type="button" id="monClose" title="Zavřít monitor">✕</button></div>
+      </header>
+      <div class="mon-body" id="monBody"><p class="mon-empty">Načítám…</p></div>`;
+    document.body.appendChild(view);
+    document.body.classList.add('monitor-open');
+    $('#monClose').onclick = () => { closeMonitor(); location.hash = 'home'; };
+    $('#monFull').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else view.requestFullscreen?.().catch(() => {}); };
+    let data = null;
+    const clockText = (date) => date.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const since = (iso) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
+    const at = (iso) => new Date(iso).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+    const draw = () => {
+      const body = $('#monBody');
+      if (!body || !data) return;
+      const d = data;
+      const kpi = (label, value, sub = '') => `<div class="mon-kpi"><span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+      body.innerHTML = `
+        <div class="mon-kpis">
+          ${kpi('Ve službě', d.onDuty.length, d.onDuty.length ? 'právě teď' : 'nikdo')}
+          ${kpi('Výjezdy dnes', d.today.calls, `${d.week.calls} za 7 dní`)}
+          ${kpi('Lékařské zprávy dnes', d.today.records)}
+          ${kpi('Hodiny služby dnes', `${(Math.round(d.today.minutes / 6) / 10).toLocaleString('cs-CZ')} h`)}
+          ${kpi('Doba dojezdu', d.week.response === null ? '—' : `${d.week.response} min`, 'obvyklá, 7 dní')}
+        </div>
+        <div class="mon-main">
+          <section class="mon-panel"><h2>Ve službě</h2>
+            ${d.onDuty.length ? `<ul class="mon-duty">${d.onDuty.map((p) => `<li><i class="mon-live"></i><b>${escapeHtml(p.callsign || '—')}</b><span>${escapeHtml(p.name)}</span><time data-since="${escapeHtml(p.since)}">${since(p.since)}</time></li>`).join('')}</ul>` : '<p class="mon-empty">Teď nikdo neslouží.</p>'}
+          </section>
+          <section class="mon-panel"><h2>Dnešní zápisy</h2>
+            ${d.recent.length ? `<ul class="mon-feed">${d.recent.map((r) => `<li class="t-${escapeHtml(r.triage || 'none')} k-${r.kind}"><time>${at(r.at)}</time><div><b>${r.kind === 'call' ? '🚑' : '🏥'} ${escapeHtml(r.title)}</b><span>${escapeHtml(r.detail)}</span></div><small>${r.crew.map(escapeHtml).join(' · ')}</small></li>`).join('')}</ul>` : '<p class="mon-empty">Dnes zatím žádný zápis.</p>'}
+          </section>
+        </div>
+        <footer class="mon-foot">${d.events.length ? `<b>Nadcházející akce</b>${d.events.map((e) => `<span>${escapeHtml(new Date(e.startsAt).toLocaleString('cs-CZ', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))} · ${escapeHtml(e.title)}${e.location ? ` · ${escapeHtml(e.location)}` : ''}</span>`).join('')}` : '<span>Žádné akce v příštích 36 hodinách</span>'}<em>obnoveno ${at(d.now)}</em></footer>`;
+    };
+    const load = async () => {
+      if (!$('#monitorView')) return closeMonitor();
+      try { data = await fetchJson('/api/monitor'); draw(); } catch (error) { const body = $('#monBody'); if (body && !data) body.innerHTML = `<p class="mon-empty">${escapeHtml(error.message)}</p>`; }
+    };
+    const tick = () => {
+      if (!$('#monitorView')) return closeMonitor();
+      const now = new Date();
+      $('#monClock').textContent = clockText(now);
+      const date = now.toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'long' });
+      $('#monDate').textContent = date.charAt(0).toUpperCase() + date.slice(1);
+      $$('[data-since]', view).forEach((el) => { el.textContent = since(el.dataset.since); });
+    };
+    tick(); load();
+    monitorTimers = [setInterval(tick, 1000), setInterval(load, 30000)];
+  }
+
   async function loadAdminOverview() {
     const container = $('#adminList');
     container.innerHTML = `<div class="empty-card">${skeletonHtml(4)}</div>`;
@@ -18726,6 +18892,8 @@
   function route() {
     if (state.testLocked) return renderTestView();
     const hash = location.hash.replace(/^#\/?/, '') || 'home';
+    if (hash !== 'monitor') closeMonitor();
+    if (hash === 'monitor') return renderMonitor();
     document.body.classList.toggle('dept-mode', hash.startsWith('department/'));
 
     const dispatch = () => {

@@ -1,0 +1,51 @@
+// Můj přehled (bez peněz), Personál pro vedení a monitor bez jmen pacientů.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { READER, ADMIN, makeEnv, login, call } from './support/real-worker.mjs';
+
+const nowLocal = () => new Date().toISOString().slice(0, 16);
+
+test('můj přehled: hodiny, mřížka 91 dní a zápisy — žádné částky', async () => {
+  const ctx = makeEnv();
+  const emt = await login(ctx, '2', READER);
+  const start = new Date(Date.now() - 3 * 3600e3).toISOString();
+  const end = new Date(Date.now() - 3600e3).toISOString();
+  ctx.db.prepare("INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, created_at) VALUES ('m1', '2', 'EMT', ?, ?, ?, ?)").run(start, end, end, start);
+  await call(ctx, emt, 'POST', '/api/call-reports', { patientName: 'John Smith', location: 'Davis', occurredAt: nowLocal(), answers: { reason: 'fall', outcome: 'scene' } });
+  const res = await call(ctx, emt, 'GET', '/api/duty/stats');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.heat.length, 91);
+  assert.equal(res.body.daily.length, 28);
+  assert.equal(res.body.month.minutes, 120);
+  assert.equal(res.body.month.calls, 1);
+  assert.equal(res.body.weeks.at(-1).calls, 1);
+  assert.doesNotMatch(JSON.stringify(res.body), /amount|rate|\$/i, 'žádné peníze');
+});
+
+test('personál: jen pro vedení; nástupy, omluvení a nejméně hodin', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const emt = await login(ctx, '2', READER);
+  assert.equal((await call(ctx, emt, 'GET', '/api/admin/staff-dashboard')).status, 403);
+  const today = new Date().toISOString().slice(0, 10);
+  ctx.db.prepare("INSERT INTO leave_notices (id, discord_id, member_name, starts_on, ends_on, created_at) VALUES ('l1', '2', 'EMT', ?, ?, ?)").run(today, today, new Date().toISOString());
+  const d = (await call(ctx, admin, 'GET', '/api/admin/staff-dashboard')).body;
+  assert.equal(d.ok, true);
+  assert.equal(d.weeks.length, 12);
+  assert.equal(d.now.absentToday, 1);
+  assert.ok(d.now.active > 0);
+  assert.ok(!d.lowHours.rows.some((r) => /Diego/.test(r.name)), 'kdo je dnes omluvený, v „nejméně hodin“ není');
+  assert.equal(d.tenure.reduce((sum, t) => sum + t.value, 0), d.now.active);
+});
+
+test('monitor: kdo slouží a dnešní zápisy — nikdy jméno pacienta', async () => {
+  const ctx = makeEnv();
+  const emt = await login(ctx, '2', READER);
+  await call(ctx, emt, 'POST', '/api/call-reports', { patientName: 'Tajný Pacient', location: 'Davis', occurredAt: nowLocal(), answers: { reason: 'gunshot', survey: { x: 'massive' }, outcome: 'transport' } });
+  const d = (await call(ctx, emt, 'GET', '/api/monitor')).body;
+  assert.equal(d.ok, true);
+  assert.equal(d.today.calls, 1);
+  assert.equal(d.recent[0].title, 'Střelné poranění');
+  assert.equal(d.recent[0].triage, 'red');
+  assert.doesNotMatch(JSON.stringify(d), /Tajný|Davis/, 'bez pacienta a místa');
+});

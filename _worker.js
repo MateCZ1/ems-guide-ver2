@@ -351,6 +351,8 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/tests/bulk' && request.method === 'POST') return bulkDeleteTests(request, env, session);
   if (url.pathname === '/api/admin/overview' && request.method === 'GET') return getAdminOverview(env, session);
   if (url.pathname === '/api/admin/dashboard' && request.method === 'GET') return getAdminDashboard(env, session);
+  if (url.pathname === '/api/admin/staff-dashboard' && request.method === 'GET') return getStaffDashboard(env, session);
+  if (url.pathname === '/api/monitor' && request.method === 'GET') return getMonitor(env);
   if (url.pathname === '/api/admin/approvals' && request.method === 'GET') return getApprovals(env, session);
   if (url.pathname === '/api/mytests' && request.method === 'GET') {
     const id = url.searchParams.get('id');
@@ -2164,6 +2166,136 @@ async function getAdminDashboard(env, session) {
       triage: TRIAGE_ORDER.filter(([key]) => triage.get(key)).map(([key, label]) => ({ key, label, value: triage.get(key) })),
     },
     approvals: { total: approvals?.total || 0, alerts: approvals?.alerts || [], byKind: (approvals?.items || []).reduce((acc, item) => { acc[item.kind] = (acc[item.kind] || 0) + 1; return acc; }, {}) },
+  });
+}
+
+// Správa → Personál: how the team changes over time — who joins and leaves, promotions,
+// discipline, absences, activity checks and who barely serves this period.
+async function getStaffDashboard(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const today = pragueDate();
+  const startDay = await financeWeekStartDay(env);
+  const thisWeek = weekStartOn(today, startDay);
+  const weeks = Array.from({ length: 12 }, (_, i) => addDaysYmd(thisWeek, (i - 11) * 7));
+  const isoFrom = `${addDaysYmd(weeks[0], -1)}T00:00:00.000Z`;
+  const monthAgo = addDaysYmd(today, -29);
+  const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
+  const [members, promotions, discipline, leaves, checks, acks, period] = await Promise.all([
+    all('SELECT discord_id, tag, number, full_name, active, assigned_at, updated_at FROM roster_members'),
+    all("SELECT executed_at FROM promotion_requests WHERE executed_at IS NOT NULL AND executed_at >= ?1", isoFrom),
+    all('SELECT kind, created_at FROM discipline_records WHERE revoked_at IS NULL AND created_at >= ?1', isoFrom),
+    all('SELECT discord_id, starts_on, ends_on FROM leave_notices WHERE cancelled_at IS NULL AND ends_on >= ?1', addDaysYmd(today, -40)),
+    all('SELECT id, created_at, deadline FROM activity_checks WHERE department_id IS NULL ORDER BY created_at DESC LIMIT 6'),
+    all('SELECT a.check_id, a.discord_id FROM activity_check_acks a JOIN activity_checks c ON c.id = a.check_id WHERE c.department_id IS NULL'),
+    duty().periodMinutes(env).catch(() => null),
+  ]);
+  const day = (iso) => pragueDate(new Date(iso));
+  const bucket = () => new Map(weeks.map((w) => [w, 0]));
+  const add = (map, ymd) => { const w = weekStartOn(ymd, startDay); if (map.has(w)) map.set(w, map.get(w) + 1); };
+  const series = (map) => weeks.map((w) => map.get(w));
+  const joins = bucket(); const departures = bucket(); const promoted = bucket(); const warned = bucket(); const praised = bucket();
+  for (const m of members) {
+    add(joins, day(m.assigned_at));
+    if (!m.active) add(departures, day(m.updated_at)); // when the member was taken off the roster
+  }
+  for (const p of promotions) add(promoted, day(p.executed_at));
+  for (const r of discipline) { if (r.kind === 'commendation') add(praised, day(r.created_at)); else if (r.kind !== 'note') add(warned, day(r.created_at)); }
+  const active = members.filter((m) => m.active);
+  const onLeave = (id, ymd) => leaves.some((l) => String(l.discord_id) === String(id) && l.starts_on <= ymd && l.ends_on >= ymd);
+  const leaveDays = Array.from({ length: 28 }, (_, i) => addDaysYmd(today, i - 27)).map((ymd) => ({ day: ymd, people: new Set(leaves.filter((l) => l.starts_on <= ymd && l.ends_on >= ymd).map((l) => String(l.discord_id))).size }));
+  // activity checks: who answered; who repeatedly didn't (not counting anyone on leave that day)
+  const ackedBy = new Map();
+  for (const a of acks) { if (!ackedBy.has(a.check_id)) ackedBy.set(a.check_id, new Set()); ackedBy.get(a.check_id).add(String(a.discord_id)); }
+  const finished = checks.filter((c) => c.deadline <= new Date().toISOString());
+  const missed = new Map();
+  for (const c of finished.slice(0, 5)) {
+    const when = day(c.created_at);
+    for (const m of active) {
+      if (day(m.assigned_at) > when || onLeave(m.discord_id, when)) continue;
+      if (!ackedBy.get(c.id)?.has(String(m.discord_id))) missed.set(String(m.discord_id), (missed.get(String(m.discord_id)) || 0) + 1);
+    }
+  }
+  const label = (m) => `${m.tag ? `${m.tag}-${m.number} ` : ''}${m.full_name}`;
+  const months = (m) => (Date.now() - Date.parse(m.assigned_at)) / (30.44 * 864e5);
+  const TENURE = [['do 1 měsíce', 0, 1], ['1–3 měsíce', 1, 3], ['3–6 měsíců', 3, 6], ['6–12 měsíců', 6, 12], ['přes rok', 12, Infinity]];
+  return json({
+    ok: true, today, weeks,
+    now: {
+      active: active.length, absentToday: active.filter((m) => onLeave(m.discord_id, today)).length,
+      joins30: members.filter((m) => day(m.assigned_at) >= monthAgo).length, departures30: members.filter((m) => !m.active && day(m.updated_at) >= monthAgo).length,
+      promotions30: promotions.filter((p) => day(p.executed_at) >= monthAgo).length,
+      warnings30: discipline.filter((r) => r.kind !== 'note' && r.kind !== 'commendation' && day(r.created_at) >= monthAgo).length,
+      commendations30: discipline.filter((r) => r.kind === 'commendation' && day(r.created_at) >= monthAgo).length,
+    },
+    flow: { joins: series(joins), departures: series(departures) },
+    conduct: { promotions: series(promoted), warnings: series(warned), commendations: series(praised) },
+    leaveDays,
+    checks: checks.map((c) => ({ id: c.id, createdAt: c.created_at, open: c.deadline > new Date().toISOString(), acked: ackedBy.get(c.id)?.size || 0, of: active.filter((m) => day(m.assigned_at) <= day(c.created_at)).length })).reverse(),
+    nonResponders: [...missed].filter(([, n]) => n >= 2).map(([id, n]) => ({ name: label(active.find((m) => String(m.discord_id) === id)), missed: n, of: Math.min(5, finished.length) })).sort((a, b) => b.missed - a.missed),
+    lowHours: period ? { period: period.period, rows: active.filter((m) => !onLeave(m.discord_id, today)).map((m) => ({ name: label(m), minutes: period.minutes.get(String(m.discord_id)) || 0 })).sort((a, b) => a.minutes - b.minutes).slice(0, 10) } : null,
+    tenure: TENURE.map(([name, from, to]) => ({ label: name, value: active.filter((m) => months(m) >= from && months(m) < to).length })),
+  });
+}
+
+// Monitor: a full-screen operations board for a second screen or a stream — who's on
+// duty, today's numbers, the latest records (never patient names) and the next events.
+async function getMonitor(env) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const today = pragueDate();
+  const dayStart = `${addDaysYmd(today, -1)}T00:00:00.000Z`;
+  const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
+  const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
+  const [onDuty, calls, records, events, shiftsToday] = await Promise.all([
+    all('SELECT s.discord_id, s.started_at, m.tag, m.number, m.full_name FROM duty_shifts s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC'),
+    all('SELECT id, number, reason, outcome, occurred_at, answers_json, author_callsign, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC', weekAgo),
+    all("SELECT id, number, kind, fields_json, issued_by_name, created_at FROM medical_records WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC", dayStart),
+    all("SELECT id, title, location, starts_at FROM calendar_events WHERE department_id IS NULL AND starts_at >= ?1 AND starts_at <= ?2 ORDER BY starts_at ASC LIMIT 4", new Date(Date.now() - 3600e3).toISOString(), new Date(Date.now() + 36 * 3600e3).toISOString()),
+    all('SELECT started_at, ended_at, review FROM duty_shifts WHERE started_at >= ?1 OR ended_at IS NULL', dayStart),
+  ]);
+  const B = globalThis.EMS_CALL_BUILDER;
+  const parse = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
+  const isToday = (iso) => pragueDate(new Date(iso)) === today;
+  // hours served today, the running shifts up to now
+  const now = Date.now();
+  const probe = new Date();
+  const pragueOffset = Date.parse(probe.toLocaleString('en-US', { timeZone: 'Europe/Prague' })) - Date.parse(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
+  const midnight = Date.parse(`${today}T00:00:00Z`) - pragueOffset; // Prague midnight, summer or winter time
+  let minutes = 0;
+  for (const s of shiftsToday) {
+    if (s.review === 'rejected') continue;
+    const from = Math.max(Date.parse(s.started_at), midnight);
+    const to = s.ended_at ? Date.parse(s.ended_at) : now;
+    if (to > from) minutes += (to - from) / 6e4;
+  }
+  const responses = calls.map((row) => {
+    const a = parse(row.answers_json, {});
+    const call = /T(\d{2}):(\d{2})/.exec(row.occurred_at || '');
+    const at = /^(\d{2}):(\d{2})$/.exec(a.times?.arrived || '');
+    if (!call || !at) return null;
+    const diff = (Number(at[1]) * 60 + Number(at[2]) - Number(call[1]) * 60 - Number(call[2]) + 1440) % 1440;
+    return diff <= 120 ? diff : null;
+  }).filter((v) => v !== null).sort((x, y) => x - y);
+  const KIND = { report: 'Lékařská zpráva', surgery: 'Operační protokol', discharge: 'Propouštěcí zpráva', sickleave: 'Pracovní neschopnost' };
+  const recent = [
+    ...calls.filter((row) => isToday(row.created_at)).map((row) => {
+      const a = parse(row.answers_json, {});
+      const team = parse(row.team_json, []);
+      return { kind: 'call', at: row.created_at, title: B?.REASONS.find((r) => r.key === row.reason)?.label || 'Výjezd', detail: B?.OUTCOMES.find((o) => o[0] === row.outcome)?.[1] || '', triage: B ? B.triage(a) : '', crew: [row.author_callsign, ...team.map((m) => m.callsign)].filter(Boolean) };
+    }),
+    ...records.filter((row) => isToday(row.created_at)).map((row) => {
+      const f = parse(row.fields_json, {});
+      const dx = f.mainDx || f.preDx;
+      return { kind: 'record', at: row.created_at, title: KIND[row.kind] || 'Lékařský záznam', detail: dx?.code ? `${dx.code} ${dx.name || ''}`.trim() : '', triage: '', crew: [row.issued_by_name].filter(Boolean) };
+    }),
+  ].sort((x, y) => String(y.at).localeCompare(String(x.at))).slice(0, 8);
+  return json({
+    ok: true, now: new Date().toISOString(),
+    onDuty: onDuty.map((row) => ({ callsign: row.tag ? `${row.tag}-${row.number}` : '', name: row.full_name || '', since: row.started_at })),
+    today: { calls: calls.filter((row) => isToday(row.created_at)).length, records: records.filter((row) => isToday(row.created_at)).length, minutes: Math.round(minutes) },
+    week: { calls: calls.length, response: responses.length >= 3 ? responses[Math.floor(responses.length / 2)] : null },
+    recent,
+    events: events.map((row) => ({ title: row.title, location: row.location || '', startsAt: row.starts_at })),
   });
 }
 
