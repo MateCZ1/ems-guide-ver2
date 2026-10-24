@@ -19,6 +19,7 @@ export const DUTY_DEFAULTS = {
   periodDays: 14,
   periodStart: '2026-10-19', // a Monday; periods run from here in steps of periodDays
   rate: 0,                   // $ per hour
+  timeBands: [],             // [{ from: 'HH:MM', to: 'HH:MM', rate, days: [0..6] }] — hourly rate by time of day (Prague), Monday = 0
   recordRate: 0,             // $ per medical report, for the issuer and each doctor who took part
   callRate: 0,               // $ per call report (Zápis výjezdu), for the author and each crew member
   mode: 'time',              // 'time' | 'time_rank'
@@ -80,6 +81,64 @@ export function createDuty(h) {
   const openShiftOf = (env, discordId) => env.DB.prepare('SELECT * FROM duty_shifts WHERE discord_id = ?1 AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1').bind(String(discordId)).first();
   // counted minutes: only finished shifts that don't wait for (or failed) approval
   const countedMinutes = (row) => (row.ended_at && (!row.review || row.review === 'approved') ? minutesBetween(row.started_at, row.ended_at) : 0);
+
+  // ----- Sazba podle denní doby -----
+  const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const cleanBands = (list) => list.slice(0, 12)
+    .filter((band) => band && HHMM_RE.test(String(band.from)) && HHMM_RE.test(String(band.to)))
+    .map((band) => ({ from: band.from, to: band.to, rate: Math.round(Math.min(1_000_000, Math.max(0, Number(band.rate) || 0))), days: [...new Set((Array.isArray(band.days) ? band.days : []).map(Number).filter((d) => d >= 0 && d <= 6))].sort() }))
+    .filter((band) => band.days.length);
+  // A band whose end is before its start runs over midnight (its days are the days it starts on).
+  // Time outside every band pays the base rate; where bands overlap, the one higher in the list wins.
+  const bandMinute = (hhmm) => { const [hh, mm] = String(hhmm).split(':').map(Number); return hh * 60 + mm; };
+  function rateAt(bands, base, dow, minute) {
+    for (const band of bands) {
+      const from = bandMinute(band.from);
+      const to = bandMinute(band.to);
+      if (from < to) { if (minute >= from && minute < to && band.days.includes(dow)) return band.rate; }
+      else if (from > to) {
+        if (minute >= from && band.days.includes(dow)) return band.rate;
+        if (minute < to && band.days.includes((dow + 6) % 7)) return band.rate;
+      } else if (band.days.includes(dow)) return band.rate; // from = to: the whole day
+    }
+    return base;
+  }
+  const offsetCache = new Map();
+  const pragueOffset = (t) => {
+    const key = Math.floor(t / HOUR);
+    if (!offsetCache.has(key)) {
+      const probe = new Date(key * HOUR);
+      offsetCache.set(key, Date.parse(probe.toLocaleString('en-US', { timeZone: 'Europe/Prague' })) - Date.parse(probe.toLocaleString('en-US', { timeZone: 'UTC' })));
+    }
+    return offsetCache.get(key);
+  };
+  // the pay for the time [a, b) (epoch ms) at the hourly rates, before the rank coefficient,
+  // with the minutes spent at each rate (for the breakdown in the bonus reason)
+  function payBetween(settings, a, b) {
+    const base = Number(settings.rate || 0);
+    const bands = Array.isArray(settings.timeBands) ? settings.timeBands : [];
+    if (b <= a) return { pay: 0, byRate: {} };
+    if (!bands.length) { const m = (b - a) / MINUTE; return { pay: (m / 60) * base, byRate: { [base]: m } }; }
+    const edges = [...new Set([0, 1440, ...bands.flatMap((band) => [bandMinute(band.from), bandMinute(band.to)])])].sort((x, y) => x - y);
+    let t = a; let pay = 0; const byRate = {};
+    while (t < b) {
+      const local = new Date(t + pragueOffset(t));
+      const minute = local.getUTCHours() * 60 + local.getUTCMinutes() + local.getUTCSeconds() / 60 + local.getUTCMilliseconds() / 60000;
+      const dow = (local.getUTCDay() + 6) % 7;
+      const next = edges.find((edge) => edge > minute + 1e-9) ?? 1440;
+      // never step over the next full hour either, so a change of summer/winter time is caught
+      const step = Math.min(b, t + (next - minute) * MINUTE, (Math.floor(t / HOUR) + 1) * HOUR);
+      const rate = rateAt(bands, base, dow, Math.floor(minute + 1e-9));
+      const m = (step - t) / MINUTE;
+      pay += (m / 60) * rate;
+      byRate[rate] = (byRate[rate] || 0) + m;
+      t = step;
+    }
+    return { pay, byRate };
+  }
+  // the pay for a counted shift (ended and not waiting/rejected), before the rank coefficient
+  const shiftPay = (settings, row) => (countedMinutes(row) ? payBetween(settings, Date.parse(row.started_at), Date.parse(row.ended_at)) : { pay: 0, byRate: {} });
+  const mergeRates = (into, from) => { for (const [rate, m] of Object.entries(from)) into[rate] = (into[rate] || 0) + m; return into; };
   const shiftJson = (row) => ({
     id: row.id, discordId: row.discord_id, name: row.member_name || '', startedAt: row.started_at, endedAt: row.ended_at || null,
     lastConfirmedAt: row.last_confirmed_at, checkPending: Boolean(row.check_sent_at && !row.ended_at), endReason: row.end_reason || null,
@@ -258,6 +317,9 @@ export function createDuty(h) {
     for (const row of inPeriod) {
       const entry = byMember.get(row.discord_id) || { discordId: row.discord_id, name: row.member_name || '', minutes: 0, shifts: 0, pending: 0, open: false };
       entry.minutes += countedMinutes(row);
+      const paid = shiftPay(settings, row);
+      entry.dutyPay = (entry.dutyPay || 0) + paid.pay;
+      entry.byRate = mergeRates(entry.byRate || {}, paid.byRate);
       entry.shifts += 1;
       if (row.review === 'pending') entry.pending += 1;
       if (!row.ended_at) entry.open = true;
@@ -296,12 +358,15 @@ export function createDuty(h) {
       const member = memberById.get(entry.discordId);
       const tag = member?.tag || '';
       const coef = settings.mode === 'time_rank' ? Number(settings.rankCoef[tag] ?? 1) : 1;
-      const dutyAmount = Math.round((entry.minutes / 60) * Number(settings.rate || 0) * coef);
+      const dutyAmount = Math.round((entry.dutyPay || 0) * coef);
+      const byRate = Object.entries(entry.byRate || {}).filter(([, m]) => m >= 1).map(([rate, m]) => ({ rate: Number(rate), minutes: Math.round(m) })).sort((x, y) => y.rate - x.rate);
       const records = entry.records || 0;
       const recordAmount = records * recordRate;
       const callsCount = entry.calls || 0;
       const callAmount = callsCount * callRate;
-      return { ...entry, records, calls: callsCount, name: member ? memberLabel(member) : entry.name, tag, coef, dutyAmount, recordAmount, callAmount, amount: dutyAmount + recordAmount + callAmount };
+      const rest = { ...entry };
+      delete rest.dutyPay; // internal sum; the rounded dutyAmount goes out
+      return { ...rest, byRate, records, calls: callsCount, name: member ? memberLabel(member) : entry.name, tag, coef, dutyAmount, recordAmount, callAmount, amount: dutyAmount + recordAmount + callAmount };
     }).sort((a, b) => b.amount - a.amount || b.minutes - a.minutes);
     return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total } : null };
   }
@@ -355,7 +420,9 @@ export function createDuty(h) {
   // "Období 05.10.–18.10.: služba 12 h 30 min ($450) + 4 lékařské zprávy ($200)"
   function bonusReason(row, range, settings) {
     const parts = [];
-    if (row.dutyAmount > 0) parts.push(`služba ${hoursText(row.minutes)}${settings.mode === 'time_rank' ? ` × ${row.coef}` : ''} ($${row.dutyAmount})`);
+    // with time-of-day rates: "služba 11 h (5 h × $200, 6 h × $500) × 2 ($8000)"
+    const rates = (row.byRate || []).length > 1 ? ` (${row.byRate.map((r) => `${hoursText(r.minutes)} × $${r.rate}`).join(', ')})` : '';
+    if (row.dutyAmount > 0) parts.push(`služba ${hoursText(row.minutes)}${rates}${settings.mode === 'time_rank' ? ` × ${row.coef}` : ''} ($${row.dutyAmount})`);
     if (row.recordAmount > 0) parts.push(`${row.records} ${row.records === 1 ? 'lékařská zpráva' : row.records < 5 ? 'lékařské zprávy' : 'lékařských zpráv'} ($${row.recordAmount})`);
     if (row.callAmount > 0) parts.push(`${row.calls} ${row.calls === 1 ? 'výjezd' : row.calls < 5 ? 'výjezdy' : 'výjezdů'} ($${row.callAmount})`);
     return `Období ${range}: ${parts.join(' + ')}`;
@@ -604,6 +671,7 @@ export function createDuty(h) {
         periodDays: Math.round(num(input.periodDays, 1, 62, settings.periodDays)),
         periodStart: h.isYmd(input.periodStart) ? input.periodStart : settings.periodStart,
         rate: Math.round(num(input.rate, 0, 1_000_000, settings.rate)),
+        timeBands: Array.isArray(input.timeBands) ? cleanBands(input.timeBands) : (settings.timeBands || []),
         recordRate: Math.round(num(input.recordRate, 0, 1_000_000, settings.recordRate || 0)),
         callRate: Math.round(num(input.callRate, 0, 1_000_000, settings.callRate || 0)),
         // the rates live in Prémie → Sazby, the rest in Docházka → Nastavení: what isn't sent stays as it was
@@ -776,9 +844,8 @@ export function createDuty(h) {
         const a = Math.max(Date.parse(row.started_at), dayStart);
         const b = Math.min(row.ended_at ? Date.parse(row.ended_at) : now, dayEnd);
         if (b <= a) continue;
-        const m = (b - a) / MINUTE;
-        minutes += m;
-        duty += (m / 60) * Number(settings.rate || 0) * coef(row.discord_id);
+        minutes += (b - a) / MINUTE;
+        duty += payBetween(settings, a, b).pay * coef(row.discord_id);
       }
       const records = (reports || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.issued_by_id, json(row.fields_json, {})._team) * Number(settings.recordRate || 0), 0);
       const callsTotal = (calls || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.author_id, json(row.team_json, [])) * Number(settings.callRate || 0), 0);

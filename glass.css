@@ -1274,3 +1274,25 @@ body.monitor-open { overflow: hidden; }
 .mon-empty { margin: 0; color: var(--g-muted, var(--muted)); }
 @media (prefers-reduced-motion: reduce) { .mon-live { animation: none; } }
 .dash-top-actions { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+
+/* Prémie → Sazby: sazba podle denní doby */
+.tb-box { display: grid; gap: 10px; margin-top: 12px; padding: 12px; border-radius: 14px; border: 1px solid var(--g-edge, var(--line)); }
+.tb-head { display: grid; gap: 2px; }
+.tb-head small { color: var(--g-muted, var(--muted)); font-size: 12px; }
+.tb-list { display: grid; gap: 6px; }
+.tb-band { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border-radius: 12px; background: var(--g-fill, rgba(127, 127, 127, .06)); font-size: 13px; }
+.tb-band label { display: inline-flex !important; align-items: center; gap: 6px; }
+.tb-band input[type="time"] { width: 110px; min-width: 0; }
+.tb-band .tb-rate input { width: 90px; min-width: 0; }
+.tb-days { display: flex; flex-wrap: wrap; gap: 3px; }
+.tb-days .cr-opt { padding: 4px 8px; font-size: 12px; }
+.tb-band [data-band-remove] { margin-left: auto; }
+#tbAdd { justify-self: start; }
+.tb-timeline { display: grid; gap: 3px; overflow-x: auto; }
+.tb-row { display: grid; grid-template-columns: 26px repeat(24, minmax(10px, 1fr)); gap: 2px; align-items: center; font-size: 11px; color: var(--g-muted, var(--muted)); }
+.tb-row i { height: 14px; border-radius: 3px; background: color-mix(in srgb, var(--dash-2, #eb6834) calc(var(--k) * 100%), color-mix(in srgb, var(--g-muted, #888) 14%, transparent)); }
+.tb-hours em { font-style: normal; font-size: 10.5px; }
+.tb-try { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.tb-try input[type="time"] { width: 110px; min-width: 0; }
+.tb-try select { width: auto; }
+.tb-cell { display: block; margin-top: 2px; font-size: 11px; color: var(--g-muted, var(--muted)); white-space: nowrap; }

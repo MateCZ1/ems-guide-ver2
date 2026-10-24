@@ -10304,7 +10304,17 @@
       if (!data.canConfigure) { list.innerHTML = '<div class="empty-card">Sazby prémií nastavuje super admin.</div>'; return; }
       list.innerHTML = `<form class="duty-settings" id="bonusRates" onsubmit="return false">
           <section class="pw-card"><h3>Prémie za službu</h3>
-            <div class="duty-grid"><label class="qa-field"><span>Sazba za hodinu služby ($)</span><input type="number" name="rate" min="0" step="1" value="${s.rate}"><small>0 = bez prémií za službu</small></label></div>
+            <div class="duty-grid"><label class="qa-field"><span>Základní sazba za hodinu služby ($)</span><input type="number" name="rate" min="0" step="1" value="${s.rate}"><small>platí mimo pásma níž; 0 = bez prémií za službu</small></label></div>
+            <div class="tb-box">
+              <div class="tb-head"><b>Sazba podle denní doby</b><small>Pásma v pražském čase. Pásmo „do“ dřív než „od“ jde přes půlnoc (např. 22:00–02:00). Když se pásma překrývají, platí to výš v seznamu.</small></div>
+              <div class="tb-list" id="tbList"></div>
+              <button type="button" class="btn ghost small" id="tbAdd">+ Přidat pásmo</button>
+              <div class="tb-timeline" id="tbTimeline" aria-hidden="true"></div>
+              <div class="tb-try"><span>Ukázka:</span>
+                <select id="tbTryDay" aria-label="Den">${['Pondělí', 'Úterý', 'Středa', 'Čtvrtek', 'Pátek', 'Sobota', 'Neděle'].map((day, i) => `<option value="${i}"${i === 4 ? ' selected' : ''}>${day}</option>`).join('')}</select>
+                <input type="time" id="tbTryFrom" value="12:00" aria-label="Od"> – <input type="time" id="tbTryTo" value="23:00" aria-label="Do">
+                <b id="tbTryOut"></b></div>
+            </div>
             <fieldset class="duty-mode"><legend>Výpočet</legend>
               <label class="dt-check"><input type="radio" name="mode" value="time"${s.mode !== 'time_rank' ? ' checked' : ''}> Jen čas — hodiny × sazba</label>
               <label class="dt-check"><input type="radio" name="mode" value="time_rank"${s.mode === 'time_rank' ? ' checked' : ''}> Čas + hodnost — hodiny × sazba × koeficient hodnosti</label>
@@ -10322,10 +10332,69 @@
         </form>`;
       const form = $('#bonusRates');
       $$('[name="mode"]', form).forEach((radio) => radio.onchange = () => { $('.duty-coefs', form).hidden = form.elements.mode.value !== 'time_rank'; });
+      // time-of-day bands: edited here, the server computes the same way (duty.js rateAt / payBetween)
+      const DAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+      let bands = (s.timeBands || []).map((band) => ({ ...band, days: [...band.days] }));
+      const toMin = (hhmm) => { const [hh, mm] = String(hhmm || '0:0').split(':').map(Number); return hh * 60 + mm; };
+      const rateAt = (dow, minute) => {
+        for (const band of bands) {
+          const from = toMin(band.from); const to = toMin(band.to);
+          if (from < to) { if (minute >= from && minute < to && band.days.includes(dow)) return band.rate; }
+          else if (from > to) { if ((minute >= from && band.days.includes(dow)) || (minute < to && band.days.includes((dow + 6) % 7))) return band.rate; }
+          else if (band.days.includes(dow)) return band.rate;
+        }
+        return Number(form.elements.rate.value) || 0;
+      };
+      const drawTry = () => {
+        const dow = Number($('#tbTryDay').value);
+        let from = toMin($('#tbTryFrom').value); let to = toMin($('#tbTryTo').value);
+        if (to <= from) to += 1440; // over midnight
+        const parts = new Map(); let total = 0;
+        for (let m = from; m < to; m += 1) { const rate = rateAt((dow + Math.floor(m / 1440)) % 7, m % 1440); parts.set(rate, (parts.get(rate) || 0) + 1); total += rate / 60; }
+        const fmtH = (mins) => `${(Math.round(mins / 6) / 10).toLocaleString('cs-CZ')} h`;
+        $('#tbTryOut').textContent = `${[...parts].sort((x, y) => y[0] - x[0]).map(([rate, mins]) => `${fmtH(mins)} × ${formatDollars(rate)}`).join(' + ')} = ${formatDollars(Math.round(total))}${form.elements.mode.value === 'time_rank' ? ' (před koeficientem hodnosti)' : ''}`;
+      };
+      const drawTimeline = () => {
+        // one row per weekday, the hour cells shaded by their rate
+        const base = Number(form.elements.rate.value) || 0;
+        const max = Math.max(base, ...bands.map((band) => band.rate), 1);
+        $('#tbTimeline').innerHTML = `${DAYS.map((day, dow) => `<div class="tb-row"><span>${day}</span>${Array.from({ length: 24 }, (_, hour) => { const rate = rateAt(dow, hour * 60 + 30); return `<i style="--k:${(rate / max).toFixed(2)}" title="${day} ${hour}:00–${hour + 1}:00: ${formatDollars(rate)}/h"></i>`; }).join('')}</div>`).join('')}
+          <div class="tb-row tb-hours"><span></span>${Array.from({ length: 24 }, (_, hour) => `<em>${hour % 3 === 0 ? hour : ''}</em>`).join('')}</div>`;
+      };
+      const drawBands = () => {
+        $('#tbList').innerHTML = bands.length ? bands.map((band, i) => `<div class="tb-band" data-band="${i}">
+            <label>od <input type="time" data-f="from" value="${escapeHtml(band.from)}"></label>
+            <label>do <input type="time" data-f="to" value="${escapeHtml(band.to)}"></label>
+            <label class="tb-rate"><input type="number" min="0" step="1" data-f="rate" value="${band.rate}"> $/h</label>
+            <span class="tb-days">${DAYS.map((day, d) => `<button type="button" class="cr-opt" data-day="${d}" aria-pressed="${band.days.includes(d)}">${day}</button>`).join('')}</span>
+            <button type="button" class="btn ghost small danger" data-band-remove aria-label="Odebrat pásmo">×</button>
+          </div>`).join('') : '<p class="exp-muted">Žádná pásma — celý den platí základní sazba.</p>';
+        drawTimeline(); drawTry();
+      };
+      $('#tbAdd').onclick = () => { bands.push({ from: '16:00', to: '22:00', rate: Number(form.elements.rate.value) || 0, days: [0, 1, 2, 3, 4, 5, 6] }); drawBands(); };
+      $('#tbList').addEventListener('input', (event) => {
+        const row = event.target.closest('[data-band]'); const field = event.target.dataset.f;
+        if (!row || !field) return;
+        bands[Number(row.dataset.band)][field] = field === 'rate' ? Number(event.target.value) || 0 : event.target.value;
+        drawTimeline(); drawTry();
+      });
+      $('#tbList').addEventListener('click', (event) => {
+        const row = event.target.closest('[data-band]');
+        if (!row) return;
+        const band = bands[Number(row.dataset.band)];
+        const day = event.target.closest('[data-day]');
+        if (day) { const d = Number(day.dataset.day); band.days = band.days.includes(d) ? band.days.filter((x) => x !== d) : [...band.days, d].sort(); drawBands(); return; }
+        if (event.target.closest('[data-band-remove]')) { bands.splice(Number(row.dataset.band), 1); drawBands(); }
+      });
+      ['#tbTryDay', '#tbTryFrom', '#tbTryTo'].forEach((sel) => $(sel).addEventListener('input', drawTry));
+      form.elements.rate.addEventListener('input', () => { drawTimeline(); drawTry(); });
+      $$('[name="mode"]', form).forEach((radio) => radio.addEventListener('change', drawTry));
+      drawBands();
       $('#bonusRatesSave').onclick = async () => {
         const f = form.elements;
         const rankCoef = Object.fromEntries($$('[data-coef]', form).map((input) => [input.dataset.coef, Number(input.value)]));
-        try { await postJson('/api/admin/duty/settings', { rate: Number(f.rate.value), recordRate: Number(f.recordRate.value), callRate: Number(f.callRate.value), mode: f.mode.value, rankCoef }); showToast('Sazby uloženy.'); } catch (error) { showToast(error.message); }
+        if (bands.some((band) => !band.days.length)) { showToast('Každé pásmo musí platit aspoň jeden den.'); return; }
+        try { await postJson('/api/admin/duty/settings', { rate: Number(f.rate.value), timeBands: bands, recordRate: Number(f.recordRate.value), callRate: Number(f.callRate.value), mode: f.mode.value, rankCoef }); showToast('Sazby uloženy — platí i pro běžící období.'); } catch (error) { showToast(error.message); }
       };
       return;
     }
@@ -10334,10 +10403,10 @@
       const s = data.settings;
       const finished = !data.current;
       list.innerHTML = `${periodNav}
-        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${formatDollars(s.rate)} za hodinu${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři + <b>za výjezdy</b> ${formatDollars(s.callRate || 0)} za každý zápis výjezdu — každému z posádky (zrušené zápisy a zápisy vyřazené v Kontrole zápisů se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
+        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${(s.timeBands || []).length ? `sazba podle denní doby (základní ${formatDollars(s.rate)}/h)` : `${formatDollars(s.rate)} za hodinu`}${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři + <b>za výjezdy</b> ${formatDollars(s.callRate || 0)} za každý zápis výjezdu — každému z posádky (zrušené zápisy a zápisy vyřazené v Kontrole zápisů se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
         ${data.pending ? `<div class="leave-banner warn"><b>V období čeká ${czechCount(data.pending, 'služba', 'služby', 'služeb')} na schválení.</b><span>Než vytvoříš prémie, vyřiď je v záložce Ke schválení — jinak se nezapočítají.</span></div>` : ''}
         <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Za službu</th><th>Lékařské zprávy</th><th>Za zprávy</th><th>Výjezdy</th><th>Za výjezdy</th><th>Celkem</th></tr></thead><tbody>
-          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td>${row.minutes ? dutyHours(row.minutes) : '—'}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td>${row.calls || '—'}</td><td>${formatDollars(row.callAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 9 : 8}">V tomhle období nikdo nesloužil ani nic nezapsal.</td></tr>`}
+          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td${(row.byRate || []).length > 1 ? ` title="${escapeHtml(row.byRate.map((r) => `${dutyHours(r.minutes)} × ${formatDollars(r.rate)}`).join(', '))}"` : ''}>${row.minutes ? dutyHours(row.minutes) : '—'}${(row.byRate || []).length > 1 ? `<small class="tb-cell">${row.byRate.map((r) => `${dutyHours(r.minutes)} × ${formatDollars(r.rate)}`).join('<br>')}</small>` : ''}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td>${row.calls || '—'}</td><td>${formatDollars(row.callAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 9 : 8}">V tomhle období nikdo nesloužil ani nic nezapsal.</td></tr>`}
         </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.dutyAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.records || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.recordAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.calls || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.callAmount || 0), 0))}</td><td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
         <div class="duty-apply">
           ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>`
