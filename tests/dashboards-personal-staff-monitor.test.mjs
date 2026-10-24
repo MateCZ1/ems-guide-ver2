@@ -2,8 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { READER, ADMIN, makeEnv, login, call } from './support/real-worker.mjs';
+import { createDuty } from '../duty.js';
 
 const nowLocal = () => new Date().toISOString().slice(0, 16);
+const pragueToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
+// the minutes of [a, b) that fall into today (Prague) — the Monitor counts only today, so right after midnight less
+const minutesToday = (a, b) => Math.max(0, (Math.min(b, Date.now()) - Math.max(a, createDuty({}).pragueMidnight(pragueToday()))) / 6e4);
 
 test('můj přehled: hodiny, mřížka 91 dní a zápisy — žádné částky', async () => {
   const ctx = makeEnv();
@@ -27,7 +31,7 @@ test('personál: jen pro vedení; nástupy, omluvení a nejméně hodin', async 
   const admin = await login(ctx, '100', ADMIN);
   const emt = await login(ctx, '2', READER);
   assert.equal((await call(ctx, emt, 'GET', '/api/admin/staff-dashboard')).status, 403);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = pragueToday();
   ctx.db.prepare("INSERT INTO leave_notices (id, discord_id, member_name, starts_on, ends_on, created_at) VALUES ('l1', '2', 'EMT', ?, ?, ?)").run(today, today, new Date().toISOString());
   const d = (await call(ctx, admin, 'GET', '/api/admin/staff-dashboard')).body;
   assert.equal(d.ok, true);
@@ -92,16 +96,18 @@ test('monitor: výdaje dnes obsahují prémie, které dnes naskočily z výpočt
   ctx.db.prepare("INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, created_at) VALUES ('a1', '2', 'EMT', ?, ?, ?, ?)").run(start, end, end, start);
   await call(ctx, emt, 'POST', '/api/call-reports', { patientName: 'Pat Doe', location: 'Davis', occurredAt: nowLocal(), team: ['100'], answers: { reason: 'fall', outcome: 'scene' } });
   const spend = (await call(ctx, admin, 'GET', '/api/monitor')).body.spend;
-  assert.deepEqual({ ...spend.accrued, minutes: undefined }, { duty: 200, records: 0, calls: 60, total: 260, minutes: undefined }, '2 h × 100 + výjezd × 30 pro 2 lidi');
-  assert.equal(spend.total, 260);
+  const duty = Math.round((minutesToday(Date.parse(start), Date.parse(end)) / 60) * 100);
+  assert.deepEqual({ ...spend.accrued, minutes: undefined }, { duty, records: 0, calls: 60, total: duty + 60, minutes: undefined }, '2 h × 100 (jen dnešní část) + výjezd × 30 pro 2 lidi');
+  assert.equal(spend.total, duty + 60);
   // a running shift counts up to now, one waiting for approval too; a rejected one doesn't
   const runStart = new Date(Date.now() - 30 * 60e3).toISOString();
   ctx.db.prepare("INSERT INTO duty_shifts (id, discord_id, member_name, started_at, last_confirmed_at, created_at) VALUES ('a2', '100', 'Admin', ?, ?, ?)").run(runStart, runStart, runStart);
   ctx.db.prepare("INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, created_at, review) VALUES ('a3', '2', 'EMT', ?, ?, ?, ?, 'rejected')").run(start, end, end, start);
   const live = (await call(ctx, admin, 'GET', '/api/monitor')).body.spend.accrued;
-  assert.ok(live.duty >= 249 && live.duty <= 252, `2 h + běžící půlhodina × 100 = ~250 (${live.duty})`);
+  const expected = ((minutesToday(Date.parse(start), Date.parse(end)) + minutesToday(Date.parse(runStart), Date.now())) / 60) * 100;
+  assert.ok(Math.abs(live.duty - expected) <= 2, `2 h + běžící půlhodina × 100 = ~${Math.round(expected)} (${live.duty})`);
   // a period bonus run later doesn't add the same money again
-  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
+  const today = pragueToday();
   ctx.db.prepare("INSERT INTO bonuses (id, discord_id, member_name, amount, reason, awarded_on, created_by_id, created_at, updated_at) VALUES ('pb', '2', 'EMT', 999, 'Období 10.10.–23.10.: služba', ?, '100', ?, ?)").run(today, new Date().toISOString(), new Date().toISOString());
-  assert.ok(Math.abs((await call(ctx, admin, 'GET', '/api/monitor')).body.spend.total - 310) <= 2, 'prémie z běhu výpočtu „Období …“ se nepřičtou');
+  assert.ok(Math.abs((await call(ctx, admin, 'GET', '/api/monitor')).body.spend.total - (expected + 60)) <= 3, 'prémie z běhu výpočtu „Období …“ se nepřičtou');
 });

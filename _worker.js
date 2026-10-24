@@ -2281,9 +2281,7 @@ async function getMonitor(env, session) {
   const isToday = (iso) => pragueDate(new Date(iso)) === today;
   // hours served today, the running shifts up to now
   const now = Date.now();
-  const probe = new Date();
-  const pragueOffset = Date.parse(probe.toLocaleString('en-US', { timeZone: 'Europe/Prague' })) - Date.parse(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
-  const midnight = Date.parse(`${today}T00:00:00Z`) - pragueOffset; // Prague midnight, summer or winter time
+  const midnight = duty().pragueMidnight(today); // Prague midnight, also on the nights the clocks change
   let minutes = 0;
   for (const s of shiftsToday) {
     if (s.review === 'rejected') continue;
@@ -5875,7 +5873,9 @@ async function proposeCommendation(request, env, session) {
   await env.DB.prepare('INSERT INTO commendation_requests (id, department_id, department_name, discord_id, member_name, reason, proposed_by_id, proposed_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)')
     .bind(id, departmentId, department?.name || null, discordId, label, reason, session.sub, session.displayName || null, new Date().toISOString()).run();
   await logActivity(env, session, 'commendation.propose', `${label} (${department?.name || 'oddělení'})`, { id, departmentId });
-  for (const adminId of await adminDiscordIds(env)) await notify(env, adminId, 'commendation_request', `🏅 ${session.displayName || 'Chief'} navrhuje pochvalu pro ${label} (${department?.name || 'oddělení'}).`, 'admin/approvals');
+  const admins = await adminDiscordIds(env);
+  for (const adminId of admins) await notify(env, adminId, 'commendation_request', `🏅 ${session.displayName || 'Chief'} navrhuje pochvalu pro ${label} (${department?.name || 'oddělení'}).`, 'admin/approvals');
+  await botNotify(env, 'commendation_request', admins, `🏅 **Návrh na pochvalu** — ${label} (${department?.name || 'oddělení'})\nNavrhuje: ${session.displayName || 'chief'}\n„${reason.slice(0, 300)}${reason.length > 300 ? '…' : ''}“\n${siteLink(env, 'admin/approvals')}`);
   return json({ ok: true, id });
 }
 
@@ -5898,9 +5898,12 @@ async function decideCommendation(request, env, session) {
     ]);
     await notify(env, row.discord_id, 'commendation', `🏅 Dostal/a jsi pochvalu od vedení: ${row.reason.slice(0, 180)}`, 'me');
     await notify(env, row.proposed_by_id, 'commendation_result', `✅ Vedení schválilo tvůj návrh na pochvalu pro ${row.member_name}.`, `department/${row.department_id}/commendations`);
+    await botNotify(env, 'commendation_received', [row.discord_id], `🏅 **Dostal/a jsi pochvalu od vedení nemocnice!**\n„${row.reason.slice(0, 400)}${row.reason.length > 400 ? '…' : ''}“\nNavrhl/a: ${row.proposed_by_name || 'chief'} (${row.department_name || 'oddělení'})`);
+    await botNotify(env, 'commendation_result', [row.proposed_by_id], `✅ Vedení schválilo tvůj návrh na pochvalu pro **${row.member_name}**.`);
   } else {
     await env.DB.prepare("UPDATE commendation_requests SET status = 'rejected', decided_at = ?2, decided_by_name = ?3, decision_note = ?4 WHERE id = ?1").bind(row.id, at, session.displayName || null, note).run();
     await notify(env, row.proposed_by_id, 'commendation_result', `❌ Vedení neschválilo návrh na pochvalu pro ${row.member_name}${note ? `: ${note}` : '.'}`, `department/${row.department_id}/commendations`);
+    await botNotify(env, 'commendation_result', [row.proposed_by_id], `❌ Vedení neschválilo návrh na pochvalu pro **${row.member_name}**${note ? `\nDůvod: ${note}` : '.'}\n${siteLink(env, `department/${row.department_id}/commendations`)}`);
   }
   await logActivity(env, session, body?.approve ? 'commendation.approve' : 'commendation.reject', row.member_name, { id: row.id });
   return json({ ok: true });
@@ -7082,6 +7085,9 @@ const BOT_EVENTS = [
   { key: 'promotion_executed', audience: 'person', label: 'Povýšení provedeno', who: 'Povýšenému (s novou volačkou).' },
   { key: 'accreditation_request', audience: 'person', label: 'Nová žádost o akreditaci', who: 'Chiefům daného oddělení.' },
   { key: 'accreditation_decided', audience: 'person', label: 'Vyřízená akreditace', who: 'Žadateli.' },
+  { key: 'commendation_request', audience: 'person', label: 'Nový návrh na pochvalu', who: 'Vedení (správcům), když chief navrhne člena svého oddělení na pochvalu.' },
+  { key: 'commendation_received', audience: 'person', label: 'Udělená pochvala', who: 'Zaměstnanci, kterému vedení schválilo pochvalu.' },
+  { key: 'commendation_result', audience: 'person', label: 'Vyřízený návrh na pochvalu', who: 'Chiefovi, který pochvalu navrhl (schváleno / zamítnuto s důvodem).' },
   { key: 'leave_created', audience: 'person', label: 'Nová omluvenka', who: 'Správcům a Chiefům oddělení, kam člověk patří.' },
   { key: 'leave_acknowledged', audience: 'person', label: 'Omluvenka přijata', who: 'Omluvenému.' },
   { key: 'leave_ending', audience: 'person', label: 'Omluvenka zítra končí', who: 'Omluvenému, ráno v 8:00.' },

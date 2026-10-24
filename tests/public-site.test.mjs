@@ -125,7 +125,7 @@ test('staré odkazy z Discordu vedou do intranetu', async () => {
   // a promotion vote link the bot would send
   const { siteLinkExample } = { siteLinkExample: 'https://ems.test/intranet#promotions' };
   ctx.db.prepare("INSERT INTO bot_settings (event_key, enabled, target, mention_role, updated_at) VALUES ('leave_created', 1, 'dm', '', '2026-01-01T00:00:00Z')").run();
-  await call(ctx, await login(ctx, '2', READER), 'POST', '/api/leave', { startsOn: new Date().toISOString().slice(0, 10), endsOn: new Date().toISOString().slice(0, 10), reason: 'Nemoc' });
+  await call(ctx, await login(ctx, '2', READER), 'POST', '/api/leave', { startsOn: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' }), endsOn: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' }), reason: 'Nemoc' });
   assert.ok(ctx.sent.some((m) => m.content?.includes('https://ems.test/intranet#')), 'odkazy v DM míří na /intranet');
   void admin; void siteLinkExample;
 });

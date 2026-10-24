@@ -112,6 +112,12 @@ export function createDuty(h) {
     }
     return offsetCache.get(key);
   };
+  // Prague midnight that starts ymd (epoch ms) — taken from the offset AT midnight, so the nights
+  // the clocks change (a 23 h or 25 h day) start on time too
+  const pragueMidnight = (ymd) => {
+    const guess = Date.parse(`${ymd}T00:00:00Z`);
+    return guess - pragueOffset(guess - pragueOffset(guess));
+  };
   // the pay for the time [a, b) (epoch ms) at the hourly rates, before the rank coefficient,
   // with the minutes spent at each rate (for the breakdown in the bonus reason)
   function payBetween(settings, a, b) {
@@ -833,10 +839,8 @@ export function createDuty(h) {
     const out = {};
     for (let ymd = firstYmd; ymd <= lastYmd; ymd = h.addDaysYmd(ymd, 1)) {
       // the day's bounds in Prague time (summer or winter)
-      const probe = new Date(`${ymd}T12:00:00Z`);
-      const offset = Date.parse(probe.toLocaleString('en-US', { timeZone: 'Europe/Prague' })) - Date.parse(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
-      const dayStart = Date.parse(`${ymd}T00:00:00Z`) - offset;
-      const dayEnd = dayStart + 24 * HOUR;
+      const dayStart = pragueMidnight(ymd);
+      const dayEnd = pragueMidnight(h.addDaysYmd(ymd, 1));
       let minutes = 0;
       let duty = 0;
       for (const row of shifts || []) {
@@ -854,5 +858,5 @@ export function createDuty(h) {
     return out;
   }
 
-  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn, accruedRange };
+  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn, accruedRange, pragueMidnight };
 }
