@@ -2247,12 +2247,14 @@ async function getMonitor(env, session) {
   const dayStart = `${addDaysYmd(today, -1)}T00:00:00.000Z`;
   const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
-  const [onDuty, calls, records, events, shiftsToday] = await Promise.all([
+  const [onDuty, calls, records, events, shiftsToday, dutyDepartments] = await Promise.all([
     all('SELECT s.discord_id, s.started_at, m.tag, m.number, m.full_name FROM duty_shifts s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC'),
     all('SELECT id, number, reason, outcome, occurred_at, answers_json, author_callsign, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC', weekAgo),
     all("SELECT id, number, kind, fields_json, issued_by_name, created_at FROM medical_records WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC", dayStart),
     all("SELECT id, title, location, starts_at FROM calendar_events WHERE department_id IS NULL AND starts_at >= ?1 AND starts_at <= ?2 ORDER BY starts_at ASC LIMIT 4", new Date(Date.now() - 3600e3).toISOString(), new Date(Date.now() + 36 * 3600e3).toISOString()),
     all('SELECT started_at, ended_at, review FROM duty_shifts WHERE started_at >= ?1 OR ended_at IS NULL', dayStart),
+    all(`SELECT COALESCE(p.name_cs, d.name) AS name, COUNT(DISTINCT s.discord_id) AS n FROM duty_shifts s JOIN roster_member_departments md ON md.discord_id = s.discord_id
+         JOIN roster_departments d ON d.id = md.department_id LEFT JOIN public_departments p ON p.department_id = d.id WHERE s.ended_at IS NULL GROUP BY d.id ORDER BY n DESC`),
   ]);
   const B = globalThis.EMS_CALL_BUILDER;
   const parse = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
@@ -2290,8 +2292,25 @@ async function getMonitor(env, session) {
       return { kind: 'record', at: row.created_at, title: KIND[row.kind] || 'Lékařský záznam', detail: dx?.code ? `${dx.code} ${dx.name || ''}`.trim() : '', triage: '', crew: [row.issued_by_name].filter(Boolean) };
     }),
   ].sort((x, y) => String(y.at).localeCompare(String(x.at))).slice(0, 8);
+  // the pie charts: last 7 days of calls — why, how serious, how they ended
+  const tally = (pick) => { const m = new Map(); for (const row of calls) { const k = pick(row); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m].map(([label, value]) => ({ label, value })).sort((x, y) => y.value - x.value); };
+  const TRIAGE = { red: 'Kritický', yellow: 'Závažný', green: 'Lehký', black: 'Bez známek života' };
+  const triageOf = (row) => (B ? B.triage(parse(row.answers_json, {})) : '');
+  // today's records hour by hour (Prague time)
+  const hourOf = (iso) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', hour: '2-digit', hourCycle: 'h23' }).format(new Date(iso)));
+  const hourly = Array.from({ length: 24 }, () => ({ calls: 0, records: 0 }));
+  for (const row of calls) if (isToday(row.created_at)) hourly[hourOf(row.created_at)].calls += 1;
+  for (const row of records) if (isToday(row.created_at)) hourly[hourOf(row.created_at)].records += 1;
+  const withoutDepartment = onDuty.length - dutyDepartments.reduce((sum, row) => sum + row.n, 0);
   return json({
     ok: true, now: new Date().toISOString(),
+    charts: {
+      reasons: tally((row) => B?.REASONS.find((r) => r.key === row.reason)?.label || 'Jiné'),
+      triage: ['red', 'yellow', 'green', 'black'].map((key) => ({ key, label: TRIAGE[key], value: calls.filter((row) => triageOf(row) === key).length })).filter((t) => t.value),
+      outcomes: tally((row) => B?.OUTCOMES.find((o) => o[0] === row.outcome)?.[1] || ''),
+      departments: [...dutyDepartments.map((row) => ({ label: row.name, value: row.n })), ...(withoutDepartment > 0 ? [{ label: 'Bez oddělení', value: withoutDepartment }] : [])],
+      hourly,
+    },
     onDuty: onDuty.map((row) => ({ callsign: row.tag ? `${row.tag}-${row.number}` : '', name: row.full_name || '', since: row.started_at })),
     today: { calls: calls.filter((row) => isToday(row.created_at)).length, records: records.filter((row) => isToday(row.created_at)).length, minutes: Math.round(minutes) },
     week: { calls: calls.length, response: responses.length >= 3 ? responses[Math.floor(responses.length / 2)] : null },

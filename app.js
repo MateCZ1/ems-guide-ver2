@@ -16494,6 +16494,9 @@
       if (!body || !data) return;
       const d = data;
       const kpi = (label, value, sub = '') => `<div class="mon-kpi"><span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+      const hourNow = new Date().getHours();
+      const hours = d.charts.hourly.slice(0, hourNow + 1);
+      const hourlySpec = { kind: 'columns', title: 'Dnes po hodinách', labels: hours.map((_, i) => `${i}:00`), tipLabel: (i) => `${i}:00 – ${i}:59`, series: [{ name: 'Výjezdy', color: '--dash-1', values: hours.map((h) => h.calls) }, { name: 'Lékařské zprávy', color: '--dash-2', values: hours.map((h) => h.records) }], format: dashCount, tableHead: 'Hodina' };
       body.innerHTML = `
         <div class="mon-kpis">
           ${kpi('Ve službě', d.onDuty.length, d.onDuty.length ? 'právě teď' : 'nikdo')}
@@ -16509,8 +16512,17 @@
           <section class="mon-panel"><h2>Dnešní zápisy</h2>
             ${d.recent.length ? `<ul class="mon-feed">${d.recent.map((r) => `<li class="t-${escapeHtml(r.triage || 'none')} k-${r.kind}"><time>${at(r.at)}</time><div><b>${r.kind === 'call' ? '🚑' : '🏥'} ${escapeHtml(r.title)}</b><span>${escapeHtml(r.detail)}</span></div><small>${r.crew.map(escapeHtml).join(' · ')}</small></li>`).join('')}</ul>` : '<p class="mon-empty">Dnes zatím žádný zápis.</p>'}
           </section>
+          ${dashChartCard({ id: 'monHourly', title: 'Dnes po hodinách', note: 'Výjezdy a lékařské zprávy podle hodiny zápisu', spec: hourlySpec })}
+        </div>
+        <div class="mon-donuts">
+          ${dashDonutCard({ title: 'S čím se jezdí', note: 'Důvody výjezdů, 7 dní', items: d.charts.reasons, format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
+          ${dashDonutCard({ title: 'Závažnost', note: 'Triáž výjezdů, 7 dní', items: d.charts.triage.map((t) => ({ ...t, color: { red: '--dash-8', yellow: '--dash-4', green: '--dash-6', black: '--dash-black' }[t.key] })), format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
+          ${dashDonutCard({ title: 'Jak výjezdy skončily', note: 'Výsledek výjezdu, 7 dní', items: d.charts.outcomes, format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
+          ${dashDonutCard({ title: 'Ve službě podle oddělení', note: 'Právě teď; kdo je ve více odděleních, počítá se u každého', items: d.charts.departments, format: dashCount, center: 'v oddělení', empty: 'Teď nikdo neslouží.' })}
         </div>
         <footer class="mon-foot">${d.events.length ? `<b>Nadcházející akce</b>${d.events.map((e) => `<span>${escapeHtml(new Date(e.startsAt).toLocaleString('cs-CZ', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))} · ${escapeHtml(e.title)}${e.location ? ` · ${escapeHtml(e.location)}` : ''}</span>`).join('')}` : '<span>Žádné akce v příštích 36 hodinách</span>'}<em>obnoveno ${at(d.now)}</em></footer>`;
+      $$('[data-dash-chart]', body).forEach((host) => dashDraw(host, hourlySpec));
+      bindDonuts(body);
     };
     const load = async () => {
       if (!$('#monitorView')) return closeMonitor();

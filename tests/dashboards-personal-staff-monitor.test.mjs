@@ -49,5 +49,9 @@ test('monitor: kdo slouží a dnešní zápisy — nikdy jméno pacienta', async
   assert.equal(d.today.calls, 1);
   assert.equal(d.recent[0].title, 'Střelné poranění');
   assert.equal(d.recent[0].triage, 'red');
+  assert.deepEqual(d.charts.triage.map((t) => [t.key, t.value]), [['red', 1]]);
+  assert.deepEqual(d.charts.reasons, [{ label: 'Střelné poranění', value: 1 }]);
+  assert.equal(d.charts.hourly.length, 24);
+  assert.equal(d.charts.hourly.reduce((sum, h) => sum + h.calls, 0), 1);
   assert.doesNotMatch(JSON.stringify(d), /Tajný|Davis/, 'bez pacienta a místa');
 });
