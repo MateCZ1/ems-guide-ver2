@@ -213,7 +213,8 @@ main { display: block; }
 .ph-article { padding-block: 150px 80px; }
 .ph-article h1 { font-size: clamp(32px, 4.6vw, 54px); }
 .ph-cover { margin: 30px auto 40px; }
-.ph-cover img { width: 100%; max-height: 560px; object-fit: cover; border-radius: var(--r-lg); }
+/* the article shows the whole picture — never cropped; a tall one fits the screen height */
+.ph-cover img { display: block; width: auto; max-width: 100%; height: auto; max-height: 85vh; margin: 0 auto; border-radius: var(--r-lg); }
 .ph-prose { font-size: 18px; line-height: 1.8; color: var(--ink-2); }
 .ph-prose h2, .ph-prose h3, .ph-prose h4 { margin-top: 1.7em; color: var(--ink); }
 .ph-prose blockquote { margin: 1.4em 0; padding: 18px 22px; border-radius: 16px; background: var(--soft); border-left: 4px solid var(--teal); color: var(--ink); font-style: italic; }
