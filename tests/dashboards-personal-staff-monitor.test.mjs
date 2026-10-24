@@ -54,4 +54,12 @@ test('monitor: kdo slouží a dnešní zápisy — nikdy jméno pacienta', async
   assert.equal(d.charts.hourly.length, 24);
   assert.equal(d.charts.hourly.reduce((sum, h) => sum + h.calls, 0), 1);
   assert.doesNotMatch(JSON.stringify(d), /Tajný|Davis/, 'bez pacienta a místa');
+  assert.deepEqual({ total: d.spend.total, staff: d.spend.staff.total }, { total: 0, staff: 0 }, 'dnes zatím žádné náklady');
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
+  const at = new Date().toISOString();
+  ctx.db.prepare("INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, created_by_id, created_at, updated_at) VALUES ('e1', ?, 1200, 'invoice', 'none', '100', ?, ?), ('e2', ?, 300, 'other', 'none', '100', ?, ?)").run(today, at, at, today, at, at);
+  const spend = (await call(ctx, admin, 'GET', '/api/monitor')).body.spend;
+  assert.equal(spend.total, 1500);
+  assert.equal(spend.items, 2);
+  assert.equal(spend.byCategory[0].value, 1200);
 });

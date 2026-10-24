@@ -16504,6 +16504,7 @@
           ${kpi('Lékařské zprávy dnes', d.today.records)}
           ${kpi('Hodiny služby dnes', `${(Math.round(d.today.minutes / 6) / 10).toLocaleString('cs-CZ')} h`)}
           ${kpi('Doba dojezdu', d.week.response === null ? '—' : `${d.week.response} min`, 'obvyklá, 7 dní')}
+          ${kpi('Náklady dnes', formatDollars(d.spend.total), [d.spend.items ? czechCount(d.spend.items, 'položka', 'položky', 'položek') : 'zatím nic', d.spend.weekAverage ? `průměr ${formatDollars(d.spend.weekAverage)}/den` : '', d.spend.staff.total ? `+ ${formatDollars(d.spend.staff.total)} od zaměstnanců` : ''].filter(Boolean).join(' · '))}
         </div>
         <div class="mon-main">
           <section class="mon-panel"><h2>Ve službě</h2>
@@ -16518,6 +16519,7 @@
           ${dashDonutCard({ title: 'S čím se jezdí', note: 'Důvody výjezdů, 7 dní', items: d.charts.reasons, format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
           ${dashDonutCard({ title: 'Závažnost', note: 'Triáž výjezdů, 7 dní', items: d.charts.triage.map((t) => ({ ...t, color: { red: '--dash-8', yellow: '--dash-4', green: '--dash-6', black: '--dash-black' }[t.key] })), format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
           ${dashDonutCard({ title: 'Jak výjezdy skončily', note: 'Výsledek výjezdu, 7 dní', items: d.charts.outcomes, format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
+          ${dashDonutCard({ title: 'Náklady dnes', note: 'Výdaje nemocnice s dnešním datem podle kategorií', items: d.spend.byCategory, format: formatDollars, center: 'dnes', empty: 'Dnes zatím žádný výdaj.' })}
           ${dashDonutCard({ title: 'Ve službě podle oddělení', note: 'Právě teď; kdo je ve více odděleních, počítá se u každého', items: d.charts.departments, format: dashCount, center: 'v oddělení', empty: 'Teď nikdo neslouží.' })}
         </div>
         <footer class="mon-foot">${d.events.length ? `<b>Nadcházející akce</b>${d.events.map((e) => `<span>${escapeHtml(new Date(e.startsAt).toLocaleString('cs-CZ', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))} · ${escapeHtml(e.title)}${e.location ? ` · ${escapeHtml(e.location)}` : ''}</span>`).join('')}` : '<span>Žádné akce v příštích 36 hodinách</span>'}<em>obnoveno ${at(d.now)}</em></footer>`;

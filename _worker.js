@@ -2247,7 +2247,7 @@ async function getMonitor(env, session) {
   const dayStart = `${addDaysYmd(today, -1)}T00:00:00.000Z`;
   const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
-  const [onDuty, calls, records, events, shiftsToday, dutyDepartments] = await Promise.all([
+  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday] = await Promise.all([
     all('SELECT s.discord_id, s.started_at, m.tag, m.number, m.full_name FROM duty_shifts s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC'),
     all('SELECT id, number, reason, outcome, occurred_at, answers_json, author_callsign, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC', weekAgo),
     all("SELECT id, number, kind, fields_json, issued_by_name, created_at FROM medical_records WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC", dayStart),
@@ -2255,6 +2255,10 @@ async function getMonitor(env, session) {
     all('SELECT started_at, ended_at, review FROM duty_shifts WHERE started_at >= ?1 OR ended_at IS NULL', dayStart),
     all(`SELECT COALESCE(p.name_cs, d.name) AS name, COUNT(DISTINCT s.discord_id) AS n FROM duty_shifts s JOIN roster_member_departments md ON md.discord_id = s.discord_id
          JOIN roster_departments d ON d.id = md.department_id LEFT JOIN public_departments p ON p.department_id = d.id WHERE s.ended_at IS NULL GROUP BY d.id ORDER BY n DESC`),
+    // Náklady dnes: what the hospital booked as spent today, and what employees reported paying themselves
+    all("SELECT category, SUM(amount) AS total, COUNT(*) AS n FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND spent_on = ?1 GROUP BY category ORDER BY total DESC", today),
+    all("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND spent_on >= ?1 AND spent_on < ?2", addDaysYmd(today, -7), today),
+    all("SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM staff_expenses WHERE spent_on = ?1 AND status != 'rejected'", today),
   ]);
   const B = globalThis.EMS_CALL_BUILDER;
   const parse = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
@@ -2304,6 +2308,13 @@ async function getMonitor(env, session) {
   const withoutDepartment = onDuty.length - dutyDepartments.reduce((sum, row) => sum + row.n, 0);
   return json({
     ok: true, now: new Date().toISOString(),
+    spend: {
+      total: spendToday.reduce((sum, row) => sum + (Number(row.total) || 0), 0),
+      items: spendToday.reduce((sum, row) => sum + row.n, 0),
+      byCategory: spendToday.map((row) => ({ label: FINANCE_LABELS[row.category] || row.category || 'Jiné', value: Number(row.total) || 0 })),
+      weekAverage: Math.round((Number(spendWeek[0]?.total) || 0) / 7),
+      staff: { total: Number(staffToday[0]?.total) || 0, items: Number(staffToday[0]?.n) || 0 },
+    },
     charts: {
       reasons: tally((row) => B?.REASONS.find((r) => r.key === row.reason)?.label || 'Jiné'),
       triage: ['red', 'yellow', 'green', 'black'].map((key) => ({ key, label: TRIAGE[key], value: calls.filter((row) => triageOf(row) === key).length })).filter((t) => t.value),
