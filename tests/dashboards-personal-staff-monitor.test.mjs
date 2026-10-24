@@ -41,8 +41,10 @@ test('personál: jen pro vedení; nástupy, omluvení a nejméně hodin', async 
 test('monitor: kdo slouží a dnešní zápisy — nikdy jméno pacienta', async () => {
   const ctx = makeEnv();
   const emt = await login(ctx, '2', READER);
+  const admin = await login(ctx, '100', ADMIN);
+  assert.equal((await call(ctx, emt, 'GET', '/api/monitor')).status, 403, 'monitor je pro vedení');
   await call(ctx, emt, 'POST', '/api/call-reports', { patientName: 'Tajný Pacient', location: 'Davis', occurredAt: nowLocal(), answers: { reason: 'gunshot', survey: { x: 'massive' }, outcome: 'transport' } });
-  const d = (await call(ctx, emt, 'GET', '/api/monitor')).body;
+  const d = (await call(ctx, admin, 'GET', '/api/monitor')).body;
   assert.equal(d.ok, true);
   assert.equal(d.today.calls, 1);
   assert.equal(d.recent[0].title, 'Střelné poranění');

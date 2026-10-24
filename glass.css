@@ -1265,3 +1265,4 @@ body.monitor-open { overflow: hidden; }
 .mon-foot em { margin-left: auto; color: var(--mon-muted); font-style: normal; font-size: 12.5px; }
 .mon-empty { margin: 0; color: var(--mon-muted); }
 @media (prefers-reduced-motion: reduce) { .mon-live { animation: none; } }
+.dash-top-actions { display: flex; justify-content: flex-end; margin-bottom: 4px; }

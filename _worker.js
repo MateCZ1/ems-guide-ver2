@@ -352,7 +352,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/overview' && request.method === 'GET') return getAdminOverview(env, session);
   if (url.pathname === '/api/admin/dashboard' && request.method === 'GET') return getAdminDashboard(env, session);
   if (url.pathname === '/api/admin/staff-dashboard' && request.method === 'GET') return getStaffDashboard(env, session);
-  if (url.pathname === '/api/monitor' && request.method === 'GET') return getMonitor(env);
+  if (url.pathname === '/api/monitor' && request.method === 'GET') return getMonitor(env, session);
   if (url.pathname === '/api/admin/approvals' && request.method === 'GET') return getApprovals(env, session);
   if (url.pathname === '/api/mytests' && request.method === 'GET') {
     const id = url.searchParams.get('id');
@@ -2240,7 +2240,8 @@ async function getStaffDashboard(env, session) {
 
 // Monitor: a full-screen operations board for a second screen or a stream — who's on
 // duty, today's numbers, the latest records (never patient names) and the next events.
-async function getMonitor(env) {
+async function getMonitor(env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Monitor je pro vedení.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const today = pragueDate();
   const dayStart = `${addDaysYmd(today, -1)}T00:00:00.000Z`;

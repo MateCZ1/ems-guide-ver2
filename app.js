@@ -11097,7 +11097,7 @@
 
   // Správa: the same sections as before, grouped by what they are about
   const ADMIN_MODE_GROUPS = [
-    ['', [['admin', 'overview', 'gauge'], ['admin', 'approvals', 'checklist']]],
+    ['', [['admin', 'overview', 'gauge'], ['admin', 'approvals', 'checklist'], ['link', 'monitor', 'layers', 'Monitor']]],
     ['Lidé', [['admin', 'staffdash', 'gauge'], ['admin', 'leaves', 'clock'], ['admin', 'activitycheck', 'users'], ['admin', 'departments', 'folder'], ['admin', 'staffphotos', 'user']]],
     ['Služba', [['admin', 'duty', 'clock'], ['admin', 'msu', 'gauge'], ['admin', 'bonuses', 'star']]],
     ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
@@ -11108,7 +11108,8 @@
   function adminModeNavHtml() {
     const onTab = ADMIN_ROUTE.test(location.hash) ? state.adminTab : null;
     return ADMIN_MODE_GROUPS.map(([title, entries]) => {
-      const links = entries.map(([area, key, iconName]) => {
+      const links = entries.map(([area, key, iconName, label]) => {
+        if (area === 'link') return `<a class="nav-link g-lit" href="#${key}"><span>${icon(iconName)}</span>${escapeHtml(label)}</a>`; // a page outside Správa (the full-screen Monitor)
         const section = ADMIN_SECTIONS.find((item) => item.key === key && (item.area || 'admin') === area);
         if (!section || (section.superOnly && !state.isSuperAdmin)) return '';
         const badge = key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : key === 'approvals' ? '<em class="nav-count" data-nav-count="approvals" hidden></em>' : '';
@@ -16482,7 +16483,7 @@
       <div class="mon-body" id="monBody"><p class="mon-empty">Načítám…</p></div>`;
     document.body.appendChild(view);
     document.body.classList.add('monitor-open');
-    $('#monClose').onclick = () => { closeMonitor(); location.hash = 'home'; };
+    $('#monClose').onclick = () => { closeMonitor(); location.hash = 'admin/overview'; };
     $('#monFull').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else view.requestFullscreen?.().catch(() => {}); };
     let data = null;
     const clockText = (date) => date.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -16565,6 +16566,7 @@
       };
       const period = duty.period ? `${czDay(duty.period.start)} – ${czDay(duty.period.end)}` : '';
       container.innerHTML = `<div class="dash">
+        <div class="dash-top-actions"><a class="btn ghost small" href="#monitor">${icon('layers')} Otevřít monitor na celou obrazovku</a></div>
         ${alerts}
         <div class="dash-kpis">${kpis.join('')}</div>
         <div class="dash-grid">
