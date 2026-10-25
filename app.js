@@ -13776,7 +13776,7 @@
     try {
       const response = await fetch('/api/department/public-forms', {
         method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ departmentId: st.departmentId, id: form.id, title: form.title, description: form.description, questions: form.questions, accepting: form.accepting, confirmation: form.confirmation, onePerPerson: form.onePerPerson, meetingSlots: form.meetingSlots, handlers: form.handlers }),
+        body: JSON.stringify({ departmentId: st.departmentId, id: form.id, title: form.title, description: form.description, questions: form.questions, accepting: form.accepting, confirmation: form.confirmation, onePerPerson: form.onePerPerson, meetingSlots: form.meetingSlots, handlers: form.handlers, featured: form.featured, shortPath: form.shortPath }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Uložení se nepovedlo.');
@@ -14029,6 +14029,11 @@
         <label class="gf-setting"><span><b>Nabízet termíny osobní schůzky</b><small>Kdo odpověď vyřizuje, může odesílateli navrhnout až 3 termíny schůzky. Odesílatel si jeden vybere (na webu podle ID požadavku, nebo tlačítkem v soukromé zprávě) a schůzka se tomu, kdo termíny navrhl, sama zapíše do kalendáře.</small></span><span class="gf-switch"><input type="checkbox" id="gfSetMeeting"${form.meetingSlots ? ' checked' : ''}><span></span></span></label>
       </div>
       <div class="gf-card">
+        <h3>Jak formulář lidé najdou</h3>
+        <label class="gf-setting"><span><b>Zobrazit na úvodní stránce a v menu webu</b><small>Formulář bude v úvodu webu pod „Online žádosti“, v menu Pro pacienty a v patičce, takže ho lidé najdou i bez toho, aby věděli, které oddělení ho vyřizuje. Ukáže se jen, když přijímá odpovědi.</small></span><span class="gf-switch"><input type="checkbox" id="gfSetFeatured"${form.featured ? ' checked' : ''}><span></span></span></label>
+        <label class="qa-field gf-short"><span>Krátká adresa</span><span class="gf-short-row"><span class="gf-short-host">${escapeHtml(location.host)}/</span><input id="gfSetShort" type="text" maxlength="40" placeholder="např. psychotesty" value="${escapeHtml(form.shortPath || '')}" autocomplete="off" spellcheck="false"></span><small>Odkaz, který se dá snadno napsat do Discordu nebo říct ve hře; vede rovnou na formulář. Malá písmena, číslice a pomlčky. Nech prázdné, když ho nepotřebuješ.</small></label>
+      </div>
+      <div class="gf-card">
         <h3>Kdo spravuje odpovědi</h3>
         <p class="gf-note">Vybraní lidé uvidí tenhle formulář ve Veřejných formulářích oddělení, dostanou upozornění na novou odpověď a můžou odpovědi vyřizovat. Formulář samotný upravuje jen Chief. Ty a správci webu odpovědi vidíte vždy.</p>
         <label class="gf-setting"><span><b>Zástupci s právem „Kontrolovat vyplněné formuláře“</b><small>${(() => { const n = departmentPageCache.members.filter((m) => m.isDeputy).length; return n ? `${czechCount(n, 'zástupce', 'zástupci', 'zástupců')} v oddělení — právo se nastavuje v sekci Zástupci.` : 'Oddělení zatím nemá zástupce.'; })()}</small></span><span class="gf-switch"><input type="checkbox" id="gfSetDeputies"${form.handlers?.deputies !== false ? ' checked' : ''}><span></span></span></label>
@@ -14053,6 +14058,13 @@
     $('#gfSetAccepting').onchange = (event) => { form.accepting = event.target.checked; const top = $('#gfAccepting'); if (top) { top.checked = form.accepting; top.parentElement.lastChild.textContent = form.accepting ? 'Na webu' : 'Nezveřejněný'; } gfTouch(true); };
     $('#gfSetOne').onchange = (event) => { form.onePerPerson = event.target.checked; gfTouch(true); };
     $('#gfSetMeeting').onchange = (event) => { form.meetingSlots = event.target.checked; gfTouch(true); };
+    $('#gfSetFeatured').onchange = (event) => { form.featured = event.target.checked; gfTouch(true); };
+    $('#gfSetShort').onchange = (event) => {
+      form.shortPath = event.target.value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^\/+|\/+$/g, '').replace(/[\s_]+/g, '-');
+      event.target.value = form.shortPath;
+      data.url = form.shortPath ? `/${form.shortPath}` : `/formular/${form.id}`;
+      gfTouch(true);
+    };
     const handlersChanged = () => {
       form.handlers = { deputies: $('#gfSetDeputies').checked, members: $$('[data-gf-handler]', host).filter((box) => box.checked).map((box) => box.dataset.gfHandler) };
       gfTouch(true);

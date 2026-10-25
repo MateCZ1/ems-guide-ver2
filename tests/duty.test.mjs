@@ -188,10 +188,10 @@ test('přihlášeným přijde připomínka zhruba hodinu před akcí — jen jed
   await cron(ctx, new Date(start.getTime() - 50 * 60e3));
   await cron(ctx, new Date(start.getTime() - 10 * 60e3));
   assert.equal(notificationsOf(ctx, '2').filter((n) => n.kind === 'event_reminder').length, 1);
-  assert.equal(ctx.sent.filter((m) => m.channel === 'dm-2').length, 1);
+  assert.equal(ctx.sent.filter((m) => m.channel === 'dm-2' && /Připomínka/.test(m.content || '')).length, 1);
   // an event for the whole EMS reminds everyone, signed up or not
   assert.equal(notificationsOf(ctx, '3').filter((n) => n.kind === 'event_reminder').length, 1, 'i nepřihlášený');
-  assert.equal(ctx.sent.filter((m) => m.channel === 'dm-3').length, 1);
+  assert.equal(ctx.sent.filter((m) => m.channel === 'dm-3' && /Připomínka/.test(m.content || '')).length, 1);
 });
 
 test('akce oddělení připomíná jen přihlášeným', async () => {

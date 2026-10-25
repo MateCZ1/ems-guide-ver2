@@ -359,3 +359,31 @@ test('vyřizující vidí IC jméno z odpovědi, ne Discord jméno', async () =>
   assert.equal(response.icName, 'Kateřina Svobodová');
   assert.match(response.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/, 'bez jména zbude ID žádosti');
 });
+
+test('formulář na úvodu a v menu + krátká adresa: jen otevřený, adresa vede na formulář, obsazené a rezervované odmítne', async () => {
+  const ctx = makeEnv();
+  const { chief, formId } = await publicForm(ctx, { featured: true, shortPath: ' Psychotesty ' });
+  const one = (await call(ctx, chief, 'GET', `/api/department/public-forms/one?departmentId=kardiotest&id=${formId}`)).body;
+  assert.equal(one.form.featured, true);
+  assert.equal(one.form.shortPath, 'psychotesty', 'malá písmena, bez mezer');
+  assert.equal(one.url, '/psychotesty');
+  const home = await visit(ctx, '/');
+  assert.match(home.text, /class="ph-er-forms"><p>Online žádosti<\/p><a href="\/psychotesty"><span><b>Žádost o psychotesty<\/b>/);
+  assert.match(home.text, /class="ph-dd-menu"[^>]*><a href="\/psychotesty">Žádost o psychotesty<\/a>/, 'v menu Pro pacienty');
+  assert.match((await visit(ctx, '/kontakt')).text, /<a href="\/psychotesty">Žádost o psychotesty<\/a><br>/, 'v patičce na každé stránce');
+  const short = await visit(ctx, '/psychotesty');
+  assert.equal(short.status, 302);
+  assert.equal(short.headers.get('location'), `/formular/${formId}`);
+  assert.equal((await visit(ctx, `/formular/${formId}`)).status, 200);
+  // the other form can't take the same address; pages of the site are off limits
+  const other = await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Druhý', questions: QUESTIONS, shortPath: 'psychotesty' });
+  assert.equal(other.status, 409);
+  assert.equal((await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Druhý', questions: QUESTIONS, shortPath: 'kariera' })).status, 400);
+  assert.equal((await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', title: 'Druhý', questions: QUESTIONS, shortPath: 'a/b' })).status, 400);
+  // closed → off the home page and the menu (the short address still leads to the form page)
+  await call(ctx, chief, 'POST', '/api/department/public-forms', { departmentId: 'kardiotest', id: formId, title: 'Žádost o psychotesty', questions: QUESTIONS, accepting: false, featured: true, shortPath: 'psychotesty' });
+  assert.doesNotMatch((await visit(ctx, '/')).text, /ph-er-forms|href="\/psychotesty"/);
+  // an unknown one-word address still goes on to the intranet as before
+  assert.ok(!String((await visit(ctx, '/neexistuje')).headers.get('location') || '').startsWith('/formular/'));
+  assert.ok(!String((await visit(ctx, '/intranet')).headers.get('location') || '').startsWith('/formular/'));
+});

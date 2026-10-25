@@ -90,7 +90,25 @@ export function createPublicSite(h) {
       const { results } = await env.DB.prepare('SELECT key, value FROM public_settings').all();
       for (const row of (results || [])) if (row.value !== null && row.key in settings) settings[row.key] = row.value;
     } catch { /* before the migration: defaults */ }
+    Object.defineProperty(settings, 'featuredForms', { value: await featuredForms(env), enumerable: false });
     return settings;
+  }
+  // forms a department put in the menu and on the home page (open ones only)
+  async function featuredForms(env) {
+    const { results } = await env.DB.prepare(`SELECT f.id, f.title, f.short_path, COALESCE(pd.name_cs, d.name) AS department FROM public_forms f JOIN roster_departments d ON d.id = f.department_id
+      LEFT JOIN public_departments pd ON pd.department_id = f.department_id WHERE f.featured = 1 AND f.accepting = 1 ORDER BY f.sort_order ASC, f.created_at ASC LIMIT 4`).all().catch(() => ({ results: [] }));
+    return (results || []).map((row) => ({ title: row.title, department: row.department, href: row.short_path ? `/${row.short_path}` : `/formular/${row.id}` }));
+  }
+  // a form's own short address: letters, digits and dashes, not taken by a page of the website
+  const RESERVED_PATHS = new Set(['aktuality', 'oddeleni', 'formular', 'vedeni', 'kariera', 'stiznosti', 'kontakt', 'cenik', 'smlouvy', 'smlouva', 'ucet', 'stav', 'media',
+    'intranet', 'zaznam', 'vyjezd', 'certifikat', 'vyuctovani', 'prihlaseni', 'odhlaseni', 'api', 'auth', 'assets', 'admin', 'login', 'logout', 'public', 'robots', 'favicon']);
+  const SHORT_PATH = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
+  function cleanShortPath(value) {
+    const text = String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^\/+|\/+$/g, '').replace(/[\s_]+/g, '-');
+    if (!text) return { path: null };
+    if (!SHORT_PATH.test(text)) return { error: 'Krátká adresa může mít 2–40 znaků: malá písmena bez diakritiky, číslice a pomlčky (ne na začátku a na konci).' };
+    if (RESERVED_PATHS.has(text)) return { error: `Adresu /${text} už používá jiná stránka webu, zvol jinou.` };
+    return { path: text };
   }
 
   // ---------- form protection ----------
@@ -133,6 +151,15 @@ export function createPublicSite(h) {
     <div class="ph-trap" aria-hidden="true"><label>Web <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
     ${turnstileOn(env) ? `<div class="cf-turnstile" data-sitekey="${esc(String(env.TURNSTILE_SITE_KEY).trim())}" data-language="cs"></div>` : ''}`;
 
+  // a form's short address (/psychotesty) leads to the form; anything else goes on to the intranet as before
+  async function shortLink(request, env, url) {
+    if (!env.DB || !['GET', 'HEAD'].includes(request.method)) return null;
+    const name = url.pathname.replace(/^\/|\/$/g, '').toLowerCase();
+    if (!SHORT_PATH.test(name) || RESERVED_PATHS.has(name)) return null;
+    const row = await env.DB.prepare('SELECT id FROM public_forms WHERE short_path = ?1').bind(name).first().catch(() => null);
+    if (!row) return null;
+    return new Response(null, { status: 302, headers: { Location: `/formular/${row.id}${url.search}`, 'Cache-Control': 'no-cache' } });
+  }
   // ---------- page shell ----------
   // the top menu: links, and groups that open a small menu (on phones they're listed in place)
   const NAV = [
@@ -146,6 +173,9 @@ export function createPublicSite(h) {
     ASSET_VERSION ||= Date.now().toString(36);
     const fullTitle = title ? `${title} | ${SITE_NAME}` : `${SITE_NAME} — nemocnice a záchranná služba Los Santos`;
     const active = (href) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
+    // forms a department chose to show go first under "Pro pacienty"
+    const featured = settings.featuredForms || [];
+    const nav = NAV.map((entry) => (entry.label === 'Pro pacienty' ? { ...entry, items: [...featured.map((f) => [esc(f.href), esc(f.title)]), ...entry.items] } : entry));
     const html = `<!doctype html><html lang="cs"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(fullTitle)}</title>
@@ -165,7 +195,7 @@ ${head}</head><body class="ph-site">
 <header class="ph-header"><div class="ph-wrap ph-header-bar">
   <a class="ph-brand" href="/"><img src="/assets/server-icon.png" alt="" width="40" height="40"><span><b>Pillbox Hill</b><small>Medical Center</small></span></a>
   <input type="checkbox" id="ph-menu" class="ph-menu-toggle" aria-label="Menu"><label for="ph-menu" class="ph-menu-btn" aria-hidden="true"><span></span></label>
-  <nav class="ph-nav" aria-label="Hlavní menu">${NAV.map((entry, index) => {
+  <nav class="ph-nav" aria-label="Hlavní menu">${nav.map((entry, index) => {
     const link = ([href, label]) => `<a href="${href}"${active(href) ? ' aria-current="page"' : ''}>${label}</a>`;
     if (Array.isArray(entry)) return link(entry);
     const open = entry.items.some(([href]) => active(href));
@@ -180,7 +210,7 @@ ${head}</head><body class="ph-site">
   <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="44" height="44"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
   <div><h3>Kontakt</h3><p>Tísňová linka <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><br>Recepce <a href="tel:${esc(settings.phone.replace(/[^\d+]/g, ''))}">${esc(settings.phone)}</a><br><a href="mailto:${esc(settings.email)}">${esc(settings.email)}</a></p></div>
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
-  <div><h3>Pro veřejnost</h3><p><a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/ucet">Můj účet</a></p></div>
+  <div><h3>Pro veřejnost</h3><p>${featured.map((f) => `<a href="${esc(f.href)}">${esc(f.title)}</a><br>`).join('')}<a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/ucet">Můj účet</a></p></div>
 </div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div>
 <div class="ph-wrap ph-look"><span>Vzhled webu</span><div class="g-look-picker" role="group" aria-label="Vzhled webu"><button type="button" data-look-set="a"><span class="g-look-swatch a"></span>Světlé sklo</button><button type="button" data-look-set="b"><span class="g-look-swatch b"></span>Tmavé sklo</button><button type="button" data-look-set="c"><span class="g-look-swatch c"></span>Noční výjezd</button><button type="button" data-look-set="auto"><span class="g-look-swatch auto"></span>Podle systému</button></div></div></footer>
 </body></html>`;
@@ -395,6 +425,7 @@ ${head}</head><body class="ph-site">
       <p>Při ohrožení života nečekejte a volejte tísňovou linku.</p>
       <a class="ph-er-call" href="tel:${esc(settings.emergency)}"><small>Volejte</small>${esc(settings.emergency)}</a>
       <p class="ph-er-addr">${nl2br(settings.address)}</p>
+      ${settings.featuredForms.length ? `<div class="ph-er-forms"><p>Online žádosti</p>${settings.featuredForms.map((f) => `<a href="${esc(f.href)}"><span><b>${esc(f.title)}</b><small>${esc(f.department)}</small></span><i aria-hidden="true">→</i></a>`).join('')}</div>` : ''}
     </aside>
   </div>
 </div>
@@ -889,8 +920,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (!handles(row)) return notHandler();
       const { results } = await env.DB.prepare("SELECT * FROM public_form_responses WHERE form_id = ?1 ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'progress' THEN 1 ELSE 2 END, created_at DESC LIMIT 500").bind(row.id).all();
       const responses = (results || []).map(responseView);
-      const form = { id: row.id, title: row.title, description: row.description || '', questions: JSON.parse(row.questions || '[]'), accepting: Boolean(row.accepting), confirmation: row.confirmation || '', onePerPerson: Boolean(row.one_per_person), meetingSlots: Boolean(row.meeting_slots), handlers: parseHandlers(row.handlers), updatedAt: row.updated_at, updatedBy: row.updated_by_name || row.created_by_name || '' };
-      return h.json({ ok: true, canBuild, types: QUESTION_TYPES, statuses: RESPONSE_STATUS, form, responses, summary: summarize(publicQuestions(form.questions), responses), url: `/formular/${row.id}` });
+      const form = { id: row.id, title: row.title, description: row.description || '', questions: JSON.parse(row.questions || '[]'), accepting: Boolean(row.accepting), featured: Boolean(row.featured), shortPath: row.short_path || '', confirmation: row.confirmation || '', onePerPerson: Boolean(row.one_per_person), meetingSlots: Boolean(row.meeting_slots), handlers: parseHandlers(row.handlers), updatedAt: row.updated_at, updatedBy: row.updated_by_name || row.created_by_name || '' };
+      return h.json({ ok: true, canBuild, types: QUESTION_TYPES, statuses: RESPONSE_STATUS, form, responses, summary: summarize(publicQuestions(form.questions), responses), url: row.short_path ? `/${row.short_path}` : `/formular/${row.id}` });
     }
     if (path === '' && method === 'POST') {
       if (!canBuild) return onlyBuilder();
@@ -899,6 +930,10 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       const questions = cleanQuestions(input.questions);
       const accepting = input.accepting === true ? 1 : 0;
       if (accepting && !publicQuestions(questions).some((q) => q.type !== 'section')) return h.json({ ok: false, error: 'Než formulář zveřejníš, přidej aspoň jednu otázku.' }, 400);
+      const short = cleanShortPath(input.shortPath);
+      if (short.error) return h.json({ ok: false, error: short.error }, 400);
+      if (short.path && await env.DB.prepare('SELECT 1 FROM public_forms WHERE short_path = ?1 AND id != ?2').bind(short.path, String(input.id || '')).first()) return h.json({ ok: false, error: `Adresu /${short.path} už má jiný formulář.` }, 409);
+      const showcase = (id) => env.DB.prepare('UPDATE public_forms SET featured = ?2, short_path = ?3 WHERE id = ?1').bind(id, input.featured === true ? 1 : 0, short.path).run();
       const fields = [title, String(input.description || '').trim().slice(0, 3000) || null, JSON.stringify(questions), accepting, String(input.confirmation || '').trim().slice(0, 1000) || null, input.onePerPerson === true ? 1 : 0, await cleanHandlers(env, departmentId, input.handlers)];
       const at = nowIso();
       const who = session.displayName || null;
@@ -906,6 +941,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         const row = await ownForm(input.id);
         if (!row) return h.json({ ok: false, error: 'Formulář nenalezen.' }, 404);
         await env.DB.prepare('UPDATE public_forms SET title = ?2, description = ?3, questions = ?4, accepting = ?5, confirmation = ?6, one_per_person = ?7, handlers = ?8, updated_at = ?9, updated_by_name = ?10, meeting_slots = ?11 WHERE id = ?1').bind(row.id, ...fields, at, who, input.meetingSlots === true ? 1 : 0).run();
+        await showcase(row.id);
         await h.logActivity(env, session, 'department.public_form_update', title, { departmentId });
         return h.json({ ok: true, id: row.id, questions });
       }
@@ -914,6 +950,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       await env.DB.prepare('INSERT INTO public_forms (id, department_id, title, description, questions, accepting, confirmation, one_per_person, handlers, sort_order, created_at, created_by_name, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?11, ?12)')
         .bind(id, departmentId, ...fields, (last?.n || 0) + 10, at, who).run();
       if (input.meetingSlots === true) await env.DB.prepare('UPDATE public_forms SET meeting_slots = 1 WHERE id = ?1').bind(id).run();
+      await showcase(id);
       await h.logActivity(env, session, 'department.public_form_create', title, { departmentId });
       return h.json({ ok: true, id, questions });
     }
@@ -1411,7 +1448,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
   async function route(request, env) {
     const url = new URL(request.url);
-    if (!isPublic(url)) return null;
+    if (!isPublic(url)) return shortLink(request, env, url);
     if (url.pathname === '/public.css' || url.pathname === '/public.js') {
       const asset = await env.ASSETS.fetch(request);
       const response = new Response(asset.body, asset);

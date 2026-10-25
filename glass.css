@@ -1302,3 +1302,22 @@ body.monitor-open { overflow: hidden; }
 .cm-form h3, .cm-list h3 { margin: 0; }
 .cm-list { display: grid; gap: 10px; margin-top: 18px; }
 .cm-note { display: block; margin-top: 3px; color: var(--g-muted, var(--muted)); font-style: italic; }
+
+/* veřejné formuláře: krátká adresa (doména + vlastní konec) */
+.gf-short { margin-top: 12px; }
+.gf-short-row { display: flex; align-items: stretch; border: 1px solid var(--g-hairline, var(--line)); border-radius: 12px; overflow: hidden; background: var(--g-field, var(--panel-solid)); }
+.gf-short-row:focus-within { border-color: var(--g-accent, var(--accent)); box-shadow: 0 0 0 3px var(--g-accent-soft, var(--accent-soft)); }
+.gf-short-host { display: flex; align-items: center; padding: 0 4px 0 12px; color: var(--g-muted, var(--muted)); font-size: 13.5px; white-space: nowrap; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
+.gf-short-row input { flex: 1; min-width: 0; border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none !important; padding-left: 0; }
+.gf-short small { color: var(--g-muted, var(--muted)); font-size: 12.5px; }
+
+/* veřejný web, úvod: formuláře vybrané oddělením („Online žádosti“) — dole v kartě Urgentní příjem */
+.ph-er-forms { display: grid; gap: 6px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--g-hairline, rgba(255, 255, 255, .14)); }
+.ph-er-forms > p { margin: 0 0 2px; color: var(--g-muted, rgba(255, 255, 255, .65)); font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.ph-er-forms a { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 14px; text-decoration: none; color: inherit;
+  background: color-mix(in srgb, currentColor 7%, transparent); transition: background-color .2s ease, transform .2s ease; }
+.ph-er-forms a:hover, .ph-er-forms a:focus-visible { background: color-mix(in srgb, currentColor 13%, transparent); transform: translateX(2px); }
+.ph-er-forms span { display: grid; min-width: 0; }
+.ph-er-forms b { font-size: 15px; font-weight: 700; }
+.ph-er-forms small { color: var(--g-muted, rgba(255, 255, 255, .65)); font-size: 12px; }
+.ph-er-forms i { flex: none; font-style: normal; font-weight: 700; color: var(--g-accent, currentColor); }
