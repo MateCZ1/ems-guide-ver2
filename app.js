@@ -5450,7 +5450,12 @@
   }
 
   // ---------- Náklady zaměstnanců ----------
-  const COST_STATUS_CLASS = { pending: 'pending', approved: 'approved', rejected: 'rejected', claimed: 'pending', reimbursed: 'approved', paid: 'approved' };
+  const COST_STATUS_CLASS = { pending: 'pending', approved: 'approved', rejected: 'rejected', claimed: 'pending', reimbursed: 'approved', paid: 'approved', logged: 'muted' };
+  // a cost row's second line: date, workshop, note — and a chip when it is only recorded
+  const costDetail = (item) => [costDay(item.spentOn), item.workshop, item.note].filter(Boolean).map(escapeHtml).join(' · ');
+  const costLogChip = (item) => (item.billable === false ? ' <span class="cost-log-chip" title="Nikdo nic neplatí, ve vyúčtování je jen pro kontrolu">jen evidence</span>' : '');
+  // the workshop picker of a cost form (repairs at a contracted workshop)
+  const costShopOptions = (workshops, picked = '') => `<option value="">— vyber —</option>${workshops.map((item) => `<option value="${escapeHtml(item.id)}"${item.name === picked ? ' selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}`;
   const costMoney = (amount) => `${Number(amount || 0).toLocaleString('cs-CZ')} $`;
   const costDay = (ymd) => (ymd ? ymd.split('-').map(Number).reverse().join('. ') : '');
   let costEditing = null;
@@ -5479,24 +5484,29 @@
         <div class="cost-grid">
           <label>Co<select id="costKind">${data.kinds.map((item) => `<option value="${escapeHtml(item.key)}"${item.key === kind ? ' selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}</select></label>
           <label>Vozidlo<select id="costVehicle"><option value="">— vyber —</option>${data.vehicles.map((vehicle) => `<option value="${escapeHtml(vehicle.id)}"${vehicle.id === editing?.vehicleId ? ' selected' : ''}>${escapeHtml(vehicle.label)}</option>`).join('')}</select></label>
+          <label>Autoservis<select id="costShop">${costShopOptions(data.workshops, editing?.workshop)}</select></label>
           <label>Částka ($)<input type="number" id="costAmount" min="1" step="1" value="${escapeHtml(String(editing?.amount || ''))}"></label>
           <label>Datum<input type="date" id="costDate" value="${escapeHtml(editing?.spentOn || todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
         </div>
         <label>Poznámka <span class="optional" id="costNoteHint"></span><input type="text" id="costNote" maxlength="500" value="${escapeHtml(editing?.note || '')}" placeholder="za co náklad byl — např. výměna pneumatiky, servis Burton"></label>
+        <p class="cost-log-hint" id="costLogHint" hidden>Tenhle náklad se jen <b>eviduje</b>: nic neplatíš a nic se ti nevrací. Zápis slouží vládě ke kontrole faktur autoservisu.</p>
         <p class="content-editor-error" id="costError" role="alert" hidden></p>
         <div class="ct-actions"><button type="button" class="btn primary small" id="costSave">${editing ? 'Uložit změny' : 'Zapsat náklad'}</button>${editing ? '<button type="button" class="btn ghost small" data-cost-cancel>Zrušit</button>' : ''}</div>
       </form>
       ${!data.kinds.length ? '<div class="empty-card">Vedení zatím nenastavilo žádnou kategorii nákladů, kterou můžou zapisovat zaměstnanci.</div>' : ''}
       ${data.items.length ? `<div class="cost-list">${data.items.map((item) => `<div class="cost-row">
-        <span class="cost-main"><b>${escapeHtml(item.kindLabel)}${item.vehicle ? ` · ${escapeHtml(item.vehicle)}` : ''}</b><small>${escapeHtml(costDay(item.spentOn))}${item.note ? ` · ${escapeHtml(item.note)}` : ''}</small>${item.rejectNote && item.status === 'rejected' ? `<small class="cost-reject">Neschváleno: ${escapeHtml(item.rejectNote)}</small>` : ''}</span>
+        <span class="cost-main"><b>${escapeHtml(item.kindLabel)}${item.vehicle ? ` · ${escapeHtml(item.vehicle)}` : ''}${costLogChip(item)}</b><small>${costDetail(item)}</small>${item.rejectNote && item.status === 'rejected' ? `<small class="cost-reject">Neschváleno: ${escapeHtml(item.rejectNote)}</small>` : ''}</span>
         <b class="cost-amount">${costMoney(item.amount)}</b>
         <span class="promo-status ${COST_STATUS_CLASS[item.status] || ''}">${escapeHtml(item.statusLabel)}</span>
         <span class="cost-tools">${['pending', 'rejected'].includes(item.status) ? `<button type="button" class="btn ghost small" data-cost-edit="${escapeHtml(item.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-cost-delete="${escapeHtml(item.id)}">Smazat</button>` : ''}</span>
       </div>`).join('')}</div>` : '<div class="empty-card">Zatím žádný náklad.</div>'}`;
     const syncKind = () => {
       const config = data.kinds.find((item) => item.key === $('#costKind').value) || {};
+      const shop = Boolean(config.workshop && data.workshops.length);
       $('#costVehicle').closest('label').hidden = !config.vehicle;
-      $('#costNoteHint').textContent = config.note ? '(povinné)' : '(nepovinné)';
+      $('#costShop').closest('label').hidden = !shop;
+      $('#costNoteHint').textContent = config.note && !shop ? '(povinné)' : '(nepovinné)';
+      $('#costLogHint').hidden = config.billable !== false;
     };
     $('#costKind').onchange = syncKind;
     syncKind();
@@ -5506,7 +5516,7 @@
       error.hidden = true;
       pendingButton.disabled = true;
       try {
-        await postJson('/api/staff-expenses', { id: editing?.id, kind: $('#costKind').value, vehicleId: $('#costVehicle').value, amount: Number($('#costAmount').value), spentOn: $('#costDate').value, note: $('#costNote').value });
+        await postJson('/api/staff-expenses', { id: editing?.id, kind: $('#costKind').value, vehicleId: $('#costVehicle').value, workshopId: $('#costShop').value, amount: Number($('#costAmount').value), spentOn: $('#costDate').value, note: $('#costNote').value });
         showToast(editing ? 'Náklad upraven — znovu čeká na schválení.' : 'Náklad zapsán — čeká na schválení vedením.');
         costEditing = null;
         renderMyCosts();
@@ -5538,7 +5548,7 @@
     };
     const row = (item, check = false) => `<div class="cost-row">
       ${check ? `<input type="checkbox" class="cost-check" value="${escapeHtml(item.id)}" aria-label="Vybrat">` : ''}
-      <span class="cost-main"><b>${escapeHtml(item.kindLabel)}${item.vehicle ? ` · ${escapeHtml(item.vehicle)}` : ''}</b><small>${escapeHtml(costDay(item.spentOn))}${item.note ? ` · ${escapeHtml(item.note)}` : ''} · zapsal/a ${escapeHtml(item.createdBy)}</small>${item.rejectNote && item.status === 'rejected' ? `<small class="cost-reject">Neschváleno: ${escapeHtml(item.rejectNote)}</small>` : ''}</span>
+      <span class="cost-main"><b>${escapeHtml(item.kindLabel)}${item.vehicle ? ` · ${escapeHtml(item.vehicle)}` : ''}${costLogChip(item)}</b><small>${costDetail(item)} · zapsal/a ${escapeHtml(item.createdBy)}</small>${item.rejectNote && item.status === 'rejected' ? `<small class="cost-reject">Neschváleno: ${escapeHtml(item.rejectNote)}</small>` : ''}</span>
       <b class="cost-amount">${costMoney(item.amount)}</b>
       <span class="promo-status ${COST_STATUS_CLASS[item.status] || ''}">${escapeHtml(item.statusLabel)}</span>
     </div>`;
@@ -5552,14 +5562,21 @@
           <label>Kdo zaplatil<select id="caPayer"><option value="">Nemocnice (z kasy)</option>${data.roster.map((person) => `<option value="${escapeHtml(person.id)}">${escapeHtml(person.name)}</option>`).join('')}</select></label>
           <label>Co<select id="caKind">${data.kinds.filter((item) => item.active).map((item) => `<option value="${escapeHtml(item.key)}">${escapeHtml(item.label)}</option>`).join('')}</select></label>
           <label>Vozidlo<select id="caVehicle"><option value="">— vyber —</option>${data.vehicles.map((vehicle) => `<option value="${escapeHtml(vehicle.id)}">${escapeHtml(vehicle.label)}</option>`).join('')}</select></label>
+          <label>Autoservis<select id="caShop">${costShopOptions(data.workshops.filter((item) => item.active !== false))}</select></label>
           <label>Částka ($)<input type="number" id="caAmount" min="1" step="1"></label>
           <label>Datum<input type="date" id="caDate" value="${escapeHtml(todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
         </div>
         <label>Poznámka<input type="text" id="caNote" maxlength="500" placeholder="za co náklad byl — např. průkaz pro pilota, číslo faktury"></label>
+        <p class="cost-log-hint" id="caLogHint" hidden>Tahle kategorie se jen <b>eviduje</b>: ve vyúčtování pro vládu bude jen pro kontrolu, nic se neúčtuje ani nevyplácí a nezapíše se do Financí.</p>
         <p class="content-editor-error" id="caError" role="alert" hidden></p>
         <div class="ct-actions"><button type="button" class="btn primary small" id="caSave">Zapsat</button></div>
       </form>`;
-      const syncVehicle = () => { $('#caVehicle').closest('label').hidden = !data.kinds.find((item) => item.key === $('#caKind').value)?.vehicle; };
+      const syncVehicle = () => {
+        const config = data.kinds.find((item) => item.key === $('#caKind').value) || {};
+        $('#caVehicle').closest('label').hidden = !config.vehicle;
+        $('#caShop').closest('label').hidden = !(config.workshop && data.workshops.some((item) => item.active !== false));
+        $('#caLogHint').hidden = config.billable !== false;
+      };
       $('#caKind').onchange = syncVehicle;
       syncVehicle();
       $('#caSave').onclick = async (event) => {
@@ -5568,7 +5585,7 @@
         error.hidden = true;
         pendingButton.disabled = true;
         try {
-          await postJson('/api/admin/staff-expenses', { discordId: $('#caPayer').value, kind: $('#caKind').value, vehicleId: $('#caVehicle').value, amount: Number($('#caAmount').value), spentOn: $('#caDate').value, note: $('#caNote').value });
+          await postJson('/api/admin/staff-expenses', { discordId: $('#caPayer').value, kind: $('#caKind').value, vehicleId: $('#caVehicle').value, workshopId: $('#caShop').value, amount: Number($('#caAmount').value), spentOn: $('#caDate').value, note: $('#caNote').value });
           showToast('Náklad zapsán.');
           state.adminSub = 'all';
           location.hash = 'admin/staffexpenses/all';
@@ -5587,16 +5604,22 @@
             <label><input type="checkbox" data-k="employees"${item.employees ? ' checked' : ''}> Zapisují zaměstnanci</label>
             <label><input type="checkbox" data-k="vehicle"${item.vehicle ? ' checked' : ''}> Vyžaduje vozidlo</label>
             <label><input type="checkbox" data-k="note"${item.note ? ' checked' : ''}> Povinná poznámka</label>
+            <label><input type="checkbox" data-k="workshop"${item.workshop ? ' checked' : ''}> Výběr autoservisu</label>
+            <label title="Ve vyúčtování pro vládu jen pro kontrolu — nic se neúčtuje ani nevyplácí"><input type="checkbox" data-k="logged"${item.billable === false ? ' checked' : ''}> Jen evidovat (neúčtovat vládě)</label>
             <label><input type="checkbox" data-k="active"${item.active ? ' checked' : ''}> Aktivní</label>
           </div>`).join('')}</div>
           <div class="ct-actions"><button type="button" class="btn ghost small" id="kindAdd">+ Přidat kategorii</button><button type="button" class="btn primary small" id="kindSave">Uložit kategorie</button></div>
           <p class="content-editor-error" id="kindError" role="alert" hidden></p>
+          <p class="exp-muted">„Výběr autoservisu“ nabídne místo povinné poznámky seznam z karty Autoservisy. „Jen evidovat“: nikdo nic neplatí; náklad je ve vyúčtování pro vládu zvlášť, jen pro kontrolu faktur, a nezapočítá se do částky k proplacení. Platí i pro náklady, které ještě nejsou ve vyúčtování.</p>
           <p class="exp-muted">Bez „Zapisují zaměstnanci“ ji zapisuje jen vedení (třeba letecké průkazy). Nemocniční náklady z kasy se zapisují do Financí jako „Proplacení leteckého průkazu“ u kategorie Letecký průkaz, jinak jako „Jiné“.</p>`;
         $$('[data-kind-index]', list).forEach((rowEl) => {
           const item = kinds[Number(rowEl.dataset.kindIndex)];
-          $$('[data-k]', rowEl).forEach((input) => input.oninput = input.onchange = () => { item[input.dataset.k] = input.type === 'checkbox' ? input.checked : input.value; });
+          $$('[data-k]', rowEl).forEach((input) => input.oninput = input.onchange = () => {
+            if (input.dataset.k === 'logged') item.billable = !input.checked;
+            else item[input.dataset.k] = input.type === 'checkbox' ? input.checked : input.value;
+          });
         });
-        $('#kindAdd', list).onclick = () => { kinds.push({ key: '', label: '', employees: true, vehicle: false, note: false, active: true }); draw(); $$('[data-k="label"]', list).at(-1).focus(); };
+        $('#kindAdd', list).onclick = () => { kinds.push({ key: '', label: '', employees: true, vehicle: false, note: false, workshop: false, billable: true, active: true }); draw(); $$('[data-k="label"]', list).at(-1).focus(); };
         $('#kindSave', list).onclick = async (event) => {
           const pendingButton = event.currentTarget;
           const error = $('#kindError', list);
@@ -5609,9 +5632,38 @@
       return;
     }
 
+    if (tab === 'workshops') {
+      let workshops = data.workshops.map((item) => ({ ...item }));
+      const draw = () => {
+        list.innerHTML = `<p class="exp-muted">Autoservisy, ze kterých se vybírá u oprav vozidel (u kategorie se zapnutým „Výběr autoservisu“) — na webu i v Discordu. Vyřazený autoservis se už nenabízí, u starších oprav zůstane jeho název.</p>
+          <div class="cost-kinds">${workshops.map((item, index) => `<div class="cost-kind${item.active !== false ? '' : ' archived'}" data-shop-index="${index}">
+            <input type="text" data-s="name" maxlength="80" value="${escapeHtml(item.name)}" aria-label="Název autoservisu" placeholder="Název, např. LS Customs Burton">
+            <label><input type="checkbox" data-s="active"${item.active !== false ? ' checked' : ''}> Nabízet</label>
+            <button type="button" class="btn ghost small danger" data-shop-remove="${index}">Odebrat</button>
+          </div>`).join('') || '<div class="empty-card">Zatím žádný autoservis.</div>'}</div>
+          <div class="ct-actions"><button type="button" class="btn ghost small" id="shopAdd">+ Přidat autoservis</button><button type="button" class="btn primary small" id="shopSave">Uložit autoservisy</button></div>
+          <p class="content-editor-error" id="shopError" role="alert" hidden></p>`;
+        $$('[data-shop-index]', list).forEach((rowEl) => {
+          const item = workshops[Number(rowEl.dataset.shopIndex)];
+          $$('[data-s]', rowEl).forEach((input) => input.oninput = input.onchange = () => { item[input.dataset.s] = input.type === 'checkbox' ? input.checked : input.value; });
+        });
+        $$('[data-shop-remove]', list).forEach((button) => button.onclick = () => { workshops.splice(Number(button.dataset.shopRemove), 1); draw(); });
+        $('#shopAdd', list).onclick = () => { workshops.push({ id: '', name: '', active: true }); draw(); $$('[data-s="name"]', list).at(-1).focus(); };
+        $('#shopSave', list).onclick = async (event) => {
+          const pendingButton = event.currentTarget;
+          const error = $('#shopError', list);
+          error.hidden = true;
+          pendingButton.disabled = true;
+          try { const result = await postJson('/api/admin/staff-expenses/workshops', { workshops }); workshops = result.workshops.map((item) => ({ ...item })); data.workshops = result.workshops; showToast('Autoservisy uloženy.'); draw(); } catch (err) { error.textContent = err.message; error.hidden = false; pendingButton.disabled = false; }
+        };
+      };
+      draw();
+      return;
+    }
+
     if (tab === 'payout') {
       const toPay = byPerson(data.items.filter((item) => item.status === 'reimbursed' && !item.hospital));
-      const waiting = data.items.filter((item) => item.status === 'approved' || item.status === 'claimed');
+      const waiting = data.items.filter((item) => item.billable !== false && (item.status === 'approved' || item.status === 'claimed'));
       list.innerHTML = `
         <h2 class="cost-heading">K vyplacení zaměstnancům (proplaceno vládou)</h2>
         ${toPay.length ? `<div class="cost-people">${toPay.map((group) => `<section class="cost-person">
@@ -6430,7 +6482,7 @@
   // ---------- Vyúčtování pro vládu ----------
   // Koncept → vydání (odkaz + „e-mail“ vládě) → vláda potvrdí, nebo vrátí s připomínkami.
   const GOV_STATUS_CLASS = { draft: 'muted', sent: 'upcoming', returned: 'pending', paid: 'approved', cancelled: 'rejected' };
-  const govCategoryLabels = { vehicles: 'Vozidla', treatments: 'Materiál – ošetření složek', licences: 'Licence', other: 'Ostatní' };
+  const govCategoryLabels = { vehicles: 'Vozidla', treatments: 'Materiál – ošetření složek', licences: 'Licence', other: 'Ostatní', logged: 'Jen evidence (neúčtuje se)' };
   let govSettlementOpen = null;
 
   async function renderGovSettlementsAdmin(section) {
@@ -6522,7 +6574,7 @@
     const s = data.settlement;
     const t = data.totals;
     const items = [
-      ...data.snapshot.costs.map((item) => ({ id: item.id, date: item.date, what: `${item.kindLabel}${item.vehicle ? ` · ${item.vehicle}` : ''}`, who: item.hospital ? 'z kasy nemocnice' : item.paidBy, note: item.note, amount: item.amount, cat: item.group })),
+      ...data.snapshot.costs.map((item) => ({ id: item.id, date: item.date, what: `${item.kindLabel}${item.vehicle ? ` · ${item.vehicle}` : ''}${item.workshop ? ` · ${item.workshop}` : ''}`, who: item.hospital ? 'z kasy nemocnice' : item.paidBy, note: item.note, amount: item.amount, cat: item.group })),
       ...data.snapshot.treatments.map((item) => ({ id: item.id, date: item.date, what: `${item.agency} · ${item.patient}`, who: `ošetřil/a ${item.treatedBy}`, note: item.items.map((part) => `${part.name}${part.qty > 1 ? ` ${part.qty}×` : ''}`).join(', '), amount: item.material, cat: 'treatments' })),
     ].sort((a, b) => a.date.localeCompare(b.date));
     const returned = data.versions.find((item) => item.version === s.version && item.returnedAt);
@@ -11053,7 +11105,7 @@
     { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období a automaticky ukončené služby ke schválení. Prémie za službu se počítají v sekci Prémie.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co, výpočet prémií za období (za odsloužený čas i za lékařské zprávy) a sazby. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.', tabs: [['list', 'Seznam prémií'], ['calc', 'Výpočet za období'], ['check', 'Kontrola zápisů'], ['rates', 'Sazby', 'super']] },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
-    { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['kinds', 'Kategorie', 'super']] },
+    { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['workshops', 'Autoservisy'], ['kinds', 'Kategorie', 'super']] },
     { key: 'agencytreatments', label: 'Ošetření složek', desc: 'Ošetření policie, vlády a dalších složek zapsaná z kalkulačky v Ceníku. Složka neplatí nic, vláda proplácí materiál (procento z ceny).', tabs: [['list', 'Přehled'], ['settings', 'Složky a procento']] },
     { key: 'govsettlements', label: 'Vyúčtování pro vládu', desc: 'Jednou za období vykážeš vládě materiál z ošetření složek a schválené náklady. Vláda vyúčtování otevře na odkazu, ověří se online ID a potvrdí proplacení (příjem se zapíše do Financí), nebo ho vrátí s připomínkami.', tabs: [['list', 'Vyúčtování'], ['settings', 'Nastavení']] },
     { key: 'certificates', label: 'Certifikáty', desc: 'Certifikáty o absolvování kurzu (např. první pomoc pro veřejnost). Vystavuje vedení nebo Chief oddělení, kterému je kurz přiřazený; absolvent ho otevře na odkazu bez přihlášení.', tabs: [['list', 'Vystavené'], ['new', 'Nový certifikát'], ['courses', 'Kurzy']] },

@@ -178,3 +178,54 @@ test('vyúčtování: chybějící vyúčtování v „Co na tebe čeká“ + up
   await cron(ctx, '2026-10-22T08:00:00Z');
   assert.ok(!ctx.sent.some((item) => item.channel === `dm-${GOV}`), 'upomínka jen jednou za verzi');
 });
+
+test('opravy jen k evidenci: autoservis místo poznámky, ve vyúčtování zvlášť a mimo částku; po proplacení „Evidováno“, nic k vyplacení', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const sup = await login(ctx, '101', (await import('./support/real-worker.mjs')).SUPER);
+  const diego = await login(ctx, '2', READER);
+  const day = shift(pragueToday(), -2);
+  const now = new Date().toISOString();
+  ctx.db.prepare("INSERT OR IGNORE INTO vehicles (id, callsign, model, status, created_at, updated_at) VALUES ('v1', 'MED-4', 'Ambulance', 'active', ?, ?)").run(now, now);
+  // a repair recorded before the switch, already approved → follows the switch
+  ctx.db.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, vehicle_id, vehicle_label, amount, spent_on, note, status, created_by_id, created_by_name, created_at, updated_at)
+    VALUES ('c-old', '2', 'EMT-1 Diego Ramirez', 'repair', 'v1', 'MED-4 (Ambulance)', 800, ?, 'stará oprava', 'approved', '2', 'Diego', ?, ?)`).run(day, now, now);
+
+  // leadership fills the workshops; only admins may
+  assert.equal((await call(ctx, diego, 'POST', '/api/admin/staff-expenses/workshops', { workshops: [{ name: 'X' }] })).status, 403);
+  const shops = (await call(ctx, admin, 'POST', '/api/admin/staff-expenses/workshops', { workshops: [{ name: 'LS Customs Burton' }, { name: 'Benny\'s' }, { name: '' }] })).body.workshops;
+  assert.deepEqual(shops.map((item) => item.name), ['LS Customs Burton', 'Benny\'s']);
+  // super admin: repairs pick a workshop and are only recorded
+  const kinds = (await call(ctx, admin, 'GET', '/api/admin/staff-expenses')).body.kinds.map((kind) => (kind.key === 'repair' ? { ...kind, workshop: true, billable: false } : kind));
+  assert.equal((await call(ctx, sup, 'POST', '/api/admin/staff-expenses/kinds', { kinds })).status, 200);
+  assert.equal(ctx.db.prepare("SELECT billable FROM staff_expenses WHERE id = 'c-old'").get().billable, 0, 'neúčtovaná oprava platí i pro dosud nevykázané');
+
+  const base = { kind: 'repair', vehicleId: 'v1', amount: 1200, spentOn: day };
+  assert.match((await call(ctx, diego, 'POST', '/api/staff-expenses', base)).body.error, /autoservis/, 'autoservis povinný, poznámka ne');
+  const repair = await call(ctx, diego, 'POST', '/api/staff-expenses', { ...base, workshopId: shops[0].id });
+  assert.equal(repair.status, 200, JSON.stringify(repair.body));
+  await call(ctx, diego, 'POST', '/api/staff-expenses', { kind: 'fuel', vehicleId: 'v1', amount: 300, spentOn: day });
+  const mine = (await call(ctx, diego, 'GET', '/api/staff-expenses')).body;
+  assert.equal(mine.items.find((item) => item.kind === 'repair' && item.workshop).workshop, 'LS Customs Burton');
+  const ids = mine.items.filter((item) => item.status === 'pending').map((item) => item.id);
+  await call(ctx, admin, 'POST', '/api/admin/staff-expenses/review', { ids, decision: 'approve' });
+  assert.equal((await call(ctx, diego, 'GET', '/api/staff-expenses')).body.totals.onTheWay, 300, 'evidované opravy se nikomu nevrací');
+  // leadership records one "from the till": no Finance row, nothing was paid
+  await call(ctx, admin, 'POST', '/api/admin/staff-expenses', { kind: 'repair', vehicleId: 'v1', amount: 500, spentOn: day, workshopId: shops[1].id });
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM expenses WHERE note LIKE 'Oprava%'").get().n, 0);
+
+  await call(ctx, admin, 'POST', '/api/admin/gov-settlements/settings', { responsible: [{ name: 'Hana Vládní', onlineId: GOV }], intervalDays: 7, startsOn: '2026-01-07', reminderDays: 3 });
+  const { id } = (await call(ctx, admin, 'POST', '/api/admin/gov-settlements', { from: shift(day, -3), to: pragueToday() })).body;
+  const detail = (await call(ctx, admin, 'GET', `/api/admin/gov-settlements/${id}`)).body;
+  assert.deepEqual({ vehicles: detail.totals.vehicles, logged: detail.totals.logged, total: detail.totals.total }, { vehicles: 300, logged: 2500, total: 300 });
+  assert.match(detail.html, /Evidované náklady \(neúčtují se\)/);
+  assert.match(detail.html, /LS Customs Burton/);
+  assert.match(detail.html, /Celkem k proplacení<\/span><b>300/);
+  await call(ctx, admin, 'POST', `/api/admin/gov-settlements/${id}/issue`, {});
+  const token = ctx.db.prepare('SELECT public_token FROM gov_settlements').get().public_token;
+  const gov = await verifyGov(ctx, `/vyuctovani/${token}`, GOV);
+  await decide(ctx, `/vyuctovani/${token}`, gov, { action: 'confirm', name: 'Hana Vládní', agree: '1' });
+  assert.equal(ctx.db.prepare("SELECT amount FROM expenses WHERE category = 'gov_settlement'").get().amount, 300);
+  assert.deepEqual(ctx.db.prepare("SELECT kind, status FROM staff_expenses ORDER BY kind, status").all().map((row) => `${row.kind}:${row.status}`), ['fuel:reimbursed', 'repair:logged', 'repair:logged', 'repair:logged']);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/staff-expenses/payout', { discordId: '2' })).body.total, 300, 'vyplatí se jen tankování');
+});

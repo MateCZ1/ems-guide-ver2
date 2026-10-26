@@ -18,6 +18,7 @@ const DEFAULT_ANCHOR = '2026-01-07'; // středa — stejné týdny jako ve Finan
 export const SETTLEMENT_STATUS = { draft: 'Koncept', sent: 'Čeká na vládu', returned: 'Vráceno k opravě', paid: 'Proplaceno', cancelled: 'Zrušeno' };
 const MAIL_KIND = { issued: 'Nové vyúčtování', corrected: 'Opravená verze', reminder: 'Upomínka', paid: 'Potvrzení proplacení' };
 const CATEGORY_LABELS = { vehicles: 'Náklady na vozidla (opravy, tankování)', treatments: 'Materiál při ošetření složek', licences: 'Licence', other: 'Ostatní náklady' };
+const LOGGED_LABEL = 'Evidované náklady (neúčtují se)';
 
 export function createGovSettlements(h) {
   const esc = h.escapeHtml;
@@ -65,7 +66,8 @@ export function createGovSettlements(h) {
     const kinds = await h.staffExpenses().loadKinds(env);
     return new Map(kinds.map((kind) => [kind.key, kind.label]));
   }
-  const costGroup = (row) => (row.vehicle_label ? 'vehicles' : row.kind === 'license' ? 'licences' : 'other');
+  // 'logged' = only recorded (e.g. a repair at a contracted workshop): listed for checking, never charged
+  const costGroup = (row) => (row.billable === 0 ? 'logged' : row.vehicle_label ? 'vehicles' : row.kind === 'license' ? 'licences' : 'other');
 
   async function liveItems(env, settlementId) {
     const [{ results: costs }, { results: treatments }, labels] = await Promise.all([
@@ -76,7 +78,7 @@ export function createGovSettlements(h) {
     return {
       costs: (costs || []).map((row) => ({
         id: row.id, group: costGroup(row), date: row.spent_on, kind: row.kind, kindLabel: labels.get(row.kind) || row.kind, vehicle: row.vehicle_label || '',
-        note: row.note || '', amount: row.amount, paidBy: row.member_name || '', hospital: !row.discord_id, recordedBy: row.created_by_name || '',
+        note: row.note || '', amount: row.amount, paidBy: row.member_name || '', hospital: !row.discord_id, recordedBy: row.created_by_name || '', workshop: row.workshop || '',
       })),
       treatments: (treatments || []).map((row) => {
         let items = [];
@@ -96,6 +98,7 @@ export function createGovSettlements(h) {
       other: sum(costs.filter((item) => item.group === 'other'), (item) => item.amount),
     };
     totals.total = totals.vehicles + totals.treatments + totals.licences + totals.other;
+    totals.logged = sum(costs.filter((item) => item.group === 'logged'), (item) => item.amount);
     return totals;
   }
 
@@ -131,6 +134,9 @@ export function createGovSettlements(h) {
     const vehicles = costs.filter((item) => item.group === 'vehicles');
     const licences = costs.filter((item) => item.group === 'licences');
     const others = costs.filter((item) => item.group === 'other');
+    const logged = costs.filter((item) => item.group === 'logged');
+    // the item's name, the workshop and the note under it
+    const what = (item) => `${esc(item.kindLabel)}${item.workshop || item.note ? `<small>${[item.workshop, item.note].filter(Boolean).map(esc).join(' · ')}</small>` : ''}`;
     const sections = [];
     let numeral = 0;
     const roman = ['I', 'II', 'III', 'IV', 'V'];
@@ -138,7 +144,7 @@ export function createGovSettlements(h) {
       const parts = [...groupBy(vehicles, 'vehicle')].sort((a, b) => a[0].localeCompare(b[0], 'cs')).map(([vehicle, list]) => `
         <div class="vy-group ct-keep">${esc(vehicle)}</div>
         ${row(['Datum', 'Položka', 'Zapsal/a', 'Částka'], ' vy-head')}
-        ${list.map((item) => row([day(item.date), `${esc(item.kindLabel)}${item.note ? `<small>${esc(item.note)}</small>` : ''}`, who(item), money(item.amount)])).join('')}
+        ${list.map((item) => row([day(item.date), what(item), who(item), money(item.amount)])).join('')}
         <div class="vy-sub"><span>Mezisoučet ${esc(vehicle)}</span><b>${money(list.reduce((t, item) => t + item.amount, 0))}</b></div>`).join('');
       sections.push(`<section class="ct-art"><h2>${roman[numeral++]}. ${CATEGORY_LABELS.vehicles}</h2>${parts}<div class="vy-sub vy-cat"><span>Celkem za vozidla</span><b>${money(totals.vehicles)}</b></div></section>`);
     }
@@ -165,8 +171,17 @@ export function createGovSettlements(h) {
     if (others.length) {
       sections.push(`<section class="ct-art"><h2>${roman[numeral++]}. ${CATEGORY_LABELS.other}</h2>
         ${row(['Datum', 'Položka', 'Zapsal/a', 'Částka'], ' vy-head')}
-        ${others.map((item) => row([day(item.date), `${esc(item.kindLabel)}${item.note ? `<small>${esc(item.note)}</small>` : ''}`, who(item), money(item.amount)])).join('')}
+        ${others.map((item) => row([day(item.date), what(item), who(item), money(item.amount)])).join('')}
         <div class="vy-sub vy-cat"><span>Celkem ostatní náklady</span><b>${money(totals.other)}</b></div></section>`);
+    }
+    if (logged.length) {
+      const parts = [...groupBy(logged, 'vehicle')].sort((a, b) => a[0].localeCompare(b[0], 'cs')).map(([vehicle, list]) => `
+        ${vehicle ? `<div class="vy-group ct-keep">${esc(vehicle)}</div>` : ''}
+        ${row(['Datum', 'Položka', 'Zapsal/a', 'Částka'], ' vy-head')}
+        ${list.map((item) => row([day(item.date), what(item), esc(item.recordedBy || item.paidBy), money(item.amount)])).join('')}`).join('');
+      sections.push(`<section class="ct-art"><h2>${roman[numeral++]}. ${LOGGED_LABEL}</h2>
+        <p>Tyto náklady SAMS na místě neplatí a nežádá o jejich proplacení. Uvádí je jen pro kontrolu — aby vláda mohla porovnat faktury autoservisů s tím, co bylo skutečně opraveno.</p>
+        ${parts}<div class="vy-sub vy-cat"><span>Celkem evidováno (není součástí částky k proplacení)</span><b>${money(totals.logged)}</b></div></section>`);
     }
     const summary = Object.entries(CATEGORY_LABELS).filter(([key]) => totals[key] > 0)
       .map(([key, label]) => `<div class="vy-sum-line"><span>${label}</span><b>${money(totals[key])}</b></div>`).join('');
@@ -552,13 +567,13 @@ export function createGovSettlements(h) {
   async function markPaid(env, s, totals, signer) {
     const at = nowIso();
     const incomeId = crypto.randomUUID();
-    const { results: employees } = await env.DB.prepare("SELECT discord_id, SUM(amount) AS total, COUNT(*) AS n FROM staff_expenses WHERE settlement_id = ?1 AND status = 'claimed' AND discord_id IS NOT NULL GROUP BY discord_id").bind(s.id).all();
+    const { results: employees } = await env.DB.prepare("SELECT discord_id, SUM(amount) AS total, COUNT(*) AS n FROM staff_expenses WHERE settlement_id = ?1 AND status = 'claimed' AND discord_id IS NOT NULL AND billable = 1 GROUP BY discord_id").bind(s.id).all();
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, recipient_id, recipient_name, note, created_by_id, created_by_name, created_at, updated_by_name, updated_at, direction)
         VALUES (?1, ?2, ?3, 'gov_settlement', 'none', NULL, NULL, ?4, ?5, ?6, ?7, ?6, ?7, 'in')`)
         .bind(incomeId, h.pragueDate(), totals.total, `Vyúčtování ${s.number} (verze ${s.version}, ${czRange(s.periodFrom, s.periodTo)}) — proplacení potvrdil/a za vládu ${s.paidName}`, signer.id, `${s.paidName} (vláda)`, at),
       env.DB.prepare('UPDATE gov_settlements SET income_expense_id = ?2 WHERE id = ?1').bind(s.id, incomeId),
-      env.DB.prepare("UPDATE staff_expenses SET status = 'reimbursed', reimbursed_at = ?2, updated_at = ?2 WHERE settlement_id = ?1 AND status = 'claimed'").bind(s.id, at),
+      env.DB.prepare("UPDATE staff_expenses SET status = CASE WHEN billable = 1 THEN 'reimbursed' ELSE 'logged' END, reimbursed_at = CASE WHEN billable = 1 THEN ?2 END, updated_at = ?2 WHERE settlement_id = ?1 AND status = 'claimed'").bind(s.id, at),
       env.DB.prepare("UPDATE agency_treatments SET status = 'reimbursed', updated_at = ?2 WHERE settlement_id = ?1 AND status = 'claimed'").bind(s.id, at),
     ]);
     for (const row of (employees || [])) {

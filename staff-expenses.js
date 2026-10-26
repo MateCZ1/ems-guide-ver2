@@ -5,17 +5,20 @@
 // spravuje super admin na webu (bot_config 'staff_expense_kinds').
 //   pending → approved / rejected → claimed (vyúčtování pro vládu, vlna 6)
 //   → reimbursed (vláda proplatila) → paid (vyplaceno, zapsáno do Financí)
+// Kategorie „jen evidovat“ (billable = 0): nikdo nic neplatí, ve vyúčtování je náklad
+// jen pro kontrolu (např. opravy u smluvního autoservisu) → po proplacení vyúčtování „logged“.
+// Autoservisy (bot_config 'staff_expense_workshops') spravuje vedení na webu.
 
 // default categories (until a super admin edits them); keys stay stable for stored costs
 export const DEFAULT_EXPENSE_KINDS = [
-  { key: 'repair', label: 'Oprava vozidla', employees: true, vehicle: true, note: true, active: true },
-  { key: 'fuel', label: 'Tankování', employees: true, vehicle: true, note: false, active: true },
-  { key: 'license', label: 'Letecký průkaz', employees: false, vehicle: false, note: false, active: true },
-  { key: 'other', label: 'Jiný náklad', employees: false, vehicle: false, note: true, active: true },
+  { key: 'repair', label: 'Oprava vozidla', employees: true, vehicle: true, note: true, workshop: false, billable: true, active: true },
+  { key: 'fuel', label: 'Tankování', employees: true, vehicle: true, note: false, workshop: false, billable: true, active: true },
+  { key: 'license', label: 'Letecký průkaz', employees: false, vehicle: false, note: false, workshop: false, billable: true, active: true },
+  { key: 'other', label: 'Jiný náklad', employees: false, vehicle: false, note: true, workshop: false, billable: true, active: true },
 ];
 export const STAFF_EXPENSE_STATUS = {
   pending: 'Čeká na schválení', approved: 'Schváleno', rejected: 'Zamítnuto', claimed: 'Vykázáno vládě',
-  reimbursed: 'Proplaceno vládou', paid: 'Vyplaceno',
+  reimbursed: 'Proplaceno vládou', paid: 'Vyplaceno', logged: 'Evidováno',
 };
 
 export function createStaffExpenses(h) {
@@ -30,6 +33,11 @@ export function createStaffExpenses(h) {
     return Array.isArray(saved) && saved.length ? saved : DEFAULT_EXPENSE_KINDS;
   }
   const kindMap = (kinds) => new Map(kinds.map((kind) => [kind.key, kind]));
+  const billableKind = (kind) => kind?.billable !== false;
+  async function loadWorkshops(env) {
+    const row = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'staff_expense_workshops'").first().catch(() => null);
+    try { const list = JSON.parse(row?.value || '[]'); return Array.isArray(list) ? list : []; } catch { return []; }
+  }
   const kindLabel = (kinds, key) => kindMap(kinds).get(key)?.label || key;
 
   const view = (row, kinds) => ({
@@ -38,7 +46,7 @@ export function createStaffExpenses(h) {
     amount: row.amount, spentOn: row.spent_on, note: row.note || '', status: row.status, statusLabel: STAFF_EXPENSE_STATUS[row.status] || row.status,
     createdBy: row.created_by_name || '', createdAt: row.created_at, reviewedBy: row.reviewed_by_name || '', reviewedAt: row.reviewed_at || null,
     rejectNote: row.reject_note || '', reimbursedAt: row.reimbursed_at || null, paidAt: row.paid_at || null, paidBy: row.paid_by_name || '',
-    settlementId: row.settlement_id || null,
+    settlementId: row.settlement_id || null, billable: row.billable !== 0, workshop: row.workshop || '',
   });
 
   async function vehicles(env) {
@@ -66,9 +74,18 @@ export function createStaffExpenses(h) {
       if (!vehicle) return { error: 'Vyber vozidlo.' };
       vehicleId = vehicle.id; vehicleLabel = vehicle.label;
     }
+    // a repair names the workshop from leadership's list instead of a note
+    // (with no workshops on the list yet, the note rule applies as before)
+    let workshop = null;
+    const workshops = config.workshop ? (await loadWorkshops(env)).filter((item) => item.active !== false) : [];
+    if (workshops.length) {
+      const found = workshops.find((item) => item.id === String(input.workshopId || ''));
+      if (!found) return { error: 'Vyber autoservis.' };
+      workshop = found.name;
+    }
     const note = String(input.note || '').trim().slice(0, 500) || null;
-    if (config.note && !note) return { error: `U nákladu „${config.label}“ napiš do poznámky podrobnosti.` };
-    return { kind, label: config.label, amount, spentOn, vehicleId, vehicleLabel, note };
+    if (config.note && !workshop && !note) return { error: `U nákladu „${config.label}“ napiš do poznámky podrobnosti.` };
+    return { kind, label: config.label, amount, spentOn, vehicleId, vehicleLabel, note, workshop, billable: billableKind(config) };
   }
 
   // a Finance row (direction out) — the payout to an employee, or a cost paid from the till
@@ -92,15 +109,15 @@ export function createStaffExpenses(h) {
       const row = await env.DB.prepare('SELECT * FROM staff_expenses WHERE id = ?1 AND discord_id = ?2').bind(String(input.id), me).first();
       if (!row) return { error: 'Náklad nenalezen.', status: 404 };
       if (!['pending', 'rejected'].includes(row.status)) return { error: 'Schválený náklad už upravit nejde.' };
-      await env.DB.prepare("UPDATE staff_expenses SET kind = ?2, vehicle_id = ?3, vehicle_label = ?4, amount = ?5, spent_on = ?6, note = ?7, status = 'pending', reject_note = NULL, updated_at = ?8 WHERE id = ?1")
-        .bind(row.id, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, at).run();
+      await env.DB.prepare("UPDATE staff_expenses SET kind = ?2, vehicle_id = ?3, vehicle_label = ?4, amount = ?5, spent_on = ?6, note = ?7, status = 'pending', reject_note = NULL, updated_at = ?8, workshop = ?9, billable = ?10 WHERE id = ?1")
+        .bind(row.id, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, at, cost.workshop, cost.billable ? 1 : 0).run();
       return { ok: true, id: row.id, cost };
     }
     const id = crypto.randomUUID();
     const name = await memberLabel(env, me) || actor.name || '';
-    await env.DB.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, vehicle_id, vehicle_label, amount, spent_on, note, status, created_by_id, created_by_name, created_at, updated_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?2, ?10, ?11, ?11)`)
-      .bind(id, me, name, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, actor.name || name || null, at).run();
+    await env.DB.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, vehicle_id, vehicle_label, amount, spent_on, note, status, created_by_id, created_by_name, created_at, updated_at, workshop, billable)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?2, ?10, ?11, ?11, ?12, ?13)`)
+      .bind(id, me, name, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, actor.name || name || null, at, cost.workshop, cost.billable ? 1 : 0).run();
     if (session) await h.logActivity(env, session, 'staff_expense.create', `${cost.label} ${money(cost.amount)}${cost.vehicleLabel ? ` · ${cost.vehicleLabel}` : ''}`, { id });
     for (const discordId of await h.adminDiscordIds(env)) await h.notify(env, discordId, 'staff_expense', `🧾 ${name || 'Zaměstnanec'} zapsal/a náklad ${money(cost.amount)} (${cost.label}${cost.vehicleLabel ? `, ${cost.vehicleLabel}` : ''}) — čeká na schválení.`, 'admin/staffexpenses');
     return { ok: true, id, cost, name };
@@ -117,8 +134,9 @@ export function createStaffExpenses(h) {
     if (p === '/api/staff-expenses' && m === 'GET') {
       const [{ results }, kinds] = await Promise.all([env.DB.prepare('SELECT * FROM staff_expenses WHERE discord_id = ?1 ORDER BY spent_on DESC, created_at DESC LIMIT 300').bind(me).all(), loadKinds(env)]);
       const items = (results || []).map((row) => view(row, kinds));
-      const sum = (statuses) => items.filter((item) => statuses.includes(item.status)).reduce((total, item) => total + item.amount, 0);
-      return h.json({ ok: true, items, vehicles: await vehicles(env), kinds: kinds.filter((kind) => kind.active && kind.employees), statuses: STAFF_EXPENSE_STATUS,
+      // only-recorded costs (nobody paid) never come back to anyone
+      const sum = (statuses) => items.filter((item) => item.billable && statuses.includes(item.status)).reduce((total, item) => total + item.amount, 0);
+      return h.json({ ok: true, items, vehicles: await vehicles(env), kinds: kinds.filter((kind) => kind.active && kind.employees), workshops: (await loadWorkshops(env)).filter((item) => item.active !== false), statuses: STAFF_EXPENSE_STATUS,
         totals: { waiting: sum(['pending']), onTheWay: sum(['approved', 'claimed']), toPay: sum(['reimbursed']), paid: sum(['paid']) } });
     }
     if (p === '/api/staff-expenses' && m === 'POST') {
@@ -143,7 +161,7 @@ export function createStaffExpenses(h) {
         vehicles(env),
         loadKinds(env),
       ]);
-      return h.json({ ok: true, items: (results || []).map((row) => view(row, kinds)), kinds, canEditKinds: h.isSuperAdmin(session), statuses: STAFF_EXPENSE_STATUS, vehicles: vehicleList,
+      return h.json({ ok: true, items: (results || []).map((row) => view(row, kinds)), kinds, canEditKinds: h.isSuperAdmin(session), statuses: STAFF_EXPENSE_STATUS, vehicles: vehicleList, workshops: await loadWorkshops(env),
         roster: (roster || []).map((row) => ({ id: String(row.discord_id), name: `${row.tag}-${row.number} ${row.full_name}` })) });
     }
     // leadership records a cost: for a person (they paid) or for the hospital (paid from the till)
@@ -155,13 +173,14 @@ export function createStaffExpenses(h) {
       if (payer && !name) return h.json({ ok: false, error: 'Vyber zaměstnance, který náklad zaplatil.' }, 400);
       const at = nowIso();
       const id = crypto.randomUUID();
-      const expenseId = payer ? null : await financeExpense(env, session, { spentOn: cost.spentOn, amount: cost.amount, category: cost.kind === 'license' ? 'license' : 'other',
+      // a cost that is only recorded wasn't paid by anyone, so it isn't a Finance row either
+      const expenseId = payer || !cost.billable ? null : await financeExpense(env, session, { spentOn: cost.spentOn, amount: cost.amount, category: cost.kind === 'license' ? 'license' : 'other',
         note: `${cost.label}${cost.vehicleLabel ? ` · ${cost.vehicleLabel}` : ''}${cost.note ? `: ${cost.note}` : ''} (k proplacení vládou)` });
-      await env.DB.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, vehicle_id, vehicle_label, amount, spent_on, note, status, created_by_id, created_by_name, created_at, reviewed_by_name, reviewed_at, expense_id, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'approved', ?10, ?11, ?12, ?11, ?12, ?13, ?12)`)
-        .bind(id, payer || null, name || null, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, me, session.displayName || null, at, expenseId).run();
+      await env.DB.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, vehicle_id, vehicle_label, amount, spent_on, note, status, created_by_id, created_by_name, created_at, reviewed_by_name, reviewed_at, expense_id, updated_at, workshop, billable)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'approved', ?10, ?11, ?12, ?11, ?12, ?13, ?12, ?14, ?15)`)
+        .bind(id, payer || null, name || null, cost.kind, cost.vehicleId, cost.vehicleLabel, cost.amount, cost.spentOn, cost.note, me, session.displayName || null, at, expenseId, cost.workshop, cost.billable ? 1 : 0).run();
       await h.logActivity(env, session, 'staff_expense.record', `${cost.label} ${money(cost.amount)} — ${name || 'nemocnice'}`, { id });
-      if (payer && payer !== me) await h.notify(env, payer, 'staff_expense', `🧾 Vedení ti zapsalo náklad ${money(cost.amount)} (${cost.label}) — dostaneš ho zpátky po proplacení vládou.`, 'costs');
+      if (payer && payer !== me) await h.notify(env, payer, 'staff_expense', cost.billable ? `🧾 Vedení ti zapsalo náklad ${money(cost.amount)} (${cost.label}) — dostaneš ho zpátky po proplacení vládou.` : `🧾 Vedení u tebe zaevidovalo ${cost.label.toLowerCase()} ${money(cost.amount)} — jen pro evidenci, nic se neproplácí.`, 'costs');
       return h.json({ ok: true, id });
     }
     if (p === '/api/admin/staff-expenses/review' && m === 'POST') {
@@ -177,7 +196,7 @@ export function createStaffExpenses(h) {
         if (!row) continue;
         await env.DB.prepare('UPDATE staff_expenses SET status = ?2, reviewed_by_name = ?3, reviewed_at = ?4, reject_note = ?5, updated_at = ?4 WHERE id = ?1')
           .bind(row.id, reject ? 'rejected' : 'approved', session.displayName || null, at, reject ? note : null).run();
-        if (row.discord_id) await h.notify(env, row.discord_id, 'staff_expense', reject ? `🧾 Vedení neschválilo tvůj náklad ${money(row.amount)} (${kindLabel(kinds, row.kind)}): ${note}` : `🧾 Tvůj náklad ${money(row.amount)} (${kindLabel(kinds, row.kind)}) je schválený — dostaneš ho zpátky po proplacení vládou.`, 'costs');
+        if (row.discord_id) await h.notify(env, row.discord_id, 'staff_expense', reject ? `🧾 Vedení neschválilo tvůj náklad ${money(row.amount)} (${kindLabel(kinds, row.kind)}): ${note}` : row.billable === 0 ? `🧾 Tvůj zápis ${kindLabel(kinds, row.kind)} ${money(row.amount)} je schválený (jen evidence, nic se neproplácí).` : `🧾 Tvůj náklad ${money(row.amount)} (${kindLabel(kinds, row.kind)}) je schválený — dostaneš ho zpátky po proplacení vládou.`, 'costs');
         done += 1;
       }
       await h.logActivity(env, session, reject ? 'staff_expense.reject' : 'staff_expense.approve', `${done} položek`, { ids });
@@ -189,7 +208,7 @@ export function createStaffExpenses(h) {
       const at = nowIso();
       let done = 0;
       for (const id of ids) {
-        const result = await env.DB.prepare("UPDATE staff_expenses SET status = 'reimbursed', reimbursed_at = ?2, updated_at = ?2 WHERE id = ?1 AND status IN ('approved', 'claimed')").bind(id, at).run();
+        const result = await env.DB.prepare("UPDATE staff_expenses SET status = 'reimbursed', reimbursed_at = ?2, updated_at = ?2 WHERE id = ?1 AND status IN ('approved', 'claimed') AND billable = 1").bind(id, at).run();
         done += result?.meta?.changes || 0;
       }
       await h.logActivity(env, session, 'staff_expense.reimbursed', `${done} položek`, { ids });
@@ -229,15 +248,37 @@ export function createStaffExpenses(h) {
         }
         if (seen.has(key)) continue;
         seen.add(key);
-        kinds.push({ key, label, employees: raw?.employees === true, vehicle: raw?.vehicle === true, note: raw?.note === true, active: raw?.active !== false });
+        kinds.push({ key, label, employees: raw?.employees === true, vehicle: raw?.vehicle === true, note: raw?.note === true, workshop: raw?.workshop === true, billable: raw?.billable !== false, active: raw?.active !== false });
       }
       // a category that was in use stays known (archived), so old costs keep their name
       for (const [key, kind] of current) if (!seen.has(key)) kinds.push({ ...kind, active: false });
       if (!kinds.some((kind) => kind.active)) return h.json({ ok: false, error: 'Aspoň jedna kategorie musí zůstat aktivní.' }, 400);
       await env.DB.prepare(`INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('staff_expense_kinds', ?1, ?2, ?3)
         ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(JSON.stringify(kinds), nowIso(), session.displayName || null).run();
+      // costs not yet in a settlement follow the category's "charge / only record" switch
+      await env.DB.batch(kinds.map((kind) => env.DB.prepare("UPDATE staff_expenses SET billable = ?2 WHERE kind = ?1 AND status IN ('pending', 'approved', 'rejected') AND billable != ?2").bind(kind.key, billableKind(kind) ? 1 : 0)));
       await h.logActivity(env, session, 'staff_expense.kinds', kinds.filter((kind) => kind.active).map((kind) => kind.label).join(', '), null);
       return h.json({ ok: true, kinds });
+    }
+    // the workshops a repair can name — leadership keeps the list
+    if (p === '/api/admin/staff-expenses/workshops' && m === 'POST') {
+      const current = new Map((await loadWorkshops(env)).map((item) => [item.id, item]));
+      const seen = new Set();
+      const workshops = [];
+      for (const raw of (Array.isArray(input.workshops) ? input.workshops : []).slice(0, 60)) {
+        const name = line(raw?.name, 80);
+        if (!name) continue;
+        if (name.length < 2) return h.json({ ok: false, error: 'Název autoservisu je moc krátký.' }, 400);
+        const key = name.toLowerCase();
+        if (seen.has(key)) return h.json({ ok: false, error: `Autoservis „${name}“ je v seznamu dvakrát.` }, 400);
+        seen.add(key);
+        const id = current.has(String(raw?.id || '')) ? String(raw.id) : crypto.randomUUID().slice(0, 8);
+        workshops.push({ id, name, active: raw?.active !== false });
+      }
+      await env.DB.prepare(`INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('staff_expense_workshops', ?1, ?2, ?3)
+        ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(JSON.stringify(workshops), nowIso(), session.displayName || null).run();
+      await h.logActivity(env, session, 'staff_expense.workshops', workshops.filter((item) => item.active).map((item) => item.name).join(', '), null);
+      return h.json({ ok: true, workshops });
     }
     if (p === '/api/admin/staff-expenses' && m === 'DELETE') {
       const row = await env.DB.prepare('SELECT * FROM staff_expenses WHERE id = ?1').bind(String(input.id || '')).first();
@@ -254,5 +295,5 @@ export function createStaffExpenses(h) {
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
-  return { route, recordMemberCost, loadKinds, vehicles };
+  return { route, recordMemberCost, loadKinds, loadWorkshops, vehicles };
 }

@@ -86,17 +86,29 @@ export function createDiscordLogging(h) {
     const kind = kinds.find((item) => item.key === draft.data.kind);
     const components = [];
     if (!kind) components.push(row(select(`${PREFIX}c-kind:${draft.id}`, 'Co za náklad?', kinds.map((item) => ({ label: cut(item.label, 100), value: item.key })))));
-    else if (kind.vehicle) {
+    else if (kind.vehicle && !draft.data.vehicleId) {
       const vehicles = await h.staffExpenses().vehicles(env);
       components.push(row(select(`${PREFIX}c-veh:${draft.id}`, 'Které vozidlo?', vehicles.map((item) => ({ label: cut(item.label, 100), value: item.id })))));
     }
-    components.push(row(button('Zrušit', `${PREFIX}cancel:${draft.id}`, 4)));
-    const content = ['⛽ **Zápis nákladu**', 'Náklad, který jsi zaplatil/a ze svého — vedení ho schválí a po proplacení vládou ti ho vyplatí.', kind ? `Náklad: **${kind.label}**${kind.vehicle ? ' — vyber vozidlo.' : ''}` : 'Vyber, o jaký náklad jde.', note ? `\n${note}` : ''].filter(Boolean).join('\n');
-    return { content, components, kind, kinds };
+    // with no workshops on the list yet the repair falls back to a note
+    const workshops = kind?.workshop ? (await h.staffExpenses().loadWorkshops(env)).filter((item) => item.active !== false) : [];
+    const needsShop = workshops.length > 0;
+    if (kind && needsShop && (!kind.vehicle || draft.data.vehicleId)) {
+      components.push(row(select(`${PREFIX}c-shop:${draft.id}`, 'Který autoservis?', workshops.slice(0, 25).map((item) => ({ label: cut(item.name, 100), value: item.id })))));
+    }
+    const ready = kind && (!kind.vehicle || draft.data.vehicleId) && (!needsShop || draft.data.workshopId);
+    // everything picked (e.g. after a typo in the amount): open the form again
+    components.push(row(...(ready ? [button('Vyplnit částku', `${PREFIX}c-form:${draft.id}`, 1)] : []), button('Zrušit', `${PREFIX}cancel:${draft.id}`, 4)));
+    const step = !kind ? 'Vyber, o jaký náklad jde.' : kind.vehicle && !draft.data.vehicleId ? `Náklad: **${kind.label}** — vyber vozidlo.` : ready ? `Náklad: **${kind.label}** — doplň částku.` : `Náklad: **${kind.label}** — vyber autoservis.`;
+    const intro = kind && kind.billable === false ? 'Tenhle náklad se jen **eviduje** — nic neplatíš a nic se neproplácí; zápis slouží ke kontrole faktur.' : 'Náklad, který jsi zaplatil/a ze svého — vedení ho schválí a po proplacení vládou ti ho vyplatí.';
+    const content = ['⛽ **Zápis nákladu**', intro, step, note ? `\n${note}` : ''].filter(Boolean).join('\n');
+    return { content, components, kind, kinds, needsShop };
   }
-  const costModal = (draft, kind) => modal(`${PREFIX}c-save:${draft.id}`, `Náklad: ${kind.label}`, [
+  // the kind's next step is the modal once its vehicle (and workshop) are picked
+  const costReady = (draft, message) => message.kind && (!message.kind.vehicle || draft.data.vehicleId) && (!message.needsShop || draft.data.workshopId);
+  const costModal = (draft, kind, needsShop) => modal(`${PREFIX}c-save:${draft.id}`, `Náklad: ${kind.label}`, [
     { custom_id: 'amount', label: 'Částka v $', placeholder: 'např. 250', required: true, min_length: 1, max_length: 9 },
-    { custom_id: 'note', label: kind.note ? 'Za co (povinné)' : 'Poznámka (nepovinné)', placeholder: 'např. výměna pneumatiky', required: Boolean(kind.note), max_length: 300, style: 2 },
+    { custom_id: 'note', label: kind.note && !needsShop ? 'Za co (povinné)' : 'Poznámka (nepovinné)', placeholder: 'např. výměna pneumatiky', required: Boolean(kind.note && !needsShop), max_length: 300, style: 2 },
     { custom_id: 'date', label: 'Datum (nepovinné, jinak dnes)', placeholder: 'DD.MM.RRRR', max_length: 10 },
   ]);
   function parseDate(value) {
@@ -177,26 +189,29 @@ export function createDiscordLogging(h) {
       draft.data.kind = String(values[0] || '');
       await saveDraft(env, draft);
       const message = await costMessage(env, draft);
-      if (message.kind && !message.kind.vehicle) return costModal(draft, message.kind);
-      return update(message);
+      return costReady(draft, message) ? costModal(draft, message.kind, message.needsShop) : update(message);
     }
-    if (action === 'c-veh') {
-      draft.data.vehicleId = String(values[0] || '');
+    if (action === 'c-form') {
+      const message = await costMessage(env, draft);
+      return costReady(draft, message) ? costModal(draft, message.kind, message.needsShop) : update(message);
+    }
+    if (action === 'c-veh' || action === 'c-shop') {
+      draft.data[action === 'c-veh' ? 'vehicleId' : 'workshopId'] = String(values[0] || '');
       await saveDraft(env, draft);
       const message = await costMessage(env, draft);
-      return message.kind ? costModal(draft, message.kind) : update(message);
+      return costReady(draft, message) ? costModal(draft, message.kind, message.needsShop) : update(message);
     }
     if (action === 'c-save') {
       const given = modalValues(data);
       const spentOn = parseDate(given.date);
       if (!spentOn) return update(await costMessage(env, draft, '⚠️ Datum napiš jako DD.MM.RRRR (nebo nech prázdné = dnes).'));
       const result = await h.staffExpenses().recordMemberCost(env, { id: userId }, {
-        kind: draft.data.kind, vehicleId: draft.data.vehicleId, amount: Number(String(given.amount).replace(/[^0-9]/g, '')), spentOn, note: given.note,
+        kind: draft.data.kind, vehicleId: draft.data.vehicleId, workshopId: draft.data.workshopId, amount: Number(String(given.amount).replace(/[^0-9]/g, '')), spentOn, note: given.note,
       });
       if (result.error) return update(await costMessage(env, draft, `⚠️ ${result.error}`));
       await dropDraft(env, draft);
       await h.botNotify(env, 'staff_expense', [], `🧾 ${result.name || 'Zaměstnanec'} zapsal/a náklad ${money(result.cost.amount)} (${result.cost.label}${result.cost.vehicleLabel ? `, ${result.cost.vehicleLabel}` : ''}) — čeká na schválení`);
-      return update({ content: `✅ **Náklad zapsán** — čeká na schválení vedením.\n${result.cost.label}${result.cost.vehicleLabel ? ` · ${result.cost.vehicleLabel}` : ''} · **${money(result.cost.amount)}**${result.cost.note ? `\n${result.cost.note}` : ''}\nStav uvidíš na webu v „Moje náklady“.`, components: [] });
+      return update({ content: `✅ **Náklad zapsán** — čeká na schválení vedením.\n${result.cost.label}${result.cost.vehicleLabel ? ` · ${result.cost.vehicleLabel}` : ''}${result.cost.workshop ? ` · ${result.cost.workshop}` : ''} · **${money(result.cost.amount)}**${result.cost.note ? `\n${result.cost.note}` : ''}${result.cost.billable ? '' : '\nJen evidence — nic se neproplácí.'}\nStav uvidíš na webu v „Moje náklady“.`, components: [] });
     }
     return whisper('Tohle tlačítko už nefunguje.');
   }

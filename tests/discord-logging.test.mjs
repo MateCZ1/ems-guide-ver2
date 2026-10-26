@@ -94,6 +94,29 @@ test('Discord: náklad — kategorie, vozidlo, částka → čeká na schválen�
   assert.equal(direct.type, 9, 'bez vozidla rovnou formulář');
 });
 
+test('Discord: oprava u autoservisu — vozidlo, autoservis ze seznamu, částka; jen evidence', async () => {
+  const ctx = makeEnv();
+  ctx.db.prepare("INSERT INTO vehicles (id, callsign, model, kind, status, created_at, updated_at) VALUES ('v1', 'MED-4', 'Ambulance', 'ambulance', 'active', '2026-01-01', '2026-01-01')").run();
+  ctx.db.prepare(`INSERT INTO bot_config (key, value, updated_at) VALUES ('staff_expense_kinds', '[{"key":"repair","label":"Oprava vozidla","employees":true,"vehicle":true,"note":true,"workshop":true,"billable":false,"active":true}]', 'x')`).run();
+  ctx.db.prepare(`INSERT INTO bot_config (key, value, updated_at) VALUES ('staff_expense_workshops', '[{"id":"w1","name":"LS Customs Burton","active":true},{"id":"w2","name":"Starý servis","active":false}]', 'x')`).run();
+  const click = await clicker(ctx);
+  const draft = draftOf(await click({ type: 3, ...as('2'), data: { custom_id: 'log:cost' } }));
+  let message = await click({ type: 3, ...as('2'), data: { custom_id: `log:c-kind:${draft}`, values: ['repair'] } });
+  assert.match(message.data.content, /jen \*\*eviduje\*\*/);
+  message = await click({ type: 3, ...as('2'), data: { custom_id: `log:c-veh:${draft}`, values: ['v1'] } });
+  assert.equal(message.type, 7, 'po vozidle ještě autoservis');
+  const options = message.data.components[0].components[0].options.map((item) => item.label);
+  assert.deepEqual(options, ['LS Customs Burton'], 'vyřazený se nenabízí');
+  const amountModal = await click({ type: 3, ...as('2'), data: { custom_id: `log:c-shop:${draft}`, values: ['w1'] } });
+  assert.equal(amountModal.type, 9);
+  assert.match(JSON.stringify(amountModal.data), /Poznámka \(nepovinné\)/, 'poznámka už není povinná');
+  const done = await click({ ...as('2'), ...modalSubmit(`log:c-save:${draft}`, { amount: '900', note: '', date: '' }) });
+  assert.match(done.data.content, /LS Customs Burton/);
+  assert.match(done.data.content, /Jen evidence/);
+  const row = ctx.db.prepare('SELECT workshop, billable FROM staff_expenses').get();
+  assert.deepEqual({ ...row }, { workshop: 'LS Customs Burton', billable: 0 });
+});
+
 test('panel zápisů: posílá jen super admin', async () => {
   const ctx = makeEnv();
   const admin = await login(ctx, '100', ADMIN);

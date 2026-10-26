@@ -2096,7 +2096,7 @@ async function getAdminDashboard(env, session) {
     all('SELECT name, tag, sort_order FROM roster_positions ORDER BY sort_order ASC, name ASC'),
     all('SELECT tag, COUNT(*) AS n FROM roster_members WHERE active = 1 GROUP BY tag'),
     one('SELECT COUNT(*) AS n FROM leave_notices WHERE cancelled_at IS NULL AND starts_on <= ?1 AND ends_on >= ?1', today),
-    one("SELECT (SELECT COALESCE(SUM(amount), 0) FROM staff_expenses WHERE status = 'claimed') + (SELECT COALESCE(SUM(total), 0) FROM agency_treatments WHERE status = 'claimed') AS n"),
+    one("SELECT (SELECT COALESCE(SUM(amount), 0) FROM staff_expenses WHERE status = 'claimed' AND billable = 1) + (SELECT COALESCE(SUM(total), 0) FROM agency_treatments WHERE status = 'claimed') AS n"),
     getApprovals(env, session).then((r) => r.json()).catch(() => null),
     all("SELECT kind, created_at FROM medical_records WHERE created_at >= ?1 AND cancelled_at IS NULL UNION ALL SELECT 'call' AS kind, created_at FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL", isoFrom),
     all('SELECT created_at, occurred_at, reason, answers_json FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL', isoFrom),
@@ -2265,8 +2265,8 @@ async function getMonitor(env, session) {
     //   + employee costs (Náklady zaměstnanců) not yet in Finance — one paid from the till already has its Finance row
     all("SELECT category, SUM(amount) AS total, COUNT(*) AS n FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND category != 'reimbursement' AND id NOT IN (SELECT expense_id FROM bonuses WHERE expense_id IS NOT NULL) AND spent_on = ?1 GROUP BY category ORDER BY total DESC", today),
     all("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND category != 'reimbursement' AND id NOT IN (SELECT expense_id FROM bonuses WHERE expense_id IS NOT NULL) AND spent_on >= ?1 AND spent_on < ?2", addDaysYmd(today, -7), today),
-    all("SELECT kind, SUM(amount) AS total, COUNT(*) AS n FROM staff_expenses WHERE spent_on = ?1 AND status != 'rejected' AND NOT (discord_id IS NULL AND expense_id IS NOT NULL) GROUP BY kind", today),
-    all("SELECT COALESCE(SUM(amount), 0) AS total FROM staff_expenses WHERE spent_on >= ?1 AND spent_on < ?2 AND status != 'rejected' AND NOT (discord_id IS NULL AND expense_id IS NOT NULL)", addDaysYmd(today, -7), today),
+    all("SELECT kind, SUM(amount) AS total, COUNT(*) AS n FROM staff_expenses WHERE spent_on = ?1 AND status != 'rejected' AND billable = 1 AND NOT (discord_id IS NULL AND expense_id IS NOT NULL) GROUP BY kind", today),
+    all("SELECT COALESCE(SUM(amount), 0) AS total FROM staff_expenses WHERE spent_on >= ?1 AND spent_on < ?2 AND status != 'rejected' AND billable = 1 AND NOT (discord_id IS NULL AND expense_id IS NOT NULL)", addDaysYmd(today, -7), today),
     staffExpenses().loadKinds(env).catch(() => []),
     // bonuses written by hand; the ones the period calculation creates ("Období …") already count day by day below
     all("SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM bonuses WHERE awarded_on = ?1 AND reason NOT LIKE 'Období %'", today),
