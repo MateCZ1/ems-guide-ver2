@@ -64,8 +64,10 @@ export function createStaffExpenses(h) {
     const config = kinds.get(String(input.kind || ''));
     if (!config || !config.active || (!leadership && !config.employees)) return { error: 'Vyber, o jaký náklad jde.' };
     const kind = config.key;
+    // an only-recorded cost (nobody pays, e.g. a contracted workshop) may be 0 $
     const amount = Math.round(Number(input.amount));
-    if (!Number.isFinite(amount) || amount < 1 || amount > 10000000) return { error: 'Zadej částku v celých dolarech.' };
+    const lowest = billableKind(config) ? 1 : 0;
+    if (String(input.amount ?? '').trim() === '' || !Number.isFinite(amount) || amount < lowest || amount > 10000000) return { error: lowest ? 'Zadej částku v celých dolarech.' : 'Zadej částku v celých dolarech (může být i 0 $).' };
     const spentOn = String(input.spentOn || '');
     if (!h.isYmd(spentOn) || spentOn > h.pragueDate()) return { error: 'Zadej datum (ne v budoucnu).' };
     let vehicleId = null; let vehicleLabel = null;

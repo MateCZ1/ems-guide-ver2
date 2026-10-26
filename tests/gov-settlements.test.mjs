@@ -202,6 +202,11 @@ test('opravy jen k evidenci: autoservis místo poznámky, ve vyúčtování zvl�
 
   const base = { kind: 'repair', vehicleId: 'v1', amount: 1200, spentOn: day };
   assert.match((await call(ctx, diego, 'POST', '/api/staff-expenses', base)).body.error, /autoservis/, 'autoservis povinný, poznámka ne');
+  assert.equal((await call(ctx, diego, 'POST', '/api/staff-expenses', { kind: 'fuel', vehicleId: 'v1', amount: 0, spentOn: day })).status, 400, 'účtovaný náklad nemůže být 0 $');
+  const free = await call(ctx, diego, 'POST', '/api/staff-expenses', { ...base, amount: 0, workshopId: shops[0].id });
+  assert.equal(free.status, 200, 'evidovaná oprava může být 0 $');
+  assert.equal((await call(ctx, diego, 'DELETE', '/api/staff-expenses', { id: free.body.id })).status, 200);
+  assert.equal((await call(ctx, diego, 'POST', '/api/staff-expenses', { ...base, amount: '', workshopId: shops[0].id })).status, 400, 'prázdná částka ne');
   const repair = await call(ctx, diego, 'POST', '/api/staff-expenses', { ...base, workshopId: shops[0].id });
   assert.equal(repair.status, 200, JSON.stringify(repair.body));
   await call(ctx, diego, 'POST', '/api/staff-expenses', { kind: 'fuel', vehicleId: 'v1', amount: 300, spentOn: day });

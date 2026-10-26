@@ -5489,7 +5489,7 @@
           <label>Datum<input type="date" id="costDate" value="${escapeHtml(editing?.spentOn || todayYmd())}" max="${escapeHtml(todayYmd())}"></label>
         </div>
         <label>Poznámka <span class="optional" id="costNoteHint"></span><input type="text" id="costNote" maxlength="500" value="${escapeHtml(editing?.note || '')}" placeholder="za co náklad byl — např. výměna pneumatiky, servis Burton"></label>
-        <p class="cost-log-hint" id="costLogHint" hidden>Tenhle náklad se jen <b>eviduje</b>: nic neplatíš a nic se ti nevrací. Zápis slouží vládě ke kontrole faktur autoservisu.</p>
+        <p class="cost-log-hint" id="costLogHint" hidden>Tenhle náklad se jen <b>eviduje</b>: nic neplatíš a nic se ti nevrací. Zápis slouží vládě ke kontrole faktur autoservisu. Částka může být i 0 $.</p>
         <p class="content-editor-error" id="costError" role="alert" hidden></p>
         <div class="ct-actions"><button type="button" class="btn primary small" id="costSave">${editing ? 'Uložit změny' : 'Zapsat náklad'}</button>${editing ? '<button type="button" class="btn ghost small" data-cost-cancel>Zrušit</button>' : ''}</div>
       </form>
@@ -5507,6 +5507,7 @@
       $('#costShop').closest('label').hidden = !shop;
       $('#costNoteHint').textContent = config.note && !shop ? '(povinné)' : '(nepovinné)';
       $('#costLogHint').hidden = config.billable !== false;
+      $('#costAmount').min = config.billable === false ? '0' : '1';
     };
     $('#costKind').onchange = syncKind;
     syncKind();
@@ -5516,7 +5517,7 @@
       error.hidden = true;
       pendingButton.disabled = true;
       try {
-        await postJson('/api/staff-expenses', { id: editing?.id, kind: $('#costKind').value, vehicleId: $('#costVehicle').value, workshopId: $('#costShop').value, amount: Number($('#costAmount').value), spentOn: $('#costDate').value, note: $('#costNote').value });
+        await postJson('/api/staff-expenses', { id: editing?.id, kind: $('#costKind').value, vehicleId: $('#costVehicle').value, workshopId: $('#costShop').value, amount: $('#costAmount').value, spentOn: $('#costDate').value, note: $('#costNote').value });
         showToast(editing ? 'Náklad upraven — znovu čeká na schválení.' : 'Náklad zapsán — čeká na schválení vedením.');
         costEditing = null;
         renderMyCosts();
@@ -5576,6 +5577,7 @@
         $('#caVehicle').closest('label').hidden = !config.vehicle;
         $('#caShop').closest('label').hidden = !(config.workshop && data.workshops.some((item) => item.active !== false));
         $('#caLogHint').hidden = config.billable !== false;
+        $('#caAmount').min = config.billable === false ? '0' : '1';
       };
       $('#caKind').onchange = syncVehicle;
       syncVehicle();
@@ -5585,7 +5587,7 @@
         error.hidden = true;
         pendingButton.disabled = true;
         try {
-          await postJson('/api/admin/staff-expenses', { discordId: $('#caPayer').value, kind: $('#caKind').value, vehicleId: $('#caVehicle').value, workshopId: $('#caShop').value, amount: Number($('#caAmount').value), spentOn: $('#caDate').value, note: $('#caNote').value });
+          await postJson('/api/admin/staff-expenses', { discordId: $('#caPayer').value, kind: $('#caKind').value, vehicleId: $('#caVehicle').value, workshopId: $('#caShop').value, amount: $('#caAmount').value, spentOn: $('#caDate').value, note: $('#caNote').value });
           showToast('Náklad zapsán.');
           state.adminSub = 'all';
           location.hash = 'admin/staffexpenses/all';

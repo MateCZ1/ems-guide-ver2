@@ -107,7 +107,7 @@ export function createDiscordLogging(h) {
   // the kind's next step is the modal once its vehicle (and workshop) are picked
   const costReady = (draft, message) => message.kind && (!message.kind.vehicle || draft.data.vehicleId) && (!message.needsShop || draft.data.workshopId);
   const costModal = (draft, kind, needsShop) => modal(`${PREFIX}c-save:${draft.id}`, `Náklad: ${kind.label}`, [
-    { custom_id: 'amount', label: 'Částka v $', placeholder: 'např. 250', required: true, min_length: 1, max_length: 9 },
+    { custom_id: 'amount', label: kind.billable === false ? 'Částka v $ (může být 0)' : 'Částka v $', placeholder: kind.billable === false ? 'např. 0' : 'např. 250', required: true, min_length: 1, max_length: 9 },
     { custom_id: 'note', label: kind.note && !needsShop ? 'Za co (povinné)' : 'Poznámka (nepovinné)', placeholder: 'např. výměna pneumatiky', required: Boolean(kind.note && !needsShop), max_length: 300, style: 2 },
     { custom_id: 'date', label: 'Datum (nepovinné, jinak dnes)', placeholder: 'DD.MM.RRRR', max_length: 10 },
   ]);
