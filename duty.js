@@ -858,5 +858,5 @@ export function createDuty(h) {
     return out;
   }
 
-  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn, accruedRange, pragueMidnight };
+  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn, accruedRange, pragueMidnight, startShift };
 }

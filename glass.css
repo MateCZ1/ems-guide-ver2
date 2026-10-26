@@ -1325,3 +1325,39 @@ body.monitor-open { overflow: hidden; }
 /* náklady: „jen evidence“ (nikdo neplatí, ve vyúčtování jen pro kontrolu) */
 .cost-log-chip { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--g-ink, var(--text)) 8%, transparent); color: var(--g-muted, var(--muted)); font-size: 11.5px; font-weight: 700; vertical-align: 1px; }
 .cost-log-hint { margin: 2px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--g-accent-soft, var(--accent-soft)); color: var(--g-ink-2, var(--text)); font-size: 13px; }
+
+/* Hromadné neštěstí: SOS v horní liště, červená lišta poplachu, okno pro vyhlášení */
+.sos-btn { display: inline-flex; align-items: center; gap: 6px; height: 42px; padding: 0 14px; border: 0; border-radius: var(--g-pill, 999px); cursor: pointer;
+  color: #fff; font: 800 13px/1 var(--g-rounded, inherit); letter-spacing: .06em;
+  background: linear-gradient(180deg, #f43f5e, #be123c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 6px 16px rgba(225, 29, 72, .35); transition: transform .15s ease, box-shadow .2s ease; }
+.sos-btn .ico { width: 18px; height: 18px; }
+.sos-btn:hover, .sos-btn:focus-visible { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 10px 22px rgba(225, 29, 72, .5); }
+body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
+@keyframes sos-pulse { 50% { box-shadow: 0 0 0 6px rgba(244, 63, 94, .28), 0 6px 16px rgba(225, 29, 72, .5); } }
+.sos-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 18px auto 16px; max-width: 1080px; padding: 14px 18px; border-radius: 18px; color: #fff;
+  background: linear-gradient(135deg, #e11d48, #9f1239); box-shadow: 0 14px 34px rgba(190, 18, 60, .35); }
+.sos-bar-icon { font-size: 26px; animation: sos-blink 1s steps(2, start) infinite; }
+@keyframes sos-blink { to { opacity: .35; } }
+.sos-bar-text { display: grid; gap: 2px; flex: 1 1 320px; min-width: 0; }
+.sos-bar-text b { font-size: 16px; }
+.sos-bar-text small { color: rgba(255, 255, 255, .85); font-size: 13px; }
+.sos-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sos-bar .btn.sos-go { background: #fff; color: #9f1239; font-weight: 800; border: 0; }
+.sos-bar .btn.ghost { color: #fff; border-color: rgba(255, 255, 255, .45); background: rgba(255, 255, 255, .1); }
+.sos-coming { padding: 6px 12px; border-radius: 999px; background: rgba(255, 255, 255, .18); font-weight: 700; font-size: 13px; }
+.sos-dialog { width: min(520px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 22px; background: var(--g-glass-strong, var(--panel-solid)); color: var(--g-ink, var(--text)); box-shadow: 0 30px 80px rgba(0, 0, 0, .45); }
+.sos-dialog::backdrop { background: rgba(60, 0, 15, .45); backdrop-filter: blur(4px); }
+.sos-form { display: grid; gap: 12px; padding: 22px 24px; }
+.sos-form h2 { margin: 0; font-size: 21px; }
+.sos-form p { margin: 0; color: var(--g-muted, var(--muted)); font-size: 14px; }
+.sos-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 700; color: var(--g-ink-2, var(--text)); }
+.sos-form .ct-actions { justify-content: flex-end; }
+.sos-form input { min-width: 0; min-height: 40px; padding: 8px 12px; border: 1px solid var(--g-hairline, var(--line)); border-radius: 12px; background: var(--g-field, var(--bg-deep)); color: var(--g-ink, var(--text)); font: 500 15px var(--g-rounded, inherit); }
+.sos-form input:focus { outline: none; border-color: #f43f5e; box-shadow: 0 0 0 3px rgba(244, 63, 94, .25); }
+.sos-form .btn.sos-confirm { background: linear-gradient(180deg, #f43f5e, #be123c); color: #fff; border: 0; font-weight: 800; }
+.sos-bar.ringing { animation: sos-flash 1.5s ease-in-out infinite; }
+@keyframes sos-flash { 50% { box-shadow: 0 0 0 4px rgba(255, 255, 255, .55), 0 14px 40px rgba(244, 63, 94, .65); } }
+.sos-bar .btn.sos-mute { background: #111827; color: #fff; border: 0; font-weight: 800; }
+.sos-unmute { color: #fff !important; font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { body.sos-active .sos-btn, .sos-bar-icon, .sos-bar.ringing { animation: none; } }
+@media (max-width: 760px) { .sos-btn span { display: none; } .sos-btn { padding: 0 11px; } }

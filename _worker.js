@@ -3,6 +3,7 @@ import { createDuty } from './duty.js';
 import { createCertificates } from './certificates.js';
 import { createMedicalRecords } from './medical-records.js';
 import { createCallReports } from './call-reports.js';
+import { createEmergency } from './emergency.js';
 import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
 import { createAgencyTreatments } from './agency-treatments.js';
@@ -31,6 +32,7 @@ let dutyInstance = null;
 let certificatesInstance = null;
 let medicalRecordsInstance = null;
 let callReportsInstance = null;
+let emergencyInstance = null;
 let staffPhotosInstance = null;
 let staffExpensesInstance = null;
 let agencyTreatmentsInstance = null;
@@ -44,6 +46,7 @@ const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isA
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const callReports = () => (callReportsInstance ||= createCallReports({ json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
 const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), staffPhotoMap: (env) => staffPhotos().approvedMap(env), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
@@ -408,6 +411,8 @@ async function route(request, env) {
   // lékařské záznamy (vystavují lékaři od nastavené hodnosti, číst může každý zaměstnanec)
   const medicalRecordResponse = await medicalRecords().route(request, env, session, url);
   if (medicalRecordResponse) return medicalRecordResponse;
+  const emergencyResponse = await emergency().route(request, env, session, url);
+  if (emergencyResponse) return emergencyResponse;
   const callReportResponse = await callReports().route(request, env, session, url);
   if (callReportResponse) return callReportResponse;
   const patientsResponse = await callReports().patients(request, env, session, url);
@@ -1288,6 +1293,7 @@ async function listNotifications(env, session) {
     ).bind(session.sub, new Date().toISOString()).all(),
     announcementViewer(env, session),
   ]);
+  const emergencyAlert = await emergency().active(env);
   const announcements = (announcementRows || []).filter((row) => announcementVisibleTo(row, viewer)).slice(0, 10).map((row) => ({
     id: `${ANNOUNCEMENT_ID_PREFIX}${row.id}`, kind: 'announcement', message: row.message, link: null,
     read: Boolean(row.is_read), createdAt: row.created_at, expiresAt: row.expires_at, author: row.created_by_name || '',
@@ -1296,6 +1302,8 @@ async function listNotifications(env, session) {
   return json({
     ok: true,
     unreadCount: (unreadRow?.n || 0) + announcements.filter((entry) => !entry.read).length,
+    // a running mass-casualty alert: the red bar on every page
+    emergency: emergencyAlert ? { ...emergencyAlert, canEnd: emergencyAlert.createdById === String(session.sub) || isAdmin(session), canMarkFalse: isAdmin(session) } : null,
     entries: [
       ...announcements,
       ...results.map((row) => ({ id: row.id, kind: row.kind, message: row.message, link: row.link, read: Boolean(row.read), createdAt: row.created_at })),
@@ -7111,6 +7119,7 @@ const BOT_EVENTS = [
   { key: 'announcement_created', audience: 'channel', label: 'Nové oznámení', who: 'Když admin zveřejní oznámení (všem přijde i do zvonečku). Sem jdou i oznámení a nové předpisy oddělení — s označením role oddělení.' },
   { key: 'vehicle_defect', audience: 'channel', label: 'Nahlášená závada vozidla', who: 'Když někdo nahlásí závadu — označí jen roli vybranou tady (např. údržbáře), ne lidi, kteří auto mají. Opravu potvrdí tlačítkem „Opraveno“ přímo v Discordu ten, kdo tu roli má, nebo správce webu.' },
   { key: 'msu_request', audience: 'channel', label: 'Žádost o zkoušku MSU', who: 'Když si někdo zažádá o zkoušku MSU.' },
+  { key: 'emergency_alert', audience: 'channel', label: 'Hromadné neštěstí (poplach)', who: 'Když někdo vyhlásí poplach. Zpráva s tlačítkem „Jdu do služby“ — nastav kanál a roli, kterou má označit (např. všechny z EMS).' },
   { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
   { key: 'contract_expiring', audience: 'channel', label: 'Smlouva brzy končí', who: '7 dní před koncem platnosti smlouvy (v 9:00). Vyber kanál vedení.' },
   { key: 'contract_signed', audience: 'channel', label: 'Smlouva podepsána druhou stranou', who: 'Když druhá strana podepíše smlouvu přes odkaz.' },
@@ -7226,7 +7235,7 @@ async function botNotify(env, key, recipients, text, preloadedSettings, ping = n
       if (!ids.length) return;
       if (setting.target === 'dm') {
         // Each DM starts by mentioning the person it concerns.
-        await Promise.allSettled(ids.map((id) => sendDiscordDm(env, id, `<@${id}> ${text}`)));
+        await Promise.allSettled(ids.map((id) => sendDiscordDm(env, id, `<@${id}> ${text}`, components)));
         return;
       }
     }
@@ -10998,6 +11007,10 @@ async function handleDiscordInteraction(request, env) {
     return reply(await publicSite().meetingInteraction(env, interaction));
   }
   if ((interaction.type === 3 || interaction.type === 5) && duty().isDutyInteraction(customId)) return reply(await duty().interaction(env, interaction));
+  if (interaction.type === 3 && emergency().isEmergencyInteraction(customId)) {
+    if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
+    return reply(await emergency().interaction(env, interaction));
+  }
   // treatments of agencies and employee costs, recorded straight from Discord
   if ((interaction.type === 3 || interaction.type === 5) && discordLogging().isLogInteraction(customId)) return reply(await discordLogging().interaction(env, interaction));
   if (interaction.type === 3 && customId.startsWith(ROLE_BUTTON_PREFIX)) return reply(await roleButtonClick(env, interaction));

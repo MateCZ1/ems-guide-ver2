@@ -10125,6 +10125,164 @@
     link.click();
   }
 
+  // ---------- Hromadné neštěstí: SOS in the top bar, the red bar while an alert runs ----------
+  // Any employee raises it; it goes to the web (bell + this bar) and the Discord channel, both
+  // with "Jdu do služby", which clocks the person in. For the first 5 minutes every open
+  // intranet page (also one in the background) rings until the person clicks the alarm off.
+  let sosAlert = null;
+  let sosPollTimer = null;
+  const sosAckKey = 'ems-sos-ack';
+  const sosAcked = (id) => { try { return localStorage.getItem(sosAckKey) === id; } catch { return false; } };
+  const sosAck = (id) => { try { localStorage.setItem(sosAckKey, id); } catch { /* private window */ } };
+  // the alarm: a two-tone siren on repeat until it is clicked off or the 5 minutes run out
+  const sosAlarm = {
+    ctx: null, timer: null, stopAt: null, ringing: false, title: '',
+    audio() {
+      if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { this.ctx = null; } }
+      return this.ctx;
+    },
+    blocked() { return this.ringing && this.ctx?.state !== 'running'; },
+    beep() {
+      const ctx = this.audio();
+      if (!ctx || ctx.state !== 'running') return;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.09, ctx.currentTime + 0.05);
+      gain.gain.setValueAtTime(0.09, ctx.currentTime + 1.05);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.2);
+      osc.connect(gain).connect(ctx.destination);
+      for (let i = 0; i < 4; i += 1) osc.frequency.setValueAtTime(i % 2 ? 620 : 960, ctx.currentTime + i * 0.3);
+      osc.start();
+      osc.stop(ctx.currentTime + 1.25);
+    },
+    start(until) {
+      clearTimeout(this.stopAt);
+      this.stopAt = setTimeout(() => this.stop(), Math.max(0, Date.parse(until) - Date.now()));
+      if (this.ringing) return;
+      this.ringing = true;
+      // once the browser lets the sound play, the "click anywhere" hint goes away
+      this.audio()?.resume?.().then(() => { if (sosAlert) renderSosBar(sosAlert); }).catch(() => {});
+      this.beep();
+      this.timer = setInterval(() => {
+        this.beep();
+        document.title = document.title.startsWith('🚨') ? this.title : `🚨 POPLACH · ${this.title}`;
+      }, 1500);
+      this.title = document.title.replace(/^🚨 POPLACH · /, '');
+      document.body.classList.add('sos-ringing');
+    },
+    stop() {
+      clearInterval(this.timer);
+      clearTimeout(this.stopAt);
+      if (this.ringing && this.title) document.title = this.title;
+      this.ringing = false;
+      document.body.classList.remove('sos-ringing');
+      if (sosAlert) renderSosBar(sosAlert);
+    },
+  };
+  // browsers only play sound after the person has touched the page — the first click or key unlocks it
+  ['pointerdown', 'keydown'].forEach((type) => document.addEventListener(type, () => {
+    const ctx = sosAlarm.audio();
+    if (ctx && ctx.state !== 'running') ctx.resume().then(() => { if (sosAlarm.ringing) { sosAlarm.beep(); if (sosAlert) renderSosBar(sosAlert); } }).catch(() => {});
+  }, { capture: true }));
+
+  async function pollSos() {
+    try {
+      const response = await fetch('/api/emergency/active', { credentials: 'same-origin', cache: 'no-store' });
+      const result = await response.json();
+      if (response.ok && result.ok) renderSosBar(result.active || null);
+    } catch { /* next tick */ }
+  }
+  function startSosPoll() {
+    if (sosPollTimer || !state.userId) return;
+    pollSos();
+    sosPollTimer = setInterval(pollSos, 15000);
+  }
+  function renderSosBar(alertInfo) {
+    sosAlert = alertInfo;
+    const bar = $('#sosBar');
+    if (!bar) return;
+    document.body.classList.toggle('sos-active', Boolean(alertInfo));
+    if (!alertInfo) { sosAlarm.stop(); bar.hidden = true; bar.innerHTML = ''; return; }
+    // ring when it is new for this browser, within the first 5 minutes, and not raised by me
+    const shouldRing = Date.now() < Date.parse(alertInfo.alarmUntil) && !sosAcked(alertInfo.id) && alertInfo.createdById !== state.userId;
+    if (shouldRing && !sosAlarm.ringing) sosAlarm.start(alertInfo.alarmUntil);
+    if (!shouldRing && sosAlarm.ringing) { sosAlarm.stop(); return; }
+    const coming = alertInfo.responders.some((person) => person.id === state.userId);
+    const onDuty = Boolean(dutyCache?.open);
+    bar.hidden = false;
+    bar.classList.toggle('ringing', sosAlarm.ringing);
+    bar.innerHTML = `<span class="sos-bar-icon" aria-hidden="true">🚨</span>
+      <span class="sos-bar-text"><b>Hromadné neštěstí — potřebujeme co nejvíc lidí ve službě!</b><small>Vyhlásil/a ${escapeHtml(alertInfo.createdBy)} v ${escapeHtml(dutyClock(alertInfo.createdAt))} · podrobnosti v rádiu</small>
+      <small>${alertInfo.responders.length ? `Nastupují (${alertInfo.responders.length}): ${alertInfo.responders.map((person) => escapeHtml(person.name)).join(', ')}` : 'Zatím nikdo nenastoupil.'}</small>
+      ${sosAlarm.blocked() ? '<small class="sos-unmute">🔇 Prohlížeč zatím nepustil zvuk — klikni kamkoli na stránku a alarm se rozezní.</small>' : ''}</span>
+      <span class="sos-bar-actions">
+        ${sosAlarm.ringing ? '<button type="button" class="btn small sos-mute" data-sos="mute">🔕 Vypnout alarm</button>' : ''}
+        ${coming ? '<span class="sos-coming">✅ Jedeš</span>' : `<button type="button" class="btn small sos-go" data-sos="go">${onDuty ? 'Jedu na místo' : 'Jdu do služby'}</button>`}
+        ${alertInfo.canEnd ? '<button type="button" class="btn ghost small" data-sos="end">Ukončit poplach</button>' : ''}
+        ${alertInfo.canMarkFalse ? '<button type="button" class="btn ghost small" data-sos="false">Planý poplach</button>' : ''}
+      </span>`;
+  }
+  function openSosDialog() {
+    let dialog = $('#sosDialog');
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.id = 'sosDialog';
+      dialog.className = 'sos-dialog';
+      document.body.appendChild(dialog);
+    }
+    if (sosAlert) {
+      dialog.innerHTML = `<form method="dialog" class="sos-form"><h2>🚨 Poplach už běží</h2><p>Vyhlásil/a ${escapeHtml(sosAlert.createdBy)} v ${escapeHtml(dutyClock(sosAlert.createdAt))}. Všichni už dostali zprávu; přidej se tlačítkem v červené liště.</p><div class="ct-actions"><button class="btn primary">Rozumím</button></div></form>`;
+      dialog.showModal();
+      return;
+    }
+    dialog.innerHTML = `<form class="sos-form" id="sosForm" onsubmit="return false">
+      <h2>🚨 Vyhlásit hromadné neštěstí?</h2>
+      <p>Svolá <b>všechny zaměstnance</b>: na webu se všem rozezní alarm a ukáže červená lišta, na Discord jde zpráva do kanálu s označením. Použij jen při vyšším počtu zraněných, kdy nestačí lidi ve službě — planý poplach se řeší jako kázeňský přestupek.</p>
+      <p class="content-editor-error" id="sosError" role="alert" hidden></p>
+      <div class="ct-actions"><button type="button" class="btn ghost" id="sosCancel">Zrušit</button><button type="button" class="btn sos-confirm" id="sosSend">Ano, vyhlásit poplach</button></div>
+    </form>`;
+    dialog.showModal();
+    $('#sosSend', dialog).focus();
+    $('#sosCancel', dialog).onclick = () => dialog.close();
+    $('#sosSend', dialog).onclick = async (event) => {
+      const button = event.currentTarget;
+      const error = $('#sosError', dialog);
+      error.hidden = true;
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/emergency', {});
+        dialog.close();
+        showToast(`Poplach vyhlášen — upozorněno ${czechCount(result.pinged, 'člověk', 'lidé', 'lidí')}.`);
+        loadDuty();
+        loadNotifications();
+      } catch (err) { error.textContent = err.message; error.hidden = false; button.disabled = false; }
+    };
+  }
+  document.addEventListener('click', async (event) => {
+    if (event.target.closest('#sosBtn')) { openSosDialog(); return; }
+    const action = event.target.closest('[data-sos]');
+    if (!action || !sosAlert) return;
+    const kind = action.dataset.sos;
+    if (kind === 'mute') { sosAck(sosAlert.id); sosAlarm.stop(); return; }
+    if (kind !== 'go' && !confirm(kind === 'false' ? 'Označit jako planý poplach a ukončit ho?' : 'Ukončit poplach? Červená lišta zmizí všem a zpráva na Discordu se označí jako ukončená.')) return;
+    action.disabled = true;
+    try {
+      if (kind === 'go') {
+        sosAck(sosAlert.id);
+        sosAlarm.stop();
+        const result = await postJson('/api/emergency/respond', { id: sosAlert.id });
+        showToast(result.alreadyOnDuty ? 'Jedeš — podrobnosti v rádiu.' : 'Jsi ve službě — podrobnosti v rádiu.');
+        loadDuty();
+      } else {
+        await postJson('/api/emergency/end', { id: sosAlert.id, falseAlarm: kind === 'false' });
+        showToast('Poplach ukončen.');
+      }
+      loadNotifications();
+    } catch (error) { alert(error.message); action.disabled = false; }
+  });
+
   // ---------- zápis do služby: the top-bar button, Moje → Služby, Administrace → Služby ----------
   let dutyCache = null;
   let dutyStarted = false;
@@ -10155,6 +10313,7 @@
     if (!data?.member) { pill.hidden = true; return; }
     const open = data.open;
     pill.hidden = false;
+    if ($('#sosBtn')) $('#sosBtn').hidden = false;
     pill.classList.toggle('on', Boolean(open));
     pill.classList.toggle('check', Boolean(open?.checkPending));
     const minutes = open ? dutyElapsed(open.startedAt) : 0;
@@ -19455,6 +19614,7 @@
       }
       loadNotifications();
       startSessionHeartbeat();
+      startSosPoll();
     } catch {
       // Lokální verze bez Cloudflare Workeru panel jednoduše nezobrazí.
     }
@@ -19728,6 +19888,7 @@
       const result = await response.json();
       if (!result.ok) return;
       state.notifications = result.entries || [];
+      renderSosBar(result.emergency || null);
       const badge = $('#notificationsBadge');
       if (result.unreadCount > 0) {
         badge.hidden = false;
