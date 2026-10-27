@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-import { READER, ADMIN, makeEnv, login, call, discordFetch, notificationsOf } from './support/real-worker.mjs';
+import { READER, ADMIN, SUPER, makeEnv, login, call, discordFetch, notificationsOf } from './support/real-worker.mjs';
 
 const keysPromise = crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
 async function clicker(ctx) {
@@ -79,4 +79,33 @@ test('poplach: kdo není v seznamu zaměstnanců, ho nevyhlásí', async () => {
   const ctx = makeEnv();
   const outsider = await login(ctx, '777', READER);
   assert.equal((await call(ctx, outsider, 'POST', '/api/emergency', {})).status, 403);
+});
+
+test('poplach z Discordu: zpráva s tlačítkem Emergency ve vlastním kanálu (super admin) → potvrzení → vyhlášeno', async () => {
+  const ctx = makeEnv();
+  ctx.env.DISCORD_BOT_TOKEN = ctx.env.DISCORD_BOT_TOKEN || 'test-token';
+  ctx.db.prepare("INSERT INTO bot_settings (event_key, enabled, target, mention_role) VALUES ('emergency_alert', 1, '1500000000000000010', '1500000000000000070')").run();
+  const admin = await login(ctx, '100', ADMIN);
+  const sup = await login(ctx, '101', SUPER);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/emergency-panel', { channelId: '1500000000000000020' })).status, 403, 'jen super admin');
+  ctx.sent.length = 0;
+  const posted = await call(ctx, sup, 'POST', '/api/admin/emergency-panel', { channelId: '1500000000000000020' });
+  assert.equal(posted.status, 200, JSON.stringify(posted.body));
+  const panel = ctx.sent.find((m) => m.channel === '1500000000000000020');
+  assert.equal(panel.components[0].components[0].custom_id, 'sos:raise', 'vlastní zpráva jen s tlačítkem Emergency');
+  assert.equal(panel.components[0].components.length, 1);
+
+  const click = await clicker(ctx);
+  const ask = await click({ type: 3, member: { user: { id: '3' } }, data: { custom_id: 'sos:raise' } });
+  assert.equal(ask.data.flags, 64, 'potvrzení vidí jen ten, kdo kliknul');
+  assert.match(ask.data.content, /Vyhlásit hromadné neštěstí\?/);
+  assert.equal((await click({ type: 3, member: { user: { id: '3' } }, data: { custom_id: 'sos:cancel' } })).data.content, 'Zrušeno — poplach nebyl vyhlášen.');
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM emergency_alerts').get().n, 0);
+  ctx.sent.length = 0;
+  const done = await click({ type: 3, member: { user: { id: '3' } }, data: { custom_id: 'sos:confirm' } });
+  assert.match(done.data.content, /Poplach vyhlášen/);
+  assert.ok(ctx.sent.some((m) => m.channel === '1500000000000000010' && /HROMADNÉ NEŠTĚSTÍ/.test(m.content)), 'zpráva o poplachu jde do kanálu poplachů');
+  assert.ok(ctx.db.prepare("SELECT 1 FROM duty_shifts WHERE discord_id = '3' AND ended_at IS NULL").get(), 'kdo vyhlásil, je ve službě');
+  assert.ok(ctx.db.prepare("SELECT 1 FROM activity_log WHERE action = 'emergency.raise' AND actor_id = '3'").get(), 'zapsáno do logu');
+  assert.match((await click({ type: 3, member: { user: { id: '4' } }, data: { custom_id: 'sos:raise' } })).data.content, /Poplach už běží/);
 });

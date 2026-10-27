@@ -57,8 +57,90 @@ export function createEmergency(h) {
     return { ok: true, alreadyOnDuty: Boolean(started.open), responders: list.length };
   }
 
+  // raising an alert — the same from the web and from the Discord panel button
+  async function raise(env, actor, input = {}) {
+    const me = String(actor.id);
+    const member = await env.DB.prepare('SELECT tag, number, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(me).first();
+    if (!member && !actor.admin) return { error: 'Poplach vyhlašují zaměstnanci ze seznamu zaměstnanců.', status: 403 };
+    if (await h.activeSuspension(env, me)) return { error: 'Máš suspendaci — poplach vyhlásit nejde.', status: 403 };
+    const running = await active(env);
+    if (running) return { error: `Poplach už běží (vyhlásil/a ${running.createdBy}). Přidej se tlačítkem „Jdu do služby“.`, active: running, status: 409 };
+    if (!actor.admin) {
+      const recent = await env.DB.prepare('SELECT 1 FROM emergency_alerts WHERE created_by_id = ?1 AND created_at > ?2').bind(me, new Date(Date.now() - COOLDOWN_MINUTES * 60e3).toISOString()).first();
+      if (recent) return { error: `Poplach jsi vyhlásil/a před chvílí. Další můžeš za ${COOLDOWN_MINUTES} minut od toho minulého.`, status: 429 };
+    }
+    // no form: place and count are told on the radio (the columns stay for an optional note later)
+    const place = line(input.place, 120);
+    const injured = Math.max(0, Math.min(99, Math.round(Number(input.injured)) || 0));
+    const note = line(input.note, 300) || null;
+    const name = member ? `${member.tag}-${member.number} ${member.full_name}` : (actor.session?.displayName || 'Vedení');
+    const row = { id: crypto.randomUUID(), created_by_id: me, created_by_name: name, place, injured, note, created_at: nowIso(), responders: '[]' };
+    await env.DB.prepare('INSERT INTO emergency_alerts (id, created_by_id, created_by_name, place, injured, note, created_at, responders) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
+      .bind(row.id, row.created_by_id, row.created_by_name, row.place, row.injured, row.note, row.created_at, row.responders).run();
+    await h.logActivity(env, actor.session || { sub: me, displayName: name }, 'emergency.raise', name, { id: row.id, source: actor.session ? 'web' : 'discord' });
+
+    // whoever raised it is there already
+    if (member) await respond(env, row, me);
+    const { results: roster } = await env.DB.prepare('SELECT discord_id FROM roster_members WHERE active = 1').all();
+    const everyone = (roster || []).map((r) => String(r.discord_id)).filter((id) => id !== me);
+    const text = `🚨 Hromadné neštěstí (vyhlásil/a ${name}) — nastup do služby, jestli můžeš!`;
+    for (const id of everyone) await h.notify(env, id, 'emergency', text, '');
+    const posted = await h.botNotify(env, 'emergency_alert', [], headline(row), null, null, goButton(row.id));
+    if (posted?.messageId) {
+      await env.DB.prepare('UPDATE emergency_alerts SET channel_id = ?2, message_id = ?3 WHERE id = ?1').bind(row.id, posted.channelId, posted.messageId).run();
+      row.channel_id = posted.channelId; row.message_id = posted.messageId;
+      await refreshChannelMessage(env, row);
+    }
+    return { alert: view(row), pinged: everyone.length, discord: Boolean(posted?.messageId) };
+  }
+
+  // ---------- the Emergency message with its button, in a Discord channel the super admin picks ----------
+  async function panelRoute(request, env, session) {
+    if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Jen pro super admina.' }, 403);
+    if (!env.DB) return h.json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+    const found = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'emergency_panel'").first().catch(() => null);
+    let previous = null;
+    try { previous = JSON.parse(found?.value || 'null'); } catch { previous = null; }
+    const store = (panel) => env.DB.prepare(`INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('emergency_panel', ?1, ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(JSON.stringify(panel), nowIso(), session.displayName || null).run();
+    if (request.method === 'GET') return h.json({ ok: true, panel: previous });
+    const token = h.botToken(env);
+    const headers = { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' };
+    const api = 'https://discord.com/api/v10/channels';
+    if (request.method === 'DELETE') {
+      if (previous?.messageId && token) await fetch(`${api}/${previous.channelId}/messages/${previous.messageId}`, { method: 'DELETE', headers }).catch(() => null);
+      await store(null);
+      return h.json({ ok: true });
+    }
+    const input = await request.json().catch(() => ({}));
+    const channelId = String(input.channelId || '');
+    if (!/^\d{5,25}$/.test(channelId)) return h.json({ ok: false, error: 'Vyber kanál.' }, 400);
+    if (!token) return h.json({ ok: false, error: 'Discord bot není na serveru nastavený.' }, 400);
+    const message = {
+      content: '🚨 **Emergency — hromadné neštěstí**\nKdyž je zraněných víc, než zvládnou lidi ve službě, klikni na **Emergency**. Po potvrzení se všem na webu rozezní alarm a do kanálu poplachů přijde zpráva s tlačítkem „Jdu do služby“.\nPlaný poplach se řeší jako kázeňský přestupek.',
+      components: [{ type: 1, components: [raiseButton] }],
+      allowed_mentions: { parse: [] },
+    };
+    let response = previous?.messageId && previous.channelId === channelId
+      ? await fetch(`${api}/${channelId}/messages/${previous.messageId}`, { method: 'PATCH', headers, body: JSON.stringify(message) })
+      : null;
+    if (!response?.ok) {
+      response = await fetch(`${api}/${channelId}/messages`, { method: 'POST', headers, body: JSON.stringify(message) });
+      if (response.ok && previous?.messageId) await fetch(`${api}/${previous.channelId}/messages/${previous.messageId}`, { method: 'DELETE', headers }).catch(() => null);
+    }
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      return h.json({ ok: false, error: h.discordErrorText(response.status, error?.code) }, 400);
+    }
+    const panel = { channelId, messageId: String((await response.json())?.id || previous?.messageId || '') };
+    await store(panel);
+    await h.logActivity(env, session, 'emergency_panel.post', `Tlačítko Emergency v kanálu ${channelId}`, null);
+    return h.json({ ok: true, panel });
+  }
+
   async function route(request, env, session, url) {
     const p = url.pathname; const m = request.method;
+    if (p === '/api/admin/emergency-panel') return panelRoute(request, env, session);
     if (!p.startsWith('/api/emergency')) return null;
     if (!env.DB) return h.json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
     const input = m === 'GET' ? {} : await request.json().catch(() => ({}));
@@ -74,38 +156,9 @@ export function createEmergency(h) {
       return h.json({ ok: true, active: await active(env), recent: (results || []).map(view) });
     }
     if (p === '/api/emergency' && m === 'POST') {
-      const member = await env.DB.prepare('SELECT tag, number, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(me).first();
-      if (!member && !h.isAdmin(session)) return h.json({ ok: false, error: 'Poplach vyhlašují zaměstnanci ze seznamu zaměstnanců.' }, 403);
-      if (await h.activeSuspension(env, me)) return h.json({ ok: false, error: 'Máš suspendaci — poplach vyhlásit nejde.' }, 403);
-      const running = await active(env);
-      if (running) return h.json({ ok: false, error: `Poplach už běží (vyhlásil/a ${running.createdBy}). Přidej se tlačítkem „Jdu do služby“.`, active: running }, 409);
-      if (!h.isAdmin(session)) {
-        const recent = await env.DB.prepare('SELECT 1 FROM emergency_alerts WHERE created_by_id = ?1 AND created_at > ?2').bind(me, new Date(Date.now() - COOLDOWN_MINUTES * 60e3).toISOString()).first();
-        if (recent) return h.json({ ok: false, error: `Poplach jsi vyhlásil/a před chvílí. Další můžeš za ${COOLDOWN_MINUTES} minut od toho minulého.` }, 429);
-      }
-      // no form: place and count are told on the radio (the columns stay for an optional note later)
-      const place = line(input.place, 120);
-      const injured = Math.max(0, Math.min(99, Math.round(Number(input.injured)) || 0));
-      const note = line(input.note, 300) || null;
-      const name = member ? `${member.tag}-${member.number} ${member.full_name}` : (session.displayName || 'Vedení');
-      const row = { id: crypto.randomUUID(), created_by_id: me, created_by_name: name, place, injured, note, created_at: nowIso(), responders: '[]' };
-      await env.DB.prepare('INSERT INTO emergency_alerts (id, created_by_id, created_by_name, place, injured, note, created_at, responders) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
-        .bind(row.id, row.created_by_id, row.created_by_name, row.place, row.injured, row.note, row.created_at, row.responders).run();
-      await h.logActivity(env, session, 'emergency.raise', name, { id: row.id });
-
-      // whoever raised it is there already
-      if (member) await respond(env, row, me);
-      const { results: roster } = await env.DB.prepare('SELECT discord_id FROM roster_members WHERE active = 1').all();
-      const everyone = (roster || []).map((r) => String(r.discord_id)).filter((id) => id !== me);
-      const text = `🚨 Hromadné neštěstí (vyhlásil/a ${name}) — nastup do služby, jestli můžeš!`;
-      for (const id of everyone) await h.notify(env, id, 'emergency', text, '');
-      const posted = await h.botNotify(env, 'emergency_alert', [], headline(row), null, null, goButton(row.id));
-      if (posted?.messageId) {
-        await env.DB.prepare('UPDATE emergency_alerts SET channel_id = ?2, message_id = ?3 WHERE id = ?1').bind(row.id, posted.channelId, posted.messageId).run();
-        row.channel_id = posted.channelId; row.message_id = posted.messageId;
-        await refreshChannelMessage(env, row);
-      }
-      return h.json({ ok: true, alert: view(row), pinged: everyone.length, discord: Boolean(posted?.messageId) });
+      const result = await raise(env, { id: me, admin: h.isAdmin(session), session }, input);
+      if (result.error) return h.json({ ok: false, error: result.error, active: result.active }, result.status);
+      return h.json({ ok: true, ...result });
     }
     if (p === '/api/emergency/respond' && m === 'POST') {
       const row = await activeRow(env);
@@ -129,12 +182,28 @@ export function createEmergency(h) {
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
-  // the "Jdu do služby" button under the channel message
+  // Discord: "Emergency" in its own message (asks first, only the clicker sees it),
+  // and "Jdu do služby" under the alert in the alert channel
+  const raiseButton = { type: 2, style: 4, label: 'Emergency', emoji: { name: '🚨' }, custom_id: `${PREFIX}raise` };
   async function interaction(env, data) {
     const userId = String(data.member?.user?.id || data.user?.id || '');
     const whisper = (content) => ({ type: 4, data: { content, flags: 64 } });
+    const update = (content) => ({ type: 7, data: { content, components: [] } });
     const [, action, id] = String(data.data?.custom_id || '').split(':');
-    if (action !== 'go' || !userId) return whisper('Tohle tlačítko už nefunguje.');
+    if (!userId) return whisper('Tohle tlačítko už nefunguje.');
+    if (action === 'raise') {
+      const running = await active(env);
+      if (running) return whisper(`🚨 Poplach už běží (vyhlásil/a ${running.createdBy}). Přidej se tlačítkem „Jdu do služby“ ve zprávě o poplachu.`);
+      return { type: 4, data: { flags: 64, content: '🚨 **Vyhlásit hromadné neštěstí?**\nSvolá všechny zaměstnance: na webu se rozezní alarm a do kanálu přijde zpráva s označením. Použij jen při vyšším počtu zraněných — planý poplach se řeší jako kázeňský přestupek.',
+        components: [{ type: 1, components: [{ type: 2, style: 4, label: 'Ano, vyhlásit poplach', custom_id: `${PREFIX}confirm` }, { type: 2, style: 2, label: 'Zrušit', custom_id: `${PREFIX}cancel` }] }] } };
+    }
+    if (action === 'cancel') return update('Zrušeno — poplach nebyl vyhlášen.');
+    if (action === 'confirm') {
+      const result = await raise(env, { id: userId, admin: false }, {});
+      if (result.error) return update(`⚠️ ${result.error}`);
+      return update(`🚨 **Poplach vyhlášen.** Upozorněno ${result.pinged} lidí na webu${result.discord ? ' a v kanálu' : ''}. Jsi zapsaný/á ve službě.`);
+    }
+    if (action !== 'go') return whisper('Tohle tlačítko už nefunguje.');
     const row = await activeRow(env);
     if (!row || row.id !== id) return whisper('⏹️ Tenhle poplach už skončil. Díky!');
     const result = await respond(env, row, userId);

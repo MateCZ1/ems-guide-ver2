@@ -1360,7 +1360,8 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 .sos-bar .btn.sos-mute { background: #111827; color: #fff; border: 0; font-weight: 800; }
 .sos-unmute { color: #fff !important; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { body.sos-active .sos-btn, .sos-bar-icon, .sos-bar.ringing { animation: none; } }
-@media (max-width: 760px) { .sos-btn span { display: none; } .sos-btn { padding: 0 11px; } }
+/* narrower screens: the icon only (the title still says what it is), so the top bar stays on one row */
+@media (max-width: 1080px) { .sos-btn span { display: none; } .sos-btn { padding: 0 11px; } }
 
 /* Monitor: poplach jako široký pruh nahoře (monitor překrývá stránku i její lištu) */
 .mon-sos { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "icon main crew" "icon names crew"; align-items: center; gap: 6px 22px; padding: 18px 26px; border-radius: 26px; color: #fff;

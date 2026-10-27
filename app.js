@@ -11796,6 +11796,37 @@
     });
   }
 
+  // Nastavení → Discord: the message with the Emergency button, in its own channel
+  async function renderEmergencyPanelSetting(host) {
+    host.innerHTML = '<h2>Tlačítko Emergency (hromadné neštěstí)</h2><div class="nr-role-body"><p class="bot-group-note">Načítám…</p></div>';
+    const body = $('.nr-role-body', host);
+    let panel = null;
+    try { panel = (await fetchJson('/api/admin/emergency-panel')).panel; } catch (error) { body.innerHTML = `<p class="bot-group-note">${escapeHtml(error.message)}</p>`; return; }
+    const channels = botSettingsCache?.channels || [];
+    let lastCategory = null;
+    const options = channels.map((channel) => {
+      const head = channel.category !== lastCategory ? `${lastCategory !== null ? '</optgroup>' : ''}<optgroup label="${escapeHtml(channel.category || 'Bez kategorie')}">` : '';
+      lastCategory = channel.category;
+      return `${head}<option value="${escapeHtml(channel.id)}"${channel.id === panel?.channelId ? ' selected' : ''}>#${escapeHtml(channel.name)}</option>`;
+    }).join('') + (channels.length ? '</optgroup>' : '');
+    body.innerHTML = `<p class="bot-group-note">Zpráva s červeným tlačítkem <b>🚨 Emergency</b>. Kdo na něj klikne, potvrdí (vidí jen on) a poplach se vyhlásí stejně jako tlačítkem Emergency na webu. Samotná zpráva o poplachu s „Jdu do služby“ jde do kanálu, který máš výš u „Hromadné neštěstí (poplach)“.</p>
+      <div class="bot-server-row">
+        <select id="emergencyPanelChannel" class="bot-setting-target" aria-label="Kanál pro tlačítko Emergency"><option value="">— vyber kanál —</option>${options}</select>
+        <span class="log-panel-actions"><button type="button" class="btn primary small" id="emergencyPanelSend">${panel?.messageId ? 'Upravit / přesunout zprávu' : 'Poslat zprávu s tlačítkem'}</button>${panel?.messageId ? '<button type="button" class="btn ghost small danger" id="emergencyPanelDelete">Smazat zprávu</button>' : ''}</span>
+      </div>
+      ${panel?.messageId ? '<p class="bot-group-note log-panel-state">✅ Tlačítko je na Discordu.</p>' : ''}`;
+    $('#emergencyPanelSend', body).onclick = async (event) => {
+      const pendingButton = event.currentTarget;
+      if (!$('#emergencyPanelChannel', body).value) { alert('Vyber kanál.'); return; }
+      pendingButton.disabled = true;
+      try { await postJson('/api/admin/emergency-panel', { channelId: $('#emergencyPanelChannel', body).value }); showToast('Tlačítko Emergency je na Discordu.'); renderEmergencyPanelSetting(host); } catch (error) { alert(error.message); pendingButton.disabled = false; }
+    };
+    $('#emergencyPanelDelete', body)?.addEventListener('click', async () => {
+      if (!confirm('Smazat zprávu s tlačítkem Emergency z Discordu?')) return;
+      try { await postJson('/api/admin/emergency-panel', {}, 'DELETE'); showToast('Zpráva smazána.'); renderEmergencyPanelSetting(host); } catch (error) { alert(error.message); }
+    });
+  }
+
   // Nastavení → Discord: which Discord role makes someone an editor (super admin)
   async function renderNewsEditorRoleSetting(host) {
     host.innerHTML = '<h2>Redaktoři aktualit</h2><div class="nr-role-body"><p class="bot-group-note">Načítám…</p></div>';
@@ -12093,6 +12124,10 @@
         logBox.className = 'bot-settings-group';
         ($('.bot-settings') || $('#adminList')).appendChild(logBox);
         renderLogPanelSetting(logBox);
+        const emergencyBox = document.createElement('section');
+        emergencyBox.className = 'bot-settings-group';
+        ($('.bot-settings') || $('#adminList')).appendChild(emergencyBox);
+        renderEmergencyPanelSetting(emergencyBox);
         const editorsBox = document.createElement('section');
         editorsBox.className = 'bot-settings-group';
         ($('.bot-settings') || $('#adminList')).appendChild(editorsBox);
