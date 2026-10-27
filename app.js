@@ -10206,7 +10206,7 @@
     const bar = $('#sosBar');
     if (!bar) return;
     document.body.classList.toggle('sos-active', Boolean(alertInfo));
-    if (!alertInfo) { sosAlarm.stop(); bar.hidden = true; bar.innerHTML = ''; return; }
+    if (!alertInfo) { sosAlarm.stop(); bar.hidden = true; bar.innerHTML = ''; renderMonitorSos(); return; }
     // ring when it is new for this browser, within the first 5 minutes, and not raised by me
     const shouldRing = Date.now() < Date.parse(alertInfo.alarmUntil) && !sosAcked(alertInfo.id) && alertInfo.createdById !== state.userId;
     if (shouldRing && !sosAlarm.ringing) sosAlarm.start(alertInfo.alarmUntil);
@@ -10225,6 +10225,25 @@
         ${alertInfo.canEnd ? '<button type="button" class="btn ghost small" data-sos="end">Ukončit poplach</button>' : ''}
         ${alertInfo.canMarkFalse ? '<button type="button" class="btn ghost small" data-sos="false">Planý poplach</button>' : ''}
       </span>`;
+    renderMonitorSos();
+  }
+  // the same alert as a wide band at the top of the Monitor (which covers the page and its bar)
+  function renderMonitorSos() {
+    const band = $('#monSos');
+    if (!band) return;
+    const alertInfo = sosAlert;
+    band.hidden = !alertInfo;
+    band.classList.toggle('ringing', Boolean(alertInfo) && sosAlarm.ringing);
+    if (!alertInfo) { band.innerHTML = ''; return; }
+    band.innerHTML = `<span class="mon-sos-icon" aria-hidden="true">🚨</span>
+      <div class="mon-sos-main"><b>Hromadné neštěstí</b><span>Vyhlásil/a ${escapeHtml(alertInfo.createdBy)} v ${escapeHtml(dutyClock(alertInfo.createdAt))} · běží <em data-since="${escapeHtml(alertInfo.createdAt)}"></em> · podrobnosti v rádiu</span>
+        ${sosAlarm.blocked() ? '<small>🔇 Klikni kamkoli na monitor, ať je alarm slyšet.</small>' : ''}</div>
+      <div class="mon-sos-crew"><span>Nastupují</span><b>${alertInfo.responders.length}</b></div>
+      <div class="mon-sos-names">${alertInfo.responders.map((person) => `<i>${escapeHtml(person.name)}</i>`).join('') || '<small>Zatím nikdo</small>'}</div>
+      ${sosAlarm.ringing ? '<button type="button" class="mon-sos-mute" data-sos="mute">🔕 Vypnout alarm</button>' : ''}`;
+    // the monitor's own clock tick fills in the "running for" time
+    const since = $('[data-since]', band);
+    if (since) { const m = Math.max(0, Math.floor((Date.now() - Date.parse(alertInfo.createdAt)) / 60000)); since.textContent = `${m} min`; }
   }
   function openSosDialog() {
     let dialog = $('#sosDialog');
@@ -16809,8 +16828,10 @@
         <div class="mon-clock" id="monClock">--:--:--</div>
         <div class="mon-tools"><span id="monDate"></span><button type="button" id="monFull" title="Celá obrazovka">⛶</button><button type="button" id="monClose" title="Zavřít monitor">✕</button></div>
       </header>
+      <div class="mon-sos" id="monSos" role="alert" hidden></div>
       <div class="mon-body" id="monBody"><p class="mon-empty">Načítám…</p></div>`;
     document.body.appendChild(view);
+    renderMonitorSos();
     document.body.classList.add('monitor-open');
     $('#monClose').onclick = () => { closeMonitor(); location.hash = 'admin/overview'; };
     $('#monFull').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else view.requestFullscreen?.().catch(() => {}); };

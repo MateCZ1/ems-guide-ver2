@@ -1361,3 +1361,24 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 .sos-unmute { color: #fff !important; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { body.sos-active .sos-btn, .sos-bar-icon, .sos-bar.ringing { animation: none; } }
 @media (max-width: 760px) { .sos-btn span { display: none; } .sos-btn { padding: 0 11px; } }
+
+/* Monitor: poplach jako široký pruh nahoře (monitor překrývá stránku i její lištu) */
+.mon-sos { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "icon main crew" "icon names crew"; align-items: center; gap: 6px 22px; padding: 18px 26px; border-radius: 26px; color: #fff;
+  background: linear-gradient(135deg, #e11d48, #9f1239); box-shadow: 0 18px 48px rgba(190, 18, 60, .45); }
+.mon-sos[hidden] { display: none; }
+.mon-sos.ringing { animation: sos-flash 1.5s ease-in-out infinite; }
+.mon-sos-icon { grid-area: icon; font-size: clamp(34px, 4vw, 54px); animation: sos-blink 1s steps(2, start) infinite; }
+.mon-sos-main { grid-area: main; display: grid; gap: 4px; min-width: 0; }
+.mon-sos-main b { font-size: clamp(24px, 3vw, 40px); font-weight: 800; letter-spacing: .01em; text-transform: uppercase; line-height: 1.05; }
+.mon-sos-main span, .mon-sos-main small { color: rgba(255, 255, 255, .88); font-size: clamp(14px, 1.3vw, 18px); }
+.mon-sos-main small { font-weight: 700; color: #fff; }
+.mon-sos-main em { font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mon-sos-crew { grid-area: crew; display: grid; justify-items: center; padding: 10px 22px; border-radius: 20px; background: rgba(255, 255, 255, .14); }
+.mon-sos-crew span { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: rgba(255, 255, 255, .85); }
+.mon-sos-crew b { font-size: clamp(34px, 4vw, 56px); line-height: 1; font-variant-numeric: tabular-nums; }
+.mon-sos-names { grid-area: names; display: flex; flex-wrap: wrap; gap: 6px; }
+.mon-sos-names i { padding: 4px 12px; border-radius: 999px; background: rgba(255, 255, 255, .18); font-style: normal; font-weight: 650; font-size: 14px; }
+.mon-sos-names small { color: rgba(255, 255, 255, .8); }
+.mon-sos-mute { grid-column: 1 / -1; justify-self: start; padding: 8px 16px; border: 0; border-radius: 999px; background: #111827; color: #fff; font: 800 14px var(--g-rounded, inherit); cursor: pointer; }
+@media (max-width: 760px) { .mon-sos { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "icon main" "names names" "crew crew"; } }
+@media (prefers-reduced-motion: reduce) { .mon-sos.ringing, .mon-sos-icon { animation: none; } }
