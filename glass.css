@@ -1383,3 +1383,33 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 .mon-sos-mute { grid-column: 1 / -1; justify-self: start; padding: 8px 16px; border: 0; border-radius: 999px; background: #111827; color: #fff; font: 800 14px var(--g-rounded, inherit); cursor: pointer; }
 @media (max-width: 760px) { .mon-sos { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "icon main" "names names" "crew crew"; } }
 @media (prefers-reduced-motion: reduce) { .mon-sos.ringing, .mon-sos-icon { animation: none; } }
+
+/* Léky na výjezdu: built from the price list's pieces (sections, rows, the side panel) */
+.meds-q { grid-template-columns: minmax(130px, 170px) minmax(0, 1fr); }
+.meds-q .pricing-item-copy b { display: flex; align-items: center; gap: 8px; }
+.meds-q .cr-seg { justify-content: flex-start; }
+.meds-vitals { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; }
+.meds-vitals .invoice-field input { width: 100%; }
+@media (max-width: 640px) { .meds-q { grid-template-columns: 1fr; } .meds-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.meds-note { margin: 2px 2px 0; color: var(--subtle, var(--muted)); font-size: 12px; line-height: 1.5; }
+#medsResult .edit-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.meds-panel { max-height: calc(100vh - 110px); overflow-y: auto; }
+.meds-recos { display: grid; }
+.meds-reco { display: grid; gap: 4px; padding: 12px 0; border-top: 1px solid var(--line); }
+.meds-reco:first-child { padding-top: 0; border-top: 0; }
+.meds-reco-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.meds-reco-head b { font-size: 15px; }
+.meds-reco-head span { color: var(--accent); font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meds-reco > small { color: var(--subtle); font-size: 12px; }
+.meds-reco p { margin: 0; font-size: 13px; line-height: 1.45; }
+.meds-muted { color: var(--muted); }
+.meds-contra { color: #f87171 !important; }
+.meds-caution { color: var(--amber, #d97706); }
+.meds-care b { font-size: 13px; }
+.meds-care ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.meds-care li { display: grid; gap: 1px; }
+.meds-care li small { color: var(--subtle); font-size: 11.5px; }
+.meds-all-head { margin-top: 28px; }
+.meds-group { display: grid; gap: 6px; }
+.meds-item { grid-template-columns: minmax(0, 1fr) auto; }
+.meds-item .pricing-item-price { color: var(--accent); }

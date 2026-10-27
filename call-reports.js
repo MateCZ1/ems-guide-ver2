@@ -77,6 +77,15 @@ export function createCallReports(h) {
     const occurredAt = DATETIME_RE.test(String(input.occurredAt || '')) ? input.occurredAt : '';
     if (strict && !occurredAt) return { error: 'Vyplň datum a čas výjezdu.' };
     const answers = cleanAnswers(input.answers);
+    // drugs are given (and recorded) by Paramedic and above; for EMT / Advanced EMT the
+    // record keeps whatever drugs it already had (e.g. a Paramedic wrote them) and adds none
+    if (h.canMeds && !(await h.canMeds(env, session))) {
+      const prior = input.id ? await env.DB.prepare('SELECT answers_json FROM call_reports WHERE id = ?1').bind(String(input.id)).first() : null;
+      let before = {};
+      try { before = JSON.parse(prior?.answers_json || '{}') || {}; } catch { before = {}; }
+      answers.meds = Array.isArray(before.meds) ? before.meds : [];
+      answers.medsOther = typeof before.medsOther === 'string' ? before.medsOther : '';
+    }
     if (strict && !answers.reason) return { error: 'Vyber, proč se jelo.' };
     if (strict && !answers.outcome) return { error: 'Vyber, jak výjezd skončil.' };
     const description = text(input.description, 4000) || B.describe({ ...answers, sex, location, occurredAt });

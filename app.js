@@ -2778,131 +2778,133 @@
       `).join('')}</div>`;
   }
 
-  // Reuses the dosing figures already published in the "acute/leky-rychla-reference"
-  // topic, just reorganized by clinical indication instead of one flat table, and
-  // with per-kg entries computed live against an entered patient weight and capped
-  // at the per-dose maximum common in US EMS protocols (`cap`). Hypotension/
-  // hypertension deliberately have no drug where the site's own content doesn't
-  // document a field-scope one — a guidance note instead of inventing a dose.
-  const MEDICATION_CATEGORIES = [
-    {
-      key: 'arrest', icon: '💔', title: 'Zástava srdce',
-      drugs: [
-        { name: 'Adrenalin (ředěný 1:10 000)', dose: '1 mg IV/IO každé 3–5 min', indication: 'Zástava srdce (všechny rytmy)' },
-        { name: 'Amiodaron', dose: '300 mg IV bolus (+ záloha 150 mg)', indication: 'Fibrilace komor / bezpulzová KT po 3. výboji', caution: 'Prodloužené QT, bradykardie' },
-      ],
-    },
-    {
-      key: 'bradycardia', icon: '🐢', title: 'Pomalý tep (bradykardie)',
-      drugs: [
-        { name: 'Atropin', dose: '0,5 mg IV; maximum 3 mg', indication: 'Symptomatická bradykardie' },
-      ],
-    },
-    {
-      key: 'hypotension', icon: '📉', title: 'Nízký tlak / šok',
-      drugs: [
-        { name: 'Tekutinový bolus (krystaloidy)', dose: '250–500 ml IV, dle odpovědi', indication: 'Hypotenze, hypovolemický šok', caution: 'Opatrně u srdečního selhání a plicního edému' },
-      ],
-      note: 'Vazopresory (např. noradrenalin) patří do kompetencí ALS/nemocnice, ne do běžné terénní výbavy.',
-    },
-    {
-      key: 'hypertension', icon: '📈', title: 'Vysoký tlak',
-      drugs: [],
-      note: 'V terénu se hypertenze obvykle farmakologicky neřeší — sleduj, zajisti klid a transportuj. Léčba patří na urgentní příjem.',
-    },
-    {
-      key: 'anaphylaxis', icon: '🤧', title: 'Těžká alergická reakce',
-      drugs: [
-        { name: 'Adrenalin (silný 1:1 000)', dose: '0,3–0,5 mg IM na stehno', indication: 'Anafylaxe' },
-      ],
-    },
-    {
-      key: 'pain', icon: '🩹', title: 'Tlumení bolesti',
-      drugs: [
-        { name: 'Morfin', dose: '2–5 mg IV titrací', indication: 'Silná bolest', caution: 'TK pod 90; útlum dýchání' },
-        { name: 'Fentanyl (IV)', dose: '25–100 mcg IV', indication: 'Silná bolest; příprava před intubací', caution: 'Útlum dýchání — mít BVM připravený' },
-        { name: 'Fentanyl (nosem)', dose: '2 mcg/kg IN; max 100 mcg na dávku', weightBased: { min: 2, max: 2, unit: 'mcg', cap: 100 }, indication: 'Silná bolest bez žilního vstupu', caution: 'Útlum dýchání — mít BVM připravený' },
-        { name: 'Ketamin (analgetická dávka)', dose: '0,1–0,3 mg/kg IV; max 30 mg na dávku', weightBased: { min: 0.1, max: 0.3, unit: 'mg', cap: 30 }, indication: 'Analgezie', caution: 'Výrazná hypertenze' },
-      ],
-    },
-    {
-      key: 'sedation', icon: '😴', title: 'Sedace / uspání',
-      drugs: [
-        { name: 'Midazolam (Versed)', dose: '2–10 mg IV/IM; 10 mg nosem', indication: 'Sedace; záchvaty', caution: 'Těžká porucha dýchání' },
-        { name: 'Ketamin (sedační / intubační dávka)', dose: '1–2 mg/kg IV; max 200 mg', weightBased: { min: 1, max: 2, unit: 'mg', cap: 200 }, indication: 'Sedace, intubace', caution: 'Výrazná hypertenze' },
-      ],
-    },
-    {
-      key: 'seizure', icon: '⚡', title: 'Křeče',
-      drugs: [
-        { name: 'Midazolam (Versed)', dose: '2–10 mg IV/IM; 10 mg nosem', indication: 'Aktivní záchvat', caution: 'Těžká porucha dýchání' },
-      ],
-    },
-    {
-      key: 'opioid', icon: '🚫', title: 'Opioidní předávkování',
-      drugs: [
-        { name: 'Naloxon (Narcan)', dose: '0,4–2 mg IV/IM/IN; opakovat dle odpovědi', indication: 'Opioidní předávkování', caution: 'Opatrně u závislých — může vyvolat abstinenční syndrom' },
-      ],
-    },
-    {
-      key: 'hypoglycemia', icon: '🍬', title: 'Hypoglykémie',
-      drugs: [
-        { name: 'Dextróza 50 %', dose: '25 g IV (50 ml 50% roztoku)', indication: 'Glykémie pod 60 mg/dL, porucha vědomí', caution: 'Ověř funkční žilní vstup — mimo žílu poškozuje tkáň' },
-      ],
-    },
-    {
-      key: 'fever', icon: '🌡️', title: 'Horečka',
-      drugs: [
-        { name: 'Paracetamol', dose: '1 g IV nebo PO', indication: 'Horečka nad 38,5 °C', caution: 'Jaterní poškození' },
-      ],
-    },
-  ];
-
-  function renderMedications() {
-    document.title = 'Dávkování léků · EMS Internal System';
-    $('#specialView').innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>Znalosti a výcvik</div><h1>Dávkování léků</h1><p>Základní dávkovací karty podle indikace. Zadej váhu pacienta a dávky počítané na kilogram se dopočítají samy.</p></header>
-      <div class="med-weight-card">
-        <label for="medWeightInput">Váha pacienta (kg)</label>
-        <input type="number" id="medWeightInput" min="1" max="300" inputmode="numeric" placeholder="např. 80" value="${state.medWeight || ''}">
-        <p class="med-weight-error" id="medWeightError" hidden>Zadej váhu mezi 1 a 300 kg.</p>
-      </div>
-      <div id="medCategories">${MEDICATION_CATEGORIES.map(medCategoryHtml).join('')}</div>
-      <p class="disclaimer-note"><span aria-hidden="true">🎭</span> <b>Materiál pro roleplay</b> — ${escapeHtml(data.disclaimer)}</p>`;
-    $('#medWeightInput').oninput = (event) => {
-      const raw = event.target.value;
-      const value = Number(raw);
-      const valid = value >= 1 && value <= 300;
-      state.medWeight = valid ? value : null;
-      $('#medWeightError').hidden = raw === '' || valid;
-      $('#medCategories').innerHTML = MEDICATION_CATEGORIES.map(medCategoryHtml).join('');
-    };
-  }
-
-  function medCategoryHtml(category) {
-    return `<section class="med-category">
-      <h2>${category.icon} ${escapeHtml(category.title)}</h2>
-      ${category.note ? `<p class="med-category-note">${escapeHtml(category.note)}</p>` : ''}
-      ${category.drugs.length ? `<div class="med-card-grid">${category.drugs.map(medCardHtml).join('')}</div>` : ''}
-    </section>`;
-  }
-
-  function medCardHtml(drug) {
-    let computed = '';
-    if (drug.weightBased && state.medWeight) {
-      const { min, max, unit, cap } = drug.weightBased;
-      const limit = (dose) => (cap ? Math.min(dose, cap) : dose);
-      const lo = Math.round(limit(min * state.medWeight) * 10) / 10;
-      const hi = Math.round(limit(max * state.medWeight) * 10) / 10;
-      const capped = cap && max * state.medWeight > cap;
-      computed = `<span class="med-computed">pro ${state.medWeight} kg → <b>${lo === hi ? lo : `${lo}–${hi}`} ${unit}</b>${capped ? ` <span class="med-cap">(omezeno na max. ${cap} ${unit})</span>` : ''}</span>`;
+  // Léky na výjezdu: the crew picks what the patient has (the same reason + XABCDE as the
+  // call report) and the same rules as the call report (call-report-builder.js recommend())
+  // say which drugs and why; the doses come from the server (field-meds.js), which gives
+  // them to Paramedic and above only — EMT and Advanced EMT may not give drugs.
+  let medsData = null;
+  const medsInput = { reason: '', survey: {}, vitals: {}, weight: '', nausea: false };
+  async function renderMedications() {
+    document.title = 'Léky na výjezdu · EMS Internal System';
+    const view = $('#specialView');
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>V terénu</div><h1>Léky na výjezdu</h1><p>Vyber, co pacientovi je — systém podle stejných pravidel jako zápis výjezdu doporučí lék a spočítá dávku.</p><p class="special-note">Jen pro výjezdy (ne pro operace). Léky podává Paramedic a vyšší pozice.</p></header>
+      <div id="medsBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
+    if (!medsData) {
+      try { medsData = await fetchJson('/api/meds'); } catch (error) {
+        $('#medsBody').innerHTML = `<div class="empty-card"><b>🔒 Léky smí podávat jen Paramedic a vyšší pozice.</b><br>EMT a Advanced EMT léky nepodávají — při výjezdu zavolej Paramedica nebo lékaře.</div>`;
+        return;
+      }
     }
-    return `<article class="med-card">
-      <b class="med-name">${escapeHtml(drug.name)}</b>
-      <p class="med-dose">${escapeHtml(drug.dose)}${computed}</p>
-      <p class="med-indication"><b>Indikace:</b> ${escapeHtml(drug.indication)}</p>
-      ${drug.caution ? `<p class="med-caution">⚠️ ${escapeHtml(drug.caution)}</p>` : ''}
-    </article>`;
+    drawMeds();
+  }
+  function medsAnswers() {
+    const vitals = { ...medsInput.vitals };
+    return { reason: medsInput.reason, survey: medsInput.survey, vitals, injuries: [], care: [] };
+  }
+  // the dose for this patient, from the weight when the card says how
+  function medsDose(med) {
+    const kg = Number(String(medsInput.weight).replace(',', '.'));
+    const weight = kg >= 1 && kg <= 300 ? kg : null;
+    const round = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
+    const fmt = (n) => String(round(n)).replace('.', ',');
+    if (weight && med.perKg) {
+      const { min, max, unit, cap } = med.perKg;
+      const lo = Math.min(min * weight, cap || Infinity);
+      const hi = Math.min(max * weight, cap || Infinity);
+      const capped = cap && max * weight > cap;
+      return { big: `${lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`} ${unit}`, small: `${med.dose}${capped ? ` · omezeno na nejvýš ${fmt(cap)} ${unit} na dávku` : ''}` };
+    }
+    if (weight && med.byWeight) {
+      const hit = med.byWeight.find(([from]) => weight > from) || med.byWeight[med.byWeight.length - 1];
+      return { big: hit[1], small: med.dose };
+    }
+    return { big: '', small: med.dose };
+  }
+  // one drug as a price-list row: name and how to give it, the dose for this patient on the right
+  function medsRow(med) {
+    const dose = medsDose(med);
+    return `<div class="pricing-item meds-item">
+      <div class="pricing-item-copy"><b>${escapeHtml(med.name)}</b><small>${escapeHtml(med.route)} · ${escapeHtml(dose.small)}</small>${(med.contra || []).length ? `<small class="meds-contra">Nepodávat: ${med.contra.map(escapeHtml).join(' · ')}</small>` : ''}</div>
+      <span class="pricing-item-price">${escapeHtml(dose.big)}</span>
+    </div>`;
+  }
+  // a recommended drug in the side panel: the dose, why, and what to watch
+  function medsReco(med, why) {
+    const dose = medsDose(med);
+    return `<div class="meds-reco">
+      <div class="meds-reco-head"><b>${escapeHtml(med.name)}</b>${dose.big ? `<span>${escapeHtml(dose.big)}</span>` : ''}</div>
+      <small>${escapeHtml(med.route)} · ${escapeHtml(dose.small)}</small>
+      <p><b>Proč:</b> ${escapeHtml(why)}</p>
+      ${med.repeat ? `<p class="meds-muted">${escapeHtml(med.repeat)}</p>` : ''}
+      ${(med.contra || []).length ? `<p class="meds-contra">Nepodávat: ${med.contra.map(escapeHtml).join(' · ')}</p>` : ''}
+      ${(med.caution || []).map((text) => `<p class="meds-caution">${escapeHtml(text)}</p>`).join('')}
+    </div>`;
+  }
+  function drawMeds() {
+    const B = window.EMS_CALL_BUILDER;
+    const body = $('#medsBody');
+    if (!body || !B) return;
+    const seg = (name, options, value) => `<div class="cr-seg" role="group" data-meds-seg="${name}">${options.map(([key, label]) => `<button type="button" class="cr-opt" data-value="${escapeHtml(key)}" aria-pressed="${key === value}">${escapeHtml(label)}</button>`).join('')}</div>`;
+    const vital = (key, label, sample) => `<label class="invoice-field"><span>${escapeHtml(label)}</span><input data-meds-vital="${key}" maxlength="12" inputmode="decimal" placeholder="${escapeHtml(sample)}" value="${escapeHtml(key === 'weight' ? medsInput.weight : medsInput.vitals[key] || '')}"></label>`;
+    body.innerHTML = `<div class="pricing-layout">
+      <div class="pricing-list">
+        <section class="pricing-section"><h2>Důvod výjezdu</h2>
+          <div class="cr-tiles" data-meds-seg="reason">${B.REASONS.map((r) => `<button type="button" class="cr-tile" data-value="${r.key}" aria-pressed="${r.key === medsInput.reason}">${escapeHtml(r.label)}</button>`).join('')}</div>
+        </section>
+        <section class="pricing-section"><h2>Stav pacienta (XABCDE)</h2>
+          ${B.SURVEY.map((q) => `<div class="pricing-item meds-q"><div class="pricing-item-copy"><b><span class="cr-letter">${q.letter}</span>${escapeHtml(q.label)}</b></div>${seg(`survey.${q.key}`, q.options, medsInput.survey[q.key])}</div>`).join('')}
+          <div class="pricing-item meds-q"><div class="pricing-item-copy"><b><span class="cr-letter">+</span>Nevolnost / zvracení</b></div>${seg('nausea', [['yes', 'Ano']], medsInput.nausea ? 'yes' : '')}</div>
+        </section>
+        <section class="pricing-section"><h2>Váha a měření (nepovinné)</h2>
+          <div class="pricing-item meds-vitals">${vital('weight', 'Váha (kg)', '80')}${vital('bp', 'TK (mmHg)', '120/80')}${vital('spo2', 'SpO₂ (%)', '98')}${vital('glu', 'Glykémie (mmol/l)', '5,5')}</div>
+          <p class="edit-note meds-note">S váhou se dávky na kilogram dopočítají samy a nikdy nepřekročí maximum na jednu dávku.</p>
+        </section>
+      </div>
+      <aside class="invoice-card meds-panel" aria-label="Doporučené léky">
+        <h2>Doporučené léky</h2>
+        <div id="medsResult" aria-live="polite"></div>
+        <div class="invoice-actions"><button type="button" class="btn ghost" id="medsReset">Začít znovu</button></div>
+      </aside>
+    </div>
+    <h2 class="cost-heading meds-all-head">Všechny léky na výjezdu</h2>
+    <div class="pricing-list">
+      ${medsData.groups.map(([key, label]) => { const list = medsData.meds.filter((m) => m.group === key); return list.length ? `<section class="pricing-section"><h2>${escapeHtml(label)}</h2><div class="meds-group" data-meds-group="${key}">${list.map(medsRow).join('')}</div></section>` : ''; }).join('')}
+    </div>
+    <p class="disclaimer-note"><span aria-hidden="true">🎭</span> <b>Materiál pro roleplay</b> — ${escapeHtml(data.disclaimer)}</p>`;
+    drawMedsResult();
+    $$('[data-meds-seg]', body).forEach((group) => group.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-value]');
+      if (!button) return;
+      const name = group.dataset.medsSeg;
+      const value = button.getAttribute('aria-pressed') === 'true' ? '' : button.dataset.value;
+      if (name === 'reason') medsInput.reason = value;
+      else if (name === 'nausea') medsInput.nausea = Boolean(value);
+      else medsInput.survey[name.split('.')[1]] = value;
+      $$('button[data-value]', group).forEach((b) => b.setAttribute('aria-pressed', String(b === button && Boolean(value))));
+      drawMedsResult();
+    }));
+    $$('[data-meds-vital]', body).forEach((input) => input.oninput = () => {
+      if (input.dataset.medsVital === 'weight') medsInput.weight = input.value.trim();
+      else medsInput.vitals[input.dataset.medsVital] = input.value.trim();
+      drawMedsResult();
+      $$('[data-meds-group]', body).forEach((group) => { group.innerHTML = medsData.meds.filter((m) => m.group === group.dataset.medsGroup).map(medsRow).join(''); });
+    });
+    $('#medsReset').onclick = () => { Object.assign(medsInput, { reason: '', survey: {}, vitals: {}, weight: '', nausea: false }); drawMeds(); };
+  }
+  function drawMedsResult() {
+    const box = $('#medsResult');
+    const B = window.EMS_CALL_BUILDER;
+    if (!box || !B) return;
+    const picked = medsInput.reason || Object.values(medsInput.survey).some(Boolean) || Object.values(medsInput.vitals).some(Boolean) || medsInput.nausea;
+    if (!picked) { box.innerHTML = '<p class="edit-note">Zatím nic — vyber vlevo důvod výjezdu a stav pacienta. Tady se ukážou léky, které můžeš podat, s dávkou a důvodem.</p>'; return; }
+    const reco = B.recommend(medsAnswers());
+    const meds = [...reco.meds];
+    if (medsInput.nausea && !meds.some((m) => m.name === 'Ondansetron')) meds.push({ name: 'Ondansetron', why: 'nevolnost / zvracení' });
+    const byName = new Map(medsData.meds.map((m) => [m.name, m]));
+    const list = meds.filter((m) => byName.has(m.name));
+    const care = reco.care.slice(0, 8);
+    box.innerHTML = `${list.length ? `<div class="meds-recos">${list.map((m) => medsReco(byName.get(m.name), m.why)).join('')}</div>` : '<p class="edit-note">Podle zadaného stavu není potřeba žádný lék. Pokračuj v ošetření a sleduj vitální funkce; když se stav změní, uprav výběr.</p>'}
+      ${care.length ? `<div class="invoice-totals meds-care"><b>Nezapomeň taky (bez léků)</b><ul>${care.map((c) => `<li><span>${escapeHtml(c.label)}</span><small>${escapeHtml(c.why)}</small></li>`).join('')}</ul></div>` : ''}`;
   }
 
   // ---------- promotion requests (hospital-wide) ----------
@@ -7970,10 +7972,10 @@
             <div class="cr-injuries" id="crInjuries"></div>
             <button type="button" class="btn ghost small" id="crInjuryAdd">+ Přidat poranění</button>
           </fieldset>
-          <fieldset><legend>5 · Ošetření a léky</legend>
+          <fieldset><legend>5 · Ošetření${state.canMeds ? ' a léky' : ''}</legend>
             <div class="cr-reco" id="crReco"></div>
-            <details class="cr-all" id="crAll"><summary>Všechna ošetření a léky</summary><div id="crAllBody"></div></details>
-            <input id="crMedsOther" maxlength="200" placeholder="Jiné léky — název, dávka, cesta (oddělené čárkou)" value="${escapeHtml(a.medsOther || '')}">
+            <details class="cr-all" id="crAll"><summary>Všechna ošetření${state.canMeds ? ' a léky' : ''}</summary><div id="crAllBody"></div></details>
+            <input id="crMedsOther" maxlength="200" placeholder="Jiné léky — název, dávka, cesta (oddělené čárkou)" value="${escapeHtml(a.medsOther || '')}"${state.canMeds ? '' : ' hidden'}>
           </fieldset>
           <fieldset><legend>6 · Předání</legend>
             <div class="cr-tiles" data-cr-seg="outcome">${Bld.OUTCOMES.map(([key, label]) => `<button type="button" class="cr-tile" data-value="${key}" aria-pressed="${key === a.outcome}">${escapeHtml(label)}</button>`).join('')}</div>
@@ -8029,6 +8031,8 @@
     };
     const drawCare = () => {
       const r = Bld.recommend(a);
+      // EMT and Advanced EMT don't give drugs: no drug suggestions or picker for them
+      if (!state.canMeds) r.meds = [];
       const recoCare = new Set(r.care.map((c) => c.key));
       const recoMeds = new Set(r.meds.map((m) => m.name));
       $('#crReco').innerHTML = r.care.length || r.meds.length
@@ -8037,7 +8041,7 @@
           ${r.meds.length ? `<span class="mr-flabel">Léky ke zvážení <span class="optional">(zaškrtni jen podané)</span></span><div class="cr-checks column">${r.meds.map((m) => medRow(m.name, m.why)).join('')}</div>` : ''}`
         : '<p class="mr-preset-hint">Doporučení se ukážou, až vyplníš důvod výjezdu, vyšetření a poranění.</p>';
       $('#crAllBody').innerHTML = `${Bld.CARE.map((group) => { const items = group.items.filter(([key]) => !recoCare.has(key)); return items.length ? `<div class="cr-q"><span class="mr-flabel">${escapeHtml(group.group)}</span><div class="cr-checks">${items.map(([key, label]) => careRow(key, label)).join('')}</div></div>` : ''; }).join('')}
-        <div class="cr-q"><span class="mr-flabel">Léky</span><div class="cr-checks">${Bld.MEDS.filter(([name]) => !recoMeds.has(name)).map(([name]) => medRow(name)).join('')}</div></div>`;
+        ${state.canMeds ? `<div class="cr-q"><span class="mr-flabel">Léky</span><div class="cr-checks">${Bld.MEDS.filter(([name]) => !recoMeds.has(name)).map(([name]) => medRow(name)).join('')}</div></div>` : ''}`;
       $('#crRecoAll')?.addEventListener('click', () => { r.care.forEach((c) => { if (!a.care.includes(c.key)) a.care.push(c.key); }); drawCare(); changed(); });
     };
     const drawOutcome = () => {
@@ -11372,7 +11376,7 @@
       ${link('requests', 'requests', 'checklist', 'Žádosti', 'requests')}
       <div class="nav-heading">V terénu</div>
       ${link('calls', 'calls', 'bolt', 'Výjezdy z XABCDE')}
-      ${link('meds', 'meds', 'pill', 'Dávkování léků')}
+      ${state.canMeds ? link('meds', 'meds', 'pill', 'Léky na výjezdu') : ''}
       ${link('pricing', 'pricing', 'receipt', 'Ceník a faktura')}
       ${link('vehicles', 'vehicles', 'car', 'Vozidla', 'vehicles')}
       ${link('costs', 'costs', 'dollar', 'Moje náklady')}
@@ -19212,7 +19216,7 @@
   const SEARCH_PAGES = [
     ['me', 'Můj profil', 'user'], ['vehicles', 'Vozidla', 'car'], ['calendar', 'Kalendář', 'calendar'], ['leave', 'Omluvenky', 'clock'],
     ['requests', 'Žádosti', 'checklist'], ['promotions', 'Povýšení', 'rankup'], ['staff', 'Zaměstnanci', 'users'], ['rules', 'Interní předpisy', 'scale'], ['board', 'Nástěnka', 'megaphone'], ['uniforms', 'Oblečení', 'shirt'], ['pricing', 'Ceník a faktura', 'receipt'], ['runs', 'Zápisy výjezdů', 'clipboard'], ['calls', 'Výjezdy z XABCDE', 'bolt'], ['records', 'Lékařské záznamy', 'stethoscope'], ['patients', 'Pacienti', 'users'], ['inbox', 'Napsat vedení', 'mail'], ['msu', 'Oprávnění MSU', 'gauge'], ['mybonuses', 'Moje prémie', 'dollar'], ['xabcde', 'Průvodce XABCDE', 'bolt'],
-    ['meds', 'Dávkování léků', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
+    ['meds', 'Léky na výjezdu', 'pill'], ['badges', 'Odznaky', 'award'], ['changelog', 'Co je nového', 'book'], ['practice', 'Procvičování', 'target'],
   ];
   let searchServer = { query: '', items: [] };
   let searchServerTimer = null;
@@ -19230,7 +19234,7 @@
     const trimmed = query.trim();
     const words = normalize(query).split(' ').filter(Boolean);
     const pageItems = trimmed.length >= 2
-      ? SEARCH_PAGES.filter(([, label]) => words.every((word) => normalize(label).includes(word)))
+      ? SEARCH_PAGES.filter(([hash, label]) => (hash !== 'meds' || state.canMeds) && words.every((word) => normalize(label).includes(word)))
         .map(([hash, label, iconName]) => ({ kind: 'site', title: label, sub: 'Stránka webu', iconName, open: () => hash }))
       : [];
     const serverItems = searchServer.query === trimmed ? searchServer.items : [];
@@ -19654,6 +19658,7 @@
       state.isAdmin = Boolean(session.isAdmin) || (Array.isArray(session.realms) && session.realms.includes('all'));
       state.isSuperAdmin = Boolean(session.isSuperAdmin);
       state.isNewsEditor = Boolean(session.newsEditor);
+      state.canMeds = Boolean(session.canMeds);
       setupViewAs(session);
       $('#announceBtn').hidden = !state.isAdmin;
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];
@@ -19661,7 +19666,7 @@
       startDuty();
       // badges fetched before we knew this is an admin miss the admin-only ones
       if (state.isAdmin) navBadgesCache = null;
-      if (state.isAdmin || state.isNewsEditor || state.myDepartments.length) renderSidebarNavigation();
+      if (state.isAdmin || state.isNewsEditor || state.myDepartments.length || state.canMeds) renderSidebarNavigation();
       checkWelcomeSplash(name, session.user.avatarUrl);
       if (session.rulesPending) renderRulesGate(session.rulesPending);
       loadPendingAcks();

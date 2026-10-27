@@ -4,6 +4,7 @@ import { createCertificates } from './certificates.js';
 import { createMedicalRecords } from './medical-records.js';
 import { createCallReports } from './call-reports.js';
 import { createEmergency } from './emergency.js';
+import { createFieldMeds } from './field-meds.js';
 import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
 import { createAgencyTreatments } from './agency-treatments.js';
@@ -33,6 +34,7 @@ let certificatesInstance = null;
 let medicalRecordsInstance = null;
 let callReportsInstance = null;
 let emergencyInstance = null;
+let fieldMedsInstance = null;
 let staffPhotosInstance = null;
 let staffExpensesInstance = null;
 let agencyTreatmentsInstance = null;
@@ -45,7 +47,8 @@ const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ jso
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
-const callReports = () => (callReportsInstance ||= createCallReports({ json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const callReports = () => (callReportsInstance ||= createCallReports({ canMeds: (env, session) => fieldMeds().allowed(env, session), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const fieldMeds = () => (fieldMedsInstance ||= createFieldMeds({ json, isAdmin, loadRosterPositions }));
 const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, isSuperAdmin, discordErrorText, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
 const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), staffPhotoMap: (env) => staffPhotos().approvedMap(env), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
@@ -282,6 +285,8 @@ async function route(request, env) {
       needsProfile: Boolean(session.needsProfile),
       rulesPending: await pendingRulesRevision(env, session),
       newsEditor: await publicSite().isNewsEditor(env, session),
+      // drugs only from Paramedic up (EMT and Advanced EMT may not give them)
+      canMeds: await fieldMeds().allowed(env, session),
       viewAs: session.viewAs || null,
       canViewAs: isAdmin(realSession),
       viewAsDepartments: isAdmin(realSession) ? (await loadRosterDepartments(env)).map((department) => ({ id: department.id, name: department.name })) : [],
@@ -411,6 +416,8 @@ async function route(request, env) {
   // lékařské záznamy (vystavují lékaři od nastavené hodnosti, číst může každý zaměstnanec)
   const medicalRecordResponse = await medicalRecords().route(request, env, session, url);
   if (medicalRecordResponse) return medicalRecordResponse;
+  const fieldMedsResponse = await fieldMeds().route(request, env, session, url);
+  if (fieldMedsResponse) return fieldMedsResponse;
   const emergencyResponse = await emergency().route(request, env, session, url);
   if (emergencyResponse) return emergencyResponse;
   const callReportResponse = await callReports().route(request, env, session, url);
