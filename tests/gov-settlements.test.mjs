@@ -153,18 +153,21 @@ test('vyúčtování: vláda vrátí s připomínkami → opravená verze na ste
   assert.equal(ctx.db.prepare("SELECT status FROM agency_treatments WHERE id = 't1'").get().status, 'recorded');
 });
 
-test('vyúčtování: chybějící vyúčtování v „Co na tebe čeká“ + upozornění ve 12:00, upomínka vládě po X dnech', async () => {
+test('vyúčtování: období po–ne, chybějící vyúčtování v „Co na tebe čeká“ + upozornění v pondělí v 8:00, upomínka vládě po X dnech', async () => {
   const ctx = makeEnv();
   seed(ctx, '2026-03-02');
   const admin = await login(ctx, '100', ADMIN);
   assert.equal((await call(ctx, admin, 'POST', '/api/admin/gov-settlements/settings', { responsible: [{ name: 'Hana Vládní', onlineId: GOV }], intervalDays: 7, startsOn: '2026-01-07', reminderDays: 2 })).status, 200);
   const status = (await call(ctx, admin, 'GET', '/api/admin/gov-settlements/status')).body;
   assert.equal(status.missing, true);
+  assert.equal(new Date(`${status.to}T12:00:00Z`).getUTCDay(), 0, 'období končí v neděli (středa ze starého nastavení se posune na pondělí)');
   assert.equal(status.waiting, 4);
   ctx.db.prepare("INSERT INTO bot_settings (event_key, enabled, target, mention_role) VALUES ('gov_settlement', 1, '1200000000000000901', '')").run();
-  await cron(ctx, '2026-10-20T10:00:00Z'); // 12:00 Prague
+  await cron(ctx, '2026-10-19T10:00:00Z'); // Monday 12:00 Prague — not yet the hour
+  assert.equal(ctx.sent.filter((item) => /Chybí vyúčtování pro vládu/.test(item.content || '')).length, 0);
+  await cron(ctx, '2026-10-19T06:00:00Z'); // Monday 8:00 Prague
   assert.equal(ctx.sent.filter((item) => /Chybí vyúčtování pro vládu/.test(item.content || '')).length, 1);
-  await cron(ctx, '2026-10-20T10:00:00Z');
+  await cron(ctx, '2026-10-20T06:00:00Z');
   assert.equal(ctx.sent.filter((item) => /Chybí vyúčtování pro vládu/.test(item.content || '')).length, 1, 'jen jednou za období');
 
   const { id } = (await call(ctx, admin, 'POST', '/api/admin/gov-settlements', { from: status.from, to: status.to })).body;

@@ -7132,7 +7132,7 @@ const BOT_EVENTS = [
   { key: 'public_message', audience: 'channel', label: 'Veřejný web — zpráva pro vedení', who: 'Když někdo napíše vedení přes kontaktní formulář.' },
   { key: 'absence_digest', audience: 'channel', label: 'Ranní přehled nepřítomných', who: 'Každý den v 8:00, jen když někdo chybí.' },
   { key: 'agency_treatment', audience: 'channel', label: 'Zapsané ošetření složky (přes Discord)', who: 'Krátký řádek, když někdo zapíše ošetření složky přes panel na Discordu. Vyber kanál vedení.' },
-  { key: 'gov_settlement', audience: 'channel', label: 'Vyúčtování pro vládu', who: 'Když chybí vyúčtování za skončené období (ve 12:00), když vláda vyúčtování potvrdí nebo vrátí, a když „e-mail“ vládě nedojde. Vyber kanál vedení.' },
+  { key: 'gov_settlement', audience: 'channel', label: 'Vyúčtování pro vládu', who: 'Když chybí vyúčtování za uplynulý týden (v pondělí v 8:00), když vláda vyúčtování potvrdí nebo vrátí, a když „e-mail“ vládě nedojde. Vyber kanál vedení.' },
   { key: 'staff_expense', audience: 'channel', label: 'Zapsaný náklad (přes Discord)', who: 'Krátký řádek, když někdo zapíše náklad přes panel na Discordu (čeká na schválení). Vyber kanál vedení.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
@@ -13337,7 +13337,7 @@ const bonusJson = (row) => ({
 });
 
 // Bonuses are paid weekly, so they're listed by the week they were awarded in
-// (Wednesday → Tuesday, same as the expense ledger). Anything still unpaid
+// (by default Monday → Sunday, same as the expense ledger). Anything still unpaid
 // from an earlier week is reported separately so it can't slip through.
 async function listBonuses(url, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);

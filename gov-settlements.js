@@ -14,7 +14,8 @@
 
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const ONLINE_ID_RE = /^\d{15,21}$/;
-const DEFAULT_ANCHOR = '2026-01-07'; // středa — stejné týdny jako ve Financích (st–út)
+const DEFAULT_ANCHOR = '2026-01-05'; // pondělí — období vždy pondělí–neděle, stejně jako týdny Financí a prémií
+const REMINDER_HOUR = 8;            // pondělí ráno: chybí vyúčtování za uplynulý týden
 export const SETTLEMENT_STATUS = { draft: 'Koncept', sent: 'Čeká na vládu', returned: 'Vráceno k opravě', paid: 'Proplaceno', cancelled: 'Zrušeno' };
 const MAIL_KIND = { issued: 'Nové vyúčtování', corrected: 'Opravená verze', reminder: 'Upomínka', paid: 'Potvrzení proplacení' };
 const CATEGORY_LABELS = { vehicles: 'Náklady na vozidla (opravy, tankování)', treatments: 'Materiál při ošetření složek', licences: 'Licence', other: 'Ostatní náklady' };
@@ -29,6 +30,8 @@ export function createGovSettlements(h) {
   const daysBetween = (a, b) => Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000);
 
   // ---------- settings ----------
+  // periods always start on a Monday (and so end on a Sunday)
+  const mondayOf = (ymd) => h.addDaysYmd(ymd, -((new Date(`${ymd}T12:00:00Z`).getUTCDay() + 6) % 7));
   async function loadSettings(env) {
     const row = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'gov_settlement_settings'").first().catch(() => null);
     let saved = {};
@@ -36,7 +39,7 @@ export function createGovSettlements(h) {
     return {
       responsible: (Array.isArray(saved.responsible) ? saved.responsible : []).filter((item) => item && ONLINE_ID_RE.test(String(item.onlineId || ''))),
       intervalDays: saved.intervalDays === 14 ? 14 : 7,
-      startsOn: h.isYmd(String(saved.startsOn || '')) ? saved.startsOn : DEFAULT_ANCHOR,
+      startsOn: mondayOf(h.isYmd(String(saved.startsOn || '')) ? saved.startsOn : DEFAULT_ANCHOR),
       reminderDays: Number.isInteger(saved.reminderDays) && saved.reminderDays >= 0 && saved.reminderDays <= 30 ? saved.reminderDays : 3,
     };
   }
@@ -346,7 +349,7 @@ export function createGovSettlements(h) {
       if (!h.isYmd(startsOn)) return h.json({ ok: false, error: 'Zadej, od kterého dne se období počítají.' }, 400);
       const reminderDays = Math.round(Number(input.reminderDays));
       if (!Number.isInteger(reminderDays) || reminderDays < 0 || reminderDays > 30) return h.json({ ok: false, error: 'Upomínka: 0–30 dní (0 = vypnuto).' }, 400);
-      const settings = { responsible, intervalDays, startsOn, reminderDays };
+      const settings = { responsible, intervalDays, startsOn: mondayOf(startsOn), reminderDays };
       await env.DB.prepare(`INSERT INTO bot_config (key, value, updated_at, updated_by_name) VALUES ('gov_settlement_settings', ?1, ?2, ?3)
         ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(JSON.stringify(settings), nowIso(), session.displayName || null).run();
       await h.logActivity(env, session, 'gov_settlement.settings', `${responsible.length} odpovědných osob, interval ${intervalDays} dní`, null);
@@ -585,9 +588,10 @@ export function createGovSettlements(h) {
   }
 
   // ---------- hourly: missing settlement + government reminder ----------
+  // a period ends on Sunday, so the "missing" note comes on Monday at REMINDER_HOUR (once per period)
   async function hourly(env, now = new Date()) {
     const hour = h.pragueHour(now);
-    if (hour === 12) {
+    if (hour === REMINDER_HOUR) {
       const due = await dueStatus(env, h.pragueDate(now));
       if (due.missing) {
         const flag = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'gov_settlement_reminded'").first();

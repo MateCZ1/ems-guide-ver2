@@ -6511,10 +6511,10 @@
           <section class="pw-card"><h3>Období a upomínky</h3>
             <div class="nr-settings-row">
               <label>Interval<select id="govInterval"><option value="7"${settings.intervalDays === 7 ? ' selected' : ''}>1 týden</option><option value="14"${settings.intervalDays === 14 ? ' selected' : ''}>2 týdny</option></select></label>
-              <label>Období se počítají od<input type="date" id="govStartsOn" value="${escapeHtml(settings.startsOn)}"></label>
+              <label>Období se počítají od (pondělí)<input type="date" id="govStartsOn" value="${escapeHtml(settings.startsOn)}" title="Období jsou vždy pondělí–neděle; jiný den se posune na pondělí téhož týdne."></label>
               <label>Upomínka vládě po (dnech, 0 = vypnuto)<input type="number" id="govReminder" min="0" max="30" value="${settings.reminderDays}"></label>
             </div>
-            <p class="exp-muted">Když skončí období a nevykázané položky nikdo nevyúčtoval, objeví se to vedení v „Co na tebe čeká“ a ve 12:00 přijde upozornění na Discord (kanál nastavíš v Discord oznámeních → „Vyúčtování pro vládu“). Upomínka vládě odejde jednou za verzi, když vláda do té doby nerozhodne.</p>
+            <p class="exp-muted">Když skončí období a nevykázané položky nikdo nevyúčtoval, objeví se to vedení v „Co na tebe čeká“ a v pondělí v 8:00 přijde upozornění na Discord (kanál nastavíš v Discord oznámeních → „Vyúčtování pro vládu“). Upomínka vládě odejde jednou za verzi, když vláda do té doby nerozhodne.</p>
           </section>
           <div class="ct-actions"><button type="button" class="btn primary" id="govSettingsSave">Uložit nastavení</button></div>
           <p class="content-editor-error" id="govSettingsError" role="alert" hidden></p>`;
@@ -8891,7 +8891,7 @@
   }
 
   // ---------- Administrace → Prémie ----------
-  // Who was awarded which bonus and why, week by week (Wednesday → Tuesday,
+  // Who was awarded which bonus and why, week by week (Monday → Sunday by default,
   // bonuses are paid weekly). Ticking "Vyplaceno" writes the bonus into
   // Finance nemocnice; only a super admin can undo that or delete a bonus.
   let bonusWeek = null; // any day of the shown week; null = this week
@@ -9043,7 +9043,7 @@
 
   // ---------- Administrace → Výdaje nemocnice ----------
   // What the hospital paid on top of the in-game salary, week by week
-  // (Wednesday → Tuesday). Recipients: roster members or "other payees"
+  // (Monday → Sunday by default). Recipients: roster members or "other payees"
   // such as the mechanic, who isn't on the roster.
   let expensesWeek = null; // any day of the shown week (YYYY-MM-DD); null = this week
   let expenseEditing = null;
