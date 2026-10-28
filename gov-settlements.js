@@ -18,8 +18,10 @@ const DEFAULT_ANCHOR = '2026-01-05'; // pondělí — období vždy pondělí–
 const REMINDER_HOUR = 8;            // pondělí ráno: chybí vyúčtování za uplynulý týden
 export const SETTLEMENT_STATUS = { draft: 'Koncept', sent: 'Čeká na vládu', returned: 'Vráceno k opravě', paid: 'Proplaceno', cancelled: 'Zrušeno' };
 const MAIL_KIND = { issued: 'Nové vyúčtování', corrected: 'Opravená verze', reminder: 'Upomínka', paid: 'Potvrzení proplacení' };
-const CATEGORY_LABELS = { vehicles: 'Náklady na vozidla (opravy, tankování)', treatments: 'Materiál při ošetření složek', licences: 'Licence', other: 'Ostatní náklady' };
+const CATEGORY_LABELS = { vehicles: 'Náklady na vozidla (opravy, tankování)', treatments: 'Materiál při ošetření složek', bonuses: 'Prémie zaměstnancům', licences: 'Licence', other: 'Ostatní náklady' };
 const LOGGED_LABEL = 'Evidované náklady (neúčtují se)';
+
+import { SYSTEM_KINDS } from './staff-expenses.js';
 
 export function createGovSettlements(h) {
   const esc = h.escapeHtml;
@@ -67,10 +69,10 @@ export function createGovSettlements(h) {
   // ---------- items ----------
   async function kindLabels(env) {
     const kinds = await h.staffExpenses().loadKinds(env);
-    return new Map(kinds.map((kind) => [kind.key, kind.label]));
+    return new Map([...Object.entries(SYSTEM_KINDS), ...kinds.map((kind) => [kind.key, kind.label])]);
   }
   // 'logged' = only recorded (e.g. a repair at a contracted workshop): listed for checking, never charged
-  const costGroup = (row) => (row.billable === 0 ? 'logged' : row.vehicle_label ? 'vehicles' : row.kind === 'license' ? 'licences' : 'other');
+  const costGroup = (row) => (row.billable === 0 ? 'logged' : row.kind === 'bonus' ? 'bonuses' : row.vehicle_label ? 'vehicles' : row.kind === 'license' ? 'licences' : 'other');
 
   async function liveItems(env, settlementId) {
     const [{ results: costs }, { results: treatments }, labels] = await Promise.all([
@@ -98,9 +100,10 @@ export function createGovSettlements(h) {
       vehicles: sum(costs.filter((item) => item.group === 'vehicles'), (item) => item.amount),
       treatments: sum(snapshot.treatments || [], (item) => item.material),
       licences: sum(costs.filter((item) => item.group === 'licences'), (item) => item.amount),
+      bonuses: sum(costs.filter((item) => item.group === 'bonuses'), (item) => item.amount),
       other: sum(costs.filter((item) => item.group === 'other'), (item) => item.amount),
     };
-    totals.total = totals.vehicles + totals.treatments + totals.licences + totals.other;
+    totals.total = totals.vehicles + totals.treatments + totals.bonuses + totals.licences + totals.other;
     totals.logged = sum(costs.filter((item) => item.group === 'logged'), (item) => item.amount);
     return totals;
   }
@@ -138,6 +141,7 @@ export function createGovSettlements(h) {
     const licences = costs.filter((item) => item.group === 'licences');
     const others = costs.filter((item) => item.group === 'other');
     const logged = costs.filter((item) => item.group === 'logged');
+    const bonuses = costs.filter((item) => item.group === 'bonuses');
     // the item's name, the workshop and the note under it
     const what = (item) => `${esc(item.kindLabel)}${item.workshop || item.note ? `<small>${[item.workshop, item.note].filter(Boolean).map(esc).join(' · ')}</small>` : ''}`;
     const sections = [];
@@ -164,6 +168,13 @@ export function createGovSettlements(h) {
       sections.push(`<section class="ct-art"><h2>${roman[numeral++]}. ${CATEGORY_LABELS.treatments}</h2>
         <p>Složky mají ošetření zdarma; vláda proplácí spotřebovaný materiál ve výši ${percents.map((p) => `${p} %`).join(' / ')} z ceny ošetření podle ceníku SAMS. Níže je u každého ošetření rozpis úkonů s cenami.</p>
         ${parts}<div class="vy-sub vy-cat"><span>Celkem materiál za ošetření složek</span><b>${money(totals.treatments)}</b></div></section>`);
+    }
+    if (bonuses.length) {
+      sections.push(`<section class="ct-art"><h2>${roman[numeral++]}. ${CATEGORY_LABELS.bonuses}</h2>
+        <p>Prémie, které SAMS vyplácí zaměstnancům za odsloužené hodiny, vystavené lékařské zprávy a výjezdy podle schválených sazeb.</p>
+        ${row(['Konec období', 'Položka', 'Vykázal/a', 'Částka'], ' vy-head')}
+        ${bonuses.map((item) => row([day(item.date), what(item), esc(item.recordedBy), money(item.amount)])).join('')}
+        <div class="vy-sub vy-cat"><span>Celkem prémie zaměstnancům</span><b>${money(totals.bonuses)}</b></div></section>`);
     }
     if (licences.length) {
       sections.push(`<section class="ct-art"><h2>${roman[numeral++]}. ${CATEGORY_LABELS.licences}</h2>

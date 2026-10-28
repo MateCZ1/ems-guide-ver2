@@ -16,6 +16,8 @@ export const DEFAULT_EXPENSE_KINDS = [
   { key: 'license', label: 'Letecký průkaz', employees: false, vehicle: false, note: false, workshop: false, billable: true, active: true },
   { key: 'other', label: 'Jiný náklad', employees: false, vehicle: false, note: true, workshop: false, billable: true, active: true },
 ];
+// costs the site writes itself (not offered in the forms): a period's bonuses claimed from the government
+export const SYSTEM_KINDS = { bonus: 'Prémie zaměstnancům' };
 export const STAFF_EXPENSE_STATUS = {
   pending: 'Čeká na schválení', approved: 'Schváleno', rejected: 'Zamítnuto', claimed: 'Vykázáno vládě',
   reimbursed: 'Proplaceno vládou', paid: 'Vyplaceno', logged: 'Evidováno',
@@ -38,7 +40,7 @@ export function createStaffExpenses(h) {
     const row = await env.DB.prepare("SELECT value FROM bot_config WHERE key = 'staff_expense_workshops'").first().catch(() => null);
     try { const list = JSON.parse(row?.value || '[]'); return Array.isArray(list) ? list : []; } catch { return []; }
   }
-  const kindLabel = (kinds, key) => kindMap(kinds).get(key)?.label || key;
+  const kindLabel = (kinds, key) => kindMap(kinds).get(key)?.label || SYSTEM_KINDS[key] || key;
 
   const view = (row, kinds) => ({
     id: row.id, discordId: row.discord_id || '', memberName: row.member_name || '', hospital: !row.discord_id,

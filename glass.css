@@ -1413,3 +1413,7 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 .meds-group { display: grid; gap: 6px; }
 .meds-item { grid-template-columns: minmax(0, 1fr) auto; }
 .meds-item .pricing-item-price { color: var(--accent); }
+
+/* Prémie → Výpočet: the "claim from the government too" switch above the button */
+.duty-gov-check { flex-basis: 100%; }
+.duty-gov-check small { color: var(--g-muted, var(--muted)); }

@@ -2280,8 +2280,8 @@ async function getMonitor(env, session) {
     //   + employee costs (Náklady zaměstnanců) not yet in Finance — one paid from the till already has its Finance row
     all("SELECT category, SUM(amount) AS total, COUNT(*) AS n FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND category != 'reimbursement' AND id NOT IN (SELECT expense_id FROM bonuses WHERE expense_id IS NOT NULL) AND spent_on = ?1 GROUP BY category ORDER BY total DESC", today),
     all("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE COALESCE(direction, 'out') = 'out' AND category != 'reimbursement' AND id NOT IN (SELECT expense_id FROM bonuses WHERE expense_id IS NOT NULL) AND spent_on >= ?1 AND spent_on < ?2", addDaysYmd(today, -7), today),
-    all("SELECT kind, SUM(amount) AS total, COUNT(*) AS n FROM staff_expenses WHERE spent_on = ?1 AND status != 'rejected' AND billable = 1 AND NOT (discord_id IS NULL AND expense_id IS NOT NULL) GROUP BY kind", today),
-    all("SELECT COALESCE(SUM(amount), 0) AS total FROM staff_expenses WHERE spent_on >= ?1 AND spent_on < ?2 AND status != 'rejected' AND billable = 1 AND NOT (discord_id IS NULL AND expense_id IS NOT NULL)", addDaysYmd(today, -7), today),
+    all("SELECT kind, SUM(amount) AS total, COUNT(*) AS n FROM staff_expenses WHERE spent_on = ?1 AND status != 'rejected' AND billable = 1 AND kind != 'bonus' AND NOT (discord_id IS NULL AND expense_id IS NOT NULL) GROUP BY kind", today),
+    all("SELECT COALESCE(SUM(amount), 0) AS total FROM staff_expenses WHERE spent_on >= ?1 AND spent_on < ?2 AND status != 'rejected' AND billable = 1 AND kind != 'bonus' AND NOT (discord_id IS NULL AND expense_id IS NOT NULL)", addDaysYmd(today, -7), today),
     staffExpenses().loadKinds(env).catch(() => []),
     // bonuses written by hand; the ones the period calculation creates ("Období …") already count day by day below
     all("SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM bonuses WHERE awarded_on = ?1 AND reason NOT LIKE 'Období %'", today),

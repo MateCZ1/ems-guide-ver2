@@ -309,7 +309,8 @@ export function createDuty(h) {
     const [{ results: shifts }, { results: members }, run, { results: reports }, { results: calls }] = await Promise.all([
       env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at ASC').bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all(),
       env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1').all(),
-      env.DB.prepare('SELECT * FROM duty_bonus_runs WHERE period_start = ?1').bind(period.start).first(),
+      // with the state of its government claim, when the run made one (gone = deleted since)
+      env.DB.prepare('SELECT r.*, e.status AS gov_status FROM duty_bonus_runs r LEFT JOIN staff_expenses e ON e.id = r.gov_expense_id WHERE r.period_start = ?1').bind(period.start).first(),
       // medical reports (incl. the older operation reports, now part of them); cancelled ones don't count
       env.DB.prepare("SELECT issued_by_id, issued_by_name, fields_json, created_at FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND bonus_excluded = 0 AND created_at >= ?1 AND created_at < ?2")
         .bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all().catch(() => ({ results: [] })),
@@ -374,7 +375,7 @@ export function createDuty(h) {
       delete rest.dutyPay; // internal sum; the rounded dutyAmount goes out
       return { ...rest, byRate, records, calls: callsCount, name: member ? memberLabel(member) : entry.name, tag, coef, dutyAmount, recordAmount, callAmount, amount: dutyAmount + recordAmount + callAmount };
     }).sort((a, b) => b.amount - a.amount || b.minutes - a.minutes);
-    return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total } : null };
+    return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total, government: run.gov_status || null } : null };
   }
 
   // Every record of the period that pays a bonus, flagged when it looks off:
@@ -727,9 +728,41 @@ export function createDuty(h) {
         .bind(period.start, period.end, rows.reduce((sum, row) => sum + row.amount, 0), rows.length, session.displayName || null, at));
       await env.DB.batch(statements);
       await h.logActivity(env, session, 'duty.bonuses', `Prémie za službu ${range}: ${rows.length} lidí, $${rows.reduce((sum, row) => sum + row.amount, 0)}`, null);
-      return h.json({ ok: true, count: rows.length });
+      const government = input.forGovernment === true ? await claimFromGovernment(env, session, period) : null;
+      return h.json({ ok: true, count: rows.length, government: Boolean(government) });
+    }
+    // bonuses created without it can still be claimed from the government later
+    if (path === '/api/admin/duty/bonuses/government' && method === 'POST') {
+      if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Prémie vládě vykazuje super admin.' }, 403);
+      const input = await readJson(request);
+      if (!h.isYmd(input.period)) return h.json({ ok: false, error: 'Chybí období.' }, 400);
+      const result = await claimFromGovernment(env, session, periodOf(settings, input.period));
+      if (result?.error) return h.json({ ok: false, error: result.error }, 400);
+      return h.json({ ok: true });
     }
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
+  }
+
+  // a period's bonuses as one hospital cost to claim from the government ("Prémie zaměstnancům"):
+  // approved right away, so the next settlement picks it up; the hospital pays the bonuses
+  // itself (Prémie → Finance), so nothing here is paid out to anyone
+  async function claimFromGovernment(env, session, period) {
+    const run = await env.DB.prepare('SELECT r.*, e.id AS claim_id FROM duty_bonus_runs r LEFT JOIN staff_expenses e ON e.id = r.gov_expense_id WHERE r.period_start = ?1').bind(period.start).first();
+    if (!run) return { error: 'Za tohle období ještě prémie vytvořené nejsou.' };
+    if (run.claim_id) return { error: 'Prémie za tohle období už jsou vládě vykázané.' };
+    if (!(run.total > 0)) return { error: 'Za tohle období nejsou žádné prémie.' };
+    const id = crypto.randomUUID();
+    const at = nowIso();
+    const range = `${period.start.slice(8, 10)}.${period.start.slice(5, 7)}.–${period.end.slice(8, 10)}.${period.end.slice(5, 7)}.`;
+    const people = run.bonus_count === 1 ? '1 zaměstnanec' : run.bonus_count < 5 ? `${run.bonus_count} zaměstnanci` : `${run.bonus_count} zaměstnanců`;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, amount, spent_on, note, status, created_by_id, created_by_name, created_at, reviewed_by_name, reviewed_at, updated_at, billable)
+        VALUES (?1, NULL, NULL, 'bonus', ?2, ?3, ?4, 'approved', ?5, ?6, ?7, ?6, ?7, ?7, 1)`)
+        .bind(id, run.total, period.end, `Prémie za službu ${range} (${people})`, String(session.sub), session.displayName || null, at),
+      env.DB.prepare('UPDATE duty_bonus_runs SET gov_expense_id = ?2 WHERE period_start = ?1').bind(period.start, id),
+    ]);
+    await h.logActivity(env, session, 'duty.bonuses_government', `Prémie ${range} vykázané vládě: $${run.total}`, { id });
+    return { id };
   }
 
   // a call record (XABCDE) is a sign of life: counts as "still on duty"

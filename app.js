@@ -6486,7 +6486,7 @@
   // ---------- Vyúčtování pro vládu ----------
   // Koncept → vydání (odkaz + „e-mail“ vládě) → vláda potvrdí, nebo vrátí s připomínkami.
   const GOV_STATUS_CLASS = { draft: 'muted', sent: 'upcoming', returned: 'pending', paid: 'approved', cancelled: 'rejected' };
-  const govCategoryLabels = { vehicles: 'Vozidla', treatments: 'Materiál – ošetření složek', licences: 'Licence', other: 'Ostatní', logged: 'Jen evidence (neúčtuje se)' };
+  const govCategoryLabels = { vehicles: 'Vozidla', treatments: 'Materiál – ošetření složek', bonuses: 'Prémie zaměstnancům', licences: 'Licence', other: 'Ostatní', logged: 'Jen evidence (neúčtuje se)' };
   let govSettlementOpen = null;
 
   async function renderGovSettlementsAdmin(section) {
@@ -10315,6 +10315,8 @@
   const dutyDate = (iso) => new Date(iso).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' });
   const dutyHours = (minutes) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
   const dutyElapsed = (iso) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  // where a period's bonuses claimed from the government are (the staff expense's status)
+  const DUTY_GOV_STATE = { approved: 'čeká na další vyúčtování', claimed: 've vyúčtování, čeká na vládu', reimbursed: 'vláda proplatila', paid: 'vláda proplatila' };
   const DUTY_REASON = { manual: 'ukončeno', earlier: 'ukončeno zpětně', discord: 'ukončeno na Discordu', timeout: 'bez odpovědi na kontrolu', max: 'překročena max. délka', admin: 'ukončilo vedení', replaced: 'nahrazeno' };
   const DUTY_REVIEW = { pending: ['Čeká na schválení', 'warn'], approved: ['Schváleno', 'ok'], rejected: ['Nezapočítáno', 'bad'] };
 
@@ -10645,23 +10647,30 @@
           ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td${(row.byRate || []).length > 1 ? ` title="${escapeHtml(row.byRate.map((r) => `${dutyHours(r.minutes)} × ${formatDollars(r.rate)}`).join(', '))}"` : ''}>${row.minutes ? dutyHours(row.minutes) : '—'}${(row.byRate || []).length > 1 ? `<small class="tb-cell">${row.byRate.map((r) => `${dutyHours(r.minutes)} × ${formatDollars(r.rate)}`).join('<br>')}</small>` : ''}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td>${row.calls || '—'}</td><td>${formatDollars(row.callAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 9 : 8}">V tomhle období nikdo nesloužil ani nic nezapsal.</td></tr>`}
         </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.dutyAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.records || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.recordAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.calls || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.callAmount || 0), 0))}</td><td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
         <div class="duty-apply">
-          ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>`
+          ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>
+              ${data.applied.government ? `<p class="gf-meeting-state ok">📤 Vykázáno vládě k proplacení — ${escapeHtml(DUTY_GOV_STATE[data.applied.government] || 've vyúčtování')}.</p>`
+                : data.canConfigure && data.applied.total ? `<button type="button" class="btn ghost" id="dutyGov">Vykázat vládě k proplacení (${formatDollars(data.applied.total)})</button><small>Přidá se jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu.</small>` : ''}`
             : !finished ? '<p class="edit-note">Prémie půjde vytvořit, až období skončí.</p>'
-              : data.canConfigure ? `<button type="button" class="btn primary" id="dutyApply"${data.total ? '' : ' disabled'}>Vytvořit prémie (${formatDollars(data.total)})</button><small>Zapíšou se do Prémií k datu konce období; vyplacení pak označíš jako obvykle.</small>`
+              : data.canConfigure ? `<label class="pw-check duty-gov-check"><input type="checkbox" id="dutyApplyGov"> Vykázat i vládě k proplacení <small>— celková částka se přidá jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu</small></label>
+                <button type="button" class="btn primary" id="dutyApply"${data.total ? '' : ' disabled'}>Vytvořit prémie (${formatDollars(data.total)})</button><small>Zapíšou se do Prémií k datu konce období; vyplacení pak označíš jako obvykle.</small>`
                 : '<p class="edit-note">Prémie za období vytváří super admin.</p>'}
         </div>`;
       bindPeriod();
       $('#dutyApply')?.addEventListener('click', async () => {
-        if (!confirm(`Vytvořit prémie za období ${day(data.period.start)} – ${day(data.period.end)} v celkové výši ${formatDollars(data.total)}?`)) return;
+        const forGovernment = Boolean($('#dutyApplyGov')?.checked);
+        if (!confirm(`Vytvořit prémie za období ${day(data.period.start)} – ${day(data.period.end)} v celkové výši ${formatDollars(data.total)}?${forGovernment ? '\n\nCelková částka se zároveň vykáže vládě k proplacení.' : ''}`)) return;
+        const done = (result) => { showToast(result.government ? 'Prémie vytvořené a vykázané vládě.' : 'Prémie vytvořené.'); reload(); };
         try {
-          await postJson('/api/admin/duty/bonuses', { period: data.period.start });
-          showToast('Prémie vytvořené.');
-          reload();
+          done(await postJson('/api/admin/duty/bonuses', { period: data.period.start, forGovernment }));
         } catch (error) {
           if (/čeká/.test(error.message) && confirm(`${error.message}\n\nVytvořit prémie i tak (neschválené služby se nezapočítají)?`)) {
-            try { await postJson('/api/admin/duty/bonuses', { period: data.period.start, ignorePending: true }); showToast('Prémie vytvořené.'); reload(); } catch (again) { showToast(again.message); }
+            try { done(await postJson('/api/admin/duty/bonuses', { period: data.period.start, ignorePending: true, forGovernment })); } catch (again) { showToast(again.message); }
           } else showToast(error.message);
         }
+      });
+      $('#dutyGov')?.addEventListener('click', async () => {
+        if (!confirm(`Vykázat prémie za období ${day(data.period.start)} – ${day(data.period.end)} (${formatDollars(data.applied.total)}) vládě k proplacení?`)) return;
+        try { await postJson('/api/admin/duty/bonuses/government', { period: data.period.start }); showToast('Vykázáno — přidá se do dalšího vyúčtování pro vládu.'); reload(); } catch (error) { showToast(error.message); }
       });
       return;
     }

@@ -251,3 +251,39 @@ test('super admin opraví svou službu kdykoli (začátek i konec, i prodloužit
   assert.equal((await call(ctx, ben, 'POST', '/api/duty/correct', { id: 'old-super', endedAt: at(Date.now() + 3600e3) })).status, 400, 'ne do budoucna');
   assert.equal((await call(ctx, diego, 'POST', '/api/duty/correct', { id: 'old-reader', endedAt: at(weekAgo + 3600e3) })).status, 400, 'zaměstnanec po 24 h ne');
 });
+
+test('prémie vládě: přepínač při vytvoření → náklad „Prémie zaměstnancům“ do vyúčtování; jinak jde vykázat dodatečně, jen jednou', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  const admin = await login(ctx, '100', ADMIN);
+  await call(ctx, superAdmin, 'POST', '/api/admin/duty/settings', { periodDays: 14, periodStart: '2026-09-07', rate: 100, mode: 'time' });
+  const shift = (id, who, start, minutes) => ctx.db.prepare('INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, who, who, start, new Date(Date.parse(start) + minutes * 60e3).toISOString(), start, start);
+  shift('a', '2', '2026-09-22T16:00:00.000Z', 120); // $200
+  shift('b', '3', '2026-09-25T16:00:00.000Z', 60);  // $100
+  shift('c', '2', '2026-10-06T16:00:00.000Z', 180); // next period: $300
+  // with the switch: bonuses + one hospital cost to claim
+  const first = await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21', forGovernment: true });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.government, true);
+  const claim = ctx.db.prepare("SELECT * FROM staff_expenses WHERE kind = 'bonus'").get();
+  assert.deepEqual({ amount: claim.amount, status: claim.status, who: claim.discord_id, day: claim.spent_on }, { amount: 300, status: 'approved', who: null, day: '2026-10-04' });
+  assert.match(claim.note, /Prémie za službu 21\.09\.–04\.10\. \(2 zaměstnanci\)/);
+  assert.equal((await call(ctx, superAdmin, 'GET', '/api/admin/duty?period=2026-09-23')).body.applied.government, 'approved');
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses/government', { period: '2026-09-21' })).status, 400, 'podruhé ne');
+  // without it, it can be claimed later (super admin only)
+  await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-10-05' });
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM staff_expenses WHERE kind = 'bonus'").get().n, 1);
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/duty/bonuses/government', { period: '2026-10-05' })).status, 403);
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses/government', { period: '2026-10-05' })).status, 200);
+  assert.equal(ctx.db.prepare("SELECT SUM(amount) AS s FROM staff_expenses WHERE kind = 'bonus'").get().s, 600);
+  // the government settlement shows them in their own section, in the total
+  await call(ctx, admin, 'POST', '/api/admin/gov-settlements/settings', { responsible: [{ name: 'Hana Vládní', onlineId: '700000000000000001' }], intervalDays: 7, startsOn: '2026-01-05', reminderDays: 3 });
+  const created = await call(ctx, admin, 'POST', '/api/admin/gov-settlements', { from: '2026-09-21', to: '2026-10-18' });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const detail = (await call(ctx, admin, 'GET', `/api/admin/gov-settlements/${created.body.id}`)).body;
+  assert.equal(detail.totals.bonuses, 600);
+  assert.equal(detail.totals.total, 600);
+  assert.match(detail.html, /Prémie zaměstnancům/);
+  assert.equal((await call(ctx, superAdmin, 'GET', '/api/admin/duty?period=2026-09-23')).body.applied.government, 'claimed');
+});
