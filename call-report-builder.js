@@ -94,6 +94,7 @@
     ['contusion', 'Zhmoždění / modřina', 'kontuze', 'contusion', false],
     ['graze', 'Odřenina', 'oděrka', 'superficial', false],
     ['burn', 'Popálenina', 'popálenina', 'burn', false],
+    ['internal', 'Vnitřní krvácení (podezření)', 'suspektní vnitřní krvácení', 'internal', false],
     ['other', 'Jiné poranění', 'poranění', 'other', false],
   ];
   // [key, label, genitive, zone]
@@ -109,22 +110,22 @@
   const LIMB = new Set(['arm', 'hand', 'thigh', 'leg', 'foot']);
   const JUNCTION = new Set(['neck', 'pelvis']);
   const CAVITY = new Set(['chest', 'back']);
-  // MKN-10 per zone: wound, fracture, contusion, superficial, burn, other (null = not offered)
+  // MKN-10 per zone: wound, fracture, contusion, superficial, burn, other, internal bleeding (null = not offered)
   const ZONE_DX = {
-    head: ['S01.0', 'S02.0', 'S00.0', 'S00.0', 'T20.0', 'S09.9'],
-    face: ['S01.8', 'S02.9', 'S00.8', 'S00.8', 'T20.0', 'S09.9'],
-    neck: ['S11.9', 'S12.9', 'S10.9', 'S10.9', 'T20.0', 'S19.9'],
-    chest: ['S21.1', 'S22.3', 'S20.2', 'S20.8', 'T21.0', 'S29.9'],
-    back: ['S21.2', 'S22.0', 'S20.2', 'S20.8', 'T21.0', 'S29.9'],
-    belly: ['S31.1', null, 'S30.1', 'S30.8', 'T21.0', 'S39.9'],
-    pelvis: ['S31.0', 'S32.8', 'S30.0', 'S30.8', 'T21.0', 'S39.9'],
-    arm: ['S41.1', 'S42.3', 'S40.0', 'S40.8', 'T22.0', 'S49.9'],
-    hand: ['S61.9', 'S62.8', 'S60.2', 'S60.8', 'T23.0', 'S69.9'],
-    thigh: ['S71.1', 'S72.3', 'S70.1', 'S70.8', 'T24.0', 'S79.9'],
-    leg: ['S81.9', 'S82.2', 'S80.1', 'S80.8', 'T24.0', 'S89.9'],
-    foot: ['S91.3', 'S92.9', 'S90.3', 'S90.8', 'T25.0', 'S99.9'],
+    head: ['S01.0', 'S02.0', 'S00.0', 'S00.0', 'T20.0', 'S09.9', null],
+    face: ['S01.8', 'S02.9', 'S00.8', 'S00.8', 'T20.0', 'S09.9', null],
+    neck: ['S11.9', 'S12.9', 'S10.9', 'S10.9', 'T20.0', 'S19.9', null],
+    chest: ['S21.1', 'S22.3', 'S20.2', 'S20.8', 'T21.0', 'S29.9', 'S27.1'],
+    back: ['S21.2', 'S22.0', 'S20.2', 'S20.8', 'T21.0', 'S29.9', 'S27.1'],
+    belly: ['S31.1', null, 'S30.1', 'S30.8', 'T21.0', 'S39.9', 'S36.9'],
+    pelvis: ['S31.0', 'S32.8', 'S30.0', 'S30.8', 'T21.0', 'S39.9', 'S37.9'],
+    arm: ['S41.1', 'S42.3', 'S40.0', 'S40.8', 'T22.0', 'S49.9', null],
+    hand: ['S61.9', 'S62.8', 'S60.2', 'S60.8', 'T23.0', 'S69.9', null],
+    thigh: ['S71.1', 'S72.3', 'S70.1', 'S70.8', 'T24.0', 'S79.9', null],
+    leg: ['S81.9', 'S82.2', 'S80.1', 'S80.8', 'T24.0', 'S89.9', null],
+    foot: ['S91.3', 'S92.9', 'S90.3', 'S90.8', 'T25.0', 'S99.9', null],
   };
-  const GROUP_COLUMN = { wound: 0, fracture: 1, contusion: 2, superficial: 3, burn: 4, other: 5 };
+  const GROUP_COLUMN = { wound: 0, fracture: 1, contusion: 2, superficial: 3, burn: 4, other: 5, internal: 6 };
   // the official names (ÚZIS), so the record never paraphrases a diagnosis
   const DX_NAMES = {
     'S01.0': 'Otevřená rána vlasové části hlavy', 'S01.8': 'Otevřená rána jiných částí hlavy', 'S11.9': 'Otevřená rána krku, část NS',
@@ -146,7 +147,7 @@
     'T23.0': 'Popálenina neurčeného stupně zápěstí a ruky', 'T24.0': 'Popálenina neurčeného stupně kyčelní krajiny a dolní končetiny, kromě kotníku a nohy pod ním', 'T25.0': 'Popálenina neurčeného stupně kotníku a nohy pod ním',
     'S09.9': 'Neurčené poranění hlavy', 'S19.9': 'Neurčené poranění krku', 'S29.9': 'Neurčené poranění hrudníku', 'S39.9': 'Neurčené poranění břicha, dolní části zad a pánve',
     'S49.9': 'Neurčené poranění ramene a paže (nadloktí)', 'S69.9': 'Neurčené poranění zápěstí a ruky', 'S79.9': 'Neurčené poranění kyčle a stehna', 'S89.9': 'Neurčená poranění bérce', 'S99.9': 'Neurčené poranění kotníku a nohy pod ním',
-    'S06.0': 'Otřes mozku', 'S06.9': 'Nitrolební poranění NS', 'S27.0': 'Úrazový pneumotorax', 'S36.9': 'Poranění neurčeného nitrobřišního orgánu', 'T79.4': 'Úrazový šok',
+    'S06.0': 'Otřes mozku', 'S06.9': 'Nitrolební poranění NS', 'S27.0': 'Úrazový pneumotorax', 'S36.9': 'Poranění neurčeného nitrobřišního orgánu', 'S27.1': 'Úrazový hemotorax', 'S37.9': 'Poranění neurčeného pánevního orgánu', 'T79.4': 'Úrazový šok',
     'I46.9': 'Srdeční zástava NS', 'R40.2': 'Bezvědomí (kóma) NS', 'R55': 'Mdloba (synkopa) a zhroucení (kolaps)', 'T50.9': 'Otrava léčivy - jiné a neurčené léky, léčiva, návykové a biologické látky',
     'R56.8': 'Jiné a neurčené křeče', 'R07.4': 'Bolest hrudi NS', 'R06.0': 'Dušnost [dyspnoe]', 'R69': 'Neznámé a neurčené příčiny nemocnosti', 'T75.1': 'Tonutí a utonutí', 'E16.2': 'Hypoglykemie NS',
   };
@@ -233,7 +234,7 @@
   // while no injury says it (otherwise one heavy bleed would spill onto the rest)
   const bleedOf = (i, s = {}, all = []) => (isWound(i) || (i.type === 'fracture' && i.open) ? i.bleed || (all.some((x) => x.bleed) ? '' : s.x || '') : '');
   const BLEED_WORDS = { mild: 's mírným krvácením', heavy: 'se silným krvácením', massive: 's masivním krvácením' };
-  const injuryText = (i) => `${i.type === 'fracture' && i.open ? 'suspektní otevřená zlomenina' : typeOf(i.type)[2]} ${partOf(i.part)[2]}`;
+  const injuryText = (i) => (i.type === 'internal' ? `suspektní vnitřní krvácení v oblasti ${partOf(i.part)[2]}` : `${i.type === 'fracture' && i.open ? 'suspektní otevřená zlomenina' : typeOf(i.type)[2]} ${partOf(i.part)[2]}`);
   const injuryFull = (i) => `${injuryText(i)}${i.bleed && BLEED_WORDS[i.bleed] && bleedOf(i) ? ` ${BLEED_WORDS[i.bleed]}` : ''}`;
 
   // ---------- what to do, and why ----------
@@ -246,7 +247,9 @@
     const add = (map, key, why) => { if (!map.has(key)) map.set(key, []); if (why && !map.get(key).includes(why)) map.get(key).push(why); };
     const injuries = injuriesOf(a);
     const heavy = (i) => ['heavy', 'massive'].includes(bleedOf(i, s, injuries));
-    const bleeding = ['heavy', 'massive'].includes(s.x) || injuries.some((i) => ['heavy', 'massive'].includes(i.bleed) && bleedOf(i));
+    // suspected internal bleeding (chest, back, belly, pelvis) is treated as heavy bleeding that can't be stopped on the spot
+    const internal = injuries.filter((i) => i.type === 'internal');
+    const bleeding = ['heavy', 'massive'].includes(s.x) || injuries.some((i) => ['heavy', 'massive'].includes(i.bleed) && bleedOf(i)) || internal.length > 0;
     const noPulse = s.c === 'none';
     const sys = num(String(v.bp || '').split('/')[0]);
     const shock = s.c === 'weak' || s.skin === 'pale' || (sys !== null && sys < 90);
@@ -292,11 +295,15 @@
     if (s.b === 'slow' && ['voice', 'pain', 'none'].includes(s.d) && (reason?.key === 'overdose' || !trauma)) add(meds, 'Naloxon', 'porucha vědomí s pomalým dýcháním – podezření na opioidy');
     // C
     if ((shock || bleeding) && !noPulse) {
-      add(care, 'iv', bleeding ? 'krvácení – náhrada objemu' : 'známky šoku');
-      if (trauma && bleeding) add(meds, 'Kyselina tranexamová', 'úraz se silným krvácením – do 3 hodin od úrazu');
+      add(care, 'iv', internal.length ? 'podezření na vnitřní krvácení – náhrada objemu' : bleeding ? 'krvácení – náhrada objemu' : 'známky šoku');
+      if (trauma && bleeding) add(meds, 'Kyselina tranexamová', internal.length ? 'podezření na vnitřní krvácení – do 3 hodin od úrazu' : 'úraz se silným krvácením – do 3 hodin od úrazu');
       add(meds, 'Ringerův roztok', trauma ? 'permisivní hypotenze – cíl TK sys. 80–90 mmHg' : 'známky šoku');
       add(care, 'thermal', 'prevence podchlazení při krvácení / šoku');
       if (!injuries.some((i) => ['head', 'face', 'neck', 'chest', 'back'].includes(zoneOf(i.part)))) add(care, 'shockpos', 'známky šoku bez poranění hlavy a hrudníku');
+    }
+    for (const i of internal) {
+      if (zoneOf(i.part) === 'pelvis') add(care, 'pelvic', 'podezření na krvácení do pánve – pánevní pás i bez jisté zlomeniny');
+      add(care, 'monitor', 'podezření na vnitřní krvácení – sledovat tlak a puls, rychlý transport k operačnímu řešení');
     }
     // D: the spine, the head, the sugar
     const headHit = injuries.some((i) => ['head', 'face'].includes(zoneOf(i.part)));
@@ -347,7 +354,7 @@
       if (['head', 'face'].includes(zone) && ['confused', 'voice'].includes(s.d)) add('S06.0', 'suspektní');
       if (['head', 'face'].includes(zone) && ['pain', 'none'].includes(s.d)) add('S06.9', 'suspektní');
     }
-    if (injuries.length && (['heavy', 'massive'].includes(s.x) || injuries.some((i) => ['heavy', 'massive'].includes(bleedOf(i, s, injuries)))) && (s.c === 'weak' || s.skin === 'pale')) add('T79.4');
+    if (injuries.length && (['heavy', 'massive'].includes(s.x) || injuries.some((i) => i.type === 'internal' || ['heavy', 'massive'].includes(bleedOf(i, s, injuries)))) && (s.c === 'weak' || s.skin === 'pale')) add('T79.4');
     const reasonDx = (find(REASONS, a.reason)?.dx || []).map((code) => (code === 'R40.2' && ['alert', 'confused'].includes(s.d) ? 'R55' : code));
     for (const code of reasonDx) add(code);
     const glu = num(a.vitals?.glu);
@@ -367,7 +374,7 @@
     if (s.x === 'heavy' || injuries.some((i) => bleedOf(i, s, injuries) === 'heavy') || s.b === 'fast' || s.c === 'fast' || s.skin === 'pale' || ['confused', 'voice'].includes(s.d)
       || injuries.some((i) => penetrating(i) && ['head', 'neck', 'chest', 'back', 'belly', 'pelvis'].includes(zoneOf(i.part)))
       || injuries.some((i) => i.type === 'fracture' && ['thigh', 'pelvis', 'neck', 'back'].includes(zoneOf(i.part)))
-      || injuries.some((i) => i.type === 'burn') || ['chestpain', 'dyspnea', 'overdose', 'seizure', 'drowning', 'unconscious'].includes(a.reason)) return 'yellow';
+      || injuries.some((i) => i.type === 'burn' || i.type === 'internal') || ['chestpain', 'dyspnea', 'overdose', 'seizure', 'drowning', 'unconscious'].includes(a.reason)) return 'yellow';
     return 'green';
   }
 

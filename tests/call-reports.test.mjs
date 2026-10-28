@@ -173,3 +173,22 @@ test('zápis výjezdu: kódy MKN-10 existují a nesou oficiální název; popis 
     }
   }
 });
+
+test('zápis výjezdu: podezření na vnitřní krvácení — jen trup, doporučí objem + TXA, pánev pánevní pás, MKN-10 a triáž', () => {
+  const B = globalThis.EMS_CALL_BUILDER;
+  assert.ok(B.allowed('internal', 'belly') && B.allowed('internal', 'chest') && B.allowed('internal', 'pelvis') && B.allowed('internal', 'back'));
+  assert.ok(!B.allowed('internal', 'head') && !B.allowed('internal', 'thighL'), 'na končetinách a hlavě ne');
+  const belly = { reason: 'traffic', survey: { x: 'none', c: 'normal', skin: 'normal', d: 'alert' }, injuries: [{ type: 'internal', part: 'belly' }] };
+  const r = B.recommend(belly);
+  assert.ok(r.care.some((c) => c.key === 'iv' && /vnitřní krvácení/.test(c.why)));
+  assert.ok(r.meds.some((m) => m.name === 'Kyselina tranexamová'));
+  assert.ok(r.meds.some((m) => m.name === 'Ringerův roztok'));
+  assert.ok(!r.care.some((c) => c.key === 'tourniquet'), 'turniket ne');
+  assert.equal(B.triage(belly), 'yellow', 'bez šoku žlutá');
+  assert.equal(B.triage({ ...belly, survey: { ...belly.survey, c: 'weak', skin: 'pale' } }), 'red', 'se šokem červená');
+  const dx = B.diagnoses({ ...belly, survey: { ...belly.survey, c: 'weak', skin: 'pale' } }).map((d) => d.code);
+  assert.ok(dx.includes('S36.9') && dx.includes('T79.4'));
+  assert.ok(B.recommend({ ...belly, injuries: [{ type: 'internal', part: 'pelvis' }] }).care.some((c) => c.key === 'pelvic'), 'pánev → pánevní pás');
+  assert.ok(B.diagnoses({ ...belly, injuries: [{ type: 'internal', part: 'chest' }] }).some((d) => d.code === 'S27.1'), 'hrudník → hemotorax');
+  assert.match(B.describe({ ...belly, outcome: 'transport' }), /suspektní vnitřní krvácení v oblasti břicha/);
+});
