@@ -90,6 +90,8 @@ export function createCallReports(h) {
     const priced = await h.agencyTreatments().priceFor(env, answers.outcome === 'transport' ? null : input.answers?.price, { recordId: input.id || '', patientName, previous: before.price || null });
     if (priced.error && strict) return { error: priced.error };
     if (priced.price) answers.price = priced.price;
+    // the price is required unless the patient went to hospital (billed there in the medical report) or died
+    if (strict && answers.outcome && !['transport', 'deceased'].includes(answers.outcome) && !answers.price) return { error: 'Zaznamenej cenu ošetření (tlačítko „Zaznamenat cenu“ dole v záznamu).' };
     if (strict && !answers.reason) return { error: 'Vyber, proč se jelo.' };
     if (strict && !answers.outcome) return { error: 'Vyber, jak výjezd skončil.' };
     const description = text(input.description, 4000) || B.describe({ ...answers, sex, location, occurredAt });

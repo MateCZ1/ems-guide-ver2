@@ -134,3 +134,24 @@ test('dashboard: „Vláda dluží“ jen vydaná nezaplacená vyúčtování (u
   dash = (await call(ctx, admin, 'GET', '/api/admin/dashboard')).body;
   assert.equal(dash.finance.govOwed, 700, 'vydané vyúčtování: materiál');
 });
+
+test('cena je povinná: výjezd (kromě převozu a úmrtí) i lékařská zpráva se bez ní neuloží; převoz, úmrtí, propouštěcí zpráva a neschopenka ano', async () => {
+  const ctx = makeEnv();
+  priceList(ctx);
+  const emt = await login(ctx, '2', READER);
+  const admin = await login(ctx, '100', ADMIN);
+  const base = { patientName: 'John Smith', location: 'Davis', occurredAt: '2026-10-28T14:00' };
+  for (const outcome of ['scene', 'refused', 'police', 'fire']) {
+    const res = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, answers: { reason: 'fall', outcome, price: null } });
+    assert.equal(res.status, 400, outcome);
+    assert.match(res.body.error, /Zaznamenej cenu/);
+  }
+  assert.equal((await call(ctx, emt, 'POST', '/api/call-reports', { ...base, answers: { reason: 'fall', outcome: 'transport', price: null } })).status, 200, 'převoz bez ceny');
+  assert.equal((await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'Jim Dead', answers: { reason: 'arrest', outcome: 'deceased', price: null } })).status, 200, 'úmrtí bez ceny');
+  const report = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'report', patientName: 'Mark Steele', fields: { examAt: '2026-10-21T09:05', treatment: 'Ambulantně (bez nutnosti operace)', mainDx: { code: 'S06.0', name: 'Otřes mozku (komoce)' } }, price: null });
+  assert.equal(report.status, 400);
+  assert.match(report.body.error, /Zaznamenej cenu/);
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'sickleave', patientName: 'Jane Doe', fields: { from: '2026-10-20', to: '2026-10-27', regime: 'Klid.' }, price: null })).status, 200, 'neschopenka bez ceny');
+  // the preview still draws without one
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records/preview', { kind: 'report', patientName: 'Mark Steele', fields: {}, price: null })).status, 200);
+});

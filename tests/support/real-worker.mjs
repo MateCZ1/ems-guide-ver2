@@ -146,7 +146,22 @@ export async function login(ctx, id, roles) {
   }
 }
 
+// a call report / medical report needs a price ("Zaznamenat cenu"): tests that aren't about prices
+// save records without saying one and get a test price-list item (send `price: null` to send none)
+const PRICED = { '/api/call-reports': 'answers', '/api/medical-records': '' };
+function withPrice(ctx, path, body) {
+  if (!body || !(path in PRICED)) return body;
+  const holder = PRICED[path] ? body[PRICED[path]] || {} : body;
+  if ('price' in holder) return body;
+  const at = '2026-01-01T00:00:00.000Z';
+  ctx.db.prepare("INSERT OR IGNORE INTO price_sections (id, name, sort_order, created_at) VALUES ('ps-test', 'Test', 0, ?)").run(at);
+  ctx.db.prepare("INSERT OR IGNORE INTO price_items (id, section_id, name, price, sort_order, updated_at) VALUES ('pi-test', 'ps-test', 'Ošetření (test)', 100, 0, ?)").run(at);
+  const price = { items: [{ id: 'pi-test', qty: 1 }], agency: '' };
+  return PRICED[path] ? { ...body, answers: { ...holder, price } } : { ...body, price };
+}
+
 export async function call(ctx, cookie, method, path, body) {
+  if (method === 'POST') body = withPrice(ctx, path, body);
   const original = globalThis.fetch;
   globalThis.fetch = discordFetch(ctx.sent);
   try {

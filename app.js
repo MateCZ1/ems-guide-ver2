@@ -7673,7 +7673,7 @@
           </fieldset>
           <fieldset id="mrPresetBox" class="mr-preset"></fieldset>
           <div id="mrFields"></div>
-          <fieldset id="mrPriceSet" hidden><legend>Cena ošetření</legend><div id="mrPrice"></div></fieldset>
+          <fieldset id="mrPriceSet" hidden><legend>Cena ošetření <span class="mr-req">*</span></legend><div id="mrPrice"></div></fieldset>
           <p class="content-editor-error" id="mrError" role="alert" hidden></p>
           <div class="ct-actions"><button type="button" class="btn primary" id="mrSave">${existing ? 'Uložit opravu' : 'Vystavit záznam'}</button></div>
         </form>
@@ -8113,7 +8113,7 @@
             <button type="button" class="btn ghost small" id="crRegen" hidden>↺ Napsat znovu podle výběru</button>
             <label class="mr-f"><span class="mr-flabel">Poznámka <span class="optional">(nepovinné)</span></span><textarea id="crNote" rows="2" maxlength="2000" placeholder="Cokoli navíc — anamnéza, výpověď svědků, předané věci…">${escapeHtml(d.note)}</textarea></label>
           </fieldset>
-          <fieldset id="crPriceSet" hidden><legend>7 · Cena ošetření <small>(pacient převezený do nemocnice se účtuje až tam)</small></legend><div id="crPrice"></div></fieldset>
+          <fieldset id="crPriceSet" hidden><legend>7 · Cena ošetření <span class="mr-req">*</span> <small>(pacient převezený do nemocnice se účtuje až tam)</small></legend><div id="crPrice"></div></fieldset>
           <div class="cr-dup" id="crDup" hidden></div>
           <p class="content-editor-error" id="crError" role="alert" hidden></p>
           <div class="ct-actions"><button type="button" class="btn primary" id="crSave">${existing ? 'Uložit opravu' : 'Uložit výjezd'}</button></div>
@@ -8172,6 +8172,8 @@
     // the price: only when the patient wasn't taken to hospital (there it goes in the medical report)
     const drawPrice = () => {
       $('#crPriceSet').hidden = !a.outcome || a.outcome === 'transport';
+      // required except when the patient died (there it may still be written, optionally)
+      $('#crPriceSet .mr-req').hidden = a.outcome === 'deceased';
       $('#crPrice').innerHTML = priceBoxHtml(a.price);
     };
     $('#crPrice').addEventListener('click', async (event) => {

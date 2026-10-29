@@ -461,6 +461,7 @@ export function createMedicalRecords(h) {
       const priced = await h.agencyTreatments().priceFor(env, input.price, { recordId: input.id || '', patientName, previous: parseFields(prior?.fields_json)._price || null });
       if (priced.error && strict) return { error: priced.error };
       if (priced.price) fields._price = priced.price;
+      else if (strict) return { error: 'Zaznamenej cenu ošetření (tlačítko „Zaznamenat cenu“ dole ve zprávě).' };
     }
     // the call this report continues from (Zápisy výjezdů → Pokračovat lékařskou zprávou)
     const callReportId = input.callReportId ? (await env.DB.prepare('SELECT id FROM call_reports WHERE id = ?1').bind(String(input.callReportId)).first().catch(() => null))?.id || '' : '';
