@@ -1372,6 +1372,8 @@ async function listAnnouncements(env, session) {
   });
 }
 
+// an announcement fits one Discord message (2000) with its header and link
+const ANNOUNCEMENT_MAX = 1000;
 async function createAnnouncement(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: false, error: 'Úložiště oznámení zatím není na serveru nastavené.' }, 503);
@@ -1382,7 +1384,7 @@ async function createAnnouncement(request, env, session) {
   } catch {
     return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
   }
-  const message = String(body?.message || '').slice(0, 300).trim();
+  const message = String(body?.message || '').slice(0, ANNOUNCEMENT_MAX).trim();
   if (!message) return json({ ok: false, error: 'Napiš text oznámení.' }, 400);
 
   // a mandatory one stays until an admin closes it (capped at a year)

@@ -16511,8 +16511,8 @@
     container.innerHTML = `
       <div class="announcement-composer">
         <label for="announcementMessageInput">Text (přijde všem do zvonečku)</label>
-        <textarea id="announcementMessageInput" rows="3" maxlength="300" placeholder="Např. V sobotu 20:00 proběhne údržba serveru, appka nebude pár minut dostupná…"></textarea>
-        <small class="announcement-char-count" id="announcementCharCount">0/300</small>
+        <textarea id="announcementMessageInput" rows="4" maxlength="1000" placeholder="Např. V sobotu 20:00 proběhne údržba serveru, appka nebude pár minut dostupná…"></textarea>
+        <small class="announcement-char-count" id="announcementCharCount">0/1000</small>
         <label class="announce-ack-toggle"><input type="checkbox" id="announcementRequireAck"> <span><b>Vyžadovat potvrzení</b><small>Komu je oznámení určené, tomu bude nahoře na webu svítit pruh s tlačítkem „Beru na vědomí“, dokud ho nepotvrdí. Platí, dokud ho neuzavřeš. Uvidíš, kdo ho ještě nepotvrdil.</small></span></label>
         <div id="announcementExpiryBlock">
         <label>Ve zvonečku do</label>
@@ -16550,7 +16550,7 @@
     bindDraft($('#announcementMessageInput'), 'announcement:text');
     const updatePreview = () => {
       const text = $('#announcementMessageInput').value.trim();
-      $('#announcementCharCount').textContent = `${$('#announcementMessageInput').value.length}/300`;
+      $('#announcementCharCount').textContent = `${$('#announcementMessageInput').value.length}/1000`;
       $('#announcementPreviewText').textContent = text || 'Tady se objeví text oznámení…';
       const expiryVal = $('#announcementExpiryInput').value;
       $('#announcementPreviewExpiry').textContent = [state.displayName, expiryVal ? `ve zvonečku do ${new Date(expiryVal).toLocaleString('cs')}` : ''].filter(Boolean).join(' · ');
