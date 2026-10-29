@@ -243,3 +243,6 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .cr-triage.t-yellow { background: #f2c230; color: #3b2f00; }
 .cr-triage.t-green { background: #2e7d32; }
 .cr-triage.t-black { background: #222; }
+/* the charges table of a call report / medical report: amounts on the right, the total row stands out */
+.mr-charges td:nth-child(n + 2), .mr-charges th:nth-child(n + 2) { text-align: right; white-space: nowrap; }
+.mr-charges tfoot th { background: #e3e8f3; font-size: 9pt; }

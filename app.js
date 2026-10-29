@@ -6198,6 +6198,115 @@
     return result;
   }
 
+  // "Zaznamenat cenu" in a call report / medical report: the price-list calculator in a pop-up
+  // (no discount), then who pays — an ordinary person, or a member of an agency (the agencies
+  // set in Ošetření složek), which also writes the agency treatment. Resolves with
+  // { items: [{ id, name, price, qty }], total, agency, agencyLabel } or null when cancelled.
+  async function openPriceDialog(current = null) {
+    let pricing; let agencies;
+    try {
+      [pricing, agencies] = await Promise.all([pricingCache || loadPricing(), fetchJson('/api/agency-treatments').then((r) => r.agencies || []).catch(() => [])]);
+    } catch (error) { alert(error.message); return null; }
+    const items = new Map(pricing.sections.flatMap((section) => section.items.map((item) => [item.id, item])));
+    const qty = new Map((current?.items || []).filter((item) => items.has(item.id)).map((item) => [item.id, item.qty]));
+    let agency = current?.agency || '';
+    const dialog = document.createElement('dialog');
+    dialog.className = 'price-dialog g-dialog';
+    document.body.appendChild(dialog);
+    const lines = () => [...qty].map(([id, n]) => ({ item: items.get(id), qty: n })).filter((line) => line.item);
+    const total = () => lines().reduce((sum, line) => sum + line.item.price * line.qty, 0);
+    return new Promise((resolve) => {
+      const finish = (value) => { dialog.close(); dialog.remove(); resolve(value); };
+      dialog.addEventListener('cancel', (event) => { event.preventDefault(); finish(null); });
+      const drawSummary = () => {
+        const list = lines();
+        $('#pdLines', dialog).innerHTML = list.length
+          ? `<ul class="invoice-lines">${list.map(({ item, qty: n }) => `<li><span>${escapeHtml(item.name)}<small>${n}× ${formatDollars(item.price)}</small></span><b>${formatDollars(item.price * n)}</b><button type="button" data-pd-remove="${escapeHtml(item.id)}" aria-label="Odebrat ${escapeHtml(item.name)}">×</button></li>`).join('')}</ul>`
+          : '<p class="edit-note">Zatím nic — přidej úkony tlačítkem + v ceníku.</p>';
+        $('#pdTotal', dialog).textContent = formatDollars(total());
+        $('#pdNext', dialog).disabled = !list.length;
+      };
+      const setQty = (id, n) => {
+        const value = Math.max(0, Math.min(999, Math.round(n) || 0));
+        if (value) qty.set(id, value); else qty.delete(id);
+        const row = $(`[data-pd-item="${CSS.escape(id)}"]`, dialog);
+        if (row) { $('input', row).value = value; row.classList.toggle('picked', value > 0); }
+        drawSummary();
+      };
+      // step 1: what was done
+      const stepItems = () => {
+        dialog.innerHTML = `<div class="price-dialog-body">
+          <header class="price-dialog-head"><h2>Zaznamenat cenu</h2><p>Vyber, co jsi pacientovi udělal/a — kalkulačka spočítá částku.</p></header>
+          <div class="price-dialog-grid">
+            <div class="price-dialog-list">
+              <input type="search" class="admin-search" id="pdSearch" placeholder="Hledat úkon…">
+              ${pricing.sections.filter((section) => section.items.length).map((section) => `<section class="pricing-section" data-pd-section><h2>${escapeHtml(section.name)}</h2>
+                ${section.items.map((item) => `<div class="pricing-item g-lit${qty.has(item.id) ? ' picked' : ''}" data-pd-item="${escapeHtml(item.id)}" data-search="${escapeHtml(normalize(`${section.name} ${item.name} ${item.note || ''}`))}">
+                  <div class="pricing-item-copy"><b>${escapeHtml(item.name)}</b>${item.note ? `<small>${escapeHtml(item.note)}</small>` : ''}</div>
+                  <span class="pricing-item-price">${formatDollars(item.price)}</span>
+                  <div class="qty-stepper" role="group" aria-label="Počet: ${escapeHtml(item.name)}"><button type="button" data-pd-qty="-1" aria-label="Ubrat">−</button><input type="text" inputmode="numeric" maxlength="3" value="${qty.get(item.id) || 0}" aria-label="Počet"><button type="button" data-pd-qty="1" aria-label="Přidat">+</button></div>
+                </div>`).join('')}</section>`).join('')}
+            </div>
+            <aside class="invoice-card price-dialog-sum g-lit"><h2>Účtované položky</h2><div id="pdLines"></div>
+              <div class="invoice-totals"><div class="invoice-total"><span>Celkem</span><b id="pdTotal"></b></div></div>
+              <div class="invoice-actions"><button type="button" class="btn primary" id="pdNext">Pokračovat</button><button type="button" class="btn ghost" id="pdCancel">Zrušit</button></div>
+            </aside>
+          </div></div>`;
+        drawSummary();
+        $$('[data-pd-item]', dialog).forEach((row) => {
+          const id = row.dataset.pdItem;
+          $$('[data-pd-qty]', row).forEach((button) => button.onclick = () => setQty(id, (qty.get(id) || 0) + Number(button.dataset.pdQty)));
+          const input = $('input', row);
+          input.oninput = () => { input.value = input.value.replace(/[^0-9]/g, ''); };
+          input.onchange = () => setQty(id, Number(input.value));
+        });
+        $('#pdLines', dialog).addEventListener('click', (event) => { const button = event.target.closest('[data-pd-remove]'); if (button) setQty(button.dataset.pdRemove, 0); });
+        $('#pdSearch', dialog).oninput = (event) => {
+          const query = normalize(event.target.value);
+          $$('[data-pd-section]', dialog).forEach((section) => {
+            let shown = 0;
+            $$('[data-pd-item]', section).forEach((row) => { const match = !query || row.dataset.search.includes(query); row.hidden = !match; if (match) shown += 1; });
+            section.hidden = !shown;
+          });
+        };
+        $('#pdCancel', dialog).onclick = () => finish(null);
+        $('#pdNext', dialog).onclick = stepPayer;
+      };
+      // step 2: who pays
+      const stepPayer = () => {
+        dialog.innerHTML = `<div class="price-dialog-body price-dialog-payer">
+          <header class="price-dialog-head"><h2>Kdo je pacient?</h2><p>Celkem <b>${formatDollars(total())}</b> za ${czechCount(lines().reduce((sum, line) => sum + line.qty, 0), 'úkon', 'úkony', 'úkonů')}.</p></header>
+          <div class="price-payer-list">
+            <button type="button" class="price-payer g-lit" data-payer="" aria-pressed="${!agency}"><b>Obyčejná osoba</b><span>Cena se zapíše do záznamu, ošetření platí pacient.</span></button>
+            ${agencies.map((item) => `<button type="button" class="price-payer g-lit" data-payer="${escapeHtml(item.key)}" aria-pressed="${agency === item.key}"><b>Člen složky ${escapeHtml(item.label)}</b><span>Pacient neplatí — zapíše se rovnou jako ošetření složky (jméno pacienta ze záznamu).</span></button>`).join('')}
+          </div>
+          <div class="invoice-actions"><button type="button" class="btn primary" id="pdSave">Uložit cenu</button><button type="button" class="btn ghost" id="pdBack">← Zpět k položkám</button></div>
+        </div>`;
+        $$('[data-payer]', dialog).forEach((button) => button.onclick = () => {
+          agency = button.dataset.payer;
+          $$('[data-payer]', dialog).forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+        });
+        $('#pdBack', dialog).onclick = stepItems;
+        $('#pdSave', dialog).onclick = () => finish({
+          items: lines().map(({ item, qty: n }) => ({ id: item.id, name: item.name, price: item.price, qty: n })),
+          total: total(), agency, agencyLabel: agencies.find((item) => item.key === agency)?.label || '',
+        });
+      };
+      stepItems();
+      dialog.showModal();
+    });
+  }
+  // the price summary under a record form, with the buttons that open the dialog
+  function priceBoxHtml(price) {
+    if (!price?.items?.length) return '<p class="mr-preset-hint">Cena zatím není zaznamenaná.</p><div class="ct-actions"><button type="button" class="btn ghost small" data-price-open>🧾 Zaznamenat cenu</button></div>';
+    return `<div class="price-box">
+      <ul class="invoice-lines">${price.items.map((item) => `<li><span>${escapeHtml(item.name)}<small>${item.qty}× ${formatDollars(item.price)}</small></span><b>${formatDollars(item.price * item.qty)}</b></li>`).join('')}</ul>
+      <div class="invoice-totals"><div class="invoice-total"><span>Celkem</span><b>${formatDollars(price.total)}</b></div></div>
+      <p class="price-box-payer">${price.agency ? `🛡 Ošetření člena složky <b>${escapeHtml(price.agencyLabel || price.agency)}</b> — po uložení se zapíše do Ošetření složek.` : 'Hradí pacient.'}</p>
+    </div>
+    <div class="ct-actions"><button type="button" class="btn ghost small" data-price-open>Upravit cenu</button><button type="button" class="btn ghost small danger" data-price-clear>Odebrat cenu</button></div>`;
+  }
+
   async function renderPricing() {
     document.title = 'Ceník a faktura · EMS Internal System';
     $('#specialView').innerHTML = `
@@ -7564,6 +7673,7 @@
           </fieldset>
           <fieldset id="mrPresetBox" class="mr-preset"></fieldset>
           <div id="mrFields"></div>
+          <fieldset id="mrPriceSet" hidden><legend>Cena ošetření</legend><div id="mrPrice"></div></fieldset>
           <p class="content-editor-error" id="mrError" role="alert" hidden></p>
           <div class="ct-actions"><button type="button" class="btn primary" id="mrSave">${existing ? 'Uložit opravu' : 'Vystavit záznam'}</button></div>
         </form>
@@ -7714,11 +7824,25 @@
       showToast(skipped ? `Text vypsán. ${skipped} ${skipped === 1 ? 'pole jsi už upravil' : 'polí jsi už upravil'} — ta jsem nechal.` : 'Text vypsán — zkontroluj ho a uprav, co je potřeba.');
     }
     drawPreset(d.kind);
+    // the price of the treatment — medical reports only (not discharges or sick notes)
+    let mrPrice = d.fields._price || d.price || null;
+    const priced = (kind) => ['report', 'surgery'].includes(kind);
+    const drawPrice = () => {
+      $('#mrPriceSet').hidden = !priced($('#mrKindSel').value);
+      $('#mrPrice').innerHTML = priceBoxHtml(mrPrice);
+    };
+    $('#mrPrice').addEventListener('click', async (event) => {
+      if (event.target.closest('[data-price-open]')) {
+        const price = await openPriceDialog(mrPrice);
+        if (price) { mrPrice = price; drawPrice(); preview(); }
+      } else if (event.target.closest('[data-price-clear]')) { mrPrice = null; drawPrice(); preview(); }
+    });
+    drawPrice();
     const read = () => {
       const fields = {};
       $$('#mrFields [data-mr-field]', body).forEach((box) => { fields[box.dataset.mrField] = mrReadField(box); });
       const team = $$('#mrTeam .mr-team-row', body).map((row) => ({ discordId: $('.mr-team-who', row).value })).filter((member) => member.discordId);
-      const draft = { id: existing?.id || '', team, kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, patientSex: $('#mrSex').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields, callReportId: d.callReportId || '' };
+      const draft = { id: existing?.id || '', team, kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, patientSex: $('#mrSex').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields, callReportId: d.callReportId || '', price: priced($('#mrKindSel').value) ? mrPrice : null };
       if (!existing) mrDraft = draft;
       return draft;
     };
@@ -7769,7 +7893,7 @@
       if (event.target.closest('[data-mr-field="treatment"]')) { const draft = read(); Object.assign(d.fields, draft.fields); drawFields(draft.kind); }
       if (!event.target.closest('.mr-icd-q')) preview();
     });
-    $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); generated = {}; drawFields(draft.kind); drawPreset(draft.kind); preview(); };
+    $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); generated = {}; drawFields(draft.kind); drawPreset(draft.kind); drawPrice(); preview(); };
     preview();
     $('#mrSave').onclick = async (event) => {
       const button = event.currentTarget;
@@ -7989,6 +8113,7 @@
             <button type="button" class="btn ghost small" id="crRegen" hidden>↺ Napsat znovu podle výběru</button>
             <label class="mr-f"><span class="mr-flabel">Poznámka <span class="optional">(nepovinné)</span></span><textarea id="crNote" rows="2" maxlength="2000" placeholder="Cokoli navíc — anamnéza, výpověď svědků, předané věci…">${escapeHtml(d.note)}</textarea></label>
           </fieldset>
+          <fieldset id="crPriceSet" hidden><legend>7 · Cena ošetření <small>(pacient převezený do nemocnice se účtuje až tam)</small></legend><div id="crPrice"></div></fieldset>
           <div class="cr-dup" id="crDup" hidden></div>
           <p class="content-editor-error" id="crError" role="alert" hidden></p>
           <div class="ct-actions"><button type="button" class="btn primary" id="crSave">${existing ? 'Uložit opravu' : 'Uložit výjezd'}</button></div>
@@ -8044,7 +8169,19 @@
         ${state.canMeds ? `<div class="cr-q"><span class="mr-flabel">Léky</span><div class="cr-checks">${Bld.MEDS.filter(([name]) => !recoMeds.has(name)).map(([name]) => medRow(name)).join('')}</div></div>` : ''}`;
       $('#crRecoAll')?.addEventListener('click', () => { r.care.forEach((c) => { if (!a.care.includes(c.key)) a.care.push(c.key); }); drawCare(); changed(); });
     };
+    // the price: only when the patient wasn't taken to hospital (there it goes in the medical report)
+    const drawPrice = () => {
+      $('#crPriceSet').hidden = !a.outcome || a.outcome === 'transport';
+      $('#crPrice').innerHTML = priceBoxHtml(a.price);
+    };
+    $('#crPrice').addEventListener('click', async (event) => {
+      if (event.target.closest('[data-price-open]')) {
+        const price = await openPriceDialog(a.price);
+        if (price) { a.price = price; drawPrice(); changed(); }
+      } else if (event.target.closest('[data-price-clear]')) { delete a.price; drawPrice(); changed(); }
+    });
     const drawOutcome = () => {
+      drawPrice();
       $('#crPriorityBox').hidden = a.outcome !== 'transport';
       $('#crHandoverBox').hidden = !a.outcome || a.outcome === 'deceased';
       $('#crHandedLabel').textContent = a.outcome === 'deceased' ? 'Čas konstatování smrti' : a.outcome === 'transport' ? 'Čas předání v nemocnici' : 'Čas ukončení výjezdu';
@@ -9104,6 +9241,10 @@
         <section class="exp-card"><h3>Příjmy podle druhu</h3>${breakdown(data.incomeByCategory)}</section>
         <section class="exp-card"><h3>Výdaje podle druhu</h3>${breakdown(data.byCategory)}</section>
         <section class="exp-card"><h3>Výdaje podle lidí</h3>${breakdown(data.byRecipient)}</section>
+        <section class="exp-card"><h3>Příjmy za ošetření</h3>${breakdown([
+          ...(data.treatments?.citizens ? [{ key: 'citizens', label: 'Běžní občané', total: data.treatments.citizens, count: data.treatments.citizensCount }] : []),
+          ...(data.treatments?.agencies || []).map((a) => ({ key: a.label, label: `${a.label} — materiál${a.paid ? ` (proplaceno ${formatDollars(a.paid)})` : ''}`, total: a.material, count: a.count })),
+        ])}<small class="exp-muted">Ceny za ošetření občanů ze záznamů a u složek materiál, který proplácí vláda (podle dne ošetření).</small></section>
       </div>
       <form class="exp-form" id="expForm">
         <div class="fin-form-head">
@@ -9136,9 +9277,9 @@
         ${data.expenses.length ? `<div class="exp-list">${data.expenses.map((item) => `
           <div class="exp-row ${item.direction}${item.id === expenseEditing ? ' editing' : ''}">
             <span class="exp-date">${escapeHtml(expenseDay(item.spentOn))}</span>
-            <span class="exp-main"><b>${escapeHtml(item.recipient.name || allCategories[item.category] || (item.direction === 'in' ? 'Příjem' : 'Výdaj'))}</b><small><span class="exp-chip ${item.direction}">${escapeHtml(allCategories[item.category] || item.category)}</span>${item.fromBonus ? '<a class="exp-chip exp-chip-link" href="#admin/bonuses">ze seznamu prémií</a>' : ''}${item.note ? ` ${escapeHtml(item.note)}` : ''}</small><small class="exp-by">zapsal/a ${escapeHtml(item.createdBy)}${item.updatedAt !== item.createdAt ? ` · upravil/a ${escapeHtml(item.updatedBy)}` : ''}</small></span>
+            <span class="exp-main"><b>${escapeHtml(item.recipient.name || allCategories[item.category] || (item.direction === 'in' ? 'Příjem' : 'Výdaj'))}</b><small><span class="exp-chip ${item.direction}">${escapeHtml(allCategories[item.category] || item.category)}</span>${item.fromBonus ? '<a class="exp-chip exp-chip-link" href="#admin/bonuses">ze seznamu prémií</a>' : ''}${item.fromRecord ? '<span class="exp-chip exp-chip-link" title="Vzniká z ceny v zápisu výjezdu / lékařské zprávě">ze záznamu</span>' : ''}${item.note ? ` ${escapeHtml(item.note)}` : ''}</small><small class="exp-by">zapsal/a ${escapeHtml(item.createdBy)}${item.updatedAt !== item.createdAt ? ` · upravil/a ${escapeHtml(item.updatedBy)}` : ''}</small></span>
             <b class="exp-amount ${item.direction}">${item.direction === 'in' ? '+' : '−'}${formatDollars(item.amount)}</b>
-            <span class="exp-tools">${item.fromBonus ? '<a class="btn ghost small" href="#admin/bonuses" title="Částku a příjemce uprav v Prémiích">Upravit v Prémiích</a>' : `<button type="button" class="btn ghost small" data-exp-edit="${escapeHtml(item.id)}">Upravit</button>`}${item.fromBonus && !state.isSuperAdmin ? '' : `<button type="button" class="btn ghost small danger" data-exp-delete="${escapeHtml(item.id)}">Smazat</button>`}</span>
+            <span class="exp-tools">${item.fromRecord ? '<small class="exp-muted" title="Cenu změníš nebo odebereš v záznamu; zrušením záznamu příjem zmizí">mění se v záznamu</small>' : `${item.fromBonus ? '<a class="btn ghost small" href="#admin/bonuses" title="Částku a příjemce uprav v Prémiích">Upravit v Prémiích</a>' : `<button type="button" class="btn ghost small" data-exp-edit="${escapeHtml(item.id)}">Upravit</button>`}${item.fromBonus && !state.isSuperAdmin ? '' : `<button type="button" class="btn ghost small danger" data-exp-delete="${escapeHtml(item.id)}">Smazat</button>`}`}</span>
           </div>`).join('')}</div>` : '<div class="empty-card">V tomhle týdnu zatím není zapsaný žádný příjem ani výdaj.</div>'}
       </section>
       <details class="exp-payees"${recipients.payees.length ? '' : ' open'}>
@@ -16638,7 +16779,9 @@
   function dashDraw(host, spec) {
     const W = Math.max(260, host.clientWidth || 600);
     const H = W < 480 ? 180 : 210;
-    const { top: max, step } = dashScale(Math.max(...spec.series.flatMap((s) => s.values), 0));
+    // stacked columns: one column per label, the series piled up (the scale goes to the tallest pile)
+    const piles = spec.stacked ? spec.labels.map((_, i) => spec.series.reduce((sum, s) => sum + (s.values[i] || 0), 0)) : null;
+    const { top: max, step } = dashScale(Math.max(...(piles || spec.series.flatMap((s) => s.values)), 0));
     const axis = spec.axisFormat || spec.format;
     const ticks = []; for (let v = 0; v <= max + 1e-9; v += step) ticks.push(v);
     const left = Math.max(...ticks.map((v) => String(axis(v)).length)) * 6.4 + 10;
@@ -16660,6 +16803,20 @@
       svg += `<path d="M${pts[0]} L${pts.join(' L')} L${x(n - 1)},${y(0)} L${x(0)},${y(0)} Z" style="fill:url(#${id})"/>`;
       svg += `<polyline class="dash-line" points="${pts.join(' ')}" style="stroke:var(${s.color})"/>`;
       svg += `<line class="dash-cross" x1="0" x2="0" y1="${pad.t}" y2="${pad.t + ph}" visibility="hidden"/><circle class="dash-dot" r="4.5" style="fill:var(${s.color})" visibility="hidden"/>`;
+    } else if (spec.stacked) {
+      const bw = Math.min(30, band * 0.56);
+      spec.labels.forEach((_, i) => {
+        let base = 0;
+        const last = spec.series.reduce((top, s, j) => (s.values[i] > 0 ? j : top), -1);
+        spec.series.forEach((s, j) => {
+          const v = s.values[i]; if (!(v > 0)) return;
+          const bx = x(i) - bw / 2; const bottom = y(base); const top = y(base + v);
+          // a hairline gap between the pieces; only the top piece gets the rounded end
+          const r = j === last ? Math.min(4, bw / 2, bottom - top) : 0; const gap = base > 0 ? 1.5 : 0;
+          svg += `<path class="dash-bar" d="M${bx},${bottom - gap} V${top + r} Q${bx},${top} ${bx + r},${top} H${bx + bw - r} Q${bx + bw},${top} ${bx + bw},${top + r} V${bottom - gap} Z" style="fill:var(${s.color})" data-i="${i}"/>`;
+          base += v;
+        });
+      });
     } else {
       const k = spec.series.length;
       const bw = Math.min(22, (band * 0.72 - 2 * (k - 1)) / k);
@@ -16677,7 +16834,8 @@
     host.innerHTML = `${svg}<div class="dash-tip" hidden></div>`;
     const tip = $('.dash-tip', host);
     const show = (i) => {
-      const lines = spec.series.map((s) => `<span><i style="background:var(${s.color})"></i>${escapeHtml(s.name)}<b>${escapeHtml(spec.format(s.values[i]))}</b></span>`).join('');
+      const lines = spec.series.map((s) => `<span><i style="background:var(${s.color})"></i>${escapeHtml(s.name)}<b>${escapeHtml(spec.format(s.values[i]))}</b></span>`).join('')
+        + (spec.stacked ? `<span class="dash-tip-total">Celkem<b>${escapeHtml(spec.format(piles[i]))}</b></span>` : '');
       tip.innerHTML = `<strong>${escapeHtml(spec.tipLabel ? spec.tipLabel(i) : spec.labels[i])}</strong>${lines}`;
       tip.hidden = false;
       const tx = x(i); const tw = tip.offsetWidth;
@@ -16902,6 +17060,7 @@
           ${kpi('Lékařské zprávy dnes', d.today.records)}
           ${kpi('Hodiny služby dnes', `${(Math.round(d.today.minutes / 6) / 10).toLocaleString('cs-CZ')} h`)}
           ${kpi('Doba dojezdu', d.week.response === null ? '—' : `${d.week.response} min`, 'obvyklá, 7 dní')}
+          ${kpi('Příjmy dnes (odhad)', formatDollars(d.earn?.total || 0), [d.earn?.citizens ? `občané ${formatDollars(d.earn.citizens)}` : '', d.earn?.agencies ? `složky ${formatDollars(d.earn.agencies)}` : '', d.earn?.weekAverage ? `průměr ${formatDollars(d.earn.weekAverage)}/den` : ''].filter(Boolean).join(' · ') || 'zatím nic')}
           ${kpi('Výdaje dnes (odhad)', formatDollars(d.spend.total), [d.spend.accrued?.total ? `služba a zápisy ${formatDollars(d.spend.accrued.total)}` : '', d.spend.staff.total ? `náklady ${formatDollars(d.spend.staff.total)}` : '', d.spend.total - (d.spend.accrued?.total || 0) - d.spend.staff.total > 0 ? `finance a prémie ${formatDollars(d.spend.total - (d.spend.accrued?.total || 0) - d.spend.staff.total)}` : '', d.spend.weekAverage ? `průměr ${formatDollars(d.spend.weekAverage)}/den` : ''].filter(Boolean).join(' · ') || 'zatím nic')}
         </div>
         <div class="mon-main">
@@ -16917,6 +17076,7 @@
           ${dashDonutCard({ title: 'S čím se jezdí', note: 'Důvody výjezdů, 7 dní', items: d.charts.reasons, format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
           ${dashDonutCard({ title: 'Závažnost', note: 'Triáž výjezdů, 7 dní', items: d.charts.triage.map((t) => ({ ...t, color: { red: '--dash-8', yellow: '--dash-4', green: '--dash-6', black: '--dash-black' }[t.key] })), format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
           ${dashDonutCard({ title: 'Jak výjezdy skončily', note: 'Výsledek výjezdu, 7 dní', items: d.charts.outcomes, format: dashCount, center: 'výjezdů', empty: 'Za 7 dní žádný výjezd.' })}
+          ${dashDonutCard({ title: 'Příjmy dnes (odhad)', note: 'Ceny ošetření ze zápisů výjezdů a lékařských zpráv: běžní občané a u složek materiál, který proplácí vláda', items: d.earn?.byCategory || [], format: formatDollars, center: 'dnes', empty: 'Dnes zatím žádná zapsaná cena ošetření.' })}
           ${dashDonutCard({ title: 'Výdaje dnes (odhad)', note: 'Dnešní služba a zápisy podle sazeb prémií (i běžící a neschválené), výdaje z Financí, ručně udělené prémie a náklady zaměstnanců', items: d.spend.byCategory, format: formatDollars, center: 'dnes', empty: 'Dnes zatím žádný výdaj.' })}
           ${dashDonutCard({ title: 'Ve službě podle oddělení', note: 'Právě teď; kdo je ve více odděleních, počítá se u každého', items: d.charts.departments, format: dashCount, center: 'v oddělení', empty: 'Teď nikdo neslouží.' })}
         </div>
@@ -16959,13 +17119,19 @@
       const records = d.activity.records || d.weeks.map(() => 0);
       const RECORD_KIND_WORDS = { report: ['zpráva', 'zprávy', 'zpráv'], discharge: ['propouštěcí', 'propouštěcí', 'propouštěcích'], sickleave: ['neschopenka', 'neschopenky', 'neschopenek'], surgery: ['protokol', 'protokoly', 'protokolů'], call: ['výjezd', 'výjezdy', 'výjezdů'] };
       const recordKindsText = Object.entries(d.activity.recordKinds || {}).sort((a, b) => b[1] - a[1]).map(([kind, n]) => `${n} ${dashPlural(n, RECORD_KIND_WORDS[kind] || ['', '', ''])}`).join(' · ');
+      // money for the tiles: Finance income per week, and what treatments earned (citizens + agencies' material)
+      const income = d.finance.income;
+      const treatments = d.finance.treatments || [];
+      const treatWeek = (i) => treatments.reduce((sum, t) => sum + (t.values[i] || 0), 0);
       const kpis = [
         tile('admin/duty', `${duty.onDuty ? '<i class="dash-live"></i>' : ''}Ve službě teď`, dashCount(duty.onDuty), `${dashCount(d.staff.absentToday)} ${dashPlural(d.staff.absentToday, ['omluvený', 'omluvení', 'omluvených'])} dnes · ${dashCount(d.staff.active)} v sestavě`, '', dashRing(duty.onDuty, d.staff.active)),
         tile('admin/approvals', 'Čeká na rozhodnutí', dashCount(d.approvals.total), d.approvals.total ? escapeHtml(waitingKinds || 'upozornění') : 'Vše vyřízeno', d.approvals.total ? 'warn' : 'ok', dashSegments(Object.entries(d.approvals.byKind).sort((a, b) => b[1] - a[1]).map(([, n]) => n))),
         tile('admin/duty', 'Hodiny služby v období', dashHours(duty.minutes), `${dashTrend(duty.minutes, duty.previousSoFar)} proti minulému období ve stejný den · ${dashCount(duty.people)} ${dashPlural(duty.people, ['člověk', 'lidé', 'lidí'])}`, '', dashSpark((duty.daily || []).map((p) => p.minutes))),
         tile('admin/bonuses/calc', 'Odhad prémií za období', bonus.configured ? dashMoney(bonus.total) : '—', bonus.configured ? `${[bonus.duty, bonus.records, bonus.calls].filter(Boolean).length > 1 ? [bonus.duty && `služba ${dashMoney(bonus.duty)}`, bonus.records && `zprávy ${dashMoney(bonus.records)}`, bonus.calls && `výjezdy ${dashMoney(bonus.calls)}`].filter(Boolean).join(' · ') : `${dashCount(bonus.people)} ${dashPlural(bonus.people, ['člověk', 'lidé', 'lidí'])}`} · do ${dashDay(duty.period?.end)} · minule ${dashMoney(bonus.previous)}` : 'sazby nejsou nastavené'),
         tile('records', 'Zápisy tento týden', dashCount(records[last]), `minulý týden ${dashCount(records[last - 1])}${recordKindsText ? ` · ${recordKindsText}` : ''}`, '', dashSpark(records)),
-        tile('admin/govsettlements', 'Vláda dluží', dashMoney(d.finance.govOwed), d.finance.govOwed ? 'odeslaná, nezaplacená vyúčtování' : 'nic nevyřízeného'),
+        tile('admin/finance', 'Příjmy tento týden', dashMoney(income[last]), `${dashTrend(income[last], income[last - 1])} proti minulému týdnu · minule ${dashMoney(income[last - 1])}`, '', dashSpark(income)),
+        tile('admin/finance', 'Ošetření tento týden', dashMoney(treatWeek(last)), treatments.length ? `${treatments.map((t) => `${escapeHtml(t.name)} ${dashMoney(t.values[last])}`).filter((_, j) => treatments[j].values[last] > 0).join(' · ') || 'zatím nic'} · minule ${dashMoney(treatWeek(last - 1))}` : 'zatím žádné zapsané ceny', '', dashSpark(d.weeks.map((_, i) => treatWeek(i)))),
+        tile('admin/govsettlements', 'Vláda dluží', dashMoney(d.finance.govOwed), `${d.finance.govOwed ? 'vydaná, nezaplacená vyúčtování' : 'nic nevyřízeného'}${d.finance.govWaiting ? ` · dalších ${dashMoney(d.finance.govWaiting)} čeká na příští vyúčtování` : ''}`),
       ];
       const alerts = (d.approvals.alerts || []).map((a) => `<a class="leave-banner warn dash-alert" href="#${escapeHtml(a.link)}"><b>⚠ ${escapeHtml(a.title)}</b><span>${escapeHtml(a.linkLabel || 'Otevřít')} →</span></a>`).join('');
       const daily = duty.daily || [];
@@ -16974,27 +17140,33 @@
         money: { kind: 'columns', title: 'Příjmy a výdaje po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Příjmy', color: '--dash-1', values: d.finance.income }, { name: 'Výdaje', color: '--dash-2', values: d.finance.expenses }], format: dashMoney, axisFormat: (v) => (v >= 1000 ? `${v / 1000}k $` : `${v} $`), tableHead: 'Týden' },
         work: { kind: 'columns', title: 'Výjezdy, lékařské zprávy a ošetření složek po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Výjezdy', color: '--dash-1', values: d.activity.runs || d.weeks.map(() => 0) }, { name: 'Lékařské zprávy', color: '--dash-2', values: d.activity.medical || d.weeks.map(() => 0) }, { name: 'Ošetření složek', color: '--dash-3', values: d.activity.treatments }], format: dashCount, tableHead: 'Týden' },
         response: { kind: 'columns', title: 'Obvyklá doba dojezdu po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Doba dojezdu (medián)', color: '--dash-1', values: d.activity.response || d.weeks.map(() => null) }], format: (v) => (v ? `${v} min` : '— (méně než 3 výjezdy s časem)'), axisFormat: (v) => `${v} min`, tableHead: 'Týden' },
+        treat: { kind: 'columns', stacked: true, title: 'Příjmy za ošetření po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: treatments.map((t, i) => ({ name: t.name, color: `--dash-${(i % 8) + 1}`, values: t.values })), format: dashMoney, axisFormat: (v) => (v >= 1000 ? `${v / 1000}k $` : `${v} $`), tableHead: 'Týden' },
         apps: { kind: 'columns', title: 'Přihlášky z webu po týdnech', labels: d.weeks.map(dashDay), tipLabel: weekLabel, series: [{ name: 'Přihlášky', color: '--dash-1', values: d.activity.applications }], format: dashCount, tableHead: 'Týden' },
       };
       const period = duty.period ? `${czDay(duty.period.start)} – ${czDay(duty.period.end)}` : '';
       container.innerHTML = `<div class="dash">
         <div class="dash-top-actions"><a class="btn ghost small" href="#monitor">${icon('layers')} Otevřít monitor na celou obrazovku</a></div>
         ${alerts}
-        <div class="dash-kpis">${kpis.join('')}</div>
+        <div class="dash-kpis dash-kpis-8">${kpis.join('')}</div>
         <div class="dash-grid">
-          ${dashChartCard({ id: 'hours', title: 'Hodiny služby', note: 'Posledních 28 celých dní, jen ukončené a schválené služby', wide: true, spec: charts.hours })}
-          ${dashChartCard({ id: 'money', title: 'Finance nemocnice', note: 'Příjmy a výdaje po týdnech, posledních 8 týdnů', spec: charts.money })}
-          ${dashDonutCard({ title: 'Kam jdou peníze', note: 'Výdaje podle kategorií za 8 týdnů', href: 'admin/finance', items: d.finance.expensesByCategory.map((c) => ({ label: c.label, value: c.total })), format: dashMoney, center: 'výdaje celkem', empty: 'Za 8 týdnů žádné výdaje.' })}
-          ${dashDonutCard({ title: 'Odkud jdou peníze', note: 'Příjmy podle kategorií za 8 týdnů', href: 'admin/finance', items: d.finance.incomeByCategory.map((c) => ({ label: c.label, value: c.total })), format: dashMoney, center: 'příjmy celkem', empty: 'Za 8 týdnů žádné příjmy.' })}
-          ${dashDonutCard({ title: 'Co čeká na rozhodnutí', note: 'Fronta Ke schválení podle druhu', href: 'admin/approvals', items: Object.entries(d.approvals.byKind).sort((a, b) => b[1] - a[1]).map(([kind, n]) => ({ label: DASH_KIND_LABELS[kind] || kind, value: n })), format: dashCount, center: 'položek', empty: 'Nic nečeká — vše vyřízeno.' })}
-          ${dashHeatCard(duty.heat || [])}
-          ${dashChartCard({ id: 'work', title: 'Provoz', note: 'Zápisy výjezdů, lékařské zprávy a ošetření policie, vlády a dalších složek', spec: charts.work })}
-          ${dashChartCard({ id: 'response', title: 'Doba dojezdu', note: 'Od výzvy po příjezd na místo — prostřední hodnota týdne (zápisy s vyplněným časem „Na místě“)', spec: charts.response })}
-          ${dashDonutCard({ title: 'S čím se jezdí', note: 'Důvody výjezdů za posledních 28 dní', href: 'runs', items: (d.activity.reasons || []).map((r) => ({ label: r.label, value: r.value })), format: dashCount, center: 'výjezdů', empty: 'Za 28 dní žádný zápis výjezdu.' })}
-          ${dashDonutCard({ title: 'Závažnost výjezdů', note: 'Triáž ze zápisů výjezdů za posledních 28 dní', href: 'runs', items: (d.activity.triage || []).map((t) => ({ label: t.label, value: t.value, color: { red: '--dash-8', yellow: '--dash-4', green: '--dash-6', black: '--dash-black' }[t.key] })), format: dashCount, center: 'výjezdů', empty: 'Za 28 dní žádný zápis výjezdu.' })}
-          ${dashDonutCard({ title: 'Personál podle hodností', note: `${dashCount(d.staff.active)} aktivních v sestavě`, href: 'staff', items: d.staff.ranks.map((r) => ({ label: r.name, value: r.count })), format: dashCount, center: 'lidí v sestavě', empty: 'Sestava je prázdná.' })}
-          ${dashBarsCard({ title: 'Nejvíc hodin v období', note: escapeHtml(period), rows: (duty.top || []).map((row) => ({ label: row.name, value: row.minutes })), format: dashHours, empty: 'V tomto období zatím nikdo neodsloužil ukončenou službu.' })}
-          ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na veřejném webu', spec: charts.apps })}
+          <h2 class="dash-section">Služba a lidé</h2>
+${dashChartCard({ id: 'hours', title: 'Hodiny služby', note: 'Posledních 28 celých dní, jen ukončené a schválené služby', wide: true, spec: charts.hours })}
+${dashHeatCard(duty.heat || [])}
+${dashBarsCard({ title: 'Nejvíc hodin v období', note: escapeHtml(period), rows: (duty.top || []).map((row) => ({ label: row.name, value: row.minutes })), format: dashHours, empty: 'V tomto období zatím nikdo neodsloužil ukončenou službu.' })}
+${dashDonutCard({ title: 'Personál podle hodností', note: `${dashCount(d.staff.active)} aktivních v sestavě`, href: 'staff', items: d.staff.ranks.map((r) => ({ label: r.name, value: r.count })), format: dashCount, center: 'lidí v sestavě', empty: 'Sestava je prázdná.' })}
+          <h2 class="dash-section">Peníze <small>posledních 8 týdnů</small></h2>
+${dashChartCard({ id: 'money', title: 'Finance nemocnice', note: 'Příjmy a výdaje po týdnech, posledních 8 týdnů', spec: charts.money })}
+          ${treatments.length ? dashChartCard({ id: 'treat', title: 'Příjmy za ošetření', note: 'Po týdnech: ceny za běžné občany (ve Financích) a u složek materiál, který proplácí vláda — podle dne ošetření', spec: charts.treat }) : '<section class="dash-card g-lit"><header><div><h3>Příjmy za ošetření</h3><p>Po týdnech: běžní občané a složky</p></div></header><p class="dash-empty">Za 8 týdnů žádné zapsané ceny ošetření.</p></section>'}
+${dashDonutCard({ title: 'Odkud jdou peníze', note: 'Příjmy podle kategorií za 8 týdnů', href: 'admin/finance', items: d.finance.incomeByCategory.map((c) => ({ label: c.label, value: c.total })), format: dashMoney, center: 'příjmy celkem', empty: 'Za 8 týdnů žádné příjmy.' })}
+${dashDonutCard({ title: 'Kam jdou peníze', note: 'Výdaje podle kategorií za 8 týdnů', href: 'admin/finance', items: d.finance.expensesByCategory.map((c) => ({ label: c.label, value: c.total })), format: dashMoney, center: 'výdaje celkem', empty: 'Za 8 týdnů žádné výdaje.' })}
+          <h2 class="dash-section">Výjezdy a provoz</h2>
+${dashChartCard({ id: 'work', title: 'Provoz', note: 'Zápisy výjezdů, lékařské zprávy a ošetření policie, vlády a dalších složek', spec: charts.work })}
+${dashChartCard({ id: 'response', title: 'Doba dojezdu', note: 'Od výzvy po příjezd na místo — prostřední hodnota týdne (zápisy s vyplněným časem „Na místě“)', spec: charts.response })}
+${dashDonutCard({ title: 'S čím se jezdí', note: 'Důvody výjezdů za posledních 28 dní', href: 'runs', items: (d.activity.reasons || []).map((r) => ({ label: r.label, value: r.value })), format: dashCount, center: 'výjezdů', empty: 'Za 28 dní žádný zápis výjezdu.' })}
+${dashDonutCard({ title: 'Závažnost výjezdů', note: 'Triáž ze zápisů výjezdů za posledních 28 dní', href: 'runs', items: (d.activity.triage || []).map((t) => ({ label: t.label, value: t.value, color: { red: '--dash-8', yellow: '--dash-4', green: '--dash-6', black: '--dash-black' }[t.key] })), format: dashCount, center: 'výjezdů', empty: 'Za 28 dní žádný zápis výjezdu.' })}
+          <h2 class="dash-section">Správa</h2>
+${dashDonutCard({ title: 'Co čeká na rozhodnutí', note: 'Fronta Ke schválení podle druhu', href: 'admin/approvals', items: Object.entries(d.approvals.byKind).sort((a, b) => b[1] - a[1]).map(([kind, n]) => ({ label: DASH_KIND_LABELS[kind] || kind, value: n })), format: dashCount, center: 'položek', empty: 'Nic nečeká — vše vyřízeno.' })}
+${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na veřejném webu', spec: charts.apps })}
         </div>
         ${edu ? `<details class="dash-edu"><summary>Výuka v číslech</summary><div class="overview-grid">${[
           { value: edu.unresolvedReports, label: 'Nevyřešená hlášení', jump: 'reports' },

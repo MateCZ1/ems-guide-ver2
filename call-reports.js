@@ -77,15 +77,19 @@ export function createCallReports(h) {
     const occurredAt = DATETIME_RE.test(String(input.occurredAt || '')) ? input.occurredAt : '';
     if (strict && !occurredAt) return { error: 'Vyplň datum a čas výjezdu.' };
     const answers = cleanAnswers(input.answers);
+    const prior = input.id ? await env.DB.prepare('SELECT answers_json FROM call_reports WHERE id = ?1').bind(String(input.id)).first() : null;
+    const before = parse(prior?.answers_json, {}) || {};
     // drugs are given (and recorded) by Paramedic and above; for EMT / Advanced EMT the
     // record keeps whatever drugs it already had (e.g. a Paramedic wrote them) and adds none
     if (h.canMeds && !(await h.canMeds(env, session))) {
-      const prior = input.id ? await env.DB.prepare('SELECT answers_json FROM call_reports WHERE id = ?1').bind(String(input.id)).first() : null;
-      let before = {};
-      try { before = JSON.parse(prior?.answers_json || '{}') || {}; } catch { before = {}; }
       answers.meds = Array.isArray(before.meds) ? before.meds : [];
       answers.medsOther = typeof before.medsOther === 'string' ? before.medsOther : '';
     }
+    // the price of the treatment (Zaznamenat cenu): not when the patient went to hospital —
+    // the hospital bills it there in the medical report
+    const priced = await h.agencyTreatments().priceFor(env, answers.outcome === 'transport' ? null : input.answers?.price, { recordId: input.id || '', patientName, previous: before.price || null });
+    if (priced.error && strict) return { error: priced.error };
+    if (priced.price) answers.price = priced.price;
     if (strict && !answers.reason) return { error: 'Vyber, proč se jelo.' };
     if (strict && !answers.outcome) return { error: 'Vyber, jak výjezd skončil.' };
     const description = text(input.description, 4000) || B.describe({ ...answers, sex, location, occurredAt });
@@ -152,7 +156,8 @@ export function createCallReports(h) {
       ['Ošetření na místě', 'Interventions', `${care || `<p>${empty('Bez výkonů')}</p>`}<div class="mr-item mr-block"><span class="mr-label">Farmakoterapie:</span>${meds.length ? `<table class="mr-table"><thead><tr><th>Léčivý přípravek</th><th>Dávka</th><th>Způsob podání</th></tr></thead><tbody>${meds.map(([name, dose, route]) => `<tr><td>${esc(name)}</td><td>${esc(dose || '—')}</td><td>${esc(route || '—')}</td></tr>`).join('')}</tbody></table>` : `<p>${empty('Bez farmakoterapie')}</p>`}</div>`],
       ['Průběh výjezdu', 'Narrative', `<div class="mr-item mr-block">${r.description ? paragraphs(r.description) : `<p>${empty('Neuvedeno')}</p>`}</div>${r.note ? `<div class="mr-item mr-block"><span class="mr-label">Poznámka:</span>${paragraphs(r.note)}</div>` : ''}`],
       ['Předání pacienta', 'Disposition', `${row('Výsledek výjezdu', outcome ? esc(outcome[1]) : empty('Neuvedeno'))}${a.outcome === 'transport' ? `${row('Cílové zařízení', 'Pillbox Medical Centre – urgentní příjem')}${row('Transport', priority ? esc(priority[1]) : empty('Neuvedeno'))}` : ''}${a.outcome !== 'deceased' ? row('Stav při předání', handover ? esc(handover[1]) : empty('Neuvedeno')) : ''}${row(a.outcome === 'deceased' ? 'Čas konstatování smrti' : 'Čas předání / ukončení', esc(a.times?.handed || '') || empty('Neuvedeno'))}`],
-    ].map(([title, en, html], i) => `<section class="ct-art"><h2>${['I', 'II', 'III', 'IV', 'V', 'VI'][i]}. ${esc(title.toLocaleUpperCase('cs'))} <span>(${esc(en.toUpperCase())})</span></h2>${html}</section>`).join('');
+      ...(a.price ? [['Účtované položky', 'Charges', h.agencyTreatments().priceSheetHtml(a.price)]] : []),
+    ].map(([title, en, html], i) => `<section class="ct-art"><h2>${['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][i]}. ${esc(title.toLocaleUpperCase('cs'))} <span>(${esc(en.toUpperCase())})</span></h2>${html}</section>`).join('');
     const cancelled = r.cancelledAt ? `Záznam zrušen dne ${day(h.pragueDate(new Date(r.cancelledAt)))}` : '';
     const closedAt = new Date(r.createdAt || Date.now());
     const closed = `${day(h.pragueDate(closedAt))} – ${closedAt.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}`;
@@ -257,6 +262,7 @@ export function createCallReports(h) {
             description = ?10, note = ?11, search_text = ?12, updated_at = ?13, edited_at = ?13, edited_by_name = ?14 WHERE id = ?1`)
           .bind(row.id, draft.patientName, draft.sex, draft.location, draft.occurredAt, draft.answers.reason, draft.answers.outcome, JSON.stringify(draft.answers), JSON.stringify(team),
             draft.description, draft.note, searchText({ ...draft, team }, { name: row.author_name, callsign: row.author_callsign }), at, session.displayName || null).run();
+        await h.agencyTreatments().syncRecordPrice(env, { recordId: row.id, source: 'call', price: draft.answers.price, patientName: draft.patientName, treatedById: row.author_id, treatedByName: row.author_name, treatedOn: draft.occurredAt.slice(0, 10), label: `Výjezd ${row.number}` });
         await h.logActivity(env, session, 'call_report.edit', `${row.number} — ${draft.patientName || 'neznámá osoba'}`, { id: row.id });
         return h.json({ ok: true, id: row.id, number: row.number });
       }
@@ -281,6 +287,7 @@ export function createCallReports(h) {
           if (/UNIQUE/i.test(String(error?.message || error))) continue; // the number was just taken; try the next one
           throw error;
         }
+        await h.agencyTreatments().syncRecordPrice(env, { recordId: id, source: 'call', price: draft.answers.price, patientName: draft.patientName, treatedById: session.sub, treatedByName: author.name, treatedOn: draft.occurredAt.slice(0, 10), label: `Výjezd ${number}` });
         await h.logActivity(env, session, 'call_report.create', `${number} — ${draft.patientName || 'neznámá osoba'} (${pick(B.REASONS, draft.answers.reason)?.label || ''})`, { id });
         await h.dutyActivity(env, session.sub); // writing a call = still on duty
         return h.json({ ok: true, id, number });
@@ -321,6 +328,7 @@ export function createCallReports(h) {
       if (row.cancelled_at) return h.json({ ok: false, error: 'Záznam už je zrušený.' }, 400);
       await env.DB.prepare('UPDATE call_reports SET cancelled_at = ?2, cancelled_by_name = ?3, cancel_reason = ?4, public_token = NULL, updated_at = ?2 WHERE id = ?1')
         .bind(row.id, nowIso(), session.displayName || null, line(input.reason, 300) || null).run();
+      await h.agencyTreatments().releaseRecord(env, row.id);
       await h.logActivity(env, session, 'call_report.cancel', `${row.number} — ${row.patient_name || 'neznámá osoba'}`, { id: row.id });
       return h.json({ ok: true });
     }
@@ -329,6 +337,7 @@ export function createCallReports(h) {
       const row = await load(input.id);
       if (!row) return h.json({ ok: false, error: 'Záznam nenalezen.' }, 404);
       await env.DB.prepare('DELETE FROM call_reports WHERE id = ?1').bind(row.id).run();
+      await h.agencyTreatments().releaseRecord(env, row.id);
       await h.logActivity(env, session, 'call_report.delete', `${row.number} — ${row.patient_name || 'neznámá osoba'}`, { id: row.id });
       return h.json({ ok: true });
     }

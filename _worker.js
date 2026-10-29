@@ -46,8 +46,8 @@ const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatme
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
-const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
-const callReports = () => (callReportsInstance ||= createCallReports({ canMeds: (env, session) => fieldMeds().allowed(env, session), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const callReports = () => (callReportsInstance ||= createCallReports({ agencyTreatments: () => agencyTreatments(), canMeds: (env, session) => fieldMeds().allowed(env, session), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const fieldMeds = () => (fieldMedsInstance ||= createFieldMeds({ json, isAdmin, loadRosterPositions }));
 const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, isSuperAdmin, discordErrorText, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
@@ -2102,7 +2102,7 @@ async function getAdminDashboard(env, session) {
   const isoFrom = `${addDaysYmd(from, -1)}T00:00:00.000Z`;
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
   const one = (sql, ...args) => env.DB.prepare(sql).bind(...args).first().catch(() => null);
-  const [dutyStats, money, calls, treatments, applications, positions, staff, absent, owed, approvals, medical, runs] = await Promise.all([
+  const [dutyStats, money, calls, treatments, applications, positions, staff, absent, owed, approvals, medical, runs, agencyEarned] = await Promise.all([
     duty().dashboard(env).catch(() => null),
     all("SELECT spent_on, COALESCE(direction, 'out') AS direction, amount, category FROM expenses WHERE spent_on >= ?1", from),
     all('SELECT started_at, created_at FROM call_records WHERE created_at >= ?1', isoFrom),
@@ -2111,10 +2111,15 @@ async function getAdminDashboard(env, session) {
     all('SELECT name, tag, sort_order FROM roster_positions ORDER BY sort_order ASC, name ASC'),
     all('SELECT tag, COUNT(*) AS n FROM roster_members WHERE active = 1 GROUP BY tag'),
     one('SELECT COUNT(*) AS n FROM leave_notices WHERE cancelled_at IS NULL AND starts_on <= ?1 AND ends_on >= ?1', today),
-    one("SELECT (SELECT COALESCE(SUM(amount), 0) FROM staff_expenses WHERE status = 'claimed' AND billable = 1) + (SELECT COALESCE(SUM(total), 0) FROM agency_treatments WHERE status = 'claimed') AS n"),
+    // what the government owes: the issued (sent / returned) settlements not paid yet — their issued totals,
+    // so agency treatments count with their material only; and what waits for the next settlement
+    one(`SELECT (SELECT COALESCE(SUM(v.total), 0) FROM gov_settlements s JOIN gov_settlement_versions v ON v.settlement_id = s.id AND v.version = s.version WHERE s.status IN ('sent', 'returned')) AS n,
+      (SELECT COALESCE(SUM(amount), 0) FROM staff_expenses WHERE status = 'approved' AND settlement_id IS NULL AND billable = 1) + (SELECT COALESCE(SUM(material), 0) FROM agency_treatments WHERE status = 'recorded' AND settlement_id IS NULL) AS waiting`),
     getApprovals(env, session).then((r) => r.json()).catch(() => null),
     all("SELECT kind, created_at FROM medical_records WHERE created_at >= ?1 AND cancelled_at IS NULL UNION ALL SELECT 'call' AS kind, created_at FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL", isoFrom),
     all('SELECT created_at, occurred_at, reason, answers_json FROM call_reports WHERE created_at >= ?1 AND cancelled_at IS NULL', isoFrom),
+    // what treating agency members earned: the material the government reimburses, per agency and day
+    all('SELECT agency_key AS key, agency_label AS label, treated_on, material FROM agency_treatments WHERE treated_on >= ?1', from),
   ]);
 
   const bucket = () => new Map(weeks.map((w) => [w, 0]));
@@ -2176,7 +2181,22 @@ async function getAdminDashboard(env, session) {
     ok: true, today, weeks,
     duty: dutyStats,
     staff: { active: staff.reduce((sum, row) => sum + row.n, 0), absentToday: absent?.n || 0, ranks },
-    finance: { income: series(income), expenses: series(spent), govOwed: owed?.n || 0, incomeByCategory: byCategory('in'), expensesByCategory: byCategory('out') },
+    finance: {
+      income: series(income), expenses: series(spent), govOwed: owed?.n || 0, govWaiting: owed?.waiting || 0, incomeByCategory: byCategory('in'), expensesByCategory: byCategory('out'),
+      // what treatments earned per week: ordinary citizens (their prices, in Finance) and each agency's
+      // material the government reimburses (on the day of the treatment, paid or not yet)
+      treatments: (() => {
+        const citizens = bucket();
+        for (const row of money) if (row.direction === 'in' && row.category === 'treatment') add(citizens, row.spent_on, Number(row.amount) || 0);
+        const agencies = new Map();
+        for (const row of agencyEarned) {
+          if (!agencies.has(row.key)) agencies.set(row.key, { name: row.label, map: bucket() });
+          add(agencies.get(row.key).map, row.treated_on, Number(row.material) || 0);
+        }
+        return [{ name: 'Běžní občané', values: series(citizens) }, ...[...agencies.values()].map((a) => ({ name: a.name, values: series(a.map) }))]
+          .filter((s) => s.values.some((v) => v > 0));
+      })(),
+    },
     activity: {
       calls: series(callCount), treatments: series(treatCount), applications: series(appCount), records: series(recordCount), recordKinds,
       runs: series(runCount), medical: series(medicalCount), response: weeks.map((w) => median(responseBy.get(w))),
@@ -2265,7 +2285,7 @@ async function getMonitor(env, session) {
   const dayStart = `${addDaysYmd(today, -1)}T00:00:00.000Z`;
   const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
-  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday, staffWeek, kinds, bonusToday, bonusWeek, accruedDays] = await Promise.all([
+  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday, staffWeek, kinds, bonusToday, bonusWeek, accruedDays, citizenEarned, agencyEarned] = await Promise.all([
     all('SELECT s.discord_id, s.started_at, m.tag, m.number, m.full_name FROM duty_shifts s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC'),
     all('SELECT id, number, reason, outcome, occurred_at, answers_json, author_callsign, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC', weekAgo),
     all("SELECT id, number, kind, fields_json, issued_by_name, created_at FROM medical_records WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC", dayStart),
@@ -2288,6 +2308,11 @@ async function getMonitor(env, session) {
     all("SELECT COALESCE(SUM(amount), 0) AS total FROM bonuses WHERE awarded_on >= ?1 AND awarded_on < ?2 AND reason NOT LIKE 'Období %'", addDaysYmd(today, -7), today),
     // today and the 7 days before (for the average) in one go
     duty().accruedRange(env, addDaysYmd(today, -7), today).catch(() => ({})),
+    // Příjmy dnes (odhad): what the treatments written in records earned — citizens' prices
+    // (Finance "Ošetření občanů") and the material the government reimburses for agency members;
+    // today and the 7 days before (for the average)
+    all("SELECT spent_on AS day, SUM(amount) AS total, COUNT(*) AS n FROM expenses WHERE direction = 'in' AND category = 'treatment' AND spent_on >= ?1 AND spent_on <= ?2 GROUP BY spent_on", addDaysYmd(today, -7), today),
+    all('SELECT treated_on AS day, agency_label AS label, SUM(material) AS total, COUNT(*) AS n FROM agency_treatments WHERE treated_on >= ?1 AND treated_on <= ?2 GROUP BY treated_on, agency_key', addDaysYmd(today, -7), today),
   ]);
   const accrued = accruedDays[today] || { duty: 0, records: 0, calls: 0, total: 0 };
   const accruedWeek = Object.entries(accruedDays).filter(([ymd]) => ymd < today).map(([, a]) => a.total);
@@ -2337,6 +2362,21 @@ async function getMonitor(env, session) {
   const withoutDepartment = onDuty.length - dutyDepartments.reduce((sum, row) => sum + row.n, 0);
   return json({
     ok: true, now: new Date().toISOString(),
+    earn: (() => {
+      const todayRows = [
+        ...citizenEarned.filter((row) => row.day === today).map((row) => ({ label: 'Běžní občané', value: Number(row.total) || 0, n: row.n })),
+        ...agencyEarned.filter((row) => row.day === today).map((row) => ({ label: row.label, value: Number(row.total) || 0, n: row.n })),
+      ].filter((row) => row.value > 0).sort((x, y) => y.value - x.value);
+      const before = [...citizenEarned, ...agencyEarned].filter((row) => row.day < today).reduce((sum, row) => sum + (Number(row.total) || 0), 0);
+      return {
+        total: todayRows.reduce((sum, row) => sum + row.value, 0),
+        citizens: todayRows.find((row) => row.label === 'Běžní občané')?.value || 0,
+        agencies: todayRows.filter((row) => row.label !== 'Běžní občané').reduce((sum, row) => sum + row.value, 0),
+        items: todayRows.reduce((sum, row) => sum + row.n, 0),
+        byCategory: todayRows.map(({ label, value }) => ({ label, value })),
+        weekAverage: Math.round(before / 7),
+      };
+    })(),
     spend: (() => {
       const kindLabel = (key) => kinds.find((k) => k.key === key)?.label || 'Náklad zaměstnance';
       const rows = [
@@ -13130,7 +13170,7 @@ async function deleteCoronerPhoto(request, env, session) {
 // 'finance_week_start', default Monday). Amounts are whole dollars.
 const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', reimbursement: 'Proplacení nákladů zaměstnanci', other: 'Jiné' };
 // money coming in — same ledger, direction 'in'
-const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', gov_settlement: 'Proplacení vládou (vyúčtování)', donation: 'Dar', income_other: 'Jiný příjem' };
+const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', treatment: 'Ošetření občanů', gov_settlement: 'Proplacení vládou (vyúčtování)', donation: 'Dar', income_other: 'Jiný příjem' };
 const FINANCE_LABELS = { ...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES };
 const financeDirection = (category) => (INCOME_CATEGORIES[category] ? 'in' : 'out');
 const EXPENSE_MAX = 10_000_000;
@@ -13194,8 +13234,16 @@ async function listExpenses(url, env, session) {
       id: row.id, spentOn: row.spent_on, amount: row.amount, category: row.category,
       recipient: { kind: row.recipient_kind, id: row.recipient_id || '', name: row.recipient_name || '' },
       note: row.note || '', createdBy: row.created_by_name || '', createdAt: row.created_at, updatedBy: row.updated_by_name || '', updatedAt: row.updated_at,
-      fromBonus: Boolean(row.bonus_id),
+      fromBonus: Boolean(row.bonus_id), fromRecord: Boolean(row.record_id),
     })),
+    // what treatments earned in the week: citizens' prices (Finance) and, per agency, the
+    // material the government reimburses (counted the day of the treatment, paid or not yet)
+    treatments: {
+      citizens: incoming.filter((row) => row.category === 'treatment').reduce((sum, row) => sum + row.amount, 0),
+      citizensCount: incoming.filter((row) => row.category === 'treatment').length,
+      agencies: ((await env.DB.prepare('SELECT agency_label AS label, COUNT(*) AS n, SUM(material) AS material, SUM(CASE WHEN status = \'reimbursed\' THEN material ELSE 0 END) AS paid FROM agency_treatments WHERE treated_on >= ?1 AND treated_on <= ?2 GROUP BY agency_key ORDER BY material DESC').bind(start, end).all()).results || [])
+        .map((row) => ({ label: row.label, count: row.n, material: row.material || 0, paid: row.paid || 0 })),
+    },
     categories: EXPENSE_CATEGORIES,
     incomeCategories: INCOME_CATEGORIES,
     recipients,
@@ -13246,8 +13294,9 @@ async function saveExpense(request, env, session) {
   const id = String(body?.id || '').trim();
   const label = `${direction === 'in' ? '+' : '−'} ${FINANCE_LABELS[category]} $${amount}${recipientName ? ` — ${recipientName}` : ''}`;
   if (id) {
-    const existing = await env.DB.prepare('SELECT id FROM expenses WHERE id = ?1').bind(id).first();
+    const existing = await env.DB.prepare('SELECT id, record_id FROM expenses WHERE id = ?1').bind(id).first();
     if (!existing) return json({ ok: false, error: 'Položka nenalezena.' }, 404);
+    if (existing.record_id) return json({ ok: false, error: 'Tenhle příjem vzniká z ceny v zápisu výjezdu / lékařské zprávě — změň cenu tam.' }, 400);
     await env.DB.prepare('UPDATE expenses SET spent_on = ?2, amount = ?3, category = ?4, recipient_kind = ?5, recipient_id = ?6, recipient_name = ?7, note = ?8, updated_by_name = ?9, updated_at = ?10, direction = ?11 WHERE id = ?1')
       .bind(id, spentOn, amount, category, kind, kind === 'none' ? null : recipientId, recipientName, note || null, session.displayName || null, nowIso, direction).run();
     await logActivity(env, session, 'expense.update', label, { id, spentOn });
@@ -13273,6 +13322,7 @@ async function deleteExpense(request, env, session) {
   }
   const row = await env.DB.prepare('SELECT * FROM expenses WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Výdaj nenalezen.' }, 404);
+  if (row.record_id) return json({ ok: false, error: 'Tenhle příjem vzniká z ceny v zápisu výjezdu / lékařské zprávě — odeber cenu tam (nebo záznam zruš).' }, 400);
   if (!isSuperAdmin(session) && await env.DB.prepare('SELECT 1 AS x FROM bonuses WHERE expense_id = ?1').bind(row.id).first()) {
     return json({ ok: false, error: 'Tenhle výdaj je vyplacená prémie — smazat ho (a zrušit vyplacení) může jen super admin.' }, 403);
   }

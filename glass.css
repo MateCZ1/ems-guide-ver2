@@ -1241,8 +1241,8 @@ body.monitor-open { overflow: hidden; }
 .mon-live { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--g-ok, #22c55e); box-shadow: 0 0 0 0 color-mix(in srgb, var(--g-ok, #22c55e) 55%, transparent); animation: mon-pulse 2s infinite; }
 @keyframes mon-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--g-ok, #22c55e) 55%, transparent); } 70% { box-shadow: 0 0 0 9px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 .mon-body { display: grid; align-content: start; gap: 16px; }
-.mon-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 1200px) { .mon-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.mon-kpis { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1500px) { .mon-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .mon-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .mon-kpi { display: grid; gap: 2px; padding: 16px 18px; border-radius: var(--g-r-lg, 18px); }
 .mon-kpi span { color: var(--g-muted, var(--muted)); font-size: 13px; font-weight: 600; }
@@ -1250,7 +1250,7 @@ body.monitor-open { overflow: hidden; }
 .mon-kpi small { color: var(--g-muted, var(--muted)); font-size: 13px; }
 .mon-main { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
 .mon-main > .mon-panel { max-height: 46vh; }
-.mon-donuts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+.mon-donuts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; }
 @media (max-width: 1800px) { .mon-donuts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 1400px) { .mon-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); } .mon-main > .dash-card { grid-column: 1 / -1; } .mon-donuts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .mon-main, .mon-donuts { grid-template-columns: 1fr; } .mon-head { grid-template-columns: 1fr auto; border-radius: var(--g-r-lg, 18px); } .mon-clock { grid-row: 2; grid-column: 1 / -1; } }
@@ -1417,3 +1417,50 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 /* Prémie → Výpočet: the "claim from the government too" switch above the button */
 .duty-gov-check { flex-basis: 100%; }
 .duty-gov-check small { color: var(--g-muted, var(--muted)); }
+
+/* Zaznamenat cenu: the price-list calculator in a pop-up, then who pays */
+.price-dialog { width: min(1040px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 0; border-radius: 24px; background: var(--g-glass-strong, var(--panel-solid)); color: var(--g-ink, var(--text)); box-shadow: 0 30px 80px rgba(0, 0, 0, .45); }
+.price-dialog-body { display: grid; gap: 14px; padding: 20px 22px; }
+.price-dialog-head h2 { margin: 0; font-size: 20px; }
+.price-dialog-head p { margin: 4px 0 0; color: var(--g-muted, var(--muted)); font-size: 14px; }
+.price-dialog-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); gap: 18px; align-items: start; }
+.price-dialog-list { display: grid; gap: 14px; max-height: calc(100vh - 200px); overflow-y: auto; padding-right: 4px; }
+.price-dialog-sum { position: sticky; top: 0; }
+@media (max-width: 760px) { .price-dialog-grid { grid-template-columns: 1fr; } .price-dialog-list { max-height: 50vh; } }
+.price-payer-list { display: grid; gap: 8px; }
+.price-payer { display: grid; gap: 2px; padding: 12px 16px; text-align: left; border-radius: 16px; color: inherit; font: inherit; cursor: pointer; }
+.price-payer span { color: var(--g-muted, var(--muted)); font-size: 13px; }
+/* inside the glass pop-up the rows are glass too: a light tint, a hairline, the lit top edge and the cursor glow (g-lit) — not the page's solid tiles */
+.price-dialog :is(.pricing-item, .price-payer, .invoice-card, .admin-search) {
+  background-color: color-mix(in srgb, var(--g-ink, #fff) 5%, transparent);
+  border: 1px solid var(--g-hairline, var(--line));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--g-edge, #fff) 55%, transparent), inset 0 -1px 0 var(--g-edge-low, transparent);
+}
+.price-dialog :is(.pricing-item, .price-payer):hover { background-color: color-mix(in srgb, var(--g-ink, #fff) 9%, transparent); }
+.price-dialog :is(.pricing-item.picked, .price-payer[aria-pressed="true"]) {
+  background-color: var(--g-accent-soft, var(--accent-soft)); border-color: color-mix(in srgb, var(--g-accent, var(--accent)) 55%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--g-edge, #fff) 70%, transparent), 0 0 0 1px color-mix(in srgb, var(--g-accent, var(--accent)) 18%, transparent), 0 8px 24px -10px color-mix(in srgb, var(--g-accent, var(--accent)) 60%, transparent);
+}
+.price-dialog :is(.pricing-item, .price-payer, .invoice-card, .admin-search, .pricing-item-copy b, .pricing-item-price, .invoice-lines, .invoice-total span, .invoice-card h2) { color: var(--g-ink, var(--text)); }
+.price-dialog :is(.pricing-item-copy small, .invoice-lines small, .pricing-section h2, .edit-note) { color: var(--g-muted, var(--muted)); }
+.price-dialog .invoice-total b { color: var(--g-accent, var(--accent)); }
+.price-dialog .invoice-card { border-radius: 20px; background-color: color-mix(in srgb, var(--g-ink, #fff) 7%, transparent); }
+.price-dialog .admin-search { border-radius: 14px; }
+.price-dialog .qty-stepper { border-color: var(--g-hairline, var(--line)); background: transparent; }
+.price-dialog .qty-stepper button, .price-dialog .qty-stepper input { background: color-mix(in srgb, var(--g-ink, #fff) 6%, transparent); color: inherit; }
+.price-dialog .qty-stepper button:hover { background: var(--g-accent-soft, var(--accent-soft)); }
+.price-box { display: grid; gap: 8px; }
+.price-box-payer { margin: 0; color: var(--g-muted, var(--muted)); font-size: 13px; }
+
+/* Finance nemocnice: the four breakdowns of a week side by side (two per row on narrower screens) */
+.exp-summary.fin-breakdowns { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1180px) { .exp-summary.fin-breakdowns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .exp-summary.fin-breakdowns { grid-template-columns: 1fr; } }
+
+/* Přehled správy: 8 tiles in two rows of four; the charts grouped under section headings */
+.dash-kpis.dash-kpis-8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .dash-kpis.dash-kpis-8 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.dash-section { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; margin: 14px 2px 0; font-size: 17px; font-weight: 700; color: var(--g-ink, var(--text)); }
+.dash-section:first-child { margin-top: 0; }
+.dash-section small { color: var(--g-muted, var(--muted)); font-size: 12.5px; font-weight: 500; }
+.dash-tip .dash-tip-total { margin-top: 2px; padding-top: 4px; border-top: 1px solid var(--g-hairline, var(--line)); font-weight: 700; }

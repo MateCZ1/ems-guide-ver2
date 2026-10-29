@@ -42,7 +42,7 @@ export function createAgencyTreatments(h) {
       id: row.id, agency: row.agency_key, agencyLabel: row.agency_label, patientName: row.patient_name, patientBadge: row.patient_badge || '',
       items, total: row.total, percent: row.percent, material: row.material, treatedById: row.treated_by_id, treatedBy: row.treated_by_name || '',
       treatedOn: row.treated_on, note: row.note || '', source: row.source, status: row.status, statusLabel: TREATMENT_STATUS[row.status] || row.status,
-      settlementId: row.settlement_id || null, createdAt: row.created_at,
+      settlementId: row.settlement_id || null, createdAt: row.created_at, fromRecord: Boolean(row.record_id),
     };
   };
 
@@ -82,6 +82,93 @@ export function createAgencyTreatments(h) {
     return { ok: true, id, agency: agency.label, total, percent: settings.percent, material, items, patientName };
   }
 
+  // ---------- the price written in a call report / medical report ----------
+  // { items: [{ id, qty }], agency: '' | key } from the form → the priced lines from the price
+  // list (server prices). Once the linked agency treatment is in a government settlement the
+  // price is locked: the record keeps the one it had.
+  async function priceFor(env, raw, { recordId = '', patientName = '', previous = null } = {}) {
+    if (recordId) {
+      const linked = await env.DB.prepare('SELECT status FROM agency_treatments WHERE record_id = ?1').bind(String(recordId)).first().catch(() => null);
+      if (linked && linked.status !== 'recorded') return { price: previous || null, locked: true };
+    }
+    if (!raw || typeof raw !== 'object') return { price: null };
+    const wanted = (Array.isArray(raw.items) ? raw.items : []).slice(0, 60)
+      .map((item) => ({ id: String(item?.id || ''), qty: Math.round(Number(item?.qty) || 0) })).filter((item) => item.id && item.qty > 0 && item.qty <= 999);
+    if (!wanted.length) return { price: null };
+    const { results } = await env.DB.prepare(`SELECT id, name, price FROM price_items WHERE id IN (${wanted.map((_, i) => `?${i + 1}`).join(',')})`).bind(...wanted.map((item) => item.id)).all();
+    const byId = new Map((results || []).map((row) => [row.id, row]));
+    const items = wanted.filter((item) => byId.has(item.id)).map((item) => ({ id: item.id, name: byId.get(item.id).name, price: byId.get(item.id).price, qty: item.qty }));
+    if (!items.length) return { price: null };
+    const total = items.reduce((sum, item) => sum + item.price * item.qty, 0);
+    const key = String(raw.agency || '');
+    if (!key) return { price: { items, total } };
+    const settings = await loadSettings(env);
+    const agency = settings.agencies.find((item) => item.key === key && item.active);
+    if (!agency) return { error: 'Vyber složku, ke které pacient patří.' };
+    if (line(patientName, 80).length < 3) return { error: 'U ošetření člena složky napiš jméno pacienta.' };
+    return { price: { items, total, agency: agency.key, agencyLabel: agency.label, percent: settings.percent, material: Math.round((total * settings.percent) / 100) } };
+  }
+  // after the record is saved, the money follows the price: an ordinary citizen's price is a
+  // Finance income row ("Ošetření občanů"); an agency member's is an agency treatment
+  async function syncRecordPrice(env, { recordId, source, price, patientName, treatedById, treatedByName, treatedOn, label = '' }) {
+    await syncCitizenIncome(env, { recordId, price: price && !price.agency ? price : null, patientName, treatedById, treatedByName, treatedOn, label });
+    const linked = await env.DB.prepare('SELECT * FROM agency_treatments WHERE record_id = ?1').bind(String(recordId)).first();
+    if (linked && linked.status !== 'recorded') return linked.id;
+    if (!price?.agency) {
+      if (linked) await env.DB.prepare('DELETE FROM agency_treatments WHERE id = ?1').bind(linked.id).run();
+      return null;
+    }
+    const items = JSON.stringify(price.items.map(({ name, price: each, qty }) => ({ name, price: each, qty })));
+    const name = (await memberLabel(env, treatedById)) || treatedByName || null;
+    const day = h.isYmd(String(treatedOn || '')) ? String(treatedOn) : h.pragueDate();
+    const at = nowIso();
+    if (linked) {
+      await env.DB.prepare('UPDATE agency_treatments SET agency_key = ?2, agency_label = ?3, patient_name = ?4, items = ?5, total = ?6, percent = ?7, material = ?8, treated_on = ?9, updated_at = ?10 WHERE id = ?1')
+        .bind(linked.id, price.agency, price.agencyLabel, line(patientName, 80), items, price.total, price.percent, price.material, day, at).run();
+      return linked.id;
+    }
+    const id = crypto.randomUUID();
+    await env.DB.prepare(`INSERT INTO agency_treatments (id, agency_key, agency_label, patient_name, items, total, percent, material, treated_by_id, treated_by_name, treated_on, source, status, created_at, updated_at, record_id)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'recorded', ?13, ?13, ?14)`)
+      .bind(id, price.agency, price.agencyLabel, line(patientName, 80), items, price.total, price.percent, price.material, String(treatedById), name, day, source, at, String(recordId)).run();
+    return id;
+  }
+  // the "Účtované položky" section of a call report / medical report sheet
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const dollars = (value) => `$${Math.round(Number(value) || 0).toLocaleString('cs-CZ')}`;
+  function priceSheetHtml(price) {
+    const rows = (price.items || []).map((item) => `<tr><td>${esc(item.name)}</td><td>${esc(item.qty)}×</td><td>${dollars(item.price)}</td><td>${dollars(item.price * item.qty)}</td></tr>`).join('');
+    const payer = price.agency
+      ? `Ošetření člena složky <b>${esc(price.agencyLabel)}</b> — pacient neplatí; vládě se vykáže spotřebovaný materiál ${esc(price.percent)} % (${dollars(price.material)}).`
+      : 'Hradí pacient.';
+    return `<div class="mr-item mr-block"><table class="mr-table mr-charges"><thead><tr><th>Položka</th><th>Počet</th><th>Cena za kus</th><th>Celkem</th></tr></thead><tbody>${rows}</tbody>
+      <tfoot><tr><th colspan="3">Celkem</th><th>${dollars(price.total)}</th></tr></tfoot></table></div>
+      <div class="mr-item mr-row"><span class="mr-label">Úhrada:</span> <span class="mr-value">${payer}</span></div>`;
+  }
+  // the Finance income row of an ordinary citizen's price (added, changed or removed with it)
+  async function syncCitizenIncome(env, { recordId, price, patientName, treatedById, treatedByName, treatedOn, label }) {
+    const row = await env.DB.prepare('SELECT id FROM expenses WHERE record_id = ?1').bind(String(recordId)).first();
+    if (!price?.total) {
+      if (row) await env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.id).run();
+      return;
+    }
+    const day = h.isYmd(String(treatedOn || '')) ? String(treatedOn) : h.pragueDate();
+    const note = `${label ? `${label} — ` : ''}${line(patientName, 80) || 'neznámá osoba'}`.slice(0, 300);
+    const at = nowIso();
+    if (row) {
+      await env.DB.prepare('UPDATE expenses SET spent_on = ?2, amount = ?3, note = ?4, updated_at = ?5 WHERE id = ?1').bind(row.id, day, price.total, note, at).run();
+      return;
+    }
+    await env.DB.prepare(`INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, recipient_id, recipient_name, note, created_by_id, created_by_name, created_at, updated_by_name, updated_at, direction, record_id)
+      VALUES (?1, ?2, ?3, 'treatment', 'none', NULL, NULL, ?4, ?5, ?6, ?7, ?6, ?7, 'in', ?8)`)
+      .bind(crypto.randomUUID(), day, price.total, note, String(treatedById || ''), (await memberLabel(env, treatedById)) || treatedByName || null, at, String(recordId)).run();
+  }
+  // a cancelled / deleted record takes its money along (an agency treatment only until it is claimed)
+  const releaseRecord = (env, recordId) => env.DB.batch([
+    env.DB.prepare("DELETE FROM agency_treatments WHERE record_id = ?1 AND status = 'recorded'").bind(String(recordId)),
+    env.DB.prepare('DELETE FROM expenses WHERE record_id = ?1').bind(String(recordId)),
+  ]);
+
   async function route(request, env, session, url) {
     const p = url.pathname; const m = request.method;
     if (!p.startsWith('/api/agency-treatments') && !p.startsWith('/api/admin/agency-treatments')) return null;
@@ -110,6 +197,7 @@ export function createAgencyTreatments(h) {
       const own = String(row.treated_by_id) === me && row.created_at >= new Date(Date.now() - OWN_EDIT_HOURS * 3600e3).toISOString();
       if (!h.isAdmin(session) && !own) return h.json({ ok: false, error: `Svůj zápis můžeš smazat do ${OWN_EDIT_HOURS} hodin, později jen vedení.` }, 403);
       if (row.status !== 'recorded') return h.json({ ok: false, error: 'Ošetření je už ve vyúčtování pro vládu.' }, 400);
+      if (row.record_id) return h.json({ ok: false, error: 'Ošetření je zapsané z ceny v záznamu výjezdu / lékařské zprávě — změň nebo odeber cenu tam.' }, 400);
       await env.DB.prepare('DELETE FROM agency_treatments WHERE id = ?1').bind(row.id).run();
       await h.logActivity(env, session, 'agency_treatment.delete', `${row.agency_label}: ${row.patient_name} — ${row.total} $`, { id: row.id });
       return h.json({ ok: true });
@@ -171,5 +259,5 @@ export function createAgencyTreatments(h) {
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
-  return { route, record, loadSettings };
+  return { route, record, loadSettings, priceFor, syncRecordPrice, releaseRecord, priceSheetHtml };
 }

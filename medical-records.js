@@ -335,7 +335,9 @@ export function createMedicalRecords(h) {
     ];
     const lead = r.kind === 'sickleave'
       ? `<p class="mr-lead">Potvrzuji, že pacient/ka <b>${esc(r.patientName || '…')}</b> je od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'} v dočasné pracovní neschopnosti a není schopen/schopna vykonávat své zaměstnání.</p>` : '';
-    const sections = kind.sections.filter((section) => sectionShown(section, f)).map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${section.fields.map((field) => fieldHtml(field, f[field.key])).join('')}</section>`).join('');
+    const shownSections = kind.sections.filter((section) => sectionShown(section, f));
+    const sections = shownSections.map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${section.fields.map((field) => fieldHtml(field, f[field.key])).join('')}</section>`).join('')
+      + (f._price ? `<section class="ct-art"><h2>${ROMAN[shownSections.length]}. ÚČTOVANÉ POLOŽKY <span>(CHARGES)</span></h2>${h.agencyTreatments().priceSheetHtml(f._price)}</section>` : '');
     const cancelled = r.cancelledAt ? `Záznam zrušen dne ${day(h.pragueDate(new Date(r.cancelledAt)))}` : '';
     const closedAt = new Date(r.createdAt || Date.now());
     const closed = `${day(h.pragueDate(closedAt))} – ${closedAt.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}`;
@@ -453,6 +455,13 @@ export function createMedicalRecords(h) {
       if (!department) departmentId = '';
       else { departmentName = department.name_cs || department.name; fields._departmentEn = department.name; }
     }
+    // the price of the treatment (Zaznamenat cenu) — medical reports only, not discharges or sick notes
+    if (['report', 'surgery'].includes(kind)) {
+      const prior = input.id ? await env.DB.prepare('SELECT fields_json FROM medical_records WHERE id = ?1').bind(String(input.id)).first() : null;
+      const priced = await h.agencyTreatments().priceFor(env, input.price, { recordId: input.id || '', patientName, previous: parseFields(prior?.fields_json)._price || null });
+      if (priced.error && strict) return { error: priced.error };
+      if (priced.price) fields._price = priced.price;
+    }
     // the call this report continues from (Zápisy výjezdů → Pokračovat lékařskou zprávou)
     const callReportId = input.callReportId ? (await env.DB.prepare('SELECT id FROM call_reports WHERE id = ?1').bind(String(input.callReportId)).first().catch(() => null))?.id || '' : '';
     return { kind, patientName, patientBirth, fields, departmentId, departmentName, departmentNameEn: fields._departmentEn || '', issuedByRole: line(input.issuedByRole, 120), callReportId };
@@ -536,6 +545,7 @@ export function createMedicalRecords(h) {
         if (row.cancelled_at) return h.json({ ok: false, error: 'Zrušený záznam už opravit nejde.' }, 400);
         await env.DB.prepare('UPDATE medical_records SET kind = ?2, patient_name = ?3, patient_birth = ?4, department_id = ?5, department_name = ?6, fields_json = ?7, issued_by_role = ?8, updated_at = ?9, edited_at = ?9, edited_by_name = ?10 WHERE id = ?1')
           .bind(row.id, draft.kind, draft.patientName, draft.patientBirth || null, draft.departmentId || null, draft.departmentName || null, JSON.stringify(draft.fields), draft.issuedByRole || row.issued_by_role || null, at, session.displayName || null).run();
+        await h.agencyTreatments().syncRecordPrice(env, { recordId: row.id, source: 'medical', price: draft.fields._price, patientName: draft.patientName, treatedById: row.issued_by_id, treatedByName: row.issued_by_name, treatedOn: h.pragueDate(new Date(row.created_at)), label: `Lékařská zpráva ${row.number}` });
         await h.logActivity(env, session, 'medical_record.edit', `${row.number} — ${draft.patientName}`, { id: row.id });
         return h.json({ ok: true, id: row.id, number: row.number, code: row.code, publicUrl: publicUrl(env, row.public_token, request) });
       }
@@ -557,6 +567,7 @@ export function createMedicalRecords(h) {
           if (/UNIQUE/i.test(String(error?.message || error))) continue; // the number or the ID was just taken; try the next one
           throw error;
         }
+        await h.agencyTreatments().syncRecordPrice(env, { recordId: id, source: 'medical', price: draft.fields._price, patientName: draft.patientName, treatedById: session.sub, treatedByName: name, treatedOn: h.pragueDate(), label: `Lékařská zpráva ${number}` });
         await h.logActivity(env, session, 'medical_record.issue', `${number} — ${MEDICAL_RECORD_KINDS[draft.kind].label} (${draft.patientName})`, { id });
         return h.json({ ok: true, id, number, code, publicUrl: publicUrl(env, token, request) });
       }
@@ -569,6 +580,7 @@ export function createMedicalRecords(h) {
       if (row.cancelled_at) return h.json({ ok: false, error: 'Záznam už je zrušený.' }, 400);
       await env.DB.prepare('UPDATE medical_records SET cancelled_at = ?2, cancelled_by_name = ?3, cancel_reason = ?4, updated_at = ?2 WHERE id = ?1')
         .bind(row.id, nowIso(), session.displayName || null, line(input.reason, 300) || null).run();
+      await h.agencyTreatments().releaseRecord(env, row.id);
       await h.logActivity(env, session, 'medical_record.cancel', `${row.number} — ${row.patient_name}`, { id: row.id });
       return h.json({ ok: true });
     }
@@ -577,6 +589,7 @@ export function createMedicalRecords(h) {
       const row = await load(input.id);
       if (!row) return h.json({ ok: false, error: 'Záznam nenalezen.' }, 404);
       await env.DB.prepare('DELETE FROM medical_records WHERE id = ?1').bind(row.id).run();
+      await h.agencyTreatments().releaseRecord(env, row.id);
       await h.logActivity(env, session, 'medical_record.delete', `${row.number} — ${row.patient_name}`, { id: row.id });
       return h.json({ ok: true });
     }
