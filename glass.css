@@ -1481,3 +1481,45 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 .ph-look .g-effects-picker { margin-top: 0; }
 .ph-look .g-effects-picker small { flex-basis: auto; }
 .user-menu .g-effects-picker button { width: auto; justify-content: center; }
+
+/* Záznamy oddělení (records by forms the department designed) */
+.drec-new { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.drec-help { color: var(--g-muted, var(--muted)); font-size: 12px; }
+.drec-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.drec-type { display: grid; gap: 10px; align-content: start; padding: 14px 16px; border-radius: 16px; }
+.drec-type.archived { opacity: .62; }
+.drec-type header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.drec-type header b { font-size: 15px; }
+.drec-prefix { color: var(--g-muted, var(--muted)); font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.drec-type ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; color: var(--g-muted, var(--muted)); font-size: 13px; }
+.drec-type .ct-actions { margin: 0; }
+.drec-type-form { display: grid; gap: 14px; }
+.drec-type-form .pw-card { display: grid; gap: 10px; }
+.drec-type-form .pw-card h3 { margin: 0; }
+.drec-type-form .edit-note { margin: 0; }
+.drec-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+.drec-prefix-input { text-transform: uppercase; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.drec-fields { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.drec-field { display: grid; gap: 8px; padding: 10px 12px; border-radius: 14px; }
+.drec-field-main { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto; align-items: center; gap: 8px; }
+.drec-field input, .drec-field select, .drec-field textarea, .drec-grid input { min-width: 0; }
+.drec-field-tools { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.drec-options { display: grid; gap: 6px; }
+.drec-ranks { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-left: 26px; }
+.drec-options small { color: var(--g-muted, var(--muted)); }
+.drec-bonus { margin-top: 14px; display: grid; gap: 10px; }
+.drec-bonus h3, .drec-bonus .edit-note { margin: 0; }
+.drec-bonus-list { display: grid; gap: 6px; }
+.drec-bonus-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--g-hairline, var(--line)); border-radius: 12px; }
+.drec-bonus-row > span:first-child { display: grid; gap: 2px; min-width: 0; }
+.drec-bonus-row small { color: var(--g-muted, var(--muted)); font-size: 12px; }
+.drec-bonus-input { display: flex; align-items: center; gap: 6px; flex: none; }
+.drec-bonus-input input { width: 110px; }
+@media (max-width: 760px) {
+  .drec-grid { grid-template-columns: 1fr; }
+  .drec-field-main { grid-template-columns: 1fr 1fr; }
+  .drec-field-main .drec-flabel { grid-column: 1 / -1; }
+}
+.drec-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; }
+.drec-options-label { color: var(--g-muted, var(--muted)); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+@media (max-width: 760px) { .drec-two { grid-template-columns: 1fr; } }

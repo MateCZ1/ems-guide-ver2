@@ -11,6 +11,8 @@
 // that every medical report issued in the period pays `recordRate` to whoever
 // issued it and to every doctor who took part (the same amount each), and every
 // call report (Zápis výjezdu) pays `callRate` to its author and each crew member.
+// A department record (Záznamy oddělení) whose kind a super admin gave a bonus
+// pays that amount to its author (the amount is stored on the record when written).
 
 export const DUTY_DEFAULTS = {
   checkHours: 3,
@@ -306,7 +308,7 @@ export function createDuty(h) {
   async function periodSummary(env, settings, period) {
     const from = `${period.start}T00:00:00.000Z`;
     const to = `${h.addDaysYmd(period.end, 2)}T00:00:00.000Z`; // a little wider; filtered by the Prague day below
-    const [{ results: shifts }, { results: members }, run, { results: reports }, { results: calls }] = await Promise.all([
+    const [{ results: shifts }, { results: members }, run, { results: reports }, { results: calls }, { results: deptRecords }] = await Promise.all([
       env.DB.prepare('SELECT * FROM duty_shifts WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at ASC').bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all(),
       env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1').all(),
       // with the state of its government claim, when the run made one (gone = deleted since)
@@ -316,6 +318,9 @@ export function createDuty(h) {
         .bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all().catch(() => ({ results: [] })),
       // call reports (not the XABCDE guide's records); cancelled ones don't count
       env.DB.prepare('SELECT author_id, author_name, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND bonus_excluded = 0 AND created_at >= ?1 AND created_at < ?2')
+        .bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all().catch(() => ({ results: [] })),
+      // department records of a kind with a bonus (the amount as it was when written)
+      env.DB.prepare('SELECT author_id, author_name, bonus_amount, created_at FROM dept_records WHERE bonus_amount > 0 AND cancelled_at IS NULL AND bonus_excluded = 0 AND created_at >= ?1 AND created_at < ?2')
         .bind(h.addDaysYmd(period.start, -1) + 'T00:00:00.000Z', to).all().catch(() => ({ results: [] })),
     ]);
     void from;
@@ -358,6 +363,15 @@ export function createDuty(h) {
         byMember.set(discordId, entry);
       }
     }
+    for (const record of (deptRecords || [])) {
+      const day = pragueDay(record.created_at);
+      if (day < period.start || day > period.end) continue;
+      const discordId = String(record.author_id);
+      const entry = byMember.get(discordId) || { discordId, name: record.author_name || '', minutes: 0, shifts: 0, pending: 0, open: false };
+      entry.deptRecords = (entry.deptRecords || 0) + 1;
+      entry.deptAmount = (entry.deptAmount || 0) + Number(record.bonus_amount || 0);
+      byMember.set(discordId, entry);
+    }
     const memberById = new Map((members || []).map((m) => [String(m.discord_id), m]));
     const recordRate = Number(settings.recordRate || 0);
     const callRate = Number(settings.callRate || 0);
@@ -373,7 +387,8 @@ export function createDuty(h) {
       const callAmount = callsCount * callRate;
       const rest = { ...entry };
       delete rest.dutyPay; // internal sum; the rounded dutyAmount goes out
-      return { ...rest, byRate, records, calls: callsCount, name: member ? memberLabel(member) : entry.name, tag, coef, dutyAmount, recordAmount, callAmount, amount: dutyAmount + recordAmount + callAmount };
+      const deptAmount = Math.round(entry.deptAmount || 0);
+      return { ...rest, byRate, records, calls: callsCount, deptRecords: entry.deptRecords || 0, name: member ? memberLabel(member) : entry.name, tag, coef, dutyAmount, recordAmount, callAmount, deptAmount, amount: dutyAmount + recordAmount + callAmount + deptAmount };
     }).sort((a, b) => b.amount - a.amount || b.minutes - a.minutes);
     return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total, government: run.gov_status || null } : null };
   }
@@ -387,10 +402,11 @@ export function createDuty(h) {
   async function recordReview(env, period) {
     const from = `${h.addDaysYmd(period.start, -1)}T00:00:00.000Z`;
     const to = `${h.addDaysYmd(period.end, 2)}T00:00:00.000Z`;
-    const [{ results: records }, { results: calls }, { results: shifts }] = await Promise.all([
+    const [{ results: records }, { results: calls }, { results: shifts }, { results: deptRecords }] = await Promise.all([
       env.DB.prepare("SELECT id, number, patient_name, issued_by_id, issued_by_name, fields_json, created_at, bonus_excluded, bonus_note FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2").bind(from, to).all().catch(() => ({ results: [] })),
       env.DB.prepare('SELECT id, number, patient_name, author_id, author_name, team_json, answers_json, created_at, bonus_excluded, bonus_note FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2').bind(from, to).all().catch(() => ({ results: [] })),
       env.DB.prepare('SELECT discord_id, started_at, ended_at FROM duty_shifts WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)').bind(`${h.addDaysYmd(period.start, -2)}T00:00:00.000Z`, to).all(),
+      env.DB.prepare('SELECT id, department_id, number, subject_name, author_id, author_name, values_json, created_at, bonus_excluded, bonus_note FROM dept_records WHERE bonus_amount > 0 AND cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2').bind(from, to).all().catch(() => ({ results: [] })),
     ]);
     const json = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
     const inPeriod = (row) => { const day = pragueDay(row.created_at); return day >= period.start && day <= period.end; };
@@ -404,6 +420,10 @@ export function createDuty(h) {
         const a = json(row.answers_json, {});
         const empty = !Object.keys(a.survey || {}).length && !(a.injuries || []).length && !(a.care || []).length && !(a.meds || []).length;
         return { kind: 'call', id: row.id, number: row.number, patient: row.patient_name, authorId: String(row.author_id), authorName: row.author_name, crew: 1 + json(row.team_json, []).length, createdAt: row.created_at, excluded: Boolean(row.bonus_excluded), note: row.bonus_note || '', thin: empty };
+      }),
+      ...(deptRecords || []).filter(inPeriod).map((row) => {
+        const text = Object.values(json(row.values_json, {})).filter((value) => typeof value === 'string').reduce((sum, value) => sum + value.trim().length, 0);
+        return { kind: 'dept', id: row.id, departmentId: row.department_id, number: row.number, patient: row.subject_name, authorId: String(row.author_id), authorName: row.author_name, crew: 1, createdAt: row.created_at, excluded: Boolean(row.bonus_excluded), note: row.bonus_note || '', thin: text < 80 };
       }),
     ].sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)));
     const shiftsBy = new Map();
@@ -432,6 +452,7 @@ export function createDuty(h) {
     if (row.dutyAmount > 0) parts.push(`služba ${hoursText(row.minutes)}${rates}${settings.mode === 'time_rank' ? ` × ${row.coef}` : ''} ($${row.dutyAmount})`);
     if (row.recordAmount > 0) parts.push(`${row.records} ${row.records === 1 ? 'lékařská zpráva' : row.records < 5 ? 'lékařské zprávy' : 'lékařských zpráv'} ($${row.recordAmount})`);
     if (row.callAmount > 0) parts.push(`${row.calls} ${row.calls === 1 ? 'výjezd' : row.calls < 5 ? 'výjezdy' : 'výjezdů'} ($${row.callAmount})`);
+    if (row.deptAmount > 0) parts.push(`${row.deptRecords} ${row.deptRecords === 1 ? 'záznam oddělení' : row.deptRecords < 5 ? 'záznamy oddělení' : 'záznamů oddělení'} ($${row.deptAmount})`);
     return `Období ${range}: ${parts.join(' + ')}`;
   }
 
@@ -615,7 +636,7 @@ export function createDuty(h) {
     }
     if (path === '/api/admin/duty/exclude' && method === 'POST') {
       const input = await readJson(request);
-      const table = input.kind === 'call' ? 'call_reports' : input.kind === 'record' ? 'medical_records' : '';
+      const table = input.kind === 'call' ? 'call_reports' : input.kind === 'record' ? 'medical_records' : input.kind === 'dept' ? 'dept_records' : '';
       if (!table) return h.json({ ok: false, error: 'Neznámý druh zápisu.' }, 400);
       const row = await env.DB.prepare(`SELECT id, number FROM ${table} WHERE id = ?1`).bind(String(input.id || '')).first();
       if (!row) return h.json({ ok: false, error: 'Zápis nenalezen.' }, 404);
@@ -829,6 +850,7 @@ export function createDuty(h) {
         duty: current.rows.reduce((sum, row) => sum + row.dutyAmount, 0),
         records: current.rows.reduce((sum, row) => sum + row.recordAmount, 0),
         calls: current.rows.reduce((sum, row) => sum + row.callAmount, 0),
+        dept: current.rows.reduce((sum, row) => sum + (row.deptAmount || 0), 0),
         people: current.rows.filter((row) => row.amount > 0).length,
         previous: before.rows.reduce((sum, row) => sum + row.amount, 0),
         configured: Number(settings.rate || 0) > 0 || Number(settings.recordRate || 0) > 0 || Number(settings.callRate || 0) > 0,
@@ -858,11 +880,12 @@ export function createDuty(h) {
     const settings = await loadSettings(env);
     const from = `${h.addDaysYmd(firstYmd, -2)}T00:00:00.000Z`;
     const to = `${h.addDaysYmd(lastYmd, 2)}T00:00:00.000Z`;
-    const [{ results: shifts }, { results: members }, { results: reports }, { results: calls }] = await Promise.all([
+    const [{ results: shifts }, { results: members }, { results: reports }, { results: calls }, { results: deptRecords }] = await Promise.all([
       env.DB.prepare('SELECT discord_id, started_at, ended_at, review FROM duty_shifts WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)').bind(from, to).all(),
       env.DB.prepare('SELECT discord_id, tag FROM roster_members').all(),
       env.DB.prepare("SELECT issued_by_id, fields_json, created_at FROM medical_records WHERE kind IN ('report', 'surgery') AND cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2").bind(from, to).all().catch(() => ({ results: [] })),
       env.DB.prepare('SELECT author_id, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2').bind(from, to).all().catch(() => ({ results: [] })),
+      env.DB.prepare('SELECT bonus_amount, created_at FROM dept_records WHERE bonus_amount > 0 AND cancelled_at IS NULL AND created_at >= ?1 AND created_at < ?2').bind(from, to).all().catch(() => ({ results: [] })),
     ]);
     const tagOf = new Map((members || []).map((m) => [String(m.discord_id), m.tag || '']));
     const coef = (id) => (settings.mode === 'time_rank' ? Number(settings.rankCoef[tagOf.get(String(id))] ?? 1) : 1);
@@ -886,7 +909,8 @@ export function createDuty(h) {
       }
       const records = (reports || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.issued_by_id, json(row.fields_json, {})._team) * Number(settings.recordRate || 0), 0);
       const callsTotal = (calls || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + people(row.author_id, json(row.team_json, [])) * Number(settings.callRate || 0), 0);
-      out[ymd] = { duty: Math.round(duty), records: Math.round(records), calls: Math.round(callsTotal), total: Math.round(duty) + Math.round(records) + Math.round(callsTotal), minutes: Math.round(minutes) };
+      const dept = (deptRecords || []).filter((row) => pragueDay(row.created_at) === ymd).reduce((sum, row) => sum + Number(row.bonus_amount || 0), 0);
+      out[ymd] = { duty: Math.round(duty), records: Math.round(records), calls: Math.round(callsTotal), dept: Math.round(dept), total: Math.round(duty) + Math.round(records) + Math.round(callsTotal) + Math.round(dept), minutes: Math.round(minutes) };
     }
     return out;
   }

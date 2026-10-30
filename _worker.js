@@ -3,6 +3,7 @@ import { createDuty } from './duty.js';
 import { createCertificates } from './certificates.js';
 import { createMedicalRecords } from './medical-records.js';
 import { createCallReports } from './call-reports.js';
+import { createDeptRecords } from './dept-records.js';
 import { createEmergency } from './emergency.js';
 import { createFieldMeds } from './field-meds.js';
 import { createStaffPhotos } from './staff-photos.js';
@@ -33,6 +34,7 @@ let dutyInstance = null;
 let certificatesInstance = null;
 let medicalRecordsInstance = null;
 let callReportsInstance = null;
+let deptRecordsInstance = null;
 let emergencyInstance = null;
 let fieldMedsInstance = null;
 let staffPhotosInstance = null;
@@ -48,6 +50,7 @@ const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isA
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const callReports = () => (callReportsInstance ||= createCallReports({ agencyTreatments: () => agencyTreatments(), canMeds: (env, session) => fieldMeds().allowed(env, session), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const deptRecords = () => (deptRecordsInstance ||= createDeptRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, canViewDepartment, canDepartment, rankScope, rankAllows, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const fieldMeds = () => (fieldMedsInstance ||= createFieldMeds({ json, isAdmin, loadRosterPositions }));
 const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, isSuperAdmin, discordErrorText, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
@@ -155,6 +158,8 @@ async function route(request, env) {
   if (url.pathname === '/zaznam' && ['GET', 'HEAD'].includes(request.method)) return medicalRecords().lookupPage(request, env, url);
   const callReportRoute = url.pathname.match(/^\/vyjezd\/([^/]+)$/);
   if (callReportRoute && ['GET', 'HEAD'].includes(request.method)) return callReports().publicPage(request, env, callReportRoute[1]);
+  const deptRecordRoute = url.pathname.match(/^\/dokument\/([^/]+)$/);
+  if (deptRecordRoute && ['GET', 'HEAD'].includes(request.method)) return deptRecords().publicPage(request, env, deptRecordRoute[1]);
   const medicalRecordRoute = url.pathname.match(/^\/zaznam\/([^/]+)$/);
   if (medicalRecordRoute && ['GET', 'HEAD'].includes(request.method)) return medicalRecords().publicPage(request, env, medicalRecordRoute[1]);
   // vyúčtování pro vládu: čte kdokoli s odkazem, rozhoduje ověřená odpovědná osoba
@@ -420,6 +425,8 @@ async function route(request, env) {
   if (fieldMedsResponse) return fieldMedsResponse;
   const emergencyResponse = await emergency().route(request, env, session, url);
   if (emergencyResponse) return emergencyResponse;
+  const deptRecordResponse = await deptRecords().route(request, env, session, url);
+  if (deptRecordResponse) return deptRecordResponse;
   const callReportResponse = await callReports().route(request, env, session, url);
   if (callReportResponse) return callReportResponse;
   const patientsResponse = await callReports().patients(request, env, session, url);
@@ -2388,6 +2395,7 @@ async function getMonitor(env, session) {
         ...(accrued.duty ? [{ label: 'Služba (odhad)', value: accrued.duty, n: 0 }] : []),
         ...(accrued.records ? [{ label: 'Lékařské zprávy (odhad)', value: accrued.records, n: 0 }] : []),
         ...(accrued.calls ? [{ label: 'Výjezdy (odhad)', value: accrued.calls, n: 0 }] : []),
+        ...(accrued.dept ? [{ label: 'Záznamy oddělení (odhad)', value: accrued.dept, n: 0 }] : []),
       ];
       // one slice per label (an employee's "Jiný náklad" and Finance "Jiné" stay apart by name)
       const merged = new Map();
@@ -4971,11 +4979,12 @@ async function getDepartmentPage(request, env, session) {
   if (!department) return json({ ok: false, error: 'Neznámé oddělení.' }, 404);
   if (!(await canViewDepartment(env, session, departmentId))) return json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
   const canEdit = await canEditDepartment(env, session, departmentId);
-  const [myDeputy, { results: deputyRows }, scope, ranks] = await Promise.all([
+  const [myDeputy, { results: deputyRows }, scope, ranks, recordTypes] = await Promise.all([
     canEdit || session.viewAs ? null : deputyRights(env, session.sub, departmentId),
     env.DB.prepare('SELECT discord_id FROM department_deputies WHERE department_id = ?1').bind(departmentId).all(),
     rankScope(env, session, departmentId),
     department.ranks_enabled ? departmentRanks(env, departmentId) : [],
+    env.DB.prepare('SELECT COUNT(*) AS n FROM dept_record_types WHERE department_id = ?1 AND archived = 0').bind(departmentId).first().catch(() => null),
   ]);
   const deputyIds = new Set((deputyRows || []).map((row) => row.discord_id));
 
@@ -5015,7 +5024,7 @@ async function getDepartmentPage(request, env, session) {
 
   return json({
     ok: true,
-    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled), logoUrl: departmentLogoUrl(department), ranksEnabled: Boolean(department.ranks_enabled), certificates: canEdit && await certificates().departmentHasCourses(env, department.id) },
+    department: { id: department.id, name: department.name, announcement: department.announcement || '', widgets, pinned, uniformsEnabled: Boolean(department.uniforms_enabled), coronerEnabled: Boolean(department.coroner_enabled), logoUrl: departmentLogoUrl(department), ranksEnabled: Boolean(department.ranks_enabled), certificates: canEdit && await certificates().departmentHasCourses(env, department.id), recordTypes: recordTypes?.n || 0 },
     ranks,
     canEdit,
     // what this person may do here: everything for the Chief/admin, the picked rights for a deputy
@@ -5215,6 +5224,7 @@ const DEPUTY_RIGHTS = {
   rules: 'Upravovat a zveřejňovat předpisy oddělení',
   accreditations: 'Vyřizovat žádosti o akreditaci',
   ranks: 'Přidělovat hodnosti členům',
+  records: 'Spravovat druhy záznamů a zveřejňovat záznamy',
 };
 
 function parseDeputyRights(raw) {
@@ -13185,7 +13195,7 @@ async function deleteCoronerPhoto(request, env, session) {
 // 'finance_week_start', default Monday). Amounts are whole dollars.
 const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', reimbursement: 'Proplacení nákladů zaměstnanci', other: 'Jiné' };
 // money coming in — same ledger, direction 'in'
-const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', treatment: 'Ošetření občanů', gov_settlement: 'Proplacení vládou (vyúčtování)', donation: 'Dar', income_other: 'Jiný příjem' };
+const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', treatment: 'Ošetření občanů', dept_record: 'Příjmy oddělení', gov_settlement: 'Proplacení vládou (vyúčtování)', donation: 'Dar', income_other: 'Jiný příjem' };
 const FINANCE_LABELS = { ...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES };
 const financeDirection = (category) => (INCOME_CATEGORIES[category] ? 'in' : 'out');
 const EXPENSE_MAX = 10_000_000;

@@ -246,3 +246,5 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 /* the charges table of a call report / medical report: amounts on the right, the total row stands out */
 .mr-charges td:nth-child(n + 2), .mr-charges th:nth-child(n + 2) { text-align: right; white-space: nowrap; }
 .mr-charges tfoot th { background: #e3e8f3; font-size: 9pt; }
+/* Záznamy oddělení: short answers in a second header grid, without the side rule */
+.drec-paper .drec-grid { border-left-width: 1px; background: #fafbfc; }

@@ -146,7 +146,8 @@ export function createAgencyTreatments(h) {
       <div class="mr-item mr-row"><span class="mr-label">Úhrada:</span> <span class="mr-value">${payer}</span></div>`;
   }
   // the Finance income row of an ordinary citizen's price (added, changed or removed with it)
-  async function syncCitizenIncome(env, { recordId, price, patientName, treatedById, treatedByName, treatedOn, label }) {
+  // (a department record's price goes the same way, as category 'dept_record' "Příjmy oddělení")
+  async function syncCitizenIncome(env, { recordId, price, patientName, treatedById, treatedByName, treatedOn, label, category = 'treatment' }) {
     const row = await env.DB.prepare('SELECT id FROM expenses WHERE record_id = ?1').bind(String(recordId)).first();
     if (!price?.total) {
       if (row) await env.DB.prepare('DELETE FROM expenses WHERE id = ?1').bind(row.id).run();
@@ -160,8 +161,8 @@ export function createAgencyTreatments(h) {
       return;
     }
     await env.DB.prepare(`INSERT INTO expenses (id, spent_on, amount, category, recipient_kind, recipient_id, recipient_name, note, created_by_id, created_by_name, created_at, updated_by_name, updated_at, direction, record_id)
-      VALUES (?1, ?2, ?3, 'treatment', 'none', NULL, NULL, ?4, ?5, ?6, ?7, ?6, ?7, 'in', ?8)`)
-      .bind(crypto.randomUUID(), day, price.total, note, String(treatedById || ''), (await memberLabel(env, treatedById)) || treatedByName || null, at, String(recordId)).run();
+      VALUES (?1, ?2, ?3, ?9, 'none', NULL, NULL, ?4, ?5, ?6, ?7, ?6, ?7, 'in', ?8)`)
+      .bind(crypto.randomUUID(), day, price.total, note, String(treatedById || ''), (await memberLabel(env, treatedById)) || treatedByName || null, at, String(recordId), category).run();
   }
   // a cancelled / deleted record takes its money along (an agency treatment only until it is claimed)
   const releaseRecord = (env, recordId) => env.DB.batch([
@@ -259,5 +260,5 @@ export function createAgencyTreatments(h) {
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
-  return { route, record, loadSettings, priceFor, syncRecordPrice, releaseRecord, priceSheetHtml };
+  return { route, record, loadSettings, priceFor, syncRecordPrice, syncIncome: syncCitizenIncome, releaseRecord, priceSheetHtml };
 }

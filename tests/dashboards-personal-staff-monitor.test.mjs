@@ -97,7 +97,7 @@ test('monitor: výdaje dnes obsahují prémie, které dnes naskočily z výpočt
   await call(ctx, emt, 'POST', '/api/call-reports', { patientName: 'Pat Doe', location: 'Davis', occurredAt: nowLocal(), team: ['100'], answers: { reason: 'fall', outcome: 'scene' } });
   const spend = (await call(ctx, admin, 'GET', '/api/monitor')).body.spend;
   const duty = Math.round((minutesToday(Date.parse(start), Date.parse(end)) / 60) * 100);
-  assert.deepEqual({ ...spend.accrued, minutes: undefined }, { duty, records: 0, calls: 60, total: duty + 60, minutes: undefined }, '2 h × 100 (jen dnešní část) + výjezd × 30 pro 2 lidi');
+  assert.deepEqual({ ...spend.accrued, minutes: undefined }, { duty, records: 0, calls: 60, dept: 0, total: duty + 60, minutes: undefined }, '2 h × 100 (jen dnešní část) + výjezd × 30 pro 2 lidi');
   assert.equal(spend.total, duty + 60);
   // a running shift counts up to now, one waiting for approval too; a rejected one doesn't
   const runStart = new Date(Date.now() - 30 * 60e3).toISOString();

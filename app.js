@@ -217,6 +217,7 @@
   }
 
   const ICON_PATHS = {"home": "<path d=\"M3 11.5 12 4l9 7.5\"/><path d=\"M5.5 10v9.5h13V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "bolt": "<path d=\"M13 3 5 13.5h6L10 21l8-10.5h-6z\"/>", "award": "<circle cx=\"12\" cy=\"9\" r=\"5\"/><path d=\"M8.5 13.5 7 21l5-3 5 3-1.5-7.5\"/>", "star": "<path d=\"m12 3.5 2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8L3.5 9.7l5.9-.9z\"/>", "note": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>", "clipboard": "<rect x=\"6\" y=\"4\" width=\"12\" height=\"17\" rx=\"2\"/><path d=\"M9 4h6v3H9z\"/><path d=\"m9.5 13.5 2 2 3.5-4\"/>", "target": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"12\" cy=\"12\" r=\"4.5\"/><circle cx=\"12\" cy=\"12\" r=\".8\" fill=\"currentColor\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "compass": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"m15.5 8.5-2 5-5 2 2-5z\"/>", "book": "<path d=\"M5 4.5h9a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z\"/><path d=\"M5 17a3 3 0 0 1 3-3h9\"/>", "help": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8\"/><circle cx=\"12\" cy=\"16.8\" r=\".7\" fill=\"currentColor\"/>", "sliders": "<path d=\"M5 7h9M18 7h1M5 17h1M10 17h9\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m16 16 4 4\"/>", "bell": "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 20.5a2 2 0 0 0 4 0\"/>", "users": "<circle cx=\"9\" cy=\"8.5\" r=\"3.2\"/><path d=\"M3.5 19.5c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2\"/><path d=\"M15.2 5.6a3.2 3.2 0 0 1 0 6.1\"/><path d=\"M16.5 14.6c2.6.4 4 2.3 4 4.9\"/>", "folder": "<path d=\"M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/>"};
+  ICON_PATHS.doc = '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4M9 12.5h6M9 16h6"/>';
   ICON_PATHS.lock = '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>';
   ICON_PATHS.globe = '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5z"/>';
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
@@ -6202,7 +6203,8 @@
   // (no discount), then who pays — an ordinary person, or a member of an agency (the agencies
   // set in Ošetření složek), which also writes the agency treatment. Resolves with
   // { items: [{ id, name, price, qty }], total, agency, agencyLabel } or null when cancelled.
-  async function openPriceDialog(current = null) {
+  // { payer: false } — no "who is the patient" step (department records: the price is simply income)
+  async function openPriceDialog(current = null, { payer = true } = {}) {
     let pricing; let agencies;
     try {
       [pricing, agencies] = await Promise.all([pricingCache || loadPricing(), fetchJson('/api/agency-treatments').then((r) => r.agencies || []).catch(() => [])]);
@@ -6236,7 +6238,7 @@
       // step 1: what was done
       const stepItems = () => {
         dialog.innerHTML = `<div class="price-dialog-body">
-          <header class="price-dialog-head"><h2>Zaznamenat cenu</h2><p>Vyber, co jsi pacientovi udělal/a — kalkulačka spočítá částku.</p></header>
+          <header class="price-dialog-head"><h2>Zaznamenat cenu</h2><p>${payer ? 'Vyber, co jsi pacientovi udělal/a — kalkulačka spočítá částku.' : 'Vyber účtované položky z ceníku — kalkulačka spočítá částku.'}</p></header>
           <div class="price-dialog-grid">
             <div class="price-dialog-list">
               <input type="search" class="admin-search" id="pdSearch" placeholder="Hledat úkon…">
@@ -6249,7 +6251,7 @@
             </div>
             <aside class="invoice-card price-dialog-sum g-lit"><h2>Účtované položky</h2><div id="pdLines"></div>
               <div class="invoice-totals"><div class="invoice-total"><span>Celkem</span><b id="pdTotal"></b></div></div>
-              <div class="invoice-actions"><button type="button" class="btn primary" id="pdNext">Pokračovat</button><button type="button" class="btn ghost" id="pdCancel">Zrušit</button></div>
+              <div class="invoice-actions"><button type="button" class="btn primary" id="pdNext">${payer ? 'Pokračovat' : 'Uložit cenu'}</button><button type="button" class="btn ghost" id="pdCancel">Zrušit</button></div>
             </aside>
           </div></div>`;
         drawSummary();
@@ -6270,7 +6272,7 @@
           });
         };
         $('#pdCancel', dialog).onclick = () => finish(null);
-        $('#pdNext', dialog).onclick = stepPayer;
+        $('#pdNext', dialog).onclick = payer ? stepPayer : () => finish({ items: lines().map(({ item, qty: n }) => ({ id: item.id, name: item.name, price: item.price, qty: n })), total: total(), agency: '' });
       };
       // step 2: who pays
       const stepPayer = () => {
@@ -6297,14 +6299,31 @@
     });
   }
   // the price summary under a record form, with the buttons that open the dialog
-  function priceBoxHtml(price) {
+  function priceBoxHtml(price, payerText = 'Hradí pacient.') {
     if (!price?.items?.length) return '<p class="mr-preset-hint">Cena zatím není zaznamenaná.</p><div class="ct-actions"><button type="button" class="btn ghost small" data-price-open>🧾 Zaznamenat cenu</button></div>';
     return `<div class="price-box">
       <ul class="invoice-lines">${price.items.map((item) => `<li><span>${escapeHtml(item.name)}<small>${item.qty}× ${formatDollars(item.price)}</small></span><b>${formatDollars(item.price * item.qty)}</b></li>`).join('')}</ul>
       <div class="invoice-totals"><div class="invoice-total"><span>Celkem</span><b>${formatDollars(price.total)}</b></div></div>
-      <p class="price-box-payer">${price.agency ? `🛡 Ošetření člena složky <b>${escapeHtml(price.agencyLabel || price.agency)}</b> — po uložení se zapíše do Ošetření složek.` : 'Hradí pacient.'}</p>
+      <p class="price-box-payer">${price.agency ? `🛡 Ošetření člena složky <b>${escapeHtml(price.agencyLabel || price.agency)}</b> — po uložení se zapíše do Ošetření složek.` : escapeHtml(payerText)}</p>
     </div>
     <div class="ct-actions"><button type="button" class="btn ghost small" data-price-open>Upravit cenu</button><button type="button" class="btn ghost small danger" data-price-clear>Odebrat cenu</button></div>`;
+  }
+
+  // Sazby → Záznamy oddělení: the bonus per kind of department record (super admin)
+  async function fillDeptRecordBonus() {
+    const host = $('#deptRecordBonus');
+    if (!host) return;
+    let types;
+    try { ({ types } = await fetchJson('/api/admin/dept-records/types')); } catch (error) { $('.empty-card', host).textContent = error.message; return; }
+    if (!$('#deptRecordBonus')) return;
+    $('.empty-card', host).outerHTML = types.length
+      ? `<div class="drec-bonus-list">${types.map((type) => `<label class="drec-bonus-row"><span><b>${escapeHtml(type.name)}</b><small>${escapeHtml(type.departmentName)} · ${escapeHtml(type.prefix)}</small></span>
+          <span class="drec-bonus-input"><input type="number" min="0" step="1" value="${type.bonusAmount}" data-drec-bonus="${escapeHtml(type.id)}" aria-label="Prémie za ${escapeHtml(type.name)}"><small>$ za záznam</small></span></label>`).join('')}</div>
+        <p class="edit-note">0 = nepropisuje se do prémií. Ukládá se hned po změně.</p>`
+      : '<p class="edit-note">Zatím si žádné oddělení nezaložilo vlastní záznamy.</p>';
+    $$('[data-drec-bonus]', host).forEach((input) => input.onchange = async () => {
+      try { await postJson('/api/admin/dept-records/bonus', { id: input.dataset.drecBonus, amount: Number(input.value) }); showToast(Number(input.value) ? `Prémie ${formatDollars(Number(input.value))} za záznam uložena.` : 'Záznam se už nepropisuje do prémií.'); } catch (error) { showToast(error.message); }
+    });
   }
 
   async function renderPricing() {
@@ -10621,7 +10640,7 @@
     try { data = await fetchJson(`/api/admin/duty/records${dutyAdminPeriod ? `?period=${dutyAdminPeriod}` : ''}`); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
     const shown = recordCheckAll ? data.items : data.items.filter((item) => item.flags.length || item.excluded);
-    const href = (item) => (item.kind === 'call' ? `#runs/${encodeURIComponent(item.id)}` : `#records/${encodeURIComponent(item.id)}`);
+    const href = (item) => (item.kind === 'call' ? `#runs/${encodeURIComponent(item.id)}` : item.kind === 'dept' ? `#department/${encodeURIComponent(item.departmentId)}/records/${encodeURIComponent(item.id)}` : `#records/${encodeURIComponent(item.id)}`);
     list.innerHTML = `<div class="duty-period">
         <button type="button" class="btn ghost small" data-duty-period="${escapeHtml(data.prev)}">← Předchozí</button>
         <b>${day(data.period.start)} – ${day(data.period.end)}${data.current ? ' <em>(probíhá)</em>' : ''}</b>
@@ -10631,7 +10650,7 @@
       <div class="rc-bar"><span>${data.flagged ? `<b>${czechCount(data.flagged, 'zápis', 'zápisy', 'zápisů')} ke kontrole</b>` : 'Nic podezřelého'} · ${czechCount(data.items.length, 'zápis', 'zápisy', 'zápisů')} celkem${data.excluded ? ` · ${data.excluded} vyřazeno` : ''}</span>
         <label class="calls-mine"><input type="checkbox" id="rcAll"${recordCheckAll ? ' checked' : ''}> Ukázat všechny zápisy</label></div>
       ${shown.length ? `<div class="ct-list">${shown.map((item) => `<div class="ct-row rc-row${item.excluded ? ' excluded' : ''}">
-        <span class="ct-row-main"><b><a href="${href(item)}">${escapeHtml(item.patient || 'Neznámá osoba')}</a></b><small>${item.kind === 'call' ? 'Výjezd' : 'Lékařská zpráva'} · ${escapeHtml(item.number)} · ${escapeHtml(item.authorName)}${item.crew > 1 ? ` +${item.crew - 1}` : ''} · ${escapeHtml(formatEditDate(item.createdAt))}</small>
+        <span class="ct-row-main"><b><a href="${href(item)}">${escapeHtml(item.patient || 'Neznámá osoba')}</a></b><small>${item.kind === 'call' ? 'Výjezd' : item.kind === 'dept' ? 'Záznam oddělení' : 'Lékařská zpráva'} · ${escapeHtml(item.number)} · ${escapeHtml(item.authorName)}${item.crew > 1 ? ` +${item.crew - 1}` : ''} · ${escapeHtml(formatEditDate(item.createdAt))}</small>
           ${item.flags.length ? `<span class="rc-flags">${item.flags.map((f) => `<em class="rc-flag f-${f.key}">${escapeHtml(f.label)}</em>`).join('')}</span>` : ''}
           ${item.excluded ? `<small class="rc-note">Vyřazeno z prémií: ${escapeHtml(item.note)}</small>` : ''}</span>
         <button type="button" class="btn ${item.excluded ? 'ghost' : 'ghost danger'} small" data-rc-kind="${item.kind}" data-rc-id="${escapeHtml(item.id)}" data-rc-excluded="${item.excluded}">${item.excluded ? 'Vrátit do prémií' : 'Vyřadit z prémií'}</button>
@@ -10710,7 +10729,9 @@
           </section>
           <p class="edit-note">Délku a začátek období nastavíš v Docházka a služby → Nastavení (aktuálně ${s.periodDays} dní).</p>
           <div class="pw-save"><button type="button" class="btn primary" id="bonusRatesSave">Uložit sazby</button></div>
-        </form>`;
+        </form>
+        <section class="pw-card drec-bonus" id="deptRecordBonus"><h3>Záznamy oddělení</h3><p class="edit-note">Prémie za každý záznam toho druhu — dostane ji ten, kdo záznam napsal. Druhy záznamů si zakládají oddělení; tady jen rozhoduješ, které se propisují do prémií. Částka platí pro záznamy napsané od uložení, starší si nechávají tu svoji.</p><div class="empty-card">${skeletonHtml(1)}</div></section>`;
+      fillDeptRecordBonus();
       const form = $('#bonusRates');
       $$('[name="mode"]', form).forEach((radio) => radio.onchange = () => { $('.duty-coefs', form).hidden = form.elements.mode.value !== 'time_rank'; });
       // time-of-day bands: edited here, the server computes the same way (duty.js rateAt / payBetween)
@@ -10783,12 +10804,13 @@
     if (tab === 'bonuses') {
       const s = data.settings;
       const finished = !data.current;
+      const dept = data.rows.some((row) => row.deptAmount); // Záznamy oddělení columns only when some pay
       list.innerHTML = `${periodNav}
-        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${(s.timeBands || []).length ? `sazba podle denní doby (základní ${formatDollars(s.rate)}/h)` : `${formatDollars(s.rate)} za hodinu`}${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři + <b>za výjezdy</b> ${formatDollars(s.callRate || 0)} za každý zápis výjezdu — každému z posádky (zrušené zápisy a zápisy vyřazené v Kontrole zápisů se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
+        <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${(s.timeBands || []).length ? `sazba podle denní doby (základní ${formatDollars(s.rate)}/h)` : `${formatDollars(s.rate)} za hodinu`}${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři + <b>za výjezdy</b> ${formatDollars(s.callRate || 0)} za každý zápis výjezdu — každému z posádky + <b>za záznamy oddělení</b> u druhů, kterým jsi v Sazbách dal/a prémii — tomu, kdo záznam napsal (zrušené zápisy a zápisy vyřazené v Kontrole zápisů se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
         ${data.pending ? `<div class="leave-banner warn"><b>V období čeká ${czechCount(data.pending, 'služba', 'služby', 'služeb')} na schválení.</b><span>Než vytvoříš prémie, vyřiď je v záložce Ke schválení — jinak se nezapočítají.</span></div>` : ''}
-        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Za službu</th><th>Lékařské zprávy</th><th>Za zprávy</th><th>Výjezdy</th><th>Za výjezdy</th><th>Celkem</th></tr></thead><tbody>
-          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td${(row.byRate || []).length > 1 ? ` title="${escapeHtml(row.byRate.map((r) => `${dutyHours(r.minutes)} × ${formatDollars(r.rate)}`).join(', '))}"` : ''}>${row.minutes ? dutyHours(row.minutes) : '—'}${(row.byRate || []).length > 1 ? `<small class="tb-cell">${row.byRate.map((r) => `${dutyHours(r.minutes)} × ${formatDollars(r.rate)}`).join('<br>')}</small>` : ''}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td>${row.calls || '—'}</td><td>${formatDollars(row.callAmount || 0)}</td><td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 9 : 8}">V tomhle období nikdo nesloužil ani nic nezapsal.</td></tr>`}
-        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.dutyAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.records || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.recordAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.calls || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.callAmount || 0), 0))}</td><td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
+        <div class="duty-table-wrap"><table class="duty-table"><thead><tr><th>Zaměstnanec</th><th>Hodiny</th>${s.mode === 'time_rank' ? '<th>Koeficient</th>' : ''}<th>Za službu</th><th>Lékařské zprávy</th><th>Za zprávy</th><th>Výjezdy</th><th>Za výjezdy</th>${dept ? '<th>Záznamy odd.</th><th>Za záznamy</th>' : ''}<th>Celkem</th></tr></thead><tbody>
+          ${data.rows.length ? data.rows.map((row) => `<tr><td>${escapeHtml(row.name)}${row.open ? ' <span class="duty-chip live">ve službě</span>' : ''}</td><td${(row.byRate || []).length > 1 ? ` title="${escapeHtml(row.byRate.map((r) => `${dutyHours(r.minutes)} × ${formatDollars(r.rate)}`).join(', '))}"` : ''}>${row.minutes ? dutyHours(row.minutes) : '—'}${(row.byRate || []).length > 1 ? `<small class="tb-cell">${row.byRate.map((r) => `${dutyHours(r.minutes)} × ${formatDollars(r.rate)}`).join('<br>')}</small>` : ''}</td>${s.mode === 'time_rank' ? `<td>× ${row.coef}</td>` : ''}<td>${formatDollars(row.dutyAmount || 0)}</td><td>${row.records || '—'}</td><td>${formatDollars(row.recordAmount || 0)}</td><td>${row.calls || '—'}</td><td>${formatDollars(row.callAmount || 0)}</td>${dept ? `<td>${row.deptRecords || '—'}</td><td>${formatDollars(row.deptAmount || 0)}</td>` : ''}<td><b>${formatDollars(row.amount)}</b></td></tr>`).join('') : `<tr><td colspan="${s.mode === 'time_rank' ? 9 : 8}">V tomhle období nikdo nesloužil ani nic nezapsal.</td></tr>`}
+        </tbody><tfoot><tr><td>Celkem</td><td></td>${s.mode === 'time_rank' ? '<td></td>' : ''}<td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.dutyAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.records || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.recordAmount || 0), 0))}</td><td>${data.rows.reduce((sum, row) => sum + (row.calls || 0), 0) || '—'}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.callAmount || 0), 0))}</td>${dept ? `<td>${data.rows.reduce((sum, row) => sum + (row.deptRecords || 0), 0)}</td><td>${formatDollars(data.rows.reduce((sum, row) => sum + (row.deptAmount || 0), 0))}</td>` : ''}<td><b>${formatDollars(data.total)}</b></td></tr></tfoot></table></div>
         <div class="duty-apply">
           ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>
               ${data.applied.government ? `<p class="gf-meeting-state ok">📤 Vykázáno vládě k proplacení — ${escapeHtml(DUTY_GOV_STATE[data.applied.government] || 've vyúčtování')}.</p>`
@@ -13061,7 +13083,7 @@
     return Boolean(departmentPageCache && (departmentPageCache.canEdit || departmentPageCache.isDeputy || departmentPageCache.publicFormHandler));
   }
   function deptManageNode(nodeId) {
-    if (nodeId === 'manage' || ['settings', 'commendations', 'duty', 'certificates', 'deputies', 'public-page', 'public-forms', 'tests', 'activity', 'ranks'].includes(nodeId)) return true;
+    if (nodeId === 'manage' || ['settings', 'commendations', 'duty', 'certificates', 'deputies', 'public-page', 'public-forms', 'tests', 'activity', 'ranks', 'record-types'].includes(nodeId)) return true;
     return ['people', 'progress', 'messages'].includes(nodeId) && deptCan(nodeId);
   }
 
@@ -13174,6 +13196,8 @@
     if (!nodeId) return renderDepartmentHome();
     if (nodeId === 'uniforms' && department.uniformsEnabled) return renderDepartmentUniforms();
     if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
+    if (nodeId === 'records') return renderDepartmentRecords(departmentPageCache.subId);
+    if (nodeId === 'record-types' && deptCan('records')) return renderDepartmentRecordTypes(departmentPageCache.subId);
     if (nodeId === 'manage' && deptCanManage()) return renderDepartmentManage();
     if (nodeId === 'settings' && departmentPageCache.canEdit) return renderDepartmentSettingsPage();
     if (nodeId === 'commendations' && deptCan('people')) return renderDepartmentCommendations();
@@ -13251,6 +13275,7 @@
       return body === null ? '' : `<section class="dept-widget dept-widget-${key}"><h3>${icon(meta.icon)}${meta.label}</h3>${body}</section>`;
     }).join('');
     const extraTiles = [
+      ...(department.recordTypes ? [`<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('records')}"><b>${icon('doc')}Záznamy</b><span>Posudky a dokumenty oddělení</span></a>`] : []),
       ...(department.coronerEnabled ? [`<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('deaths')}"><b>${icon('clipboard')}Záznamy o úmrtí</b><span>Soudnělékařské pitevní zprávy</span></a>`] : []),
       ...(department.uniformsEnabled ? [`<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('uniforms')}"><b>${icon('shirt')}Oblečení</b><span>Uniformy oddělení</span></a>`] : []),
     ];
@@ -13297,6 +13322,356 @@
       </div>`;
     uniformsDepartmentId = department.id;
     loadUniforms();
+  }
+
+  // ----- Záznamy oddělení: records by forms the department designed itself -----
+  // Members write them in "Záznamy"; the Chief (or a deputy with the right)
+  // designs the kinds in Správa → Druhy záznamů. A record is internal unless
+  // the department's leaders publish it on a link (/dokument/…).
+  const DREC_FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec' };
+  const DREC_PRICE = { off: 'Bez ceny', optional: 'Cenu jde zaznamenat (nepovinně)', required: 'Cena je povinná' };
+  const drecFilter = { departmentId: '', q: '', typeId: '', mine: false };
+  let drecData = null;
+
+  async function drecLoad(departmentId) {
+    if (drecFilter.departmentId !== departmentId) Object.assign(drecFilter, { departmentId, q: '', typeId: '', mine: false });
+    const params = new URLSearchParams({ departmentId });
+    if (drecFilter.q.trim()) params.set('q', drecFilter.q.trim());
+    if (drecFilter.typeId) params.set('typeId', drecFilter.typeId);
+    if (drecFilter.mine) params.set('mine', '1');
+    drecData = await fetchJson(`/api/dept-records?${params}`);
+    return drecData;
+  }
+  const drecHref = (sub) => `${departmentHref('records')}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
+
+  async function renderDepartmentRecords(subId) {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('records', 'Záznamy', 'Posudky, protokoly a další dokumenty oddělení. Jsou interní — vedení oddělení může některý na požádání zpřístupnit odkazem.');
+    try { await drecLoad(department.id); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    if (subId && subId.startsWith('new-')) return drecForm(body, { typeId: subId.slice(4) });
+    if (subId && subId.startsWith('edit-')) return drecForm(body, { editId: subId.slice(5) });
+    if (subId) return drecDetail(body, subId);
+    drecList(body);
+  }
+
+  function drecList(body) {
+    const data = drecData;
+    const active = data.types.filter((type) => !type.archived);
+    const writable = active.filter((type) => type.canWrite);
+    if (!active.length) {
+      body.innerHTML = `<div class="empty-card">Oddělení zatím nemá žádné vlastní záznamy.${data.canManage ? ` <a href="${departmentHref('record-types')}">Založit první druh záznamu ›</a>` : ' Založí je Chief oddělení.'}</div>`;
+      return;
+    }
+    body.innerHTML = `
+      ${writable.length ? `<div class="drec-new">${writable.map((type) => `<a class="btn primary small" href="${drecHref(`new-${type.id}`)}">+ ${escapeHtml(type.name)}</a>`).join('')}</div>` : ''}
+      <div class="calls-toolbar">
+        <div class="calls-toolbar-main">
+          <input type="search" class="admin-search" id="drecSearch" placeholder="Jméno, autor nebo číslo záznamu…" value="${escapeHtml(drecFilter.q)}">
+          ${data.canManage ? `<a class="btn ghost small" href="${departmentHref('record-types')}">Druhy záznamů</a>` : ''}
+        </div>
+        <div class="calls-filters">
+          ${active.length > 1 ? `<select id="drecType" aria-label="Druh záznamu"><option value="">Všechny druhy</option>${active.map((type) => `<option value="${escapeHtml(type.id)}"${type.id === drecFilter.typeId ? ' selected' : ''}>${escapeHtml(type.name)}</option>`).join('')}</select>` : ''}
+          <label class="calls-mine"><input type="checkbox" id="drecMine"${drecFilter.mine ? ' checked' : ''}> Jen moje</label>
+        </div>
+      </div>
+      <div id="drecList">${drecRows(data)}</div>`;
+    let timer = null;
+    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await drecLoad(drecFilter.departmentId); $('#drecList').innerHTML = drecRows(drecData); } catch (error) { $('#drecList').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; } }, 250); };
+    $('#drecSearch').oninput = (event) => { drecFilter.q = event.target.value; reload(); };
+    $('#drecMine').onchange = (event) => { drecFilter.mine = event.target.checked; reload(); };
+    $('#drecType')?.addEventListener('change', (event) => { drecFilter.typeId = event.target.value; reload(); });
+  }
+
+  function drecRows(data) {
+    if (!data.records.length) return `<div class="empty-card">${drecFilter.q || drecFilter.mine || drecFilter.typeId ? 'Nic nenalezeno.' : 'Zatím žádný záznam.'}</div>`;
+    return `<div class="ct-list">${data.records.map((r) => `<a class="ct-row" href="${drecHref(r.id)}">
+      <span class="ct-row-main"><b>${escapeHtml(r.subjectName || r.typeName)}</b><small>${escapeHtml(r.typeName)} · ${escapeHtml(r.number)}${r.total ? ` · ${formatDollars(r.total)}` : ''}${r.isPublic ? ' · 🔗 zveřejněný' : ''}</small></span>
+      <span class="ct-row-date">${escapeHtml(formatEditDate(r.createdAt))}<small>${r.authorCallsign ? `${escapeHtml(r.authorCallsign)} ` : ''}${escapeHtml(r.authorName || '')}</small></span>
+      <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
+    </a>`).join('')}</div>`;
+  }
+
+  function drecFieldInput(f, value, staff) {
+    const id = `drecf-${f.id}`;
+    const attrs = `id="${id}" data-drec-field="${escapeHtml(f.id)}"`;
+    let input;
+    if (f.type === 'textarea') input = `<textarea ${attrs} rows="6" maxlength="6000">${escapeHtml(value || '')}</textarea>`;
+    else if (f.type === 'choice') input = `<select ${attrs}><option value="">— vyber —</option>${(f.options || []).map((option) => `<option${option === value ? ' selected' : ''}>${escapeHtml(option)}</option>`).join('')}</select>`;
+    else if (f.type === 'yesno') input = `<select ${attrs}><option value="">— vyber —</option><option value="ano"${value === 'ano' ? ' selected' : ''}>Ano</option><option value="ne"${value === 'ne' ? ' selected' : ''}>Ne</option></select>`;
+    else if (f.type === 'date') input = `<input type="date" ${attrs} value="${escapeHtml(value || '')}">`;
+    else if (f.type === 'number') input = `<input type="text" inputmode="decimal" ${attrs} maxlength="20" value="${escapeHtml(value || '')}">`;
+    else if (f.type === 'person') input = `<select ${attrs}><option value="">— vyber ze zaměstnanců —</option>${staff.map((person) => `<option value="${escapeHtml(person.id)}"${person.id === value?.id ? ' selected' : ''}>${escapeHtml(person.name)}${person.callsign ? ` (${escapeHtml(person.callsign)})` : ''}</option>`).join('')}</select>`;
+    else input = `<input type="text" ${attrs} maxlength="300" value="${escapeHtml(value || '')}">`;
+    return `<label class="mr-f${f.type === 'textarea' ? ' wide' : ''}"><span class="mr-flabel">${escapeHtml(f.label)}${f.required ? ' <span class="mr-req">*</span>' : ''}</span>${input}${f.help ? `<small class="drec-help">${escapeHtml(f.help)}</small>` : ''}</label>`;
+  }
+
+  async function drecForm(body, { typeId, editId }) {
+    const data = drecData;
+    let existing = null;
+    let type = null;
+    if (editId) {
+      try {
+        const detail = await fetchJson(`/api/dept-records/detail?id=${encodeURIComponent(editId)}`);
+        if (!detail.canEdit) throw new Error('Tento záznam opravit nemůžeš.');
+        existing = detail.record;
+        type = detail.type;
+      } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    } else {
+      type = data.types.find((item) => item.id === typeId);
+      if (!type?.canWrite) { body.innerHTML = `<p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p><div class="empty-card">Tenhle záznam psát nemůžeš.</div>`; return; }
+    }
+    // a correction gets today's form, plus any field the record had that the form dropped since
+    const fields = existing ? [...type.fields, ...(existing.form.fields || []).filter((f) => !type.fields.some((c) => c.id === f.id))] : type.fields;
+    const values = existing ? existing.values : {};
+    const priced = type.priceMode !== 'off';
+    let price = existing?.price || null;
+    const draftBase = `drec:${existing ? existing.id : `new-${type.id}`}`;
+    body.innerHTML = `
+      <p><a class="back-link ct-back" href="${existing ? drecHref(existing.id) : drecHref()}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>
+      <div class="ct-layout mr-layout">
+        <form class="ct-form" id="drecForm" onsubmit="return false">
+          <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.authorName)})` : `<b>${escapeHtml(type.name)}</b> — vystavíš ho pod svým jménem a podpisem.`}</span></div>
+          <fieldset><legend>${escapeHtml(type.name)}</legend>
+            <div class="mr-field-grid">
+              ${type.subjectLabel ? `<label class="mr-f wide"><span class="mr-flabel">${escapeHtml(type.subjectLabel)} <span class="mr-req">*</span></span><input id="drecSubject" maxlength="80" value="${escapeHtml(existing?.subjectName || '')}" placeholder="Jméno a příjmení"></label>` : ''}
+              ${fields.map((f) => drecFieldInput(f, values[f.id], data.staff)).join('')}
+            </div>
+          </fieldset>
+          ${priced ? `<fieldset><legend>Cena ${type.priceMode === 'required' ? '<span class="mr-req">*</span>' : '<small>(nepovinné)</small>'}</legend><div id="drecPrice"></div></fieldset>` : ''}
+          <p class="content-editor-error" id="drecError" role="alert" hidden></p>
+          <div class="ct-actions"><button type="button" class="btn primary" id="drecSave">${existing ? 'Uložit opravu' : 'Vystavit záznam'}</button></div>
+        </form>
+        <div class="ct-sheet-wrap ct-preview" id="drecPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
+      </div>`;
+    const form = $('#drecForm');
+    bindDraft($('#drecSubject'), `${draftBase}:subject`);
+    $$('textarea[data-drec-field], input[type="text"][data-drec-field]', form).forEach((field) => bindDraft(field, `${draftBase}:${field.dataset.drecField}`));
+    const read = () => ({
+      id: existing?.id || undefined, typeId: type.id,
+      subjectName: $('#drecSubject')?.value || '',
+      values: Object.fromEntries($$('[data-drec-field]', form).map((field) => [field.dataset.drecField, field.value])),
+      price: price ? { items: price.items.map((item) => ({ id: item.id, qty: item.qty })) } : null,
+    });
+    let timer = null;
+    let seq = 0;
+    const preview = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const mine = ++seq;
+        try {
+          const result = await postJson('/api/dept-records/preview', read());
+          if (mine !== seq || !$('#drecPreview')) return;
+          $('#drecPreview').innerHTML = result.html;
+          fitContractPaper($('#drecPreview'));
+        } catch (error) { if ($('#drecPreview')) $('#drecPreview').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
+      }, 350);
+    };
+    if (priced) {
+      const drawPrice = () => { $('#drecPrice').innerHTML = priceBoxHtml(price, 'Hradí objednatel — po uložení se zapíše do Financí jako příjem oddělení.'); };
+      $('#drecPrice').addEventListener('click', async (event) => {
+        if (event.target.closest('[data-price-open]')) {
+          const next = await openPriceDialog(price, { payer: false });
+          if (next) { price = next; drawPrice(); preview(); }
+        } else if (event.target.closest('[data-price-clear]')) { price = null; drawPrice(); preview(); }
+      });
+      drawPrice();
+    }
+    form.addEventListener('input', preview);
+    form.addEventListener('change', preview);
+    preview();
+    $('#drecSave').onclick = async () => {
+      const button = $('#drecSave');
+      const error = $('#drecError');
+      error.hidden = true;
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/dept-records', read());
+        showToast(existing ? 'Oprava uložena.' : `Záznam ${result.number} vystaven.`);
+        location.hash = drecHref(result.id).slice(1);
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        button.disabled = false;
+      }
+    };
+  }
+
+  async function drecDetail(body, id) {
+    let detail;
+    try { detail = await fetchJson(`/api/dept-records/detail?id=${encodeURIComponent(id)}`); } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const r = detail.record;
+    body.innerHTML = `
+      <p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p>
+      <div class="ct-detail-head">
+        <div><h2>${escapeHtml(r.subjectName || r.form.name)}</h2><small>${escapeHtml(r.form.name)} · ${escapeHtml(r.number)} · vystavil/a ${escapeHtml(r.authorName || '')} ${escapeHtml(formatEditDate(r.createdAt))}</small></div>
+        <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
+      </div>
+      ${r.publicUrl ? `<div class="ct-link-box">
+        <div><b>Zveřejněno odkazem</b><small>Kdo má odkaz, dokument otevře bez přihlášení${r.publishedBy ? ` · zveřejnil/a ${escapeHtml(r.publishedBy)}` : ''}${r.publishedAt ? ` ${escapeHtml(formatEditDate(r.publishedAt))}` : ''}.</small></div>
+        <input type="text" readonly value="${escapeHtml(r.publicUrl)}" aria-label="Odkaz na dokument">
+        <div class="ct-actions"><button type="button" class="btn primary small" data-drec-copy>Kopírovat odkaz</button><a class="btn ghost small" href="${escapeHtml(r.publicUrl)}" target="_blank" rel="noopener">Otevřít</a>${detail.canPublish ? '<button type="button" class="btn ghost small danger" data-drec-unpublish>Zrušit zveřejnění</button>' : ''}</div>
+      </div>` : ''}
+      ${r.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
+      <div class="ct-actions ct-detail-actions">
+        ${detail.canEdit ? `<a class="btn ghost small" href="${drecHref(`edit-${r.id}`)}">Opravit</a>` : ''}
+        ${detail.canPublish && !r.publicUrl ? '<button type="button" class="btn ghost small" data-drec-publish>Zveřejnit odkazem</button>' : ''}
+        ${detail.canCancel ? '<button type="button" class="btn ghost small" data-drec-cancel>Zrušit záznam</button>' : ''}
+        ${detail.canDelete ? '<button type="button" class="btn ghost small danger" data-drec-delete>Smazat</button>' : ''}
+      </div>
+      <div class="ct-sheet-wrap" id="drecSheet">${detail.html}</div>`;
+    fitContractPaper($('#drecSheet'));
+    $('[data-drec-copy]', body)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.publicUrl); showToast('Odkaz zkopírován.'); } catch { prompt('Zkopíruj:', r.publicUrl); } });
+    const publish = async (on) => {
+      if (on && !confirm('Zveřejnit záznam odkazem? Kdo odkaz dostane, uvidí celý dokument bez přihlášení. Zveřejnění půjde kdykoli zrušit.')) return;
+      if (!on && !confirm('Zrušit zveřejnění? Odkaz přestane fungovat.')) return;
+      try { await postJson('/api/dept-records/publish', { id: r.id, public: on }); showToast(on ? 'Záznam je zveřejněný.' : 'Odkaz zrušen.'); drecDetail(body, id); } catch (error) { alert(error.message); }
+    };
+    $('[data-drec-publish]', body)?.addEventListener('click', () => publish(true));
+    $('[data-drec-unpublish]', body)?.addEventListener('click', () => publish(false));
+    $('[data-drec-cancel]', body)?.addEventListener('click', async () => {
+      const reason = prompt('Proč záznam rušíš? (např. vystaveno omylem)', '');
+      if (reason === null) return;
+      try { await postJson('/api/dept-records/cancel', { id: r.id, reason }); showToast('Záznam zrušen.'); drecDetail(body, id); } catch (error) { alert(error.message); }
+    });
+    $('[data-drec-delete]', body)?.addEventListener('click', async () => {
+      if (!confirm(`Smazat záznam ${r.number}? Nejde to vzít zpátky.`)) return;
+      try { await postJson('/api/dept-records', { id: r.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = drecHref().slice(1); } catch (error) { alert(error.message); }
+    });
+  }
+
+  // ----- Správa → Druhy záznamů: the Chief designs the forms -----
+  async function renderDepartmentRecordTypes(subId) {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('record-types', 'Druhy záznamů', 'Navrhni, jaké záznamy oddělení vystavuje — třeba psychologický posudek. Pojmenuj ho, zvol zkratku pro číslování a poskládej formulář; členové pak záznamy píšou v sekci Záznamy.');
+    try { await drecLoad(department.id); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    if (!drecData.canManage) { body.innerHTML = '<div class="empty-card">Druhy záznamů spravuje Chief oddělení.</div>'; return; }
+    if (subId) return drecTypeEditor(body, subId === 'new' ? null : drecData.types.find((type) => type.id === subId));
+    const types = drecData.types;
+    const rankName = (id) => (departmentPageCache.ranks || []).find((rank) => rank.id === id)?.name || '';
+    body.innerHTML = `
+      <div class="drec-new"><a class="btn primary small" href="${departmentHref('record-types')}/new">+ Nový druh záznamu</a><a class="btn ghost small" href="${drecHref()}">Záznamy ›</a></div>
+      ${types.length ? `<div class="drec-types">${types.map((type) => `<article class="drec-type g-glass${type.archived ? ' archived' : ''}">
+        <header><b>${escapeHtml(type.name)}</b><span class="drec-prefix">${escapeHtml(type.prefix)}-${new Date().getFullYear()}-001</span>${type.archived ? '<span class="duty-chip">archivovaný</span>' : ''}</header>
+        <ul>
+          <li>${czechCount(type.fields.length, 'pole', 'pole', 'polí')} ve formuláři${type.subjectLabel ? ` · týká se: ${escapeHtml(type.subjectLabel.toLowerCase())}` : ''}</li>
+          <li>Píšou: ${type.writeRanks === null ? 'všichni členové' : type.writeRanks.length ? escapeHtml(type.writeRanks.map(rankName).filter(Boolean).join(', ') || 'jen vedení') : 'jen vedení oddělení'} · čtou: ${type.visibility === 'author' ? 'jen autor a vedení' : 'celé oddělení'}</li>
+          <li>${escapeHtml(DREC_PRICE[type.priceMode])}${type.bonusAmount ? ` · prémie ${formatDollars(type.bonusAmount)} za záznam` : ''}</li>
+        </ul>
+        <div class="ct-actions">
+          <a class="btn ghost small" href="${departmentHref('record-types')}/${encodeURIComponent(type.id)}">Upravit</a>
+          <button type="button" class="btn ghost small" data-drec-archive="${escapeHtml(type.id)}" data-archived="${type.archived}">${type.archived ? 'Obnovit' : 'Archivovat'}</button>
+          <button type="button" class="btn ghost small danger" data-drec-type-delete="${escapeHtml(type.id)}">Smazat</button>
+        </div>
+      </article>`).join('')}</div>` : '<div class="empty-card">Zatím žádný druh záznamu. Založ první tlačítkem nahoře.</div>'}`;
+    $$('[data-drec-archive]', body).forEach((button) => button.onclick = async () => {
+      const archived = button.dataset.archived !== 'true';
+      if (archived && !confirm('Archivovat? Nové záznamy toho druhu už nepůjde psát; ty napsané zůstanou.')) return;
+      try { await postJson('/api/dept-records/types/archive', { id: button.dataset.drecArchive, archived }); departmentPageCache.department.recordTypes += archived ? -1 : 1; renderDepartmentSidebar(); renderDepartmentRecordTypes(); } catch (error) { showToast(error.message); }
+    });
+    $$('[data-drec-type-delete]', body).forEach((button) => button.onclick = async () => {
+      if (!confirm('Smazat druh záznamu? Jde to jen, dokud podle něj nikdo nic nenapsal.')) return;
+      try { await postJson('/api/dept-records/types', { id: button.dataset.drecTypeDelete }, 'DELETE'); showToast('Smazáno.'); rerenderDepartment(); } catch (error) { showToast(error.message); }
+    });
+  }
+
+  function drecTypeEditor(body, type) {
+    const { department } = departmentPageCache;
+    const ranks = department.ranksEnabled ? departmentPageCache.ranks || [] : [];
+    const t = type ? JSON.parse(JSON.stringify(type)) : { name: '', prefix: '', subjectLabel: 'Jméno a příjmení', fields: [{ type: 'textarea', label: 'Text záznamu', required: true }], writeRanks: null, visibility: 'department', priceMode: 'off', bonusAmount: 0 };
+    const back = departmentHref('record-types');
+    body.innerHTML = `
+      <p><a class="back-link ct-back" href="${back}">← Druhy záznamů</a></p>
+      <form class="drec-type-form" id="drecTypeForm" onsubmit="return false">
+        <section class="pw-card"><h3>Název a číslování</h3>
+          <div class="drec-grid">
+            <label class="qa-field"><span>Název záznamu</span><input name="name" maxlength="80" value="${escapeHtml(t.name)}" placeholder="např. Psychologický posudek"></label>
+            <label class="qa-field"><span>Zkratka pro číslování</span><input name="prefix" maxlength="6" value="${escapeHtml(t.prefix)}" placeholder="PSY" class="drec-prefix-input"><small id="drecPrefixHint">2–6 písmen; čísla pak budou ${escapeHtml(t.prefix || 'PSY')}-${new Date().getFullYear()}-001</small></label>
+            <label class="qa-field"><span>Koho se záznam týká</span><input name="subjectLabel" maxlength="60" value="${escapeHtml(t.subjectLabel)}" placeholder="např. Posuzovaná osoba"><small>nadpis pole se jménem; nech prázdné, když se záznam netýká konkrétní osoby</small></label>
+          </div>
+        </section>
+        <section class="pw-card"><h3>Formulář</h3>
+          <p class="edit-note">Pole v pořadí, jak je autor vyplní. Delší texty budou v dokumentu jako samostatné oddíly, ostatní pole v jeho hlavičce. Změna formuláře se už napsaných záznamů netýká.</p>
+          <ol class="drec-fields" id="drecFields"></ol>
+          <button type="button" class="qa-add" id="drecFieldAdd">+ Přidat pole</button>
+        </section>
+        <section class="pw-card"><h3>Kdo záznam píše a čte</h3><div class="drec-two">
+          <div class="drec-options"><span class="drec-options-label">Kdo píše</span>
+            <label class="pw-check"><input type="radio" name="write" value="all"${t.writeRanks === null ? ' checked' : ''}> Všichni členové oddělení</label>
+            ${ranks.length ? `<label class="pw-check"><input type="radio" name="write" value="ranks"${t.writeRanks !== null ? ' checked' : ''}> Jen vybrané hodnosti <small>(a vedení oddělení)</small></label>
+            <div class="drec-ranks" id="drecRanks"${t.writeRanks === null ? ' hidden' : ''}>${ranks.map((rank) => `<label class="pw-check"><input type="checkbox" value="${escapeHtml(rank.id)}"${(t.writeRanks || []).includes(rank.id) ? ' checked' : ''}> ${escapeHtml(rank.name)}</label>`).join('')}</div>` : ''}
+          </div>
+          <div class="drec-options"><span class="drec-options-label">Kdo čte</span>
+            <label class="pw-check"><input type="radio" name="visibility" value="department"${t.visibility !== 'author' ? ' checked' : ''}> Celé oddělení</label>
+            <label class="pw-check"><input type="radio" name="visibility" value="author"${t.visibility === 'author' ? ' checked' : ''}> Jen autor a vedení oddělení <small>(důvěrné, např. posudky)</small></label>
+          </div>
+        </div></section>
+        <section class="pw-card"><h3>Cena</h3>
+          <div class="drec-options">${Object.entries(DREC_PRICE).map(([key, label]) => `<label class="pw-check"><input type="radio" name="priceMode" value="${key}"${t.priceMode === key ? ' checked' : ''}> ${escapeHtml(label)}</label>`).join('')}</div>
+          <p class="edit-note">Položky se vybírají z Ceníku nemocnice; po uložení záznamu se cena zapíše do Financí jako příjem oddělení.</p>
+        </section>
+        <p class="edit-note">${t.bonusAmount ? `💰 Za každý záznam dostane autor prémii ${formatDollars(t.bonusAmount)} — nastavuje super admin v Prémiích → Sazby.` : 'Jestli se záznamy propisují do prémií, rozhoduje super admin (Prémie → Sazby).'}</p>
+        <p class="content-editor-error" id="drecTypeError" role="alert" hidden></p>
+        <div class="pw-save"><button type="button" class="btn primary" id="drecTypeSave">${type ? 'Uložit změny' : 'Založit druh záznamu'}</button></div>
+      </form>`;
+    const form = $('#drecTypeForm');
+    const list = $('#drecFields');
+    const fieldRow = (f, i) => `<li class="drec-field g-glass" data-i="${i}">
+      <div class="drec-field-main">
+        <input class="drec-flabel" maxlength="80" value="${escapeHtml(f.label || '')}" placeholder="Název pole, např. Závěr posudku" aria-label="Název pole">
+        <select class="drec-ftype" aria-label="Druh pole">${Object.entries(DREC_FIELD_TYPES).map(([key, label]) => `<option value="${key}"${f.type === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
+        <label class="pw-check"><input type="checkbox" class="drec-freq"${f.required ? ' checked' : ''}> povinné</label>
+      </div>
+      <textarea class="drec-fopts" rows="3" placeholder="Možnosti — každá na nový řádek (např. Způsobilý / Nezpůsobilý)"${f.type === 'choice' ? '' : ' hidden'}>${escapeHtml((f.options || []).join('\n'))}</textarea>
+      <input class="drec-fhelp" maxlength="160" value="${escapeHtml(f.help || '')}" placeholder="Nápověda pro autora (nepovinné)" aria-label="Nápověda">
+      <div class="drec-field-tools">
+        <button type="button" class="btn ghost small" data-move="-1" aria-label="Posunout výš"${i === 0 ? ' disabled' : ''}>↑</button>
+        <button type="button" class="btn ghost small" data-move="1" aria-label="Posunout níž"${i === t.fields.length - 1 ? ' disabled' : ''}>↓</button>
+        <button type="button" class="btn ghost small danger" data-remove>Odebrat</button>
+      </div>
+    </li>`;
+    const sync = () => {
+      t.fields = $$('.drec-field', list).map((row) => {
+        const old = t.fields[Number(row.dataset.i)] || {};
+        return { ...(old.id ? { id: old.id } : {}), label: $('.drec-flabel', row).value, type: $('.drec-ftype', row).value, required: $('.drec-freq', row).checked, help: $('.drec-fhelp', row).value, options: $('.drec-fopts', row).value.split('\n').map((x) => x.trim()).filter(Boolean) };
+      });
+    };
+    const draw = () => { list.innerHTML = t.fields.map(fieldRow).join(''); };
+    draw();
+    list.addEventListener('change', (event) => {
+      if (event.target.classList.contains('drec-ftype')) $('.drec-fopts', event.target.closest('.drec-field')).hidden = event.target.value !== 'choice';
+    });
+    list.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      sync();
+      const i = Number(button.closest('.drec-field').dataset.i);
+      if (button.dataset.move) {
+        const j = i + Number(button.dataset.move);
+        if (j < 0 || j >= t.fields.length) return;
+        [t.fields[i], t.fields[j]] = [t.fields[j], t.fields[i]];
+      } else if (button.hasAttribute('data-remove')) t.fields.splice(i, 1);
+      draw();
+    });
+    $('#drecFieldAdd').onclick = () => { sync(); t.fields.push({ type: 'text', label: '', required: false }); draw(); $('.drec-field:last-child .drec-flabel', list).focus(); };
+    form.elements.prefix.addEventListener('input', (event) => {
+      event.target.value = event.target.value.toUpperCase().replace(/[^A-Z]/g, '');
+      $('#drecPrefixHint').textContent = `2–6 písmen; čísla pak budou ${event.target.value || 'PSY'}-${new Date().getFullYear()}-001`;
+    });
+    $$('[name="write"]', form).forEach((radio) => radio.onchange = () => { if ($('#drecRanks')) $('#drecRanks').hidden = form.elements.write.value !== 'ranks'; });
+    $('#drecTypeSave').onclick = async () => {
+      sync();
+      const error = $('#drecTypeError');
+      error.hidden = true;
+      const f = form.elements;
+      const writeRanks = f.write?.value === 'ranks' ? $$('#drecRanks input:checked', form).map((input) => input.value) : null;
+      try {
+        await postJson('/api/dept-records/types', { id: type?.id, departmentId: department.id, name: f.name.value, prefix: f.prefix.value, subjectLabel: f.subjectLabel.value, fields: t.fields, writeRanks, visibility: f.visibility.value, priceMode: f.priceMode.value });
+        showToast(type ? 'Druh záznamu uložen.' : 'Druh záznamu založen — členové ho najdou v Záznamech.');
+        if (!type) departmentPageCache.department.recordTypes += 1;
+        renderDepartmentSidebar();
+        location.hash = back.slice(1);
+      } catch (err) { error.textContent = err.message; error.hidden = false; }
+    };
   }
 
   // ----- the optional "Záznamy o úmrtí" section: coroners' autopsy reports -----
@@ -13457,9 +13832,10 @@
         ${department.ranksEnabled && deptCan('ranks') ? link('ranks', 'award', 'Hodnosti') : ''}
         ${deptCan('tests') ? link('tests', 'clipboard', 'Testy oddělení') : ''}
         ${department.certificates ? link('certificates', 'award', 'Certifikáty') : ''}
-        ${deptCan('messages') || deptCan('forms') || departmentPageCache.publicFormHandler ? '<div class="nav-heading">Agenda</div>' : ''}
+        ${deptCan('messages') || deptCan('forms') || deptCan('records') || departmentPageCache.publicFormHandler ? '<div class="nav-heading">Agenda</div>' : ''}
         ${deptCan('messages') ? link('messages', 'mail', 'Zprávy od členů') : ''}
         ${deptCan('forms') || departmentPageCache.publicFormHandler ? link('public-forms', 'globe', 'Veřejné formuláře') : ''}
+        ${deptCan('records') ? link('record-types', 'doc', 'Druhy záznamů') : ''}
         ${canEdit ? `<div class="nav-heading">Nastavení</div>
         ${link('settings', 'sliders', 'Vzhled přehledu')}
         <button type="button" class="nav-link" data-dept-tool="section"><span>${icon('plus')}</span>Nová sekce</button>
@@ -13475,6 +13851,7 @@
         ${deptCan('progress') ? '' : link('progress', 'checklist', 'Můj postup')}
         ${link('permissions', 'award', 'Oprávnění')}
         ${deptCan('people') ? '' : link('people', 'folder', 'Moje složka')}
+        ${department.recordTypes || deptCan('records') ? link('records', 'doc', 'Záznamy') : ''}
         ${department.coronerEnabled ? link('deaths', 'clipboard', 'Záznamy o úmrtí') : ''}
         ${department.uniformsEnabled ? link('uniforms', 'shirt', 'Oblečení') : ''}
         ${departmentTree().length ? '<div class="nav-heading">Sekce</div>' : ''}
