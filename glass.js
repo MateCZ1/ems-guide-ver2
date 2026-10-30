@@ -28,7 +28,7 @@
       }
     }
   }
-  function queue() { if (!frame) frame = requestAnimationFrame(paint); }
+  function queue() { if (!frame && !document.documentElement.classList.contains('g-lite')) frame = requestAnimationFrame(paint); }
   // touch screens have no pointer to follow
   if (!window.matchMedia || window.matchMedia('(hover: hover)').matches) {
     window.addEventListener('pointermove', function (e) { px = e.clientX; py = e.clientY; queue(); }, { passive: true });
@@ -65,6 +65,39 @@
     for (var i = 0; i < hosts.length; i++) drawEcg(hosts[i]);
   }
 
+  // ---------- úsporný režim: is the browser keeping up? ----------
+  // a few seconds after the page loads (while it is visible), count frames that take too long;
+  // when a third of them are slow, switch to the lite effects and remember it for next time
+  function measure() {
+    if (!window.emsEffects || window.emsEffects.choice() !== 'auto' || window.emsEffects.lite()) return;
+    if (document.visibilityState !== 'visible') { document.addEventListener('visibilitychange', measure, { once: true }); return; }
+    var last = 0; var frames = 0; var slow = 0; var start = 0;
+    function tick(t) {
+      if (document.visibilityState !== 'visible') return; // hidden mid-way: try again next load
+      if (!start) start = t;
+      if (last) { frames += 1; if (t - last > 34) slow += 1; }
+      last = t;
+      if (t - start < 3000) { requestAnimationFrame(tick); return; }
+      if (frames >= 20 && slow / frames > 0.33) window.emsEffects.autoLite();
+      else if (frames < 20) window.emsEffects.autoLite(); // under ~7 fps on average
+    }
+    setTimeout(function () { requestAnimationFrame(tick); }, 1500);
+  }
+  if (document.readyState === 'complete') measure(); else window.addEventListener('load', measure);
+
+  function syncEffects() {
+    var choice = window.emsEffects ? window.emsEffects.choice() : 'auto';
+    var buttons = document.querySelectorAll('[data-effects-set]');
+    for (var i = 0; i < buttons.length; i++) buttons[i].setAttribute('aria-pressed', String(buttons[i].getAttribute('data-effects-set') === choice));
+  }
+  document.addEventListener('click', function (event) {
+    var button = event.target.closest && event.target.closest('[data-effects-set]');
+    if (!button || !window.emsEffects) return;
+    event.preventDefault();
+    window.emsEffects.set(button.getAttribute('data-effects-set'));
+  });
+  document.addEventListener('ems-effects', syncEffects);
+
   // ---------- přepínač vzhledu ----------
   function syncPickers() {
     var choice = window.emsLook ? window.emsLook.choice() : 'auto';
@@ -80,6 +113,6 @@
   document.addEventListener('ems-look', syncPickers);
 
   window.emsGlass = { refresh: queue, drawEcg: drawAll, syncPickers: syncPickers };
-  function init() { drawAll(); syncPickers(); }
+  function init() { drawAll(); syncPickers(); syncEffects(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

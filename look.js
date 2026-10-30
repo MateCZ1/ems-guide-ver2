@@ -38,9 +38,45 @@
   }
 
   apply(stored());
+
+  // Efekty: 'full' / 'lite' chosen by hand, otherwise automatic — glass.js measures the frame
+  // rate after load and remembers 'lite' when the browser can't keep up (Edge/Opera in battery
+  // saver, no GPU acceleration). Lite = no blur behind the glass, no glow, no moving EKG.
+  var FX = 'ems-effects';
+  var FX_AUTO = 'ems-effects-auto';
+  function fxChoice() { try { var v = localStorage.getItem(FX); return v === 'full' || v === 'lite' ? v : 'auto'; } catch (error) { return 'auto'; } }
+  function fxAuto() { try { return localStorage.getItem(FX_AUTO) === 'lite'; } catch (error) { return false; } }
+  function applyFx() {
+    var choice = fxChoice();
+    var lite = choice === 'lite' || (choice === 'auto' && fxAuto());
+    root.classList.toggle('g-lite', lite);
+    root.setAttribute('data-effects-choice', choice);
+    return lite;
+  }
+  applyFx();
   if (lightQuery && lightQuery.addEventListener) {
     lightQuery.addEventListener('change', function () { if (!stored()) apply(null); });
   }
+
+  window.emsEffects = {
+    choice: fxChoice,
+    lite: function () { return root.classList.contains('g-lite'); },
+    set: function (choice) {
+      try {
+        if (choice === 'full' || choice === 'lite') localStorage.setItem(FX, choice); else localStorage.removeItem(FX);
+        // back to automatic: measure again from scratch
+        if (choice !== 'full' && choice !== 'lite') localStorage.removeItem(FX_AUTO);
+      } catch (error) { /* only this page view */ }
+      var lite = applyFx();
+      document.dispatchEvent(new CustomEvent('ems-effects', { detail: { choice: fxChoice(), lite: lite } }));
+      return lite;
+    },
+    // the measurement found the browser too slow for the full effects
+    autoLite: function () {
+      try { localStorage.setItem(FX_AUTO, 'lite'); } catch (error) { /* this view only */ }
+      return applyFx();
+    },
+  };
 
   window.emsLook = {
     choice: function () { return stored() || 'auto'; },
