@@ -9162,6 +9162,19 @@ async function hourlyJobs(env, now = new Date()) {
   await run('suspensions', () => endExpiredSuspensions(env, now));
   await run('backup', () => backupSlot(env, now));
   if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));
+  if (pragueHour(now) === 5) await run('log cleanup', () => pruneOldLogs(env, now));
+}
+
+// the activity log keeps a month — nothing needs it longer, and it is the fastest-growing table;
+// read bell notifications older than a month go too (the bell shows only the latest 30 anyway),
+// unread ones stay until they are read
+const LOG_KEEP_DAYS = 30;
+async function pruneOldLogs(env, now = new Date()) {
+  const before = new Date(now.getTime() - LOG_KEEP_DAYS * 86400e3).toISOString();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM activity_log WHERE created_at < ?1').bind(before),
+    env.DB.prepare('DELETE FROM notifications WHERE read = 1 AND created_at < ?1').bind(before),
+  ]);
 }
 
 // ---------- promotion requests (hospital-wide, not department-scoped) ----------
