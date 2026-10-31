@@ -390,7 +390,9 @@ export function createDuty(h) {
       const deptAmount = Math.round(entry.deptAmount || 0);
       return { ...rest, byRate, records, calls: callsCount, deptRecords: entry.deptRecords || 0, name: member ? memberLabel(member) : entry.name, tag, coef, dutyAmount, recordAmount, callAmount, deptAmount, amount: dutyAmount + recordAmount + callAmount + deptAmount };
     }).sort((a, b) => b.amount - a.amount || b.minutes - a.minutes);
-    return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total, government: run.gov_status || null } : null };
+    return { period, rows, total: rows.reduce((sum, row) => sum + row.amount, 0), pending: rows.reduce((sum, row) => sum + row.pending, 0), applied: run ? { at: run.created_at, by: run.created_by_name || '', total: run.total, government: run.gov_status || null,
+      // older runs didn't store the service part: today's numbers stand in for it
+      dutyTotal: Math.min(run.total, run.duty_total ?? rows.filter((row) => row.amount > 0).reduce((sum, row) => sum + row.dutyAmount, 0)) } : null };
   }
 
   // Every record of the period that pays a bonus, flagged when it looks off:
@@ -745,11 +747,11 @@ export function createDuty(h) {
       const range = `${period.start.slice(8, 10)}.${period.start.slice(5, 7)}.–${period.end.slice(8, 10)}.${period.end.slice(5, 7)}.`;
       const statements = rows.map((row) => env.DB.prepare('INSERT INTO bonuses (id, discord_id, member_name, amount, reason, awarded_on, created_by_id, created_by_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)')
         .bind(crypto.randomUUID(), row.discordId, row.name, row.amount, bonusReason(row, range, settings), period.end, me, session.displayName || null, at));
-      statements.push(env.DB.prepare('INSERT INTO duty_bonus_runs (period_start, period_end, total, bonus_count, created_by_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
-        .bind(period.start, period.end, rows.reduce((sum, row) => sum + row.amount, 0), rows.length, session.displayName || null, at));
+      statements.push(env.DB.prepare('INSERT INTO duty_bonus_runs (period_start, period_end, total, bonus_count, created_by_name, created_at, duty_total) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)')
+        .bind(period.start, period.end, rows.reduce((sum, row) => sum + row.amount, 0), rows.length, session.displayName || null, at, rows.reduce((sum, row) => sum + row.dutyAmount, 0)));
       await env.DB.batch(statements);
       await h.logActivity(env, session, 'duty.bonuses', `Prémie za službu ${range}: ${rows.length} lidí, $${rows.reduce((sum, row) => sum + row.amount, 0)}`, null);
-      const government = input.forGovernment === true ? await claimFromGovernment(env, session, period) : null;
+      const government = input.forGovernment === true ? await claimFromGovernment(env, session, period, { records: input.includeRecords !== false }) : null;
       return h.json({ ok: true, count: rows.length, government: Boolean(government) });
     }
     // bonuses created without it can still be claimed from the government later
@@ -757,7 +759,7 @@ export function createDuty(h) {
       if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Prémie vládě vykazuje super admin.' }, 403);
       const input = await readJson(request);
       if (!h.isYmd(input.period)) return h.json({ ok: false, error: 'Chybí období.' }, 400);
-      const result = await claimFromGovernment(env, session, periodOf(settings, input.period));
+      const result = await claimFromGovernment(env, session, periodOf(settings, input.period), { records: input.includeRecords !== false });
       if (result?.error) return h.json({ ok: false, error: result.error }, 400);
       return h.json({ ok: true });
     }
@@ -766,23 +768,31 @@ export function createDuty(h) {
 
   // a period's bonuses as one hospital cost to claim from the government ("Prémie zaměstnancům"):
   // approved right away, so the next settlement picks it up; the hospital pays the bonuses
-  // itself (Prémie → Finance), so nothing here is paid out to anyone
-  async function claimFromGovernment(env, session, period) {
+  // itself (Prémie → Finance), so nothing here is paid out to anyone.
+  // records: false → only the bonuses for service (hours), without those for written records
+  async function claimFromGovernment(env, session, period, { records = true } = {}) {
     const run = await env.DB.prepare('SELECT r.*, e.id AS claim_id FROM duty_bonus_runs r LEFT JOIN staff_expenses e ON e.id = r.gov_expense_id WHERE r.period_start = ?1').bind(period.start).first();
     if (!run) return { error: 'Za tohle období ještě prémie vytvořené nejsou.' };
     if (run.claim_id) return { error: 'Prémie za tohle období už jsou vládě vykázané.' };
     if (!(run.total > 0)) return { error: 'Za tohle období nejsou žádné prémie.' };
+    let amount = run.total;
+    if (!records) {
+      amount = run.duty_total ?? (await periodSummary(env, await loadSettings(env), period)).applied?.dutyTotal ?? 0;
+      amount = Math.min(run.total, amount);
+      if (!(amount > 0)) return { error: 'Za službu v tomhle období nejsou žádné prémie — jsou jen za zápisy.' };
+    }
     const id = crypto.randomUUID();
     const at = nowIso();
     const range = `${period.start.slice(8, 10)}.${period.start.slice(5, 7)}.–${period.end.slice(8, 10)}.${period.end.slice(5, 7)}.`;
     const people = run.bonus_count === 1 ? '1 zaměstnanec' : run.bonus_count < 5 ? `${run.bonus_count} zaměstnanci` : `${run.bonus_count} zaměstnanců`;
+    const note = records && amount > (run.duty_total ?? amount) ? `Prémie za službu a zápisy ${range} (${people})` : records ? `Prémie za službu ${range} (${people})` : `Prémie za službu ${range} (${people}, bez prémií za zápisy)`;
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO staff_expenses (id, discord_id, member_name, kind, amount, spent_on, note, status, created_by_id, created_by_name, created_at, reviewed_by_name, reviewed_at, updated_at, billable)
         VALUES (?1, NULL, NULL, 'bonus', ?2, ?3, ?4, 'approved', ?5, ?6, ?7, ?6, ?7, ?7, 1)`)
-        .bind(id, run.total, period.end, `Prémie za službu ${range} (${people})`, String(session.sub), session.displayName || null, at),
+        .bind(id, amount, period.end, note, String(session.sub), session.displayName || null, at),
       env.DB.prepare('UPDATE duty_bonus_runs SET gov_expense_id = ?2 WHERE period_start = ?1').bind(period.start, id),
     ]);
-    await h.logActivity(env, session, 'duty.bonuses_government', `Prémie ${range} vykázané vládě: $${run.total}`, { id });
+    await h.logActivity(env, session, 'duty.bonuses_government', `Prémie ${range} vykázané vládě: $${amount}${records ? '' : ' (bez prémií za zápisy)'}`, { id });
     return { id };
   }
 

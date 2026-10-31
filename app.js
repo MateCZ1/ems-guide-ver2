@@ -10887,6 +10887,9 @@
     if (tab === 'bonuses') {
       const s = data.settings;
       const finished = !data.current;
+      const dutyTotal = data.rows.filter((row) => row.amount > 0).reduce((sum, row) => sum + (row.dutyAmount || 0), 0);
+      // whether the bonuses for written records (reports, calls, department records) go to the government too
+      const recordsToggle = (recordsAmount, hidden = false) => (recordsAmount > 0 ? `<label class="pw-check duty-gov-check duty-gov-records"${hidden ? ' hidden' : ''}><input type="checkbox" id="dutyGovRecords" checked> Vykázat i prémie za zápisy <small>— lékařské zprávy, výjezdy a záznamy oddělení (${formatDollars(recordsAmount)}); bez nich se vykáže jen prémie za službu</small></label>` : '');
       const dept = data.rows.some((row) => row.deptAmount); // Záznamy oddělení columns only when some pay
       list.innerHTML = `${periodNav}
         <p class="edit-note">Prémie = <b>za službu</b> odsloužené hodiny × ${(s.timeBands || []).length ? `sazba podle denní doby (základní ${formatDollars(s.rate)}/h)` : `${formatDollars(s.rate)} za hodinu`}${s.mode === 'time_rank' ? ' × koeficient hodnosti' : ''} (jen ukončené a schválené služby) + <b>za lékařské zprávy</b> ${formatDollars(s.recordRate || 0)} za každou vystavenou zprávu — stejně tomu, kdo ji vystavil, i každému zúčastněnému lékaři + <b>za výjezdy</b> ${formatDollars(s.callRate || 0)} za každý zápis výjezdu — každému z posádky + <b>za záznamy oddělení</b> u druhů, kterým jsi v Sazbách dal/a prémii — tomu, kdo záznam napsal (zrušené zápisy a zápisy vyřazené v Kontrole zápisů se nepočítají). ${data.canConfigure ? 'Sazby změníš v záložce Sazby.' : 'Sazby nastavuje super admin.'}</p>
@@ -10897,28 +10900,38 @@
         <div class="duty-apply">
           ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>
               ${data.applied.government ? `<p class="gf-meeting-state ok">📤 Vykázáno vládě k proplacení — ${escapeHtml(DUTY_GOV_STATE[data.applied.government] || 've vyúčtování')}.</p>`
-                : data.canConfigure && data.applied.total ? `<button type="button" class="btn ghost" id="dutyGov">Vykázat vládě k proplacení (${formatDollars(data.applied.total)})</button><small>Přidá se jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu.</small>` : ''}`
+                : data.canConfigure && data.applied.total ? `${recordsToggle(data.applied.total - data.applied.dutyTotal)}<button type="button" class="btn ghost" id="dutyGov">Vykázat vládě k proplacení (<span data-gov-amount>${formatDollars(data.applied.total)}</span>)</button><small>Přidá se jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu.</small>` : ''}`
             : !finished ? '<p class="edit-note">Prémie půjde vytvořit, až období skončí.</p>'
-              : data.canConfigure ? `<label class="pw-check duty-gov-check"><input type="checkbox" id="dutyApplyGov"> Vykázat i vládě k proplacení <small>— celková částka se přidá jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu</small></label>
+              : data.canConfigure ? `<label class="pw-check duty-gov-check"><input type="checkbox" id="dutyApplyGov"> Vykázat i vládě k proplacení <small>— částka se přidá jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu</small></label>
+                ${recordsToggle(data.total - dutyTotal, true)}
                 <button type="button" class="btn primary" id="dutyApply"${data.total ? '' : ' disabled'}>Vytvořit prémie (${formatDollars(data.total)})</button><small>Zapíšou se do Prémií k datu konce období; vyplacení pak označíš jako obvykle.</small>`
                 : '<p class="edit-note">Prémie za období vytváří super admin.</p>'}
         </div>`;
       bindPeriod();
+      const includeRecords = () => $('#dutyGovRecords')?.checked !== false;
+      $('#dutyApplyGov')?.addEventListener('change', (event) => { const toggle = $('.duty-gov-records'); if (toggle) toggle.hidden = !event.target.checked; });
+      $('#dutyGovRecords')?.addEventListener('change', () => {
+        const amount = $('[data-gov-amount]');
+        if (amount && data.applied) amount.textContent = formatDollars(includeRecords() ? data.applied.total : data.applied.dutyTotal);
+      });
       $('#dutyApply')?.addEventListener('click', async () => {
         const forGovernment = Boolean($('#dutyApplyGov')?.checked);
-        if (!confirm(`Vytvořit prémie za období ${day(data.period.start)} – ${day(data.period.end)} v celkové výši ${formatDollars(data.total)}?${forGovernment ? '\n\nCelková částka se zároveň vykáže vládě k proplacení.' : ''}`)) return;
+        const govAmount = includeRecords() ? data.total : dutyTotal;
+        if (!confirm(`Vytvořit prémie za období ${day(data.period.start)} – ${day(data.period.end)} v celkové výši ${formatDollars(data.total)}?${forGovernment ? `\n\nVládě se zároveň vykáže ${formatDollars(govAmount)}${includeRecords() ? '' : ' (jen prémie za službu, bez prémií za zápisy)'}.` : ''}`)) return;
         const done = (result) => { showToast(result.government ? 'Prémie vytvořené a vykázané vládě.' : 'Prémie vytvořené.'); reload(); };
+        const body = { period: data.period.start, forGovernment, includeRecords: includeRecords() };
         try {
-          done(await postJson('/api/admin/duty/bonuses', { period: data.period.start, forGovernment }));
+          done(await postJson('/api/admin/duty/bonuses', body));
         } catch (error) {
           if (/čeká/.test(error.message) && confirm(`${error.message}\n\nVytvořit prémie i tak (neschválené služby se nezapočítají)?`)) {
-            try { done(await postJson('/api/admin/duty/bonuses', { period: data.period.start, ignorePending: true, forGovernment })); } catch (again) { showToast(again.message); }
+            try { done(await postJson('/api/admin/duty/bonuses', { ...body, ignorePending: true })); } catch (again) { showToast(again.message); }
           } else showToast(error.message);
         }
       });
       $('#dutyGov')?.addEventListener('click', async () => {
-        if (!confirm(`Vykázat prémie za období ${day(data.period.start)} – ${day(data.period.end)} (${formatDollars(data.applied.total)}) vládě k proplacení?`)) return;
-        try { await postJson('/api/admin/duty/bonuses/government', { period: data.period.start }); showToast('Vykázáno — přidá se do dalšího vyúčtování pro vládu.'); reload(); } catch (error) { showToast(error.message); }
+        const amount = includeRecords() ? data.applied.total : data.applied.dutyTotal;
+        if (!confirm(`Vykázat prémie za období ${day(data.period.start)} – ${day(data.period.end)} (${formatDollars(amount)}${includeRecords() ? '' : ', jen za službu'}) vládě k proplacení?`)) return;
+        try { await postJson('/api/admin/duty/bonuses/government', { period: data.period.start, includeRecords: includeRecords() }); showToast('Vykázáno — přidá se do dalšího vyúčtování pro vládu.'); reload(); } catch (error) { showToast(error.message); }
       });
       return;
     }

@@ -1417,6 +1417,8 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 /* Prémie → Výpočet: the "claim from the government too" switch above the button */
 .duty-gov-check { flex-basis: 100%; }
 .duty-gov-check small { color: var(--g-muted, var(--muted)); }
+.duty-gov-check + .duty-gov-records { padding-left: 26px; }
+.duty-gov-records[hidden] { display: none; }
 
 /* Zaznamenat cenu: the price-list calculator in a pop-up, then who pays */
 .price-dialog { width: min(1040px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 0; border-radius: 24px; background: var(--g-glass-strong, var(--panel-solid)); color: var(--g-ink, var(--text)); box-shadow: 0 30px 80px rgba(0, 0, 0, .45); }

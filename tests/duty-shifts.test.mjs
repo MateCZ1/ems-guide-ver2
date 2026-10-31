@@ -287,3 +287,31 @@ test('prémie vládě: přepínač při vytvoření → náklad „Prémie zamě
   assert.match(detail.html, /Prémie zaměstnancům/);
   assert.equal((await call(ctx, superAdmin, 'GET', '/api/admin/duty?period=2026-09-23')).body.applied.government, 'claimed');
 });
+
+test('prémie vládě: jde vykázat i bez prémií za zápisy — jen za službu (i u starších období bez uložené části za službu)', async () => {
+  const ctx = makeEnv();
+  const superAdmin = await login(ctx, '101', SUPER);
+  await call(ctx, superAdmin, 'POST', '/api/admin/duty/settings', { periodDays: 14, periodStart: '2026-09-07', rate: 100, callRate: 50, mode: 'time' });
+  const shift = (id, who, start, minutes) => ctx.db.prepare('INSERT INTO duty_shifts (id, discord_id, member_name, started_at, ended_at, last_confirmed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, who, who, start, new Date(Date.parse(start) + minutes * 60e3).toISOString(), start, start);
+  const callReport = (id, who, at) => ctx.db.prepare("INSERT INTO call_reports (id, number, patient_name, location, occurred_at, reason, outcome, answers_json, team_json, author_id, author_name, created_at, updated_at) VALUES (?, ?, 'X', 'Y', ?, 'fall', 'scene', '{}', '[]', ?, ?, ?, ?)")
+    .run(id, `VJ-${id}`, at.slice(0, 16), who, who, at, at);
+  shift('a', '2', '2026-09-22T16:00:00.000Z', 120); // $200 for service
+  callReport('c1', '2', '2026-09-23T10:00:00.000Z'); // + $50 for a call
+  callReport('c2', '3', '2026-09-24T10:00:00.000Z'); // + $50, no service
+  const created = await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-09-21', forGovernment: true, includeRecords: false });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const claim = ctx.db.prepare("SELECT amount, note FROM staff_expenses WHERE kind = 'bonus'").get();
+  assert.equal(claim.amount, 200, 'jen služba, bez $100 za zápisy');
+  assert.match(claim.note, /bez prémií za zápisy/);
+  const applied = (await call(ctx, superAdmin, 'GET', '/api/admin/duty?period=2026-09-23')).body.applied;
+  assert.deepEqual({ total: applied.total, duty: applied.dutyTotal }, { total: 300, duty: 200 });
+
+  // an older run without the stored service part: worked out from the period again
+  shift('b', '2', '2026-10-06T16:00:00.000Z', 60); // $100
+  callReport('c3', '2', '2026-10-07T10:00:00.000Z'); // + $50
+  await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses', { period: '2026-10-05' });
+  ctx.db.prepare("UPDATE duty_bonus_runs SET duty_total = NULL WHERE period_start = '2026-10-05'").run();
+  assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses/government', { period: '2026-10-05', includeRecords: false })).status, 200);
+  assert.equal(ctx.db.prepare("SELECT amount FROM staff_expenses WHERE kind = 'bonus' AND spent_on = '2026-10-18'").get().amount, 100);
+});
