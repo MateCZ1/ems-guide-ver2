@@ -144,9 +144,10 @@ async function route(request, env) {
   // the public hospital website: no login, its own pages, forms and pictures
   const publicResponse = await publicSite().route(request, env);
   if (publicResponse) return publicResponse;
-  if (url.pathname === '/assets/server-icon.png') return secure(await env.ASSETS.fetch(request), false);
+  // the logo, and the snowdrift of the Christmas decorations, are on the public website too
+  if (['/assets/server-icon.png', '/assets/xmas-drift-corner.webp', '/assets/xmas-drift-strip.webp'].includes(url.pathname)) return secure(await env.ASSETS.fetch(request), false);
   // contracts are readable (and signable) by the other party without a login
-  if (['/contract.css', '/contract.js', '/look.js', '/glass.css', '/glass.js'].includes(url.pathname)) {
+  if (['/contract.css', '/contract.js', '/look.js', '/glass.css', '/glass.js', '/season.js'].includes(url.pathname)) {
     // revalidated every time (ETag), so a deploy never leaves an old pager in the browser
     const asset = secure(await env.ASSETS.fetch(request), false);
     asset.headers.set('Cache-Control', 'public, no-cache');
