@@ -628,5 +628,5 @@ export function createGovSettlements(h) {
     }
   }
 
-  return { route, publicPage, hourly, dueStatus, TOKEN_RE };
+  return { route, publicPage, hourly, dueStatus, loadSettings, TOKEN_RE };
 }

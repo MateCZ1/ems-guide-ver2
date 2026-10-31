@@ -4130,6 +4130,20 @@ html { scrollbar-gutter: stable; }
 .cost-person-head button { margin-left: auto; }
 .cost-heading { margin: 18px 0 10px; font-size: 16px; }
 .cost-review-actions { margin-top: 12px; }
+/* Všechny: a collapsible group per person, with filters above */
+details.cost-person { display: block; }
+details.cost-person > summary { list-style: none; cursor: pointer; border-radius: 10px; }
+details.cost-person > summary::-webkit-details-marker { display: none; }
+details.cost-person > summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 0 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; }
+details.cost-person[open] > summary::before { transform: rotate(45deg); }
+details.cost-person > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+details.cost-person > summary span { margin-left: auto; }
+.cost-person-items { display: grid; gap: 6px; margin-top: 10px; }
+.cost-filter select { min-height: 36px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-solid); color: var(--text); font: 600 14px var(--font); }
+.cost-filter .cost-filter-check { display: flex; align-items: center; gap: 8px; min-height: 36px; color: var(--text); font-weight: 600; cursor: pointer; }
+.cost-filter .cost-filter-check input { width: 18px; min-height: 0; height: 18px; padding: 0; accent-color: var(--accent); }
+.cost-filter-sum { margin: 0 0 10px; }
+.cost-filter-sum .link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; }
 @media (max-width: 640px) { .cost-row, .cost-row:not(:has(.cost-check)) { grid-template-columns: minmax(0, 1fr) auto; } .cost-row .promo-status, .cost-tools { grid-column: 1 / -1; justify-self: start; } }
 
 .cost-kinds { display: grid; gap: 8px; max-width: 900px; margin: 10px 0 12px; }

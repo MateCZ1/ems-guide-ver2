@@ -5535,6 +5535,8 @@
   }
 
   // Administrace → Náklady zaměstnanců
+  // filters of Náklady zaměstnanců → Všechny, kept while the page reloads after a change
+  const staffCostFilter = { person: '', period: '', paid: false, open: new Set() };
   async function renderStaffExpensesAdmin(section) {
     const list = $('#adminList');
     const tab = adminSubTab(section);
@@ -5694,15 +5696,63 @@
     }
 
     if (tab === 'all') {
-      const groups = byPerson(data.items);
-      list.innerHTML = groups.length ? `<div class="cost-people">${groups.map((group) => `<section class="cost-person">
-        <div class="cost-person-head"><b>${escapeHtml(group.name)}</b><span>${czechCount(group.items.length, 'položka', 'položky', 'položek')} · ${costMoney(sum(group.items.filter((item) => item.status !== 'rejected')))}</span></div>
-        ${group.items.map((item) => row(item).replace('</div>', `<span class="cost-tools">${['paid', 'claimed'].includes(item.status) ? '' : `<button type="button" class="btn ghost small danger" data-cost-admin-delete="${escapeHtml(item.id)}">Smazat</button>`}</span></div>`)).join('')}
-      </section>`).join('')}</div>` : '<div class="empty-card">Zatím žádné náklady.</div>';
-      $$('[data-cost-admin-delete]', list).forEach((button) => button.onclick = async () => {
-        if (!confirm('Smazat náklad?')) return;
-        try { await postJson('/api/admin/staff-expenses', { id: button.dataset.costAdminDelete }, 'DELETE'); reload(); } catch (error) { alert(error.message); }
-      });
+      // the same week grid as the settlements for the government (Mon–Sun by default)
+      const grid = data.periods || { startsOn: '2026-01-05', intervalDays: 7 };
+      const dayNo = (ymd) => Math.round(Date.parse(`${ymd}T12:00:00Z`) / 86400000);
+      const periodOf = (ymd) => {
+        const step = grid.intervalDays;
+        const from = shiftYmd(grid.startsOn, Math.floor((dayNo(ymd) - dayNo(grid.startsOn)) / step) * step);
+        return { from, to: shiftYmd(from, step - 1) };
+      };
+      const today = todayYmd();
+      const periodLabel = (from) => {
+        const to = shiftYmd(from, grid.intervalDays - 1);
+        return `${czDay(from)} – ${czDay(to)} ${to.slice(0, 4)}${from <= today && today <= to ? ' (běží)' : ''}`;
+      };
+      const filter = staffCostFilter;
+      const people = byPerson(data.items);
+      const periods = [...new Set(data.items.map((item) => periodOf(item.spentOn).from))].sort().reverse();
+      if (filter.person && !people.some((group) => group.key === filter.person)) filter.person = '';
+      if (filter.period && !periods.includes(filter.period)) filter.period = '';
+      const draw = () => {
+        const shown = data.items.filter((item) => (filter.paid || item.status !== 'paid')
+          && (!filter.person || (item.discordId || 'hospital') === filter.person)
+          && (!filter.period || periodOf(item.spentOn).from === filter.period));
+        const groups = byPerson(shown);
+        const counted = (items) => items.filter((item) => item.status !== 'rejected');
+        const hiddenPaid = filter.paid ? 0 : data.items.filter((item) => item.status === 'paid'
+          && (!filter.person || (item.discordId || 'hospital') === filter.person)
+          && (!filter.period || periodOf(item.spentOn).from === filter.period)).length;
+        list.innerHTML = `<div class="cost-filter">
+            <label>Zaměstnanec<select id="cfPerson"><option value="">Všichni</option>${people.map((group) => `<option value="${escapeHtml(group.key)}"${filter.person === group.key ? ' selected' : ''}>${escapeHtml(group.name)}</option>`).join('')}</select></label>
+            <label>Období<select id="cfPeriod"><option value="">Všechna období</option>${periods.map((from) => `<option value="${from}"${filter.period === from ? ' selected' : ''}>${escapeHtml(periodLabel(from))}</option>`).join('')}</select></label>
+            <label class="cost-filter-check"><input type="checkbox" id="cfPaid"${filter.paid ? ' checked' : ''}> Zobrazit i vyplacené zaměstnancům</label>
+          </div>
+          <p class="exp-muted cost-filter-sum">${czechCount(shown.length, 'položka', 'položky', 'položek')} · ${costMoney(sum(counted(shown)))}${hiddenPaid ? ` · skryto ${czechCount(hiddenPaid, 'vyplacená', 'vyplacené', 'vyplacených')}` : ''}${groups.length > 1 ? ' · <button type="button" class="link-button" id="cfToggleAll">Rozbalit vše</button>' : ''}</p>
+          ${groups.length ? `<div class="cost-people">${groups.map((group) => `<details class="cost-person" data-person="${escapeHtml(group.key)}"${groups.length === 1 || filter.open.has(group.key) ? ' open' : ''}>
+            <summary class="cost-person-head"><b>${escapeHtml(group.name)}</b><span>${czechCount(group.items.length, 'položka', 'položky', 'položek')} · ${costMoney(sum(counted(group.items)))}</span></summary>
+            <div class="cost-person-items">${group.items.map((item) => row(item).replace('</div>', `<span class="cost-tools">${['paid', 'claimed'].includes(item.status) ? '' : `<button type="button" class="btn ghost small danger" data-cost-admin-delete="${escapeHtml(item.id)}">Smazat</button>`}</span></div>`)).join('')}</div>
+          </details>`).join('')}</div>` : `<div class="empty-card">${data.items.length ? 'Filtru nic neodpovídá.' : 'Zatím žádné náklady.'}</div>`}`;
+        $('#cfPerson', list).onchange = (event) => { filter.person = event.target.value; draw(); };
+        $('#cfPeriod', list).onchange = (event) => { filter.period = event.target.value; draw(); };
+        $('#cfPaid', list).onchange = (event) => { filter.paid = event.target.checked; draw(); };
+        $$('details.cost-person', list).forEach((details) => details.addEventListener('toggle', () => {
+          if (details.open) filter.open.add(details.dataset.person); else filter.open.delete(details.dataset.person);
+        }));
+        const toggleAll = $('#cfToggleAll', list);
+        if (toggleAll) {
+          const all = $$('details.cost-person', list);
+          const sync = () => { toggleAll.textContent = all.every((details) => details.open) ? 'Sbalit vše' : 'Rozbalit vše'; };
+          all.forEach((details) => details.addEventListener('toggle', sync));
+          sync();
+          toggleAll.onclick = () => { const open = !all.every((details) => details.open); all.forEach((details) => { details.open = open; }); };
+        }
+        $$('[data-cost-admin-delete]', list).forEach((button) => button.onclick = async () => {
+          if (!confirm('Smazat náklad?')) return;
+          try { await postJson('/api/admin/staff-expenses', { id: button.dataset.costAdminDelete }, 'DELETE'); reload(); } catch (error) { alert(error.message); }
+        });
+      };
+      draw();
       return;
     }
 

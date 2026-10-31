@@ -159,13 +159,15 @@ export function createStaffExpenses(h) {
     // ----- leadership -----
     if (!h.isAdmin(session)) return h.json({ ok: false, error: 'Náklady schvaluje vedení.' }, 403);
     if (p === '/api/admin/staff-expenses' && m === 'GET') {
-      const [{ results }, { results: roster }, vehicleList, kinds] = await Promise.all([
+      const [{ results }, { results: roster }, vehicleList, kinds, periods] = await Promise.all([
         env.DB.prepare("SELECT * FROM staff_expenses ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'reimbursed' THEN 1 ELSE 2 END, spent_on DESC, created_at DESC LIMIT 1000").all(),
         env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY tag, number').all(),
         vehicles(env),
         loadKinds(env),
+        h.periodSettings ? h.periodSettings(env).catch(() => null) : null,
       ]);
-      return h.json({ ok: true, items: (results || []).map((row) => view(row, kinds)), kinds, canEditKinds: h.isSuperAdmin(session), statuses: STAFF_EXPENSE_STATUS, vehicles: vehicleList, workshops: await loadWorkshops(env),
+      // the same period grid as the settlements for the government, for the filter
+      return h.json({ ok: true, items: (results || []).map((row) => view(row, kinds)), kinds, periods: periods ? { startsOn: periods.startsOn, intervalDays: periods.intervalDays } : null, canEditKinds: h.isSuperAdmin(session), statuses: STAFF_EXPENSE_STATUS, vehicles: vehicleList, workshops: await loadWorkshops(env),
         roster: (roster || []).map((row) => ({ id: String(row.discord_id), name: `${row.tag}-${row.number} ${row.full_name}` })) });
     }
     // leadership records a cost: for a person (they paid) or for the hospital (paid from the till)
