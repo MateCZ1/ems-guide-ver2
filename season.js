@@ -7,6 +7,8 @@
   'use strict';
   if (document.documentElement.dataset.season !== 'xmas') return; // the super admin turns it on (Nastavení → Provoz)
   var root = document.documentElement;
+  // the light look (A): white snow and frost would vanish on it, so they turn icy blue there
+  var LIGHT = root.dataset.look === 'a';
   root.classList.add('season-xmas');
 
   var css = [
@@ -41,7 +43,7 @@
     /* ledové zrno, vidět jen u okrajů */
     '.xm-ice::after{background:var(--xm-grain) 0 0/180px 180px;opacity:var(--xm-grain-o,.5);-webkit-mask:radial-gradient(130% 100% at 0 0,#000 0,transparent 42%),radial-gradient(100% 90% at 100% 100%,#000 0,transparent 32%),linear-gradient(#000,transparent 12%);mask:radial-gradient(130% 100% at 0 0,#000 0,transparent 42%),radial-gradient(100% 90% at 100% 100%,#000 0,transparent 32%),linear-gradient(#000,transparent 12%)}',
     ':root{--xm-ice-rgb:225,240,255}',
-    ':root[data-look="a"]{--xm-ice-rgb:150,185,220;--xm-fern-o:1;--xm-grain-o:.65}',
+    ':root[data-look="a"]{--xm-ice-rgb:90,135,190;--xm-fern-o:1;--xm-grain-o:.8}',
     /* závěj sněhu dole v okně: za obsahem, hned nad tapetou — jako sníh venku za sklem */
     '.xm-drift{position:fixed;left:0;right:0;bottom:0;height:150px;z-index:-1;pointer-events:none;overflow:hidden}',
     '.xm-drift-strip{position:absolute;left:0;right:0;bottom:0;height:55px;background:url("/assets/xmas-drift-strip.webp") 0 100%/auto 55px repeat-x}',
@@ -169,7 +171,7 @@
     document.body.appendChild(canvas);
     var ctx = canvas.getContext('2d');
     var flakes = [], W = 0, H = 0, dpr = Math.min(2, window.devicePixelRatio || 1);
-    var tint = root.dataset.look === 'a' ? '160,186,214' : '255,255,255';
+    var tint = LIGHT ? '92,130,182' : '255,255,255';
     var sprites = [0, 1, 2].map(function (depth) {
       var r = [1.6, 2.6, 4][depth];
       var size = Math.ceil(r * 2 + 6) * dpr;
@@ -179,6 +181,7 @@
       var grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
       grad.addColorStop(0, 'rgba(' + tint + ',1)');
       grad.addColorStop(r * dpr / (size / 2) * (depth === 2 ? 0.45 : 0.7), 'rgba(' + tint + ',.85)');
+      if (LIGHT) grad.addColorStop(0.8, 'rgba(70,108,160,.32)'); // a darker rim so the flake reads on white
       grad.addColorStop(1, 'rgba(' + tint + ',0)');
       g.fillStyle = grad;
       g.fillRect(0, 0, size, size);
@@ -187,7 +190,7 @@
     function flake(anywhere) {
       var depth = Math.random() < 0.5 ? 0 : Math.random() < 0.7 ? 1 : 2;
       return { x: Math.random() * W, y: anywhere ? Math.random() * H : -12, depth: depth, v: [0.25, 0.45, 0.8][depth] * (0.8 + Math.random() * 0.4),
-        sway: Math.random() * Math.PI * 2, swaySpeed: 0.004 + Math.random() * 0.008, o: [0.35, 0.55, 0.7][depth] * (0.75 + Math.random() * 0.25) };
+        sway: Math.random() * Math.PI * 2, swaySpeed: 0.004 + Math.random() * 0.008, o: [0.35, 0.55, 0.7][depth] * (LIGHT ? 1.15 : 1) * (0.75 + Math.random() * 0.25) };
     }
     function size() {
       W = innerWidth; H = innerHeight;
@@ -254,6 +257,7 @@
   // ---------- námraza ----------
   // Ice ferns are grown once on a canvas (six-fold branching like real frost), the grain is
   // SVG noise; both become CSS images shared by every tile.
+  var FROST_RGB = LIGHT ? '78,120,176' : '255,255,255';
   function fernImage(w, h, seed) {
     var c = document.createElement('canvas');
     var dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -269,7 +273,7 @@
       for (var i = 1; i <= steps; i++) {
         var a = angle + (rnd() - 0.5) * 0.18;
         var nx = px + Math.cos(a) * len / steps, ny = py + Math.sin(a) * len / steps;
-        g.strokeStyle = 'rgba(255,255,255,' + (0.85 - depth * 0.14) + ')';
+        g.strokeStyle = 'rgba(' + FROST_RGB + ',' + (0.85 - depth * 0.14) + ')';
         g.lineWidth = Math.max(0.3, width * (1 - i / steps * 0.6));
         g.beginPath(); g.moveTo(px, py); g.lineTo(nx, ny); g.stroke();
         // side shoots at ±60°, like ice crystals
@@ -292,7 +296,7 @@
     // frost dust near the corner
     for (var d = 0; d < 180; d++) {
       var r = Math.pow(rnd(), 2.2) * w * 0.7, t = rnd() * Math.PI / 2;
-      g.fillStyle = 'rgba(255,255,255,' + (0.15 + rnd() * 0.45) + ')';
+      g.fillStyle = 'rgba(' + FROST_RGB + ',' + (0.15 + rnd() * 0.45) + ')';
       g.fillRect(Math.cos(t) * r, Math.sin(t) * r * (h / w), 0.9, 0.9);
     }
     // fade out away from the corner
@@ -325,7 +329,7 @@
       root.style.setProperty('--xm-fern3', 'url(' + c3.toDataURL('image/png') + ')');
     };
     img3.src = fernImage(340, 240, 777);
-    var grain = '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 2.4 -1.35"/></filter><rect width="180" height="180" filter="url(#n)"/></svg>';
+    var grain = '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7"/><feColorMatrix values="' + (LIGHT ? '0 0 0 0 .3  0 0 0 0 .47  0 0 0 0 .69' : '0 0 0 0 1  0 0 0 0 1  0 0 0 0 1') + '  0 0 0 2.4 -1.35"/></filter><rect width="180" height="180" filter="url(#n)"/></svg>';
     root.style.setProperty('--xm-grain', 'url("data:image/svg+xml,' + encodeURIComponent(grain) + '")');
   }
   // tiles = translucent rounded panels (that's what the glass look draws); found by their look,
@@ -417,10 +421,12 @@
       inner.push([p.x + PAD - p.nx * under, p.y - p.ny * under]);
     });
     var defs = '<defs>'
-      + '<linearGradient id="xmIceX" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8db6de" stop-opacity=".4"/><stop offset=".3" stop-color="#ffffff" stop-opacity=".9"/><stop offset=".5" stop-color="#d9ebfb" stop-opacity=".55"/><stop offset=".72" stop-color="#f4f9ff" stop-opacity=".8"/><stop offset="1" stop-color="#7fa8d2" stop-opacity=".35"/></linearGradient>'
+      + (LIGHT
+        ? '<linearGradient id="xmIceX" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4f82bd" stop-opacity=".75"/><stop offset=".3" stop-color="#e6f1fc" stop-opacity=".95"/><stop offset=".5" stop-color="#9fc2e6" stop-opacity=".8"/><stop offset=".72" stop-color="#d8e9fa" stop-opacity=".9"/><stop offset="1" stop-color="#3f73b0" stop-opacity=".7"/></linearGradient>'
+        : '<linearGradient id="xmIceX" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8db6de" stop-opacity=".4"/><stop offset=".3" stop-color="#ffffff" stop-opacity=".9"/><stop offset=".5" stop-color="#d9ebfb" stop-opacity=".55"/><stop offset=".72" stop-color="#f4f9ff" stop-opacity=".8"/><stop offset="1" stop-color="#7fa8d2" stop-opacity=".35"/></linearGradient>')
       + '<linearGradient id="xmIceY" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff" stop-opacity=".05"/></linearGradient>'
       + '<mask id="xmIceM" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#xmIceY)"/></mask>'
-      + '<linearGradient id="xmLip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe2f5" stop-opacity=".7"/><stop offset="1" stop-color="#ffffff" stop-opacity=".95"/></linearGradient></defs>';
+      + '<linearGradient id="xmLip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + (LIGHT ? '#7ea6d4' : '#cfe2f5') + '" stop-opacity=".8"/><stop offset="1" stop-color="' + (LIGHT ? '#dcebfa' : '#ffffff') + '" stop-opacity=".95"/></linearGradient></defs>';
     // icicles: where along the edge, how far it curves away there
     var spikes = '', shine = '', drops = '';
     var x = 3 + rnd() * 6, big = 0;
