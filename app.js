@@ -9053,10 +9053,16 @@
   async function renderOperationsSettings() {
     const list = $('#adminList');
     const get = (path) => fetch(path, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
-    const [bonuses, finance, msu, cash] = await Promise.all([get('/api/admin/bonuses'), get('/api/admin/expenses'), get('/api/msu'), get('/api/admin/cash/settings')]);
+    const [bonuses, finance, msu, cash, season] = await Promise.all([get('/api/admin/bonuses'), get('/api/admin/expenses'), get('/api/msu'), get('/api/admin/cash/settings'), get('/api/admin/season')]);
     const bonusDay = bonuses.weekStartDay ?? 1;
     const financeDay = finance.weekStartDay ?? 1;
+    const xmasOn = season.season === 'xmas';
     list.innerHTML = `
+      ${season.ok ? `<section class="settings-card">
+        <h2>Vánoční výzdoba</h2>
+        <p class="exp-muted">Světýlka, padající sníh, námraza a rampouchy na dlaždicích, závěj dole, čepice na logu a sanitka v menu — na veřejném webu i v intranetu, pro všechny. ${season.canEdit ? 'Projeví se po obnovení stránky.' : 'Zapíná a vypíná ji super admin.'}</p>
+        <label class="pw-check"><input type="checkbox" id="seasonXmas"${xmasOn ? ' checked' : ''}${season.canEdit ? '' : ' disabled'}> Zapnout vánoční výzdobu</label>
+      </section>` : ''}
       <section class="settings-card">
         <h2>Týdny</h2>
         <p class="exp-muted">Podle čeho se dělí prémie a pohyby ve Financích do týdnů. Změna nic nesmaže, položky se jen jinak seskupí.${state.isSuperAdmin ? '' : ' Měnit je může super admin.'}</p>
@@ -9080,6 +9086,15 @@
         </form>
         <p class="exp-muted">Starší neděle se jako chybějící nehlásí (žádný úkol, tečka ani připomínka na Discordu). Prázdné = vyžaduje se vždy.${cash.updatedBy ? ` Naposledy změnil/a ${escapeHtml(cash.updatedBy)}.` : ''}</p>
       </section>`;
+    $('#seasonXmas')?.addEventListener('change', async (event) => {
+      const box = event.currentTarget;
+      box.disabled = true;
+      try {
+        await postJson('/api/admin/season', { season: box.checked ? 'xmas' : '' });
+        showToast(box.checked ? 'Vánoční výzdoba zapnutá — ukáže se po obnovení stránky.' : 'Vánoční výzdoba vypnutá — zmizí po obnovení stránky.');
+      } catch (error) { box.checked = !box.checked; alert(error.message); }
+      box.disabled = false;
+    });
     bindWeekStartControl('setBonusWeek', bonusDay, '/api/admin/bonuses/settings', 'prémií', renderOperationsSettings);
     bindWeekStartControl('setFinanceWeek', financeDay, '/api/admin/expenses/settings', 'financí', renderOperationsSettings);
     $('#msuSettings')?.addEventListener('submit', async (event) => {
@@ -11571,7 +11586,7 @@
     { key: 'reports', label: 'Nahlášené nepřesnosti', desc: 'Hlášení od čtenářů k chybám v materiálech.' },
     { key: 'stats', label: 'Statistiky výuky', desc: 'Kdo co v materiálech přečetl a uložil, přečtenost témat a ve kterých tématech v testech nejvíc chybují.', tabs: [['readers', 'Čtenáři'], ['progress', 'Přečtenost'], ['accuracy', 'Přesnost v testech']] },
     // --- Nastavení ---
-    { key: 'provoz', area: 'settings', label: 'Provoz', desc: 'Začátek týdne pro prémie a finance, nastavení zkoušky MSU a od kdy se vyžaduje nedělní stav kasy.' },
+    { key: 'provoz', area: 'settings', label: 'Provoz', desc: 'Vánoční výzdoba, začátek týdne pro prémie a finance, nastavení zkoušky MSU a od kdy se vyžaduje nedělní stav kasy.' },
     { key: 'pricing', area: 'settings', label: 'Ceník', desc: 'Sekce a úkony s cenami, ze kterých počítá kalkulačka faktury.' },
     { key: 'notifications', area: 'settings', label: 'Discord', desc: 'Co bot posílá na Discord a kam, role, synchronizace a test bota.', superOnly: true },
     { key: 'security', area: 'settings', label: 'Přihlášení a bezpečnost', desc: 'Jak dlouho přihlášení vydrží, nouzové odhlášení všech a záznam toho, kdo z adminů co na webu udělal.', tabs: [['sessions', 'Přihlášení'], ['log', 'Log aktivity']], superOnly: true },

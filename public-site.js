@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS = {
   about: 'Poskytujeme akutní i plánovanou péči: urgentní příjem, traumacentrum, chirurgii, kardiologii, psychiatrickou krizovou intervenci a přednemocniční neodkladnou péči. Za každým zásahem stojí tým lidí, kteří svou práci dělají s nasazením a respektem k pacientům.',
   careers_text: 'Hledáme lidi, kteří se nebojí odpovědnosti a chtějí pomáhat druhým. Zaškolíme vás od základů — od prvního výjezdu až po specializaci v oddělení.',
   hero_key: '',
+  season: '', // 'xmas' = Christmas decorations (season.js) on the website and the intranet; only the super admin switches it
   notify_invite: '', // invite link to the server where the bot sends notifications (joining is up to the sender)
 };
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS);
@@ -176,7 +177,8 @@ export function createPublicSite(h) {
     // forms a department chose to show go first under "Pro pacienty"
     const featured = settings.featuredForms || [];
     const nav = NAV.map((entry) => (entry.label === 'Pro pacienty' ? { ...entry, items: [...featured.map((f) => [esc(f.href), esc(f.title)]), ...entry.items] } : entry));
-    const html = `<!doctype html><html lang="cs"><head>
+    const xmas = settings.season === 'xmas';
+    const html = `<!doctype html><html lang="cs"${xmas ? ' data-season="xmas"' : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(fullTitle)}</title>
 <meta name="description" content="${esc(description || plain(settings.hero_text, 155))}">
@@ -188,6 +190,7 @@ export function createPublicSite(h) {
 <link rel="stylesheet" href="/glass.css?v=${ASSET_VERSION}">
 <script src="/public.js?v=${ASSET_VERSION}" defer></script>
 <script src="/glass.js?v=${ASSET_VERSION}" defer></script>
+${xmas ? `<script src="/season.js?v=${ASSET_VERSION}" defer></script>` : ''}
 ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
 ${head}</head><body class="ph-site">
 <a class="ph-skip" href="#obsah">Přeskočit na obsah</a>
@@ -1529,7 +1532,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const at = nowIso();
     const statements = [];
     for (const key of SETTING_KEYS) {
-      if (key === 'hero_key' || input[key] === undefined) continue;
+      if (key === 'hero_key' || key === 'season' || input[key] === undefined) continue; // season: super admin only, /api/admin/season
       const value = String(input[key] ?? '').slice(0, 2000).trim();
       if (key === 'notify_invite' && value && !validInvite(value)) return h.json({ ok: false, error: 'Odkaz na server s oznámeními musí být pozvánka ve tvaru https://discord.gg/…' }, 400);
       statements.push(env.DB.prepare(`INSERT INTO public_settings (key, value, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4)

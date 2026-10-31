@@ -246,7 +246,7 @@ async function route(request, env) {
   // the internal app (single page) lives at /intranet; its files sit next to it at the root
   if (url.pathname === '/intranet' || url.pathname === '/intranet/') {
     if (url.pathname === '/intranet/') return Response.redirect(`${url.origin}/intranet${url.search}`, 301);
-    return secure(await env.ASSETS.fetch(new Request(`${url.origin}/`, { headers: request.headers })), true, 'revalidate');
+    return intranetPage(request, env, url);
   }
 
   if (session.needsProfile && url.pathname.startsWith('/api/') && !PROFILE_GATE_ALLOWED_PATHS.has(url.pathname)) {
@@ -583,6 +583,20 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/expenses/settings' && request.method === 'POST') return saveBonusSettings(request, env, session, 'finance_week_start', 'financí');
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'DELETE') return deletePriceItem(request, env, session);
   if (url.pathname === '/api/admin/pricing/move' && request.method === 'POST') return movePriceEntry(request, env, session);
+  // Vánoční výzdoba (season.js) on the website and the intranet — off unless the super admin turns it on
+  if (url.pathname === '/api/admin/season' && request.method === 'GET') {
+    if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+    return json({ ok: true, season: await seasonSetting(env), canEdit: isSuperAdmin(session) });
+  }
+  if (url.pathname === '/api/admin/season' && request.method === 'POST') {
+    if (!isSuperAdmin(session)) return json({ ok: false, error: 'Výzdobu zapíná super admin.' }, 403);
+    const body = await readJsonBody(request);
+    const season = body?.season === 'xmas' ? 'xmas' : '';
+    await env.DB.prepare(`INSERT INTO public_settings (key, value, updated_at, updated_by_name) VALUES ('season', ?1, ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(season, new Date().toISOString(), session.displayName || null).run();
+    await logActivity(env, session, 'season.set', season ? 'Vánoční výzdoba zapnuta' : 'Vánoční výzdoba vypnuta', null);
+    return json({ ok: true, season });
+  }
   // the price list changed → bring the prices in already written records up to date (preview, then apply)
   if (url.pathname === '/api/admin/pricing/reprice' && ['GET', 'POST'].includes(request.method)) {
     if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
@@ -11878,6 +11892,22 @@ const CACHE_POLICIES = {
   images: 'private, max-age=86400',
   revalidate: 'private, no-cache',
 };
+
+// the intranet's single page; with the Christmas decorations on, <html> says so (season.js reads it)
+async function seasonSetting(env) {
+  if (!env.DB) return '';
+  const row = await env.DB.prepare("SELECT value FROM public_settings WHERE key = 'season'").first().catch(() => null);
+  return row?.value === 'xmas' ? 'xmas' : '';
+}
+async function intranetPage(request, env, url) {
+  const asset = await env.ASSETS.fetch(new Request(`${url.origin}/`, { headers: request.headers }));
+  const season = asset.ok ? await seasonSetting(env) : '';
+  if (!season) return secure(asset, true, 'revalidate');
+  const html = (await asset.text()).replace('<html lang="cs"', `<html lang="cs" data-season="${season}"`);
+  const response = secure(new Response(html, { status: 200, headers: asset.headers }), true, 'revalidate');
+  response.headers.delete('ETag'); response.headers.delete('Last-Modified'); response.headers.delete('Content-Length');
+  return response;
+}
 
 function secure(response, protectedContent, cache = null) {
   const result = new Response(response.body, response);
