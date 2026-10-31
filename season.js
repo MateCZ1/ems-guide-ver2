@@ -234,7 +234,10 @@
 
   function publicSite() {
     var hero = document.querySelector('.ph-hero-wrap');
-    if (hero && !document.querySelector('.xm-tips')) {
+    // the winter tips (ice, candles, frost, drink-driving) only from December to February
+    var month = new Date().getMonth();
+    var winter = month === 11 || month <= 1;
+    if (hero && winter && !document.querySelector('.xm-tips')) {
       var tips = [
         ['🧊', 'Náledí', 'Obuv s protiskluzovou podrážkou, kratší kroky. Po pádu na hlavu nebo s bolestí zápěstí přijďte na kontrolu.'],
         ['🕯️', 'Svíčky a stromeček', 'Svíčky nikdy bez dozoru, stromeček dál od topení. Popáleninu chlaďte vlažnou vodou 20 minut.'],
