@@ -1,6 +1,6 @@
 /* Sezónní výzdoba (Vánoce) — veřejný web i intranet. Všechno vzniká tady v prohlížeči:
    padající sníh, řetěz světýlek nahoře, čepice na logu, zimní tapeta, sváteční pozdrav
-   (veřejný web: proužek v úvodu + zimní rady záchranky).
+   (veřejný web: zimní rady záchranky).
    Sníh a blikání vypíná úsporný režim (html.g-lite) i „omezit pohyb“ v systému.
    Zapíná ji super admin v Nastavení → Provoz; server pak dá <html data-season="xmas">. */
 (function () {
@@ -72,8 +72,6 @@
     'html.season-xmas .sidebar.xm-side{background-image:url("/assets/xmas-ambulance.webp"),var(--xm-fern),var(--xm-fern3);background-repeat:no-repeat;background-position:50% 100%,0 0,100% 0;background-size:100% auto,min(190px,80%) auto,min(130px,55%) auto;padding-bottom:170px}',
     '.xm-side-deco{position:fixed;z-index:41;pointer-events:none}',
     /* veřejný web: pozdrav v úvodu */
-    '.xm-greet{display:inline-flex;align-items:center;gap:8px;margin:0 0 14px;padding:7px 14px 7px 10px;border-radius:999px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#fff;font-weight:700;font-size:14px;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}',
-    '.xm-greet i{font-style:normal;font-size:17px}',
     /* veřejný web: světýlka visí nad lištou s tísňovou linkou a odjedou s ní */
     'body.ph-site .xm-lights{position:absolute}',
     'html.season-xmas body.ph-site{padding-top:46px}',
@@ -235,8 +233,6 @@
   }
 
   function publicSite() {
-    var copy = document.querySelector('.ph-hero-copy');
-    if (copy && !copy.querySelector('.xm-greet')) copy.insertAdjacentHTML('afterbegin', '<p class="xm-greet"><i aria-hidden="true">🎄</i>Klidné a bezpečné svátky přeje Pillbox Hill Medical Center</p>');
     var hero = document.querySelector('.ph-hero-wrap');
     if (hero && !document.querySelector('.xm-tips')) {
       var tips = [
@@ -331,7 +327,7 @@
   }
   // tiles = translucent rounded panels (that's what the glass look draws); found by their look,
   // so new pages get frost too without listing every class
-  var FROST_PUBLIC = '.ph-card, .ph-er-card, .ph-stats > div, .ph-header-bar, .xm-tip, .ph-join, .ph-banner, .pf-card';
+  var FROST_PUBLIC = '.ph-card, .ph-stats > div, .ph-header-bar, .xm-tip, .ph-join, .ph-banner, .pf-card';
   function frost() {
     var list = document.body.classList.contains('ph-site')
       ? document.querySelectorAll(FROST_PUBLIC)
@@ -370,7 +366,7 @@
     var radius = function (v) { return Math.min(parseFloat(v) || 0, h / 2, w / 2); };
     var top = el.getBoundingClientRect().top + scrollY;
     var floating = /sticky|fixed/.test(cs.position) || (el.parentElement && el.parentElement.closest('.ph-header, .topbar'));
-    if (!clipped && !floating && w >= 200 && top < 260) el.insertAdjacentHTML('beforeend', iceEdge(w, radius(cs.borderBottomLeftRadius), radius(cs.borderBottomRightRadius)));
+    if (!clipped && !floating && !document.body.classList.contains('ph-site') && w >= 200 && top < 260) el.insertAdjacentHTML('beforeend', iceEdge(w, radius(cs.borderBottomLeftRadius), radius(cs.borderBottomRightRadius)));
   }
 
   // The tile's outline along its top (or bottom) edge, rounded corners included, as points
