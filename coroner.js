@@ -312,6 +312,7 @@
     else drawHistory(box);
     if (tab === 'doc') {
       root.querySelector('[data-cr="print"]').onclick = printDocument;
+      paginate();
       fitPaper();
     }
   }
@@ -522,6 +523,104 @@
       </article></div>`;
   }
 
+  // The report is cut into real A4 sheets (each with the watermark, a running
+  // header and page numbers), so the screen shows exactly what prints.
+  // Blocks are moved one by one onto a page until it overflows; lists, photo
+  // grids and long text fields continue on the next page in a copy of their box.
+  const SPLIT = (el) => el.matches('ul.doc-bullets, .doc-photo-grid') || (el.matches('.doc-field') && el.querySelector(':scope > p'));
+  function paginate() {
+    const paper = root.querySelector('article#crPrint');
+    if (!paper) return;
+    const caseNumber = view.case.caseNumber;
+    const name = draft.name || 'Neznámá osoba';
+    const watermark = paper.querySelector('.doc-watermark');
+    const blocks = [];
+    let boxSeq = 0;
+    const take = (el, section) => {
+      if (SPLIT(el)) {
+        const id = ++boxSeq;
+        [...el.children].forEach((child) => blocks.push({ el: child, section, box: { id, tag: el.tagName, className: el.className }, keep: child.tagName === 'B' }));
+      } else blocks.push({ el, section, keep: el.matches('h2, .doc-group') });
+    };
+    let sectionSeq = 0;
+    const top = [];
+    for (const child of [...paper.children]) {
+      if (child === watermark) continue;
+      if (child.matches('section.doc-section')) {
+        const section = { id: ++sectionSeq, className: child.className };
+        [...child.children].forEach((part) => take(part, section));
+      } else top.push(child);
+    }
+
+    const book = document.createElement('div');
+    book.className = 'cr-pages';
+    book.id = 'crPrint';
+    paper.replaceWith(book);
+    const pages = [];
+    let body = null;
+    const newPage = () => {
+      const page = document.createElement('article');
+      page.className = 'cr-paper cr-page';
+      if (watermark) page.append(watermark.cloneNode(true));
+      if (pages.length) {
+        const run = document.createElement('header');
+        run.className = 'cr-run';
+        run.innerHTML = `<span>SAMS CORONER DIVISION</span><span>Pitevní zpráva č. ${esc(caseNumber)} · ${esc(name)}</span>`;
+        page.append(run);
+      }
+      body = document.createElement('div');
+      body.className = 'cr-page-body';
+      if (!pages.length) body.append(...top);
+      page.append(body);
+      const foot = document.createElement('footer');
+      foot.className = 'cr-page-foot';
+      foot.innerHTML = `<span>Soudnělékařská pitevní zpráva č. ${esc(caseNumber)} · SAN ANDREAS MEDICAL SERVICES</span><span class="cr-page-no"></span>`;
+      page.append(foot);
+      book.append(page);
+      pages.push(page);
+    };
+    const containerFor = (block) => {
+      let host = body.lastElementChild;
+      if (!host || host.dataset.section !== String(block.section.id)) {
+        host = document.createElement('section');
+        host.className = block.section.className;
+        host.dataset.section = String(block.section.id);
+        body.append(host);
+      }
+      if (!block.box) return host;
+      let boxEl = host.lastElementChild;
+      if (!boxEl || boxEl.dataset.box !== String(block.box.id)) {
+        boxEl = document.createElement(block.box.tag);
+        boxEl.className = block.box.className;
+        boxEl.dataset.box = String(block.box.id);
+        host.append(boxEl);
+      }
+      return boxEl;
+    };
+    const removeBlock = (block) => {
+      let parent = block.el.parentNode;
+      block.el.remove();
+      while (parent && parent !== body && !parent.children.length) { const up = parent.parentNode; parent.remove(); parent = up; }
+    };
+    const overflowing = () => body.scrollHeight > body.clientHeight + 1;
+
+    newPage();
+    let onPage = [];
+    for (const block of blocks) {
+      containerFor(block).append(block.el);
+      if (!overflowing() || !onPage.length) { onPage.push(block); continue; }
+      removeBlock(block);
+      // a heading or a label never stays alone at the bottom of a page
+      const carry = [];
+      while (onPage.length > 1 && onPage[onPage.length - 1].keep) carry.unshift(onPage.pop());
+      carry.forEach(removeBlock);
+      newPage();
+      onPage = [];
+      for (const item of [...carry, block]) { containerFor(item).append(item.el); onPage.push(item); }
+    }
+    pages.forEach((page, index) => { page.querySelector('.cr-page-no').textContent = `Strana ${index + 1} z ${pages.length}`; });
+  }
+
   // An A4 sheet is wider than a phone or a narrow column — shrink it to fit
   // on screen (the print always uses the real size).
   function fitPaper() {
@@ -530,14 +629,16 @@
     if (!wrap || !paper) return;
     paper.style.zoom = '';
     const available = wrap.clientWidth - 24;
-    const scale = Math.min(1, available / paper.offsetWidth);
+    const width = (paper.firstElementChild || paper).offsetWidth;
+    const scale = Math.min(1, available / width);
     if (scale < 1) paper.style.zoom = String(Math.max(0.3, scale));
   }
   window.addEventListener('resize', () => { if (tab === 'doc' && root?.isConnected) fitPaper(); });
 
-  // Only the paper prints. A copy goes straight under <body> so nothing of the
+  // Only the pages print. A copy goes straight under <body> so nothing of the
   // site's layout (sidebar, scroll boxes, the on-screen zoom) can shift or clip
-  // it; the rest of the page is left out of the print entirely.
+  // it; the rest of the page is left out of the print entirely. The A4 rule is
+  // added only for this print, after every stylesheet, so it always wins.
   async function printDocument() {
     const paper = root.querySelector('#crPrint');
     if (!paper) return;
@@ -551,8 +652,11 @@
     copy.style.zoom = '';
     host.append(copy);
     document.body.append(host);
+    const pageRule = document.createElement('style');
+    pageRule.textContent = '@page { size: 210mm 297mm; margin: 0; }';
+    document.head.append(pageRule);
     document.body.classList.add('cr-printing');
-    const done = () => { document.body.classList.remove('cr-printing'); host.remove(); window.removeEventListener('afterprint', done); };
+    const done = () => { document.body.classList.remove('cr-printing'); host.remove(); pageRule.remove(); window.removeEventListener('afterprint', done); };
     window.addEventListener('afterprint', done);
     const previous = document.title;
     document.title = `${view.case.caseNumber} ${draft.name || ''}`.trim();

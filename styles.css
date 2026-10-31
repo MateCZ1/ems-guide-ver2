@@ -2761,19 +2761,28 @@ a.btn { text-decoration: none; }
   .cr-field.half { grid-column: 1 / -1; }
   .cr-history li { grid-template-columns: 1fr; gap: 2px; }
 }
-/* print: only the copy under <body> (see printDocument in coroner.js), on
-   A4 pages with real margins so every page — not just the first — has room */
+/* the report cut into A4 sheets (paginate in coroner.js) */
+.cr-pages { display: grid; gap: 14px; justify-content: center; }
+.cr-page { display: flex; flex-direction: column; height: 297mm; min-height: 0; margin: 0; padding: 14mm 20mm 10mm; }
+.cr-page > .doc-watermark { top: 74mm; }
+.cr-run { flex: none; display: flex; justify-content: space-between; gap: 12px; padding-bottom: 2.5mm; border-bottom: 1px solid #c5cbd8; color: #1b2a55; font: 700 8pt Arial, sans-serif; letter-spacing: .04em; }
+.cr-run span:last-child { color: #555; font-weight: 400; letter-spacing: 0; text-align: right; }
+.cr-page-body { flex: 1 1 auto; min-height: 0; overflow: hidden; padding-top: 2mm; }
+.cr-page-body > .doc-section:first-child { margin-top: 2mm; }
+.cr-page-body > .doc-section:first-child h2 { border-top: 0; }
+.cr-page-body .doc-field[data-box] + .doc-field[data-box] { margin-top: 0; }
+.cr-page-foot { flex: none; display: flex; justify-content: space-between; gap: 12px; padding-top: 2.5mm; border-top: 1px solid #ccc; color: #666; font: 8pt Arial, sans-serif; }
+.cr-page-no { white-space: nowrap; font-weight: 700; color: #333; }
+/* print: only the copy under <body> (see printDocument in coroner.js) */
 .cr-print-host { display: none; }
-@page cr-report { size: A4; margin: 15mm 0 16mm; }
 @media print {
   body.cr-printing > :not(.cr-print-host) { display: none !important; }
   html:has(body.cr-printing), body.cr-printing { height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; background: #fff !important; }
   body.cr-printing::before, body.cr-printing::after { display: none !important; }
-  body.cr-printing .cr-print-host { display: block; page: cr-report; }
-  .cr-print-host .cr-paper { width: auto; min-height: 0; margin: 0; padding: 0 18mm; overflow: visible; box-shadow: none; zoom: 1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .cr-print-host .doc-watermark { position: fixed !important; top: 70mm; }
-  .cr-print-host .doc-section h2, .cr-print-host .doc-group, .cr-print-host .doc-title { break-after: avoid; }
-  .cr-print-host .doc-field, .cr-print-host .doc-bullets li, .cr-print-host .doc-idrow, .cr-print-host .doc-auth, .cr-print-host .doc-stamp { break-inside: avoid; }
+  body.cr-printing .cr-print-host { display: block; }
+  .cr-print-host .cr-pages { display: block; zoom: 1 !important; }
+  .cr-print-host .cr-page { height: 296mm; margin: 0; box-shadow: none; break-after: page; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cr-print-host .cr-page:last-child { break-after: auto; }
 }
 
 /* explanations as short points instead of a wall of text */
