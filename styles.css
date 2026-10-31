@@ -2712,6 +2712,7 @@ a.btn { text-decoration: none; }
 .doc-watermark { position: absolute !important; top: 120px; left: 50%; width: 150mm; height: 150mm; transform: translateX(-50%); background: url('/assets/coroner-stamp.webp') center / contain no-repeat; opacity: .07; pointer-events: none; }
 .doc-office { text-align: center; font-weight: 700; font-size: 15pt; line-height: 1.35; }
 .cr-paper hr { margin: 14px 0; border: 0; border-top: 1px solid #bbb; }
+.cr-paper h1, .cr-paper h2 { font-family: inherit; letter-spacing: 0; line-height: 1.25; text-transform: none; }
 .doc-title { margin: 18px 0 4px; font-size: 22pt; font-weight: 800; letter-spacing: 0; }
 .doc-sub { margin: 0; color: #444; font-style: italic; font-size: 10pt; }
 .doc-section { margin-top: 18px; break-inside: auto; }
@@ -2760,12 +2761,19 @@ a.btn { text-decoration: none; }
   .cr-field.half { grid-column: 1 / -1; }
   .cr-history li { grid-template-columns: 1fr; gap: 2px; }
 }
+/* print: only the copy under <body> (see printDocument in coroner.js), on
+   A4 pages with real margins so every page — not just the first — has room */
+.cr-print-host { display: none; }
+@page cr-report { size: A4; margin: 15mm 0 16mm; }
 @media print {
-  @page { size: A4; margin: 0; }
-  body.cr-printing * { visibility: hidden !important; }
-  body.cr-printing #crPrint, body.cr-printing #crPrint * { visibility: visible !important; }
-  body.cr-printing #crPrint { position: absolute; top: 0; left: 0; width: 210mm; margin: 0; box-shadow: none; zoom: 1 !important; }
-  body.cr-printing .doc-watermark { position: fixed !important; top: 60mm; }
+  body.cr-printing > :not(.cr-print-host) { display: none !important; }
+  html:has(body.cr-printing), body.cr-printing { height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; background: #fff !important; }
+  body.cr-printing::before, body.cr-printing::after { display: none !important; }
+  body.cr-printing .cr-print-host { display: block; page: cr-report; }
+  .cr-print-host .cr-paper { width: auto; min-height: 0; margin: 0; padding: 0 18mm; overflow: visible; box-shadow: none; zoom: 1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cr-print-host .doc-watermark { position: fixed !important; top: 70mm; }
+  .cr-print-host .doc-section h2, .cr-print-host .doc-group, .cr-print-host .doc-title { break-after: avoid; }
+  .cr-print-host .doc-field, .cr-print-host .doc-bullets li, .cr-print-host .doc-idrow, .cr-print-host .doc-auth, .cr-print-host .doc-stamp { break-inside: avoid; }
 }
 
 /* explanations as short points instead of a wall of text */

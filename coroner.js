@@ -535,12 +535,24 @@
   }
   window.addEventListener('resize', () => { if (tab === 'doc' && root?.isConnected) fitPaper(); });
 
-  // Only the paper prints; the site around it is hidden for the print.
+  // Only the paper prints. A copy goes straight under <body> so nothing of the
+  // site's layout (sidebar, scroll boxes, the on-screen zoom) can shift or clip
+  // it; the rest of the page is left out of the print entirely.
   async function printDocument() {
-    const images = [...root.querySelectorAll('#crPrint img')];
+    const paper = root.querySelector('#crPrint');
+    if (!paper) return;
+    const images = [...paper.querySelectorAll('img')];
     await Promise.all(images.map((image) => (image.complete ? null : new Promise((resolve) => { image.onload = image.onerror = resolve; }))));
+    document.querySelector('.cr-print-host')?.remove();
+    const host = document.createElement('div');
+    host.className = 'cr-print-host';
+    const copy = paper.cloneNode(true);
+    copy.removeAttribute('id');
+    copy.style.zoom = '';
+    host.append(copy);
+    document.body.append(host);
     document.body.classList.add('cr-printing');
-    const done = () => { document.body.classList.remove('cr-printing'); window.removeEventListener('afterprint', done); };
+    const done = () => { document.body.classList.remove('cr-printing'); host.remove(); window.removeEventListener('afterprint', done); };
     window.addEventListener('afterprint', done);
     const previous = document.title;
     document.title = `${view.case.caseNumber} ${draft.name || ''}`.trim();
