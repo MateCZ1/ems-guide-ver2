@@ -1329,7 +1329,9 @@ body.monitor-open { overflow: hidden; }
 /* Hromadné neštěstí: SOS v horní liště, červená lišta poplachu, okno pro vyhlášení */
 .sos-btn { display: inline-flex; align-items: center; gap: 6px; height: 42px; padding: 0 14px; border: 0; border-radius: var(--g-pill, 999px); cursor: pointer;
   color: #fff; font: 800 13px/1 var(--g-rounded, inherit); letter-spacing: .06em;
-  background: linear-gradient(180deg, #f43f5e, #be123c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 6px 16px rgba(225, 29, 72, .35); transition: transform .15s ease, box-shadow .2s ease; }
+  background-color: #e11d48; background-image: linear-gradient(180deg, #f43f5e, #be123c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 6px 16px rgba(225, 29, 72, .35); transition: transform .15s ease, box-shadow .2s ease; }
+/* the lite mode (auto on slower Windows browsers) drops every .g-lit background image — the red is the button itself, keep it */
+:root.g-lite .sos-btn.g-lit { background-image: linear-gradient(180deg, #f43f5e, #be123c) !important; }
 .sos-btn .ico { width: 18px; height: 18px; }
 .sos-btn:hover, .sos-btn:focus-visible { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 10px 22px rgba(225, 29, 72, .5); }
 body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
