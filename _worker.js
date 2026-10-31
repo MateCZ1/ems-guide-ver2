@@ -583,6 +583,15 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/expenses/settings' && request.method === 'POST') return saveBonusSettings(request, env, session, 'finance_week_start', 'financí');
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'DELETE') return deletePriceItem(request, env, session);
   if (url.pathname === '/api/admin/pricing/move' && request.method === 'POST') return movePriceEntry(request, env, session);
+  // the price list changed → bring the prices in already written records up to date (preview, then apply)
+  if (url.pathname === '/api/admin/pricing/reprice' && ['GET', 'POST'].includes(request.method)) {
+    if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+    if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+    const apply = request.method === 'POST';
+    const result = await agencyTreatments().repriceRecords(env, { apply });
+    if (apply && result.count) await logActivity(env, session, 'pricing.reprice', `Přepočítáno ${result.count} záznamů podle ceníku: ${result.before} $ → ${result.after} $`, {});
+    return json({ ok: true, applied: apply, ...result });
+  }
   if (url.pathname === '/api/uniforms' && request.method === 'GET') return getUniforms(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'POST') return saveUniform(request, env, session);
   if (url.pathname === '/api/uniforms' && request.method === 'DELETE') return deleteUniform(request, env, session);

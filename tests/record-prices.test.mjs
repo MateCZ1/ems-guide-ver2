@@ -155,3 +155,42 @@ test('cena je povinná: výjezd (kromě převozu a úmrtí) i lékařská zpráv
   // the preview still draws without one
   assert.equal((await call(ctx, admin, 'POST', '/api/medical-records/preview', { kind: 'report', patientName: 'Mark Steele', fields: {}, price: null })).status, 200);
 });
+
+test('změna ceníku: přepočet už zapsaných záznamů (náhled, pak zápis) i s příjmy a ošetřením složek; vyúčtované zůstávají', async () => {
+  const ctx = makeEnv();
+  priceList(ctx);
+  const emt = await login(ctx, '2', READER);
+  const admin = await login(ctx, '100', ADMIN);
+  const base = { location: 'Davis', occurredAt: '2026-10-28T14:00' };
+  const citizen = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'John Smith', answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 2 }, { id: 'i2', qty: 1 }], agency: '' } } });
+  const officer = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'Officer Bob', answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'lspd' } } });
+  const claimed = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'Gov Gary', answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'gov' } } });
+  ctx.db.prepare("UPDATE agency_treatments SET status = 'claimed' WHERE record_id = ?").run(claimed.body.id);
+  const report = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'report', patientName: 'Mark Steele', fields: { examAt: '2026-10-21T09:05', treatment: 'Ambulantně (bez nutnosti operace)', mainDx: { code: 'S06.0', name: 'Otřes mozku (komoce)' } }, price: { items: [{ id: 'i2', qty: 3 }], agency: '' } });
+  assert.equal(report.status, 200, JSON.stringify(report.body));
+
+  assert.equal((await call(ctx, emt, 'GET', '/api/admin/pricing/reprice')).status, 403, 'jen vedení');
+  const none = (await call(ctx, admin, 'GET', '/api/admin/pricing/reprice')).body;
+  assert.equal(none.count, 0, 'beze změny ceníku nic');
+
+  // the price list changes: stitches 700 → 900, bandage 100 → 150
+  ctx.db.prepare("UPDATE price_items SET price = 900 WHERE id = 'i1'").run();
+  ctx.db.prepare("UPDATE price_items SET price = 150 WHERE id = 'i2'").run();
+  const preview = (await call(ctx, admin, 'GET', '/api/admin/pricing/reprice')).body;
+  assert.deepEqual({ count: preview.count, locked: preview.locked, before: preview.before, after: preview.after }, { count: 3, locked: 1, before: 1500 + 700 + 300, after: 1950 + 900 + 450 });
+  const priceOf = (id) => JSON.parse(ctx.db.prepare('SELECT answers_json FROM call_reports WHERE id = ?').get(id).answers_json).price;
+  assert.equal(priceOf(citizen.body.id).total, 1500, 'náhled nic nemění');
+
+  const applied = await call(ctx, admin, 'POST', '/api/admin/pricing/reprice', {});
+  assert.equal(applied.body.count, 3);
+  assert.equal(priceOf(citizen.body.id).total, 1950);
+  assert.equal(priceOf(citizen.body.id).items[0].price, 900);
+  assert.equal(ctx.db.prepare('SELECT amount FROM expenses WHERE record_id = ?').get(citizen.body.id).amount, 1950, 'příjem ve Financích');
+  assert.equal(JSON.parse(ctx.db.prepare('SELECT fields_json FROM medical_records WHERE id = ?').get(report.body.id).fields_json)._price.total, 450);
+  assert.equal(ctx.db.prepare('SELECT amount FROM expenses WHERE record_id = ?').get(report.body.id).amount, 450);
+  const t = ctx.db.prepare('SELECT total, material FROM agency_treatments WHERE record_id = ?').get(officer.body.id);
+  assert.deepEqual({ total: t.total, material: t.material }, { total: 900, material: 450 }, 'ošetření složky');
+  assert.equal(priceOf(claimed.body.id).total, 700, 've vyúčtování zůstává');
+  assert.equal(ctx.db.prepare('SELECT total FROM agency_treatments WHERE record_id = ?').get(claimed.body.id).total, 700);
+  assert.equal((await call(ctx, admin, 'GET', '/api/admin/pricing/reprice')).body.count, 0, 'podruhé už nic');
+});

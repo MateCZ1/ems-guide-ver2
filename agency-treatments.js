@@ -260,5 +260,98 @@ export function createAgencyTreatments(h) {
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
-  return { route, record, loadSettings, priceFor, syncRecordPrice, syncIncome: syncCitizenIncome, releaseRecord, priceSheetHtml };
+  // ---------- after the price list changed: reprice what was already written ----------
+  // Every priced record (call reports, medical reports, department records) and every agency
+  // treatment still waiting for a government settlement gets today's prices; its Finance income
+  // row / agency treatment follows. Anything already in a settlement keeps its price.
+  // Lines are matched by price-list id, older ones without an id by an unambiguous name; a line
+  // whose item is gone from the price list keeps its old price. Few queries on purpose: reads
+  // up front, then one batch of writes per chunk (D1 limits queries per request).
+  async function repriceRecords(env, { apply = false } = {}) {
+    const parseJson = (text, fallback) => { try { return JSON.parse(text || '') ?? fallback; } catch { return fallback; } };
+    const { results: priceRows } = await env.DB.prepare('SELECT id, name, price FROM price_items').all();
+    const byId = new Map((priceRows || []).map((row) => [row.id, row]));
+    const nameCount = new Map();
+    for (const row of priceRows || []) { const key = row.name.trim().toLowerCase(); nameCount.set(key, (nameCount.get(key) || 0) + 1); }
+    const byName = new Map((priceRows || []).filter((row) => nameCount.get(row.name.trim().toLowerCase()) === 1).map((row) => [row.name.trim().toLowerCase(), row]));
+    const current = (item) => byId.get(String(item.id || '')) || byName.get(String(item.name || '').trim().toLowerCase()) || null;
+    // the same price with today's numbers, or null when nothing changes
+    const repriced = (price) => {
+      if (!price || !Array.isArray(price.items) || !price.items.length) return null;
+      let changed = false;
+      const items = price.items.map((item) => {
+        const now = current(item);
+        if (!now || Number(now.price) === Number(item.price)) return item;
+        changed = true;
+        return { ...item, ...(item.id ? { id: now.id } : {}), price: now.price };
+      });
+      if (!changed) return null;
+      const total = items.reduce((sum, item) => sum + Number(item.price) * Number(item.qty || 0), 0);
+      const next = { ...price, items, total };
+      if (price.agency) next.material = Math.round((total * Number(price.percent || 0)) / 100);
+      return next;
+    };
+
+    const [calls, medical, dept, treatments] = await Promise.all([
+      env.DB.prepare(`SELECT id, number, patient_name, answers_json FROM call_reports WHERE cancelled_at IS NULL AND answers_json LIKE '%"price"%'`).all(),
+      env.DB.prepare(`SELECT id, number, patient_name, fields_json FROM medical_records WHERE cancelled_at IS NULL AND fields_json LIKE '%"_price"%'`).all(),
+      env.DB.prepare('SELECT id, number, subject_name, price_json FROM dept_records WHERE cancelled_at IS NULL AND price_json IS NOT NULL').all().catch(() => ({ results: [] })),
+      env.DB.prepare('SELECT id, record_id, patient_name, agency_label, items, percent, total, status FROM agency_treatments').all(),
+    ]);
+    const linked = new Map((treatments.results || []).filter((row) => row.record_id).map((row) => [String(row.record_id), row]));
+    const changes = [];
+    let locked = 0;
+    const consider = (kind, row, price, write) => {
+      const next = repriced(price);
+      if (!next) return;
+      const agencyRow = linked.get(String(row.id));
+      if (agencyRow && agencyRow.status !== 'recorded') { locked += 1; return; }
+      changes.push({ kind, id: row.id, number: row.number, name: row.name, before: Number(price.total) || 0, after: next.total, next, write, agency: !!price.agency });
+    };
+    for (const row of calls.results || []) {
+      const answers = parseJson(row.answers_json, {});
+      consider('Výjezd', { id: row.id, number: row.number, name: row.patient_name }, answers.price, (next) => env.DB.prepare('UPDATE call_reports SET answers_json = ?2 WHERE id = ?1').bind(row.id, JSON.stringify({ ...answers, price: next })));
+    }
+    for (const row of medical.results || []) {
+      const fields = parseJson(row.fields_json, {});
+      consider('Lékařská zpráva', { id: row.id, number: row.number, name: row.patient_name }, fields._price, (next) => env.DB.prepare('UPDATE medical_records SET fields_json = ?2 WHERE id = ?1').bind(row.id, JSON.stringify({ ...fields, _price: next })));
+    }
+    for (const row of dept.results || []) {
+      consider('Záznam oddělení', { id: row.id, number: row.number, name: row.subject_name }, parseJson(row.price_json, null), (next) => env.DB.prepare('UPDATE dept_records SET price_json = ?2 WHERE id = ?1').bind(row.id, JSON.stringify(next)));
+    }
+    // treatments recorded straight on the agency page (no record behind them)
+    for (const row of treatments.results || []) {
+      if (row.record_id || row.status !== 'recorded') continue;
+      const price = { items: parseJson(row.items, []), total: row.total, agency: 'x', percent: row.percent };
+      const next = repriced(price);
+      if (!next) continue;
+      changes.push({ kind: 'Ošetření složky', id: row.id, number: row.agency_label, name: row.patient_name, before: Number(row.total) || 0, after: next.total, agency: true, standalone: true,
+        write: () => env.DB.prepare('UPDATE agency_treatments SET items = ?2, total = ?3, material = ?4, updated_at = ?5 WHERE id = ?1').bind(row.id, JSON.stringify(next.items), next.total, next.material, nowIso()) });
+    }
+
+    if (apply && changes.length) {
+      const at = nowIso();
+      const statements = changes.flatMap((change) => {
+        const list = [change.write(change.next)];
+        if (change.standalone) return list;
+        if (change.agency) {
+          const items = JSON.stringify(change.next.items.map(({ name, price, qty }) => ({ name, price, qty })));
+          list.push(env.DB.prepare("UPDATE agency_treatments SET items = ?2, total = ?3, material = ?4, updated_at = ?5 WHERE record_id = ?1 AND status = 'recorded'").bind(String(change.id), items, change.next.total, change.next.material, at));
+        } else {
+          list.push(env.DB.prepare('UPDATE expenses SET amount = ?2, updated_at = ?3 WHERE record_id = ?1').bind(String(change.id), change.next.total, at));
+        }
+        return list;
+      });
+      for (let i = 0; i < statements.length; i += 80) await env.DB.batch(statements.slice(i, i + 80));
+    }
+    return {
+      count: changes.length,
+      locked,
+      before: changes.reduce((sum, change) => sum + change.before, 0),
+      after: changes.reduce((sum, change) => sum + change.after, 0),
+      items: changes.slice(0, 200).map(({ kind, number, name, before, after, agency }) => ({ kind, number, name, before, after, agency })),
+    };
+  }
+
+  return { route, record, loadSettings, priceFor, syncRecordPrice, syncIncome: syncCitizenIncome, releaseRecord, priceSheetHtml, repriceRecords };
 }

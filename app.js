@@ -9488,6 +9488,11 @@
       </div>`;
     list.innerHTML = `
       <p class="edit-note pricing-admin-note">Úpravy se ukládají samy, jakmile opustíš pole. Ceny jsou celé dolary. Kalkulačku faktury najdou všichni v menu <a href="#pricing">Ceník a faktura</a>.</p>
+      <section class="reprice-box" id="repriceBox">
+        <div class="reprice-head"><div><b>Ceny v už zapsaných záznamech</b><small>Záznamy si cenu pamatují z doby zápisu. Po změně ceníku je tady přepočítáš na nové ceny (i příjmy ve Financích a ošetření složek). Co už je ve vyúčtování pro vládu, se nemění.</small></div>
+          <button type="button" class="btn ghost small" id="repriceCheck">Zkontrolovat záznamy</button></div>
+        <div id="repriceResult"></div>
+      </section>
       <div class="pricing-admin">
         ${sections.map((section) => `
           <section class="price-edit-section" data-section-id="${escapeHtml(section.id)}">
@@ -9515,6 +9520,34 @@
 
     const reload = () => renderPricingAdmin();
     const fail = (error) => alert(error.message || 'Uložení se nepovedlo.');
+    $('#repriceCheck', list).onclick = async (event) => {
+      const button = event.currentTarget;
+      const out = $('#repriceResult', list);
+      button.disabled = true;
+      out.innerHTML = `<p class="edit-note">Kontroluji záznamy…</p>`;
+      let preview;
+      try { preview = await fetchJson('/api/admin/pricing/reprice'); } catch (error) { out.innerHTML = `<p class="content-editor-error">${escapeHtml(error.message)}</p>`; button.disabled = false; return; }
+      button.disabled = false;
+      const lockedNote = preview.locked ? `<p class="edit-note">${czechCount(preview.locked, 'záznam je', 'záznamy jsou', 'záznamů je')} už ve vyúčtování pro vládu — ty zůstanou se starou cenou.</p>` : '';
+      if (!preview.count) { out.innerHTML = `<p class="edit-note reprice-ok">Všechny záznamy už mají ceny podle aktuálního ceníku.</p>${lockedNote}`; return; }
+      const diff = preview.after - preview.before;
+      out.innerHTML = `<p class="reprice-sum">Změní se <b>${czechCount(preview.count, 'záznam', 'záznamy', 'záznamů')}</b>: ${formatDollars(preview.before)} → <b>${formatDollars(preview.after)}</b> (${diff >= 0 ? '+' : '−'}${formatDollars(Math.abs(diff))})</p>
+        ${lockedNote}
+        <div class="duty-table-wrap"><table class="duty-table reprice-table"><thead><tr><th>Záznam</th><th>Pacient</th><th>Dosud</th><th>Nově</th></tr></thead><tbody>
+          ${preview.items.map((item) => `<tr><td>${escapeHtml(item.kind)} <small>${escapeHtml(item.number || '')}</small>${item.agency ? ' <small>(složka)</small>' : ''}</td><td>${escapeHtml(item.name || '—')}</td><td>${formatDollars(item.before)}</td><td><b>${formatDollars(item.after)}</b></td></tr>`).join('')}
+        </tbody></table></div>
+        ${preview.count > preview.items.length ? `<p class="edit-note">…a dalších ${preview.count - preview.items.length}.</p>` : ''}
+        <div class="ct-actions"><button type="button" class="btn primary small" id="repriceApply">Přepočítat ${czechCount(preview.count, 'záznam', 'záznamy', 'záznamů')}</button></div>`;
+      $('#repriceApply', out).onclick = async (applyEvent) => {
+        if (!confirm(`Přepočítat ceny v ${czechCount(preview.count, 'záznamu', 'záznamech', 'záznamech')} podle aktuálního ceníku? Změní se i příjmy ve Financích a ošetření složek.`)) return;
+        applyEvent.currentTarget.disabled = true;
+        try {
+          const result = await postJson('/api/admin/pricing/reprice', {});
+          out.innerHTML = `<p class="edit-note reprice-ok">Hotovo — nové ceny má ${czechCount(result.count, 'záznam', 'záznamy', 'záznamů')} (${formatDollars(result.before)} → ${formatDollars(result.after)}).</p>`;
+          showToast('Ceny v záznamech přepočítány.');
+        } catch (error) { out.innerHTML = `<p class="content-editor-error">${escapeHtml(error.message)}</p>`; }
+      };
+    };
     const digits = (input) => input.addEventListener('input', () => { input.value = input.value.replace(/[^0-9]/g, ''); });
     $$('input[data-field="price"], input[name="price"]', list).forEach(digits);
 
