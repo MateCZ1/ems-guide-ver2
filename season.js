@@ -258,52 +258,71 @@
   // Ice ferns are grown once on a canvas (six-fold branching like real frost), the grain is
   // SVG noise; both become CSS images shared by every tile.
   var FROST_RGB = LIGHT ? '78,120,176' : '255,255,255';
+  // Window frost, grown once on a canvas: a frozen, grainy haze creeping in from the corner
+  // with an uneven edge, and from that edge short, dense feather crystals (a stem with many
+  // tiny barbs at 60°, like real frost ferns), plus a few glinting crystals.
   function fernImage(w, h, seed) {
     var c = document.createElement('canvas');
-    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var dpr = 2;
     c.width = w * dpr; c.height = h * dpr;
     var g = c.getContext('2d');
     g.scale(dpr, dpr);
     var rnd = (function (a) { return function () { a = (a * 16807) % 2147483647; return (a - 1) / 2147483646; }; })(seed);
+    var col = function (a) { return 'rgba(' + FROST_RGB + ',' + a.toFixed(3) + ')'; };
+    // the reach of the haze at each angle (0 = along the top edge, 90° = down the side)
+    var reach = [], N = 48;
+    for (var i = 0; i <= N; i++) reach.push(w * (0.26 + rnd() * 0.12) * (0.9 + 0.25 * Math.sin(i / N * Math.PI * 3 + seed)));
+    for (i = 1; i < N; i++) reach[i] = (reach[i - 1] + reach[i] * 2 + reach[i + 1]) / 4; // smooth
+    var reachAt = function (ang) { var f = ang / (Math.PI / 2) * N, k = Math.min(N - 1, Math.floor(f)); return reach[k] + (reach[k + 1] - reach[k]) * (f - k); };
+    // 1) the frozen haze: many soft grains, denser towards the corner
+    for (i = 0; i < 2600; i++) {
+      var ang = rnd() * Math.PI / 2, rmax = reachAt(ang), r = rmax * Math.pow(rnd(), 0.75);
+      var x = Math.cos(ang) * r, y = Math.sin(ang) * r * (h / w) * 1.25;
+      var near = 1 - r / rmax;
+      g.fillStyle = col((0.05 + near * 0.16) * (0.5 + rnd()));
+      var s = 0.6 + rnd() * 1.8;
+      g.beginPath(); g.ellipse(x, y, s, s * (0.5 + rnd() * 0.6), rnd() * Math.PI, 0, Math.PI * 2); g.fill();
+    }
+    // 2) feather crystals growing out of the haze edge
     g.lineCap = 'round';
-    function branch(x, y, angle, len, width, depth) {
-      if (depth > 5 || len < 3) return;
-      var steps = Math.max(2, Math.round(len / 6));
-      var px = x, py = y;
-      for (var i = 1; i <= steps; i++) {
-        var a = angle + (rnd() - 0.5) * 0.18;
-        var nx = px + Math.cos(a) * len / steps, ny = py + Math.sin(a) * len / steps;
-        g.strokeStyle = 'rgba(' + FROST_RGB + ',' + (0.85 - depth * 0.14) + ')';
-        g.lineWidth = Math.max(0.3, width * (1 - i / steps * 0.6));
-        g.beginPath(); g.moveTo(px, py); g.lineTo(nx, ny); g.stroke();
-        // side shoots at ±60°, like ice crystals
-        // feathery: short shoots on both sides, like frost on a window
-        if (i < steps && depth < 3) {
-          var shoot = len * (0.16 + rnd() * 0.14) * (1 - i / steps * 0.7);
-          if (rnd() < 0.8) branch(nx, ny, a - Math.PI / 3, shoot, width * 0.55, depth + 1);
-          if (rnd() < 0.8) branch(nx, ny, a + Math.PI / 3, shoot, width * 0.55, depth + 1);
-        }
-        px = nx; py = ny;
+    function feather(x0, y0, dir, len, width) {
+      var steps = Math.max(6, Math.round(len / 1.8)), x = x0, y = y0, a = dir, bend = (rnd() - 0.5) * 0.06;
+      for (var k = 1; k <= steps; k++) {
+        var t = k / steps;
+        a += bend + (rnd() - 0.5) * 0.1; // fronds curl a little
+        var nx = x + Math.cos(a) * len / steps, ny = y + Math.sin(a) * len / steps;
+        g.strokeStyle = col(0.55 * (1 - t * 0.6)); g.lineWidth = width * (1 - t * 0.7);
+        g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+        // barbs on both sides at ±60°, longest in the middle of the frond, shortest at the tip
+        var barb = len * 0.26 * Math.sin(Math.PI * Math.min(1, t * 1.15)) * (0.75 + rnd() * 0.5);
+        [-1, 1].forEach(function (side) {
+          if (rnd() < 0.12) return;
+          var ba = a + side * (0.9 + rnd() * 0.35), bl = barb * (0.55 + rnd() * 0.7);
+          g.strokeStyle = col(0.42 * (1 - t * 0.5)); g.lineWidth = Math.max(0.35, width * 0.45);
+          g.beginPath(); g.moveTo(nx, ny); g.lineTo(nx + Math.cos(ba) * bl, ny + Math.sin(ba) * bl); g.stroke();
+          // tiny sub-barbs on the longer barbs
+          if (bl > 5) for (var q = 0.35; q < 1; q += 0.3) {
+            var px = nx + Math.cos(ba) * bl * q, py = ny + Math.sin(ba) * bl * q, sl = bl * 0.28 * (1 - q);
+            g.lineWidth = 0.3; g.strokeStyle = col(0.3);
+            g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(ba - side * Math.PI / 3) * sl, py + Math.sin(ba - side * Math.PI / 3) * sl); g.stroke();
+          }
+        });
+        x = nx; y = ny;
       }
     }
-    // a few main stems fan out from the corner
-    var stems = 5;
-    for (var k = 0; k < stems; k++) {
-      var ang = (k / (stems - 1)) * (Math.PI / 2) + (rnd() - 0.5) * 0.15;
-      var start = rnd() * 18;
-      branch(Math.cos(ang + 1.2) * start, Math.sin(ang - 0.4) * start, ang, w * (0.3 + rnd() * 0.32), 1.1, 0);
+    var fronds = 16;
+    for (i = 0; i < fronds; i++) {
+      var fa = (i + 0.3 + rnd() * 0.4) / fronds * (Math.PI / 2), fr = reachAt(fa) * (0.55 + rnd() * 0.3);
+      var fx = Math.cos(fa) * fr, fy = Math.sin(fa) * fr * (h / w) * 1.25;
+      feather(fx, fy, fa + (rnd() - 0.5) * 0.9, w * (0.07 + rnd() * 0.14), 0.85 + rnd() * 0.4);
+      if (rnd() < 0.45) feather(fx, fy, fa + (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 0.3), w * (0.06 + rnd() * 0.08), 0.7); // a side frond
     }
-    // frost dust near the corner
-    for (var d = 0; d < 180; d++) {
-      var r = Math.pow(rnd(), 2.2) * w * 0.7, t = rnd() * Math.PI / 2;
-      g.fillStyle = 'rgba(' + FROST_RGB + ',' + (0.15 + rnd() * 0.45) + ')';
-      g.fillRect(Math.cos(t) * r, Math.sin(t) * r * (h / w), 0.9, 0.9);
+    // 3) a few glinting crystals
+    for (i = 0; i < 26; i++) {
+      var ga = rnd() * Math.PI / 2, gr = reachAt(ga) * Math.pow(rnd(), 0.6), gx = Math.cos(ga) * gr, gy = Math.sin(ga) * gr * (h / w) * 1.25, gs = 0.8 + rnd() * 1.4;
+      g.strokeStyle = col(0.7); g.lineWidth = 0.45;
+      for (var arm = 0; arm < 3; arm++) { var aa = arm * Math.PI / 3; g.beginPath(); g.moveTo(gx - Math.cos(aa) * gs, gy - Math.sin(aa) * gs); g.lineTo(gx + Math.cos(aa) * gs, gy + Math.sin(aa) * gs); g.stroke(); }
     }
-    // fade out away from the corner
-    g.globalCompositeOperation = 'destination-in';
-    var fade = g.createRadialGradient(0, 0, 0, 0, 0, w * 0.95);
-    fade.addColorStop(0, 'rgba(0,0,0,1)'); fade.addColorStop(0.55, 'rgba(0,0,0,.75)'); fade.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = fade; g.fillRect(0, 0, w, h);
     return c.toDataURL('image/png');
   }
   function frostImages() {
