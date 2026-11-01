@@ -13439,7 +13439,7 @@
   // Members write them in "Záznamy"; the Chief (or a deputy with the right)
   // designs the kinds in Správa → Druhy záznamů. A record is internal unless
   // the department's leaders publish it on a link (/dokument/…).
-  const DREC_FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', heading: 'Nadpis části' };
+  const DREC_FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', registry: 'Kartotéka — identifikátor (např. číslo čipu)', heading: 'Nadpis části' };
   const DREC_OPTION_TYPES = ['choice', 'tiles', 'multi'];
   const DREC_PRICE = { off: 'Bez ceny', optional: 'Cenu jde zaznamenat (nepovinně)', required: 'Cena je povinná' };
   const drecFilter = { departmentId: '', q: '', typeId: '', mine: false };
@@ -13462,6 +13462,7 @@
     try { await drecLoad(department.id); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     if (subId && subId.startsWith('new-')) return drecForm(body, { typeId: subId.slice(4) });
     if (subId && subId.startsWith('edit-')) return drecForm(body, { editId: subId.slice(5) });
+    if (subId === 'kartoteka' || (subId && subId.startsWith('kartoteka~'))) return drecRegistry(body, subId.slice(10));
     if (subId) return drecDetail(body, subId);
     drecList(body);
   }
@@ -13475,6 +13476,7 @@
       return;
     }
     body.innerHTML = `
+      ${drecTabs('')}
       ${writable.length ? `<div class="drec-new">${writable.map((type) => `<a class="btn primary small" href="${drecHref(`new-${type.id}`)}">+ ${escapeHtml(type.name)}</a>`).join('')}</div>` : ''}
       <div class="calls-toolbar">
         <div class="calls-toolbar-main">
@@ -13492,6 +13494,43 @@
     $('#drecSearch').oninput = (event) => { drecFilter.q = event.target.value; reload(); };
     $('#drecMine').onchange = (event) => { drecFilter.mine = event.target.checked; reload(); };
     $('#drecType')?.addEventListener('change', (event) => { drecFilter.typeId = event.target.value; reload(); });
+  }
+
+  // the registry tab shows up once a form has an identifier field (e.g. the vet's chip number)
+  const drecHasRegistry = () => drecData.types.some((type) => !type.archived && type.fields.some((f) => f.type === 'registry'));
+  function drecTabs(current) {
+    if (!drecHasRegistry()) return '';
+    return `<div class="admin-subtabs" role="tablist">${[['', 'Záznamy'], ['kartoteka', 'Kartotéka']].map(([key, label]) => `<a role="tab" class="admin-subtab${current === key ? ' active' : ''}" aria-selected="${current === key}" href="${drecHref(key)}">${label}</a>`).join('')}</div>`;
+  }
+
+  async function drecRegistry(body, initialQuery) {
+    body.innerHTML = `${drecTabs('kartoteka')}<div class="empty-card">${skeletonHtml(3)}</div>`;
+    let data;
+    try { data = await fetchJson(`/api/dept-records/registry?departmentId=${encodeURIComponent(drecFilter.departmentId)}`); } catch (error) { body.innerHTML = `${drecTabs('kartoteka')}<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const keyLabel = data.keyLabel || 'Identifikátor';
+    let query = initialQuery ? decodeURIComponent(initialQuery) : '';
+    body.innerHTML = `${drecTabs('kartoteka')}
+      <p class="edit-note">Kartotéka se skládá sama ze záznamů: každý záznam s vyplněným polem „${escapeHtml(keyLabel)}“ se zařadí ke stejnému číslu. Údaje nahoře karty jsou z nejnovějšího záznamu.</p>
+      <div class="calls-toolbar"><div class="calls-toolbar-main"><input type="search" class="admin-search" id="drecRegSearch" placeholder="${escapeHtml(keyLabel)}, jméno nebo údaj z karty…" value="${escapeHtml(query)}"></div></div>
+      <div id="drecRegList"></div>`;
+    const entries = data.entries.map((entry) => ({ ...entry, text: normalize([entry.key, entry.subjectName, ...entry.profile.map((p) => p.value), ...entry.records.map((r) => `${r.number} ${r.subjectName}`)].join(' ')) }));
+    const draw = () => {
+      const q = normalize(query);
+      const shown = q ? entries.filter((entry) => entry.text.includes(q) || entry.key.toLowerCase().includes(q.replace(/\s/g, ''))) : entries;
+      $('#drecRegList').innerHTML = shown.length ? `<div class="drec-reg-list">${shown.map((entry) => `<details class="drec-reg g-glass"${shown.length === 1 ? ' open' : ''}>
+        <summary>
+          <span class="drec-reg-main"><b>${escapeHtml(entry.subjectName || 'Bez jména')}</b><small>${escapeHtml(keyLabel)}: <span class="drec-reg-key">${escapeHtml(entry.key)}</span></small></span>
+          <span class="drec-reg-meta">${entry.records.length} ${entry.records.length === 1 ? 'záznam' : entry.records.length < 5 ? 'záznamy' : 'záznamů'}<small>naposledy ${escapeHtml(formatEditDate(entry.records[0].createdAt))}</small></span>
+        </summary>
+        ${entry.profile.length ? `<dl class="drec-reg-profile">${entry.profile.map((p) => `<div><dt>${escapeHtml(p.label)}</dt><dd>${escapeHtml(p.value)}</dd></div>`).join('')}</dl>` : ''}
+        <div class="ct-list">${entry.records.map((r) => `<a class="ct-row" href="${drecHref(r.id)}">
+          <span class="ct-row-main"><b>${escapeHtml(r.typeName)}</b><small>${escapeHtml(r.number)}${r.subjectName && r.subjectName !== entry.subjectName ? ` · ${escapeHtml(r.subjectName)}` : ''}</small></span>
+          <span class="ct-row-date">${escapeHtml(formatEditDate(r.createdAt))}<small>${r.authorCallsign ? `${escapeHtml(r.authorCallsign)} ` : ''}${escapeHtml(r.authorName || '')}</small></span>
+        </a>`).join('')}</div>
+      </details>`).join('')}</div>` : `<div class="empty-card">${q ? 'Nic nenalezeno.' : `Zatím žádný záznam s vyplněným polem „${escapeHtml(keyLabel)}“.`}</div>`;
+    };
+    draw();
+    $('#drecRegSearch').oninput = (event) => { query = event.target.value; draw(); };
   }
 
   function drecRows(data) {
@@ -13522,6 +13561,7 @@
     else if (f.type === 'yesno') input = picker([['ano', 'Ano'], ['ne', 'Ne']], value, false, 'seg');
     else if (f.type === 'date') input = `<input type="date" ${attrs} value="${escapeHtml(value || '')}">`;
     else if (f.type === 'number') input = `<input type="text" inputmode="decimal" ${attrs} maxlength="20" value="${escapeHtml(value || '')}">`;
+    else if (f.type === 'registry') input = `<input type="text" ${attrs} class="drec-reg-input" maxlength="40" autocomplete="off" spellcheck="false" value="${escapeHtml(value || '')}">`;
     else if (f.type === 'person') input = `<select ${attrs}><option value="">— vyber ze zaměstnanců —</option>${staff.map((person) => `<option value="${escapeHtml(person.id)}"${person.id === value?.id ? ' selected' : ''}>${escapeHtml(person.name)}${person.callsign ? ` (${escapeHtml(person.callsign)})` : ''}</option>`).join('')}</select>`;
     else input = `<input type="text" ${attrs} maxlength="300" value="${escapeHtml(value || '')}">`;
     const clickable = input.includes('drec-picker');
@@ -13648,6 +13688,7 @@
         <div><h2>${escapeHtml(r.subjectName || r.form.name)}</h2><small>${escapeHtml(r.form.name)} · ${escapeHtml(r.number)} · vystavil/a ${escapeHtml(r.authorName || '')} ${escapeHtml(formatEditDate(r.createdAt))}</small></div>
         <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
       </div>
+      ${(() => { const f = (r.form.fields || []).find((x) => x.type === 'registry'); const key = f && r.values?.[f.id]; return key ? `<p class="drec-reg-link"><a href="${drecHref(`kartoteka~${encodeURIComponent(key)}`)}">🗂 Kartotéka — ${escapeHtml(f.label)} ${escapeHtml(key)} ›</a></p>` : ''; })()}
       ${r.publicUrl ? `<div class="ct-link-box">
         <div><b>Zveřejněno odkazem</b><small>Kdo má odkaz, dokument otevře bez přihlášení${r.publishedBy ? ` · zveřejnil/a ${escapeHtml(r.publishedBy)}` : ''}${r.publishedAt ? ` ${escapeHtml(formatEditDate(r.publishedAt))}` : ''}.</small></div>
         <input type="text" readonly value="${escapeHtml(r.publicUrl)}" aria-label="Odkaz na dokument">

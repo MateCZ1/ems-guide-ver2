@@ -167,3 +167,33 @@ test('klikací pole: dlaždice (jedna / více možností) a nadpisy částí', a
   assert.equal(detail.record.values[head.id], undefined, 'nadpis nemá hodnotu');
   assert.match(detail.html, /I\. STAV[\s\S]*Rána, Zlomenina[\s\S]*Ano[\s\S]*II\. ZÁVĚR[\s\S]*Doporučení/);
 });
+
+test('kartotéka: záznamy se seskupí podle identifikátoru (číslo čipu), údaje z nejnovějšího', async () => {
+  const ctx = makeEnv();
+  const carla = await login(ctx, '3', READER);
+  const make = (name, prefix, fields) => call(ctx, carla, 'POST', '/api/dept-records/types', { departmentId: 'kardiotest', name, prefix, subjectLabel: 'Zvíře', fields });
+  assert.equal((await make('Zpráva', 'zpr', [
+    { type: 'heading', label: 'Pacient' },
+    { type: 'tiles', label: 'Druh', options: ['Pes', 'Kočka'] },
+    { type: 'registry', label: 'Číslo mikročipu' },
+    { type: 'registry', label: 'Druhý čip' },
+    { type: 'heading', label: 'Nález' },
+    { type: 'text', label: 'Diagnóza' },
+  ])).status, 200);
+  assert.equal((await make('Osvědčení', 'osv', [{ type: 'registry', label: 'Číslo mikročipu' }, { type: 'tiles', label: 'Plemeno', options: ['Malinois', 'Ovčák'] }])).status, 200);
+  const types = (await call(ctx, carla, 'GET', '/api/dept-records?departmentId=kardiotest')).body.types;
+  const report = types.find((t) => t.name === 'Zpráva');
+  const cert = types.find((t) => t.name === 'Osvědčení');
+  assert.deepEqual(report.fields.map((f) => f.type), ['heading', 'tiles', 'registry', 'text', 'heading', 'text'], 'jen jeden identifikátor na formulář');
+  const [, kind, chip, , , diagnosis] = report.fields;
+  assert.equal((await call(ctx, carla, 'POST', '/api/dept-records', { typeId: report.id, subjectName: 'Rex', values: { [chip.id]: '9*9' } })).body.error, '„Číslo mikročipu“ může obsahovat jen písmena a číslice (3 až 40 znaků).');
+  await call(ctx, carla, 'POST', '/api/dept-records', { typeId: report.id, subjectName: 'Rex', values: { [kind.id]: 'Pes', [chip.id]: '203 098 100 123 456', [diagnosis.id]: 'Zlomenina' } });
+  await call(ctx, carla, 'POST', '/api/dept-records', { typeId: report.id, subjectName: 'Micka', values: { [kind.id]: 'Kočka', [chip.id]: '203098100999999' } });
+  await call(ctx, carla, 'POST', '/api/dept-records', { typeId: report.id, subjectName: 'Bez čipu', values: { [kind.id]: 'Pes' } });
+  await call(ctx, carla, 'POST', '/api/dept-records', { typeId: cert.id, subjectName: 'Rex', values: { [cert.fields[0].id]: '203098100123456', [cert.fields[1].id]: 'Malinois' } });
+  const reg = (await call(ctx, carla, 'GET', '/api/dept-records/registry?departmentId=kardiotest')).body;
+  assert.equal(reg.keyLabel, 'Číslo mikročipu');
+  assert.deepEqual(reg.entries.map((e) => [e.key, e.subjectName, e.records.length]), [['203098100123456', 'Rex', 2], ['203098100999999', 'Micka', 1]]);
+  assert.deepEqual(reg.entries[0].profile, [{ label: 'Plemeno', value: 'Malinois' }, { label: 'Druh', value: 'Pes' }], 'údaje z první části, novější první; diagnóza ne');
+  assert.deepEqual(reg.entries[0].records.map((r) => r.typeName), ['Osvědčení', 'Zpráva']);
+});

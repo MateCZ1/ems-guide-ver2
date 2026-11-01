@@ -12,10 +12,12 @@
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 // tiles / multi: options picked by clicking (one / several); heading: splits the form and the sheet into parts
-const FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', heading: 'Nadpis části' };
+const FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', registry: 'Kartotéka — identifikátor (např. číslo čipu)', heading: 'Nadpis části' };
 const OPTION_TYPES = ['choice', 'tiles', 'multi'];
 const VISIBILITY = ['department', 'author'];
 const PRICE_MODES = ['off', 'optional', 'required'];
+const REGISTRY_RE = /^[A-Z0-9]{3,40}$/;
+const registryKey = (value) => String(value ?? '').toUpperCase().replace(/[\s.-]/g, '').slice(0, 60);
 const MAX_FIELDS = 60; // checklists (e.g. a K9 intake exam) need more than a plain report
 const BONUS_MAX = 1_000_000;
 
@@ -33,10 +35,12 @@ export function createDeptRecords(h) {
   // ---------- the form a Chief designs ----------
   function cleanFields(raw) {
     const seen = new Set();
+    let registry = false; // one identifier per form — records are grouped by it in the registry
     return (Array.isArray(raw) ? raw : []).slice(0, MAX_FIELDS).map((f) => {
       if (!f || typeof f !== 'object' || !FIELD_TYPES[f.type]) return null;
       const label = line(f.label, 80);
       if (!label) return null;
+      if (f.type === 'registry') { if (registry) f = { ...f, type: 'text' }; registry = true; }
       let id = /^[a-z0-9]{4,12}$/.test(String(f.id || '')) ? String(f.id) : randomHex(4);
       while (seen.has(id)) id = randomHex(4);
       seen.add(id);
@@ -98,6 +102,10 @@ export function createDeptRecords(h) {
       else if (f.type === 'yesno') value = ['ano', 'ne'].includes(v) ? v : '';
       else if (f.type === 'number') value = /^-?\d{1,12}([.,]\d{1,4})?$/.test(String(v ?? '').trim()) ? String(v).trim().replace(',', '.') : '';
       else if (f.type === 'person') value = byId.get(String(v?.id ?? v ?? '')) || '';
+      else if (f.type === 'registry') {
+        value = registryKey(v);
+        if (value && !REGISTRY_RE.test(value)) { if (strict) return { error: `„${f.label}“ může obsahovat jen písmena a číslice (3 až 40 znaků).` }; value = value.slice(0, 40); }
+      }
       if (value) values[f.id] = value;
       else if (strict && f.required) return { error: `Vyplň „${f.label}“.` };
     }
@@ -189,7 +197,7 @@ export function createDeptRecords(h) {
     };
   }
   const departmentName = async (env, id) => (await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(id).first())?.name || '';
-  const searchText = (subject, values, fields, author) => h.foldText([subject, author.name, author.callsign, ...fields.filter((f) => ['text', 'choice', 'tiles', 'multi'].includes(f.type)).map((f) => [].concat(values[f.id] || '').join(' ')), ...fields.filter((f) => f.type === 'person').map((f) => values[f.id]?.name || '')].join(' ')).slice(0, 2000);
+  const searchText = (subject, values, fields, author) => h.foldText([subject, author.name, author.callsign, ...fields.filter((f) => ['text', 'choice', 'tiles', 'multi', 'registry'].includes(f.type)).map((f) => [].concat(values[f.id] || '').join(' ')), ...fields.filter((f) => f.type === 'person').map((f) => values[f.id]?.name || '')].join(' ')).slice(0, 2000);
 
   // the price from the dialog → priced lines from the price list (server prices); never an agency
   async function readPrice(env, type, raw, strict, previous = null) {
@@ -254,6 +262,45 @@ export function createDeptRecords(h) {
         })),
         staff: (staff.results || []).map((row) => ({ id: String(row.discord_id), name: row.full_name, callsign: row.tag ? `${row.tag}-${row.number}` : '' })),
       });
+    }
+
+    // ----- the registry: records grouped by their identifier field (e.g. a chip number) -----
+    if (path === '/api/dept-records/registry' && method === 'GET') {
+      const departmentId = String(url.searchParams.get('departmentId') || '');
+      const can = await access(env, session, departmentId);
+      if (!can) return h.json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
+      const { results: typeRows } = await env.DB.prepare('SELECT * FROM dept_record_types WHERE department_id = ?1').bind(departmentId).all();
+      const types = new Map((typeRows || []).map((row) => [row.id, row]));
+      const { results } = await env.DB.prepare('SELECT id, type_id, number, subject_name, form_json, values_json, author_id, author_name, author_callsign, created_at FROM dept_records WHERE department_id = ?1 AND cancelled_at IS NULL ORDER BY created_at DESC LIMIT 3000').bind(departmentId).all();
+      const plain = (f, v) => (Array.isArray(v) ? v.join(', ') : f.type === 'yesno' ? (v === 'ano' ? 'Ano' : 'Ne') : f.type === 'date' ? day(v) : f.type === 'person' ? v.name : String(v));
+      const entries = new Map();
+      for (const row of results || []) {
+        const type = types.get(row.type_id);
+        if (!type || !can.canRead(type, row)) continue;
+        const form = parse(row.form_json, {});
+        const fields = form.fields || [];
+        const values = parse(row.values_json, {});
+        const keyField = fields.find((f) => f.type === 'registry');
+        const key = keyField && values[keyField.id];
+        if (!key) continue;
+        let entry = entries.get(key);
+        if (!entry) entries.set(key, entry = { key, keyLabel: keyField.label, subjectName: row.subject_name || '', profile: [], records: [] });
+        // the first part of a form (before its second heading) describes who it is about;
+        // newer records win, older ones fill what the newer left out
+        const firstPart = [];
+        let headings = 0;
+        for (const f of fields) {
+          if (f.type === 'heading') { headings += 1; if (headings > 1) break; continue; }
+          if (!['date', 'registry', 'textarea', 'person'].includes(f.type)) firstPart.push(f);
+        }
+        for (const f of firstPart) {
+          if (!values[f.id] || entry.profile.some((p) => p.label === f.label)) continue;
+          entry.profile.push({ label: f.label, value: plain(f, values[f.id]) });
+        }
+        entry.records.push({ id: row.id, number: row.number, typeName: type.name, subjectName: row.subject_name || '', authorName: row.author_name, authorCallsign: row.author_callsign, createdAt: row.created_at });
+      }
+      const label = [...entries.values()][0]?.keyLabel || (typeRows || []).map((row) => parse(row.fields_json, []).find((f) => f.type === 'registry')?.label).find(Boolean) || '';
+      return h.json({ ok: true, keyLabel: label, entries: [...entries.values()] });
     }
 
     // ----- kinds of records (the Chief / a deputy with the right) -----
