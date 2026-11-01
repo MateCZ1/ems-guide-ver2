@@ -17,18 +17,18 @@ test('ošetření složky: cena z ceníku (ne z prohlížeče), materiál 50 %, 
   const admin = await login(ctx, '100', ADMIN);
   const options = (await call(ctx, diego, 'GET', '/api/agency-treatments')).body;
   assert.equal(options.percent, 50);
-  assert.ok(options.agencies.some((agency) => agency.key === 'lspd'));
+  assert.ok(options.agencies.some((agency) => agency.key === 'safr'));
 
-  assert.equal((await call(ctx, diego, 'POST', '/api/agency-treatments', { agency: 'lspd', patientName: 'Jakub Bezejména', items: [] })).status, 400, 'bez úkonů ne');
+  assert.equal((await call(ctx, diego, 'POST', '/api/agency-treatments', { agency: 'safr', patientName: 'Jakub Bezejména', items: [] })).status, 400, 'bez úkonů ne');
   assert.equal((await call(ctx, diego, 'POST', '/api/agency-treatments', { agency: 'nope', patientName: 'Jakub Bezejména', items: [{ id: 'i1', qty: 1 }] })).status, 400, 'neznámá složka');
-  const made = await call(ctx, diego, 'POST', '/api/agency-treatments', { agency: 'lspd', patientName: 'Jakub Bezejména', patientBadge: '1234', items: [{ id: 'i1', qty: 1, price: 1 }, { id: 'i2', qty: 2 }] });
+  const made = await call(ctx, diego, 'POST', '/api/agency-treatments', { agency: 'safr', patientName: 'Jakub Bezejména', patientBadge: '1234', items: [{ id: 'i1', qty: 1, price: 1 }, { id: 'i2', qty: 2 }] });
   assert.equal(made.status, 200, JSON.stringify(made.body));
   assert.equal(made.body.total, 250 + 2 * 700, 'ceny z ceníku, ne z požadavku');
   assert.equal(made.body.material, 825);
 
   const overview = (await call(ctx, admin, 'GET', '/api/admin/agency-treatments')).body;
   assert.equal(overview.totals.material, 825);
-  assert.equal(overview.byAgency[0].label, 'LSPD');
+  assert.equal(overview.byAgency[0].label, 'SAFR');
   assert.equal(overview.items[0].treatedBy, 'EMT-1 Diego Ramirez');
   assert.equal((await call(ctx, diego, 'GET', '/api/admin/agency-treatments')).status, 403);
 

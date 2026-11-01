@@ -92,7 +92,7 @@ test('cena jde do Financí jako příjem oddělení; zrušením zmizí; zveřejn
   const values = { [type.fields[0].id]: 'Nástup', [type.fields[1].id]: 'Text.' };
   const noPrice = await call(ctx, diego, 'POST', '/api/dept-records', { typeId, subjectName: 'John Smith', values });
   assert.match(noPrice.body.error, /Zaznamenej cenu/);
-  const saved = await call(ctx, diego, 'POST', '/api/dept-records', { typeId, subjectName: 'John Smith', values, price: { items: [{ id: 'pi-psy', qty: 1, price: 1 }], agency: 'lspd' } });
+  const saved = await call(ctx, diego, 'POST', '/api/dept-records', { typeId, subjectName: 'John Smith', values, price: { items: [{ id: 'pi-psy', qty: 1, price: 1 }], agency: 'safr' } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const income = ctx.db.prepare('SELECT amount, category, direction, note FROM expenses WHERE record_id = ?').get(saved.body.id);
   assert.deepEqual([income.amount, income.category, income.direction], [750, 'dept_record', 'in'], 'cena z ceníku na serveru, ne z prohlížeče');

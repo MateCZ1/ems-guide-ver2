@@ -27,11 +27,11 @@ test('zápis výjezdu: cena po položkách; člen složky → ošetření složk
   assert.match(sheet, /ÚČTOVANÉ POLOŽKY[\s\S]*Sešití rány[\s\S]*Hradí pacient/);
 
   // an agency member: needs the patient's name, then the agency treatment appears, linked to the record
-  assert.equal((await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: '', patientUnknown: true, answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'lspd' } } })).status, 400);
-  const officer = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'Officer Bob', answers: { reason: 'gunshot', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'lspd' } } });
+  assert.equal((await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: '', patientUnknown: true, answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'safr' } } })).status, 400);
+  const officer = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'Officer Bob', answers: { reason: 'gunshot', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'safr' } } });
   assert.equal(officer.status, 200, JSON.stringify(officer.body));
   let [t] = treatments(ctx);
-  assert.deepEqual({ agency: t.agency_key, patient: t.patient_name, total: t.total, material: t.material, record: t.record_id, source: t.source, who: t.treated_by_id }, { agency: 'lspd', patient: 'Officer Bob', total: 700, material: 350, record: officer.body.id, source: 'call', who: '2' });
+  assert.deepEqual({ agency: t.agency_key, patient: t.patient_name, total: t.total, material: t.material, record: t.record_id, source: t.source, who: t.treated_by_id }, { agency: 'safr', patient: 'Officer Bob', total: 700, material: 350, record: officer.body.id, source: 'call', who: '2' });
   assert.equal((await call(ctx, emt, 'DELETE', '/api/agency-treatments', { id: t.id })).status, 400, 'navázané se maže přes záznam');
   // changed price → the same treatment updated; then switched to an ordinary person → removed
   await call(ctx, emt, 'POST', '/api/call-reports', { ...base, id: officer.body.id, patientName: 'Officer Bob', answers: { reason: 'gunshot', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }, { id: 'i2', qty: 3 }], agency: 'sasp' } } });
@@ -63,16 +63,16 @@ test('lékařská zpráva: cena se zapíše (a u člena složky ošetření slo�
   priceList(ctx);
   const admin = await login(ctx, '100', ADMIN);
   const base = { kind: 'report', patientName: 'Mark Steele', fields: { examAt: '2026-10-21T09:05', treatment: 'Ambulantně (bez nutnosti operace)', mainDx: { code: 'S06.0', name: 'Otřes mozku (komoce)' } } };
-  const saved = await call(ctx, admin, 'POST', '/api/medical-records', { ...base, price: { items: [{ id: 'i1', qty: 1 }], agency: 'bcso' } });
+  const saved = await call(ctx, admin, 'POST', '/api/medical-records', { ...base, price: { items: [{ id: 'i1', qty: 1 }], agency: 'gov' } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const [t] = treatments(ctx);
-  assert.deepEqual({ agency: t.agency_key, total: t.total, source: t.source, record: t.record_id }, { agency: 'bcso', total: 700, source: 'medical', record: saved.body.id });
+  assert.deepEqual({ agency: t.agency_key, total: t.total, source: t.source, record: t.record_id }, { agency: 'gov', total: 700, source: 'medical', record: saved.body.id });
   const detail = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${saved.body.id}`)).body;
-  assert.match(detail.html, /ÚČTOVANÉ POLOŽKY[\s\S]*Sešití rány[\s\S]*BCSO/);
+  assert.match(detail.html, /ÚČTOVANÉ POLOŽKY[\s\S]*Sešití rány[\s\S]*Government/);
   assert.equal(detail.record.fields._price.total, 700, 'formulář si cenu načte zpátky');
   await call(ctx, admin, 'POST', '/api/medical-records/cancel', { id: saved.body.id, reason: 'omyl' });
   assert.equal(treatments(ctx).length, 0);
-  const sick = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'sickleave', patientName: 'Jane Doe', fields: { from: '2026-10-20', to: '2026-10-27', regime: 'Klid.' }, price: { items: [{ id: 'i1', qty: 1 }], agency: 'bcso' } });
+  const sick = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'sickleave', patientName: 'Jane Doe', fields: { from: '2026-10-20', to: '2026-10-27', regime: 'Klid.' }, price: { items: [{ id: 'i1', qty: 1 }], agency: 'gov' } });
   assert.equal(sick.status, 200);
   assert.equal(JSON.parse(ctx.db.prepare('SELECT fields_json FROM medical_records WHERE id = ?').get(sick.body.id).fields_json)._price, undefined);
   assert.equal(treatments(ctx).length, 0, 'neschopenka bez ceny');
@@ -97,7 +97,7 @@ test('ceny za občany se propíšou do Financí („Ošetření občanů“), m�
   [row] = income();
   assert.equal(row.amount, 1400, 'změna ceny → změna příjmu');
   // switched to an agency member → no citizen income, an agency treatment instead
-  await call(ctx, emt, 'POST', '/api/call-reports', { ...base, id: citizen.body.id, answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 2 }], agency: 'lspd' } } });
+  await call(ctx, emt, 'POST', '/api/call-reports', { ...base, id: citizen.body.id, answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 2 }], agency: 'safr' } } });
   assert.equal(income().length, 0);
   // a medical report for a citizen, then cancelled → its income is gone
   const report = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'report', patientName: 'Mark Steele', fields: { examAt: `${day}T09:05`, treatment: 'Ambulantně (bez nutnosti operace)', mainDx: { code: 'S06.0', name: 'Otřes mozku (komoce)' } }, price: { items: [{ id: 'i2', qty: 3 }], agency: '' } });
@@ -106,13 +106,13 @@ test('ceny za občany se propíšou do Financí („Ošetření občanů“), m�
   // the week in Finance and the leadership dashboard tell citizens and agencies apart
   const week = (await call(ctx, admin, 'GET', `/api/admin/expenses?week=${day}`)).body;
   assert.equal(week.treatments.citizens, 300);
-  assert.deepEqual(week.treatments.agencies.map((a) => [a.label, a.material]), [['LSPD', 700]]);
+  assert.deepEqual(week.treatments.agencies.map((a) => [a.label, a.material]), [['SAFR', 700]]);
   assert.ok(week.incomeByCategory.some((c) => c.key === 'treatment' && c.label === 'Ošetření občanů' && c.total === 300));
   const dash = (await call(ctx, admin, 'GET', '/api/admin/dashboard')).body;
-  assert.deepEqual(dash.finance.treatments.map((t) => [t.name, t.values.at(-1)]), [['Běžní občané', 300], ['LSPD', 700]], 'po týdnech: občané a složky (materiál)');
+  assert.deepEqual(dash.finance.treatments.map((t) => [t.name, t.values.at(-1)]), [['Běžní občané', 300], ['SAFR', 700]], 'po týdnech: občané a složky (materiál)');
   const earn = (await call(ctx, admin, 'GET', '/api/monitor')).body.earn;
   assert.deepEqual({ total: earn.total, citizens: earn.citizens, agencies: earn.agencies }, { total: 1000, citizens: 300, agencies: 700 }, 'monitor: dnešní příjmy z ošetření');
-  assert.deepEqual(earn.byCategory.map((c) => c.label), ['LSPD', 'Běžní občané']);
+  assert.deepEqual(earn.byCategory.map((c) => c.label), ['SAFR', 'Běžní občané']);
   await call(ctx, admin, 'POST', '/api/medical-records/cancel', { id: report.body.id, reason: 'omyl' });
   assert.equal(income().length, 0, 'zrušený záznam → příjem pryč');
 });
@@ -122,7 +122,7 @@ test('dashboard: „Vláda dluží“ jen vydaná nezaplacená vyúčtování (u
   priceList(ctx);
   const admin = await login(ctx, '100', ADMIN);
   const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
-  await call(ctx, admin, 'POST', '/api/agency-treatments', { agency: 'lspd', patientName: 'Officer Bob', items: [{ id: 'i1', qty: 2 }] }); // 1400 → material 700
+  await call(ctx, admin, 'POST', '/api/agency-treatments', { agency: 'safr', patientName: 'Officer Bob', items: [{ id: 'i1', qty: 2 }] }); // 1400 → material 700
   let dash = (await call(ctx, admin, 'GET', '/api/admin/dashboard')).body;
   assert.equal(dash.finance.govOwed, 0, 'nic vydaného');
   assert.equal(dash.finance.govWaiting, 700, 'čeká jen materiál, ne plná cena');
@@ -163,7 +163,7 @@ test('změna ceníku: přepočet už zapsaných záznamů (náhled, pak zápis) 
   const admin = await login(ctx, '100', ADMIN);
   const base = { location: 'Davis', occurredAt: '2026-10-28T14:00' };
   const citizen = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'John Smith', answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 2 }, { id: 'i2', qty: 1 }], agency: '' } } });
-  const officer = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'Officer Bob', answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'lspd' } } });
+  const officer = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'Officer Bob', answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'safr' } } });
   const claimed = await call(ctx, emt, 'POST', '/api/call-reports', { ...base, patientName: 'Gov Gary', answers: { reason: 'fall', outcome: 'scene', price: { items: [{ id: 'i1', qty: 1 }], agency: 'gov' } } });
   ctx.db.prepare("UPDATE agency_treatments SET status = 'claimed' WHERE record_id = ?").run(claimed.body.id);
   const report = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'report', patientName: 'Mark Steele', fields: { examAt: '2026-10-21T09:05', treatment: 'Ambulantně (bez nutnosti operace)', mainDx: { code: 'S06.0', name: 'Otřes mozku (komoce)' } }, price: { items: [{ id: 'i2', qty: 3 }], agency: '' } });

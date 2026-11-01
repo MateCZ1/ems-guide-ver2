@@ -41,8 +41,8 @@ test('Discord: ošetření složky krok za krokem — složka, úkony, počty, p
   let message = await click({ type: 3, ...as('2'), data: { custom_id: 'log:treat' } });
   assert.equal(message.data.flags, 64, 'vidí jen ten, kdo zapisuje');
   const draft = draftOf(message);
-  message = await click({ type: 3, ...as('2'), data: { custom_id: `log:t-agency:${draft}`, values: ['lspd'] } });
-  assert.match(message.data.content, /Složka: \*\*LSPD\*\*/);
+  message = await click({ type: 3, ...as('2'), data: { custom_id: `log:t-agency:${draft}`, values: ['safr'] } });
+  assert.match(message.data.content, /Složka: \*\*SAFR\*\*/);
   // someone else can't continue it
   const other = await click({ type: 3, ...as('3'), data: { custom_id: `log:t-section:${draft}`, values: ['s1'] } });
   assert.match(other.data.content, /už neplatí/);

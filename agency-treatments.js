@@ -7,8 +7,6 @@
 export const DEFAULT_AGENCY_SETTINGS = {
   percent: 50,
   agencies: [
-    { key: 'lspd', label: 'LSPD', active: true },
-    { key: 'bcso', label: 'BCSO', active: true },
     { key: 'sasp', label: 'SASP', active: true },
     { key: 'safr', label: 'SAFR', active: true },
     { key: 'gov', label: 'Government (GOV)', active: true },

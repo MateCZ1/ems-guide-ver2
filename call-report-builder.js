@@ -423,8 +423,8 @@
       case 'transport': out.push(`${P} ${end('transportován')} do Pillbox Medical Centre${priority?.[2] || ''}, ${end('předán')} na urgentním příjmu${at}${state ? ` ve stavu ${state[2]}` : ''}.`); break;
       case 'scene': out.push(`${P} ${end('ošetřen')} na místě, transport nebyl indikován${after}.`); break;
       case 'refused': out.push(`${P} transport ${woman ? 'odmítla' : 'odmítl'}, ${end('poučen')} o možných následcích, sepsán negativní reverz${after}.`); break;
-      case 'police': out.push(`${P} po ošetření ${end('předán')} hlídce LSPD${at}${state ? ` ve stavu ${state[2]}` : ''}.`); break;
-      case 'fire': out.push(`${P} ${end('předán')} jednotce LSFD${at}${state ? ` ve stavu ${state[2]}` : ''}.`); break;
+      case 'police': out.push(`${P} po ošetření ${end('předán')} hlídce SASP${at}${state ? ` ve stavu ${state[2]}` : ''}.`); break;
+      case 'fire': out.push(`${P} ${end('předán')} jednotce SAFR${at}${state ? ` ve stavu ${state[2]}` : ''}.`); break;
       case 'deceased': out.push((a.care || []).includes('cpr') ? `Přes zahájenou resuscitaci se nepodařilo obnovit známky života, smrt konstatována${at}.` : `Na místě konstatována smrt${at}.`); break;
       default: break;
     }

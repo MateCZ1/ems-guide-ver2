@@ -45,7 +45,7 @@ function seed(ctx, day) {
   cost.run('c-license', null, null, 'license', null, null, 5000, day, null, 'approved', '100', 'Emily Admin', now, now);
   cost.run('c-pending', '2', 'EMT-1 Diego Ramirez', 'fuel', 'v1', 'MED-4 (Ambulance)', 99, day, null, 'pending', '2', 'Diego Ramirez', now, now);
   ctx.db.prepare(`INSERT INTO agency_treatments (id, agency_key, agency_label, patient_name, patient_badge, items, total, percent, material, treated_by_id, treated_by_name, treated_on, source, status, created_at, updated_at)
-    VALUES ('t1', 'lspd', 'LSPD', 'John Doe', '1234', ?, 1650, 50, 825, '2', 'EMT-1 Diego Ramirez', ?, 'web', 'recorded', ?, ?)`)
+    VALUES ('t1', 'safr', 'SAFR', 'John Doe', '1234', ?, 1650, 50, 825, '2', 'EMT-1 Diego Ramirez', ?, 'web', 'recorded', ?, ?)`)
     .run(JSON.stringify([{ name: 'Sešití rány', price: 700, qty: 2 }, { name: 'Infuze', price: 250, qty: 1 }]), day, now, now);
 }
 

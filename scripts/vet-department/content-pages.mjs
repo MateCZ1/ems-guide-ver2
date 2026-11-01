@@ -11,7 +11,7 @@ Tady najdeš všechno, co potřebuješ k práci: jak oddělení funguje, postupy
       {
         title: 'Jak oddělení funguje',
         content: `## Koho ošetřujeme
-- **Služební psi (K9)** — psi LSPD, BCSO a SASP: zranění při zásahu, akutní stavy, preventivní prohlídky a posudky způsobilosti ke službě.
+- **Služební psi (K9)** — psi SASP: zranění při zásahu, akutní stavy, preventivní prohlídky a posudky způsobilosti ke službě.
 - **Domácí mazlíčci** — psi a kočky občanů: úrazy, nemoci, očkování, čipování, kastrace a běžná péče.
 
 ## Jak se k nám pacient dostane

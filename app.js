@@ -6612,7 +6612,7 @@
           <section class="pw-card"><h3>Složky</h3>
             <p class="exp-muted">Složky, které mají ošetření zdarma a za které proplácí materiál vláda. Vyřazená složka se už nenabízí, ale u starších zápisů zůstane její název.</p>
             <div class="cost-kinds">${agencies.map((item, index) => `<div class="cost-kind${item.active ? '' : ' archived'}" data-agency-index="${index}">
-              <input type="text" data-a="label" maxlength="60" value="${escapeHtml(item.label)}" aria-label="Název složky" placeholder="např. LSPD">
+              <input type="text" data-a="label" maxlength="60" value="${escapeHtml(item.label)}" aria-label="Název složky" placeholder="např. SASP">
               <label><input type="checkbox" data-a="active"${item.active ? ' checked' : ''}> Aktivní</label>
             </div>`).join('')}</div>
             <div class="ct-actions"><button type="button" class="btn ghost small" id="agencyAdd">+ Přidat složku</button><button type="button" class="btn primary small" id="agencySaveList">Uložit složky</button></div>
