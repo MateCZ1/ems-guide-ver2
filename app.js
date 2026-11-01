@@ -13546,7 +13546,8 @@
     }
     // a correction gets today's form, plus any field the record had that the form dropped since
     const fields = existing ? [...type.fields, ...(existing.form.fields || []).filter((f) => !type.fields.some((c) => c.id === f.id))] : type.fields;
-    const values = existing ? existing.values : {};
+    // a new record: required dates start as today (they can still be changed)
+    const values = existing ? existing.values : Object.fromEntries(fields.filter((f) => f.type === 'date' && f.required).map((f) => [f.id, todayYmd()]));
     const priced = type.priceMode !== 'off';
     let price = existing?.price || null;
     const draftBase = `drec:${existing ? existing.id : `new-${type.id}`}`;
