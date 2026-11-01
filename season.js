@@ -24,6 +24,9 @@
     for (var k = 3; k >= 0; k--) if (NOW.getTime() >= fourth.getTime() - k * 7 * 86400000) lit++;
     return lit;
   })();
+  // Štědrý večer: from 24 December 14:00 to the end of the 26th — warm golden lights, a calmer blink
+  var EVE = NOW.getTime() >= new Date(YEAR, 11, 24, 14).getTime() && NOW.getTime() < new Date(YEAR, 11, 27).getTime();
+  if (EVE) root.classList.add('xm-eve');
   // 0 by day → 1 by night (Prague: dark from about 16:30 to 7:00 in winter), with a dusk and a dawn
   function nightFactor() {
     var t = new Date();
@@ -51,6 +54,11 @@
     '.xm-glow{opacity:.85;animation:xm-glow var(--xm-d,3.2s) ease-in-out infinite;animation-delay:var(--xm-o,0s)}',
     '.xm-lit{animation:xm-lit var(--xm-d,3.2s) ease-in-out infinite;animation-delay:var(--xm-o,0s)}',
     '@keyframes xm-lit{0%,38%{opacity:1}50%,88%{opacity:.18}100%{opacity:1}}',
+    /* Štědrý večer: the bulbs breathe slowly instead of blinking */
+    '.xm-eve .xm-lit{animation-name:xm-lit-eve}',
+    '.xm-eve .xm-glow{animation-name:xm-glow-eve}',
+    '@keyframes xm-lit-eve{0%,100%{opacity:1}50%{opacity:.62}}',
+    '@keyframes xm-glow-eve{0%,100%{opacity:var(--xm-gm,.85)}50%{opacity:calc(var(--xm-gm,.85) * .45)}}',
     '@keyframes xm-glow{0%,38%{opacity:var(--xm-gm,.85)}50%,88%{opacity:0}100%{opacity:var(--xm-gm,.85)}}',
     /* a bulb not switched on yet (more of them light up as Christmas gets closer) */
     '.xm-off .xm-lit,.xm-off .xm-glow{animation:none;opacity:0}',
@@ -180,6 +188,8 @@
   // hangs from the wire on a short socket, mostly straight down, a little along the wire.
   // Bulbs blink in three alternating groups with a soft glow, like a real string.
   var COLORS = [['#ff3b3b', '#ffd0c9', '#7a1010'], ['#ffb11f', '#fff1c2', '#7a4a00'], ['#27d17a', '#d2ffe6', '#0c5a33'], ['#3a8dff', '#d6e8ff', '#0d3473'], ['#ffe6a6', '#fffaf0', '#7a6630']];
+  // Štědrý večer: warm white and gold only
+  if (EVE) COLORS = [['#ffd27a', '#fff6dc', '#8a5a12'], ['#ffe6a6', '#fffaf0', '#7a6630'], ['#ffbf55', '#fff0cc', '#7a4a00']];
   var BULBS = [];
   function lights() {
     var box = document.querySelector('.xm-lights') || document.createElement('div');
@@ -212,8 +222,8 @@
         var angle = Math.atan2(ty, tx) * 180 / Math.PI * 0.35 + (Math.random() - 0.5) * 8; // mostly hanging, a little along the wire
         var c = n % COLORS.length;
         var group = n % 3;
-        var dur = '3.2';
-        var offset = (-(group * 3.2 / 3) - Math.random() * 0.2).toFixed(2);
+        var dur = EVE ? '5.6' : '3.2';
+        var offset = (-(group * Number(dur) / 3) - Math.random() * 0.2).toFixed(2);
         if (((n * 0.6180339887) % 1) <= litShare) BULBS.push({ x: px, y: py, color: COLORS[c][0], group: group });
         var s1 = small ? 0.82 : 1;
         var off = ((n * 0.6180339887) % 1) > litShare; // spread evenly along the string
@@ -266,7 +276,7 @@
     });
     function flake(anywhere) {
       var depth = Math.random() < 0.5 ? 0 : Math.random() < 0.7 ? 1 : 2;
-      return { x: Math.random() * W, y: anywhere ? Math.random() * H : -12, depth: depth, v: [0.25, 0.45, 0.8][depth] * (0.8 + Math.random() * 0.4),
+      return { vx: 0, vy: 0, x: Math.random() * W, y: anywhere ? Math.random() * H : -12, depth: depth, v: [0.25, 0.45, 0.8][depth] * (0.8 + Math.random() * 0.4),
         sway: Math.random() * Math.PI * 2, swaySpeed: 0.004 + Math.random() * 0.008, o: [0.35, 0.55, 0.7][depth] * (LIGHT ? 1.15 : 1) * (0.75 + Math.random() * 0.25) };
     }
     function size() {
@@ -278,7 +288,17 @@
       flakes.length = want;
     }
     var last = 0, wind = 0;
+    // where the pointer is and how fast it moves (it fades out a moment after it stops)
+    var pointer = { x: 0, y: 0, vx: 0, vy: 0, speed: 0, on: false, t: 0 };
+    addEventListener('pointermove', function (e) {
+      var now = performance.now(), dtp = Math.max(8, now - pointer.t);
+      pointer.vx = (e.clientX - pointer.x) / dtp * 16; pointer.vy = (e.clientY - pointer.y) / dtp * 16;
+      pointer.speed = Math.min(40, Math.hypot(pointer.vx, pointer.vy));
+      pointer.x = e.clientX; pointer.y = e.clientY; pointer.t = now; pointer.on = true;
+    }, { passive: true });
+    addEventListener('pointerleave', function () { pointer.on = false; });
     function frame(t) {
+      if (pointer.on && performance.now() - pointer.t > 400) pointer.on = false;
       if (root.classList.contains('g-lite')) { canvas.remove(); return; }
       var dt = Math.min(50, t - (last || t)) / 16; last = t;
       wind = Math.sin(t / 9000) * 0.25;
@@ -286,8 +306,18 @@
       for (var i = 0; i < flakes.length; i++) {
         var f = flakes[i];
         f.sway += f.swaySpeed * dt;
-        f.y += f.v * dt;
-        f.x += (Math.sin(f.sway) * 0.3 + wind * (f.depth + 1) * 0.5) * dt;
+        // the pointer stirs the flakes near it: pushed away, then they settle back into falling
+        if (pointer.on) {
+          var dx = f.x - pointer.x, dy = f.y - pointer.y, dist2 = dx * dx + dy * dy, R = 110;
+          if (dist2 < R * R && dist2 > 1) {
+            var dist = Math.sqrt(dist2), push = (1 - dist / R) * (0.9 + pointer.speed * 0.06) * (f.depth + 1) * 0.5;
+            f.vx += dx / dist * push + pointer.vx * 0.012 * (1 - dist / R);
+            f.vy += dy / dist * push * 0.7 + pointer.vy * 0.012 * (1 - dist / R);
+          }
+        }
+        f.vx *= Math.pow(0.94, dt); f.vy *= Math.pow(0.94, dt);
+        f.y += (f.v + f.vy) * dt;
+        f.x += (Math.sin(f.sway) * 0.3 + wind * (f.depth + 1) * 0.5 + f.vx) * dt;
         if (f.y > H + 12 || f.x < -20 || f.x > W + 20) { flakes[i] = flake(false); continue; }
         var sp = sprites[f.depth];
         ctx.globalAlpha = f.o;
