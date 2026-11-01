@@ -2,7 +2,7 @@
 // Použití: node seed-vet.mjs <baseUrl> <departmentId> [--dry]   (cookie v proměnné EMS_COOKIE)
 // Opakované spuštění nic nezdvojí: sekce/stránky se hledají podle názvu a aktualizují.
 import { SECTIONS } from './content-pages.mjs';
-import { RANKS, TASKS, QUESTION_SECTIONS, RECORD_TYPE, PRICE_SECTION, PUBLIC_PAGE } from './content-rest.mjs';
+import { RANKS, TASKS, QUESTION_SECTIONS, RECORD_TYPE, CERT_TYPE, PRICE_SECTION, PUBLIC_PAGE } from './content-rest.mjs';
 
 const [base, departmentId, flag] = process.argv.slice(2);
 const cookie = process.env.EMS_COOKIE;
@@ -85,11 +85,13 @@ for (const qsec of QUESTION_SECTIONS) {
 
 // 7) druh záznamu
 const rec = await api('GET', `/api/dept-records?departmentId=${encodeURIComponent(departmentId)}`);
-const type = (rec.types || []).find((t) => same(t.name, RECORD_TYPE.name));
-// pole podle návrhu; u existujícího druhu si stejně pojmenovaná pole nechají id (zapsané záznamy nepřijdou o hodnoty)
-const fields = RECORD_TYPE.fields.map((f) => ({ ...f, id: type?.fields.find((x) => same(x.label, f.label) && x.type !== 'heading')?.id }));
-await api('POST', '/api/dept-records/types', { departmentId, id: type?.id, ...RECORD_TYPE, fields });
-console.log(type ? '~ druh záznamu' : '+ druh záznamu', RECORD_TYPE.name);
+for (const def of [RECORD_TYPE, CERT_TYPE]) {
+  const type = (rec.types || []).find((t) => same(t.name, def.name));
+  // pole podle návrhu; u existujícího druhu si stejně pojmenovaná pole nechají id (zapsané záznamy nepřijdou o hodnoty)
+  const fields = def.fields.map((f) => ({ ...f, id: type?.fields.find((x) => same(x.label, f.label) && x.type !== 'heading')?.id }));
+  await api('POST', '/api/dept-records/types', { departmentId, id: type?.id, ...def, fields });
+  console.log(type ? '~ druh záznamu' : '+ druh záznamu', def.name);
+}
 
 // 8) ceník
 const pricing = await api('GET', '/api/pricing');

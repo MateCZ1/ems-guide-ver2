@@ -352,6 +352,28 @@ Jen u **zvířete při vědomí**, nejlépe do **1–2 hodin** od pozření, a *
 - **Kastrace** — psi a kočky od 6 měsíců podle plemene a velikosti. U rizikových plemen K9 zvážit současně **preventivní gastropexi**.`,
       },
       {
+        title: 'Vstupní prohlídka nového služebního psa',
+        content: `Každý nový služební pes projde před nasazením **vstupní prohlídkou**. Výsledkem je **Osvědčení o zdravotní způsobilosti služebního psa** (záložka *Záznamy* → druh záznamu *Osvědčení…*). Stejné osvědčení se vystavuje i při pravidelné půlroční prohlídce a po zranění.
+
+## Postup
+1. **Identifikace** — načti mikročip a zkontroluj, že odpovídá dokladům. Když chybí, psa čipuj. Zapiš plemeno, pohlaví, věk, útvar, specializaci a psovoda.
+2. **Očkování a prevence** — zkontroluj očkovací průkaz. Každý K9 musí mít platnou **vzteklinu, kombinovanou vakcínu a leptospirózu**. Co chybí, podej rovnou (*Podáno dnes*). Odčervení, ochrana proti klíšťatům, test na srdeční červy.
+3. **Klinické vyšetření** — hmotnost a tělesná kondice (pracovní pes má mít hmatná žebra a viditelný pas), pak systém po systému: oči, uši, zuby, srdce, plíce, kůže, tlapky, břicho, mízní uzliny.
+4. **Pohybový aparát** — chůze a postoj, **RTG kyčlí a loktů** (dysplazie je u velkých plemen častá a vylučuje těžkou zátěž), páteř a **zátěžový test** (krátká práce s psovodem — dech a zotavení po námaze).
+5. **Laboratoř** — krevní obraz, biochemie, moč (vstupní prohlídka vždy, pravidelná podle potřeby).
+6. **Prevence torze žaludku** — u ovčáků a velkých plemen doporuč gastropexi, pokud ještě nebyla.
+7. **Závěr** — rozhodni o způsobilosti, případných omezeních, platnosti osvědčení (zpravidla 12 měsíců, po zranění do kontroly) a termínu další prohlídky.
+
+## Kdy pes není způsobilý
+- chybí povinné očkování, které nejde podat hned (např. pes je nemocný)
+- **těžká dysplazie** kyčlí nebo loktů
+- srdeční onemocnění, které omezuje zátěž
+- nezvládnutý zátěžový test
+- akutní zranění nebo nemoc (pak *dočasně nezpůsobilý* do kontroly)
+
+-# Osvědčení může vedení oddělení zveřejnit odkazem a poslat psovodovi nebo veliteli K9 jednotky.`,
+      },
+      {
         title: 'Preventivní prohlídky K9',
         content: `Služební psi chodí na prohlídku **dvakrát ročně** a vždy **po zranění nebo nemoci**, než se vrátí do služby.
 

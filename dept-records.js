@@ -16,7 +16,7 @@ const FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: '
 const OPTION_TYPES = ['choice', 'tiles', 'multi'];
 const VISIBILITY = ['department', 'author'];
 const PRICE_MODES = ['off', 'optional', 'required'];
-const MAX_FIELDS = 40;
+const MAX_FIELDS = 60; // checklists (e.g. a K9 intake exam) need more than a plain report
 const BONUS_MAX = 1_000_000;
 
 export function createDeptRecords(h) {
