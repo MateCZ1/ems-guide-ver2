@@ -353,25 +353,295 @@ Jen u **zvířete při vědomí**, nejlépe do **1–2 hodin** od pozření, a *
       },
       {
         title: 'Vstupní prohlídka nového služebního psa',
-        content: `Každý nový služební pes projde před nasazením **vstupní prohlídkou**. Výsledkem je **Osvědčení o zdravotní způsobilosti služebního psa** (záložka *Záznamy* → druh záznamu *Osvědčení…*). Stejné osvědčení se vystavuje i při pravidelné půlroční prohlídce a po zranění.
+        content: `Každý nový služební pes projde před nasazením **vstupní prohlídkou**. Ověřujeme tři věci: že pes je **zdravý**, že je **naočkovaný** a že **fyzicky zvládne** práci, kterou bude dělat. Výsledkem je **Osvědčení o zdravotní způsobilosti služebního psa**. Stejné osvědčení se vystavuje i při pravidelné půlroční prohlídce a po zranění.
 
-## Postup
-1. **Identifikace** — načti mikročip a zkontroluj, že odpovídá dokladům. Když chybí, psa čipuj. Zapiš plemeno, pohlaví, věk, útvar, specializaci a psovoda.
-2. **Očkování a prevence** — zkontroluj očkovací průkaz. Každý K9 musí mít platnou **vzteklinu, kombinovanou vakcínu a leptospirózu**. Co chybí, podej rovnou (*Podáno dnes*). Odčervení, ochrana proti klíšťatům, test na srdeční červy.
-3. **Klinické vyšetření** — hmotnost a tělesná kondice (pracovní pes má mít hmatná žebra a viditelný pas), pak systém po systému: oči, uši, zuby, srdce, plíce, kůže, tlapky, břicho, mízní uzliny.
-4. **Pohybový aparát** — chůze a postoj, **RTG kyčlí a loktů** (dysplazie je u velkých plemen častá a vylučuje těžkou zátěž), páteř a **zátěžový test** (krátká práce s psovodem — dech a zotavení po námaze).
-5. **Laboratoř** — krevní obraz, biochemie, moč (vstupní prohlídka vždy, pravidelná podle potřeby).
-6. **Prevence torze žaludku** — u ovčáků a velkých plemen doporuč gastropexi, pokud ještě nebyla.
-7. **Závěr** — rozhodni o způsobilosti, případných omezeních, platnosti osvědčení (zpravidla 12 měsíců, po zranění do kontroly) a termínu další prohlídky.
+Tahle stránka je psaná pro někoho, kdo nikdy veterinář nebyl. Jde ve **stejném pořadí jako formulář**, takže ji můžeš mít otevřenou vedle a postupovat krok za krokem. Celá prohlídka trvá zhruba 30–45 minut (bez čekání na laboratoř).
 
-## Kdy pes není způsobilý
-- chybí povinné očkování, které nejde podat hned (např. pes je nemocný)
-- **těžká dysplazie** kyčlí nebo loktů
-- srdeční onemocnění, které omezuje zátěž
-- nezvládnutý zátěžový test
-- akutní zranění nebo nemoc (pak *dočasně nezpůsobilý* do kontroly)
+-# Formulář najdeš v záložce *Záznamy* → *Nový záznam* → *Osvědčení o zdravotní způsobilosti služebního psa*. Skoro všechno se jen odklikává.
 
--# Osvědčení může vedení oddělení zveřejnit odkazem a poslat psovodovi nebo veliteli K9 jednotky.`,
+## Než začneš
+
+### Co si připravit
+- **čtečku mikročipů**, **váhu**, **fonendoskop**, **teploměr**, **baterku** a **otoskop** (lampička s nástavcem do uší)
+- **rukavice**, **náhubek**, **vodítko** a **pamlsky** (pes spolupracuje mnohem líp)
+- **očkovací průkaz a doklady** psa — přinese je psovod
+- vakcíny, odčervovací tabletu a mikročip s aplikátorem pro případ, že něco chybí
+
+### Bezpečnost — tohle je nejdůležitější
+Služební pes je **vycvičený kousat**. Neznáš ho a on nezná tebe.
+- Psa vždy drží a ovládá **jeho psovod**. Na psa nesahej, dokud ti to psovod nepotvrdí.
+- Pes je na krátkém vodítku, psovod stojí u jeho hlavy.
+- U neznámého psa a u bolestivých vyšetření (uši, břicho, páteř) nasaď **náhubek**. Sundej ho jen na prohlídku tlamy a na zátěžový test.
+- Přibližuj se klidně a z boku, ne zepředu přes hlavu. První dotek na rameni nebo hrudníku, ne na hlavě.
+- **Varovné signály**: pes ztuhne, upřeně zírá, vrčí, ohrne pysk nebo přestane vrtět ocasem. Okamžitě přestaň a nech psovoda psa uklidnit.
+
+## Krok 1 — Identifikace
+
+### Druh prohlídky
+- **Vstupní** — pes právě přišel a do služby ještě nenastoupil.
+- **Pravidelná** — každých 6 měsíců u každého služebního psa.
+- **Po zranění / nemoci** — než se pes vrátí do služby.
+- **Před vyřazením** — pes odchází do „důchodu“, zapisuje se jeho stav.
+
+### Mikročip
+Mikročip je malá kapsle velikosti zrnka rýže pod kůží. Nese 15místné číslo, podle kterého se pes jednoznačně pozná.
+1. Zapni čtečku a pomalu s ní přejížděj těsně nad kůží na **levé straně krku a mezi lopatkami** — tam se čip zavádí.
+2. Když nic nepípne, přejeď **celé tělo** (hrudník, boky, nohy). Čip se může pod kůží posunout.
+3. Číslo na displeji **porovnej s doklady**.
+
+Co zakliknout:
+- **Načten — odpovídá**: číslo sedí s doklady.
+- **Chyběl — čipováno dnes**: čip nebyl, tak ho zavedeš. Nadzvedni kůži mezi lopatkami do „stanu“, aplikátor zapíchni do jeho spodní části, stiskni a vytáhni. Hned potom ověř čtečkou, že se čip načte.
+- **Nečitelný**: čtečka nic nenajde nebo hlásí chybu, i když pes čip podle dokladů má. Napiš to do poznámky.
+
+### Plemeno, pohlaví, věk
+- **Plemeno** podle dokladů. Ve službě nejčastěji belgický ovčák (malinois), německý a holandský ovčák. Na vyhledávání se používají i labradoři a špringršpanělé.
+- **Pohlaví**: u psa (samce) poznáš kastraci tak, že nemá varlata. U feny to většinou nepoznáš a řídíš se doklady.
+- **Věk** podle dokladů. Když doklady nejsou, odhadni ho podle zubů:
+- do 7 měsíců se mění mléčné zuby za trvalé,
+- 1–2 roky: zuby bílé, ostré, bez kamene,
+- 3–5 let: začíná žlutý až hnědý zubní kámen, špičky zubů se obrušují,
+- 7 a více let: výrazně obroušené zuby, šedivějící tlama, zakalené oči.
+
+### Útvar, specializace, psovod
+Zeptej se psovoda. **Specializací může být víc**: pes může třeba hledat drogy i stopovat. Na specializaci záleží při závěru. Obranný pes (zadržení osob) potřebuje zdravé zuby, lokty a záda víc než pes, který jen hledá drogy.
+
+### Datum prohlídky
+Vyplní se samo na dnešek.
+
+## Krok 2 — Očkování a prevence
+
+### Jak číst očkovací průkaz
+V průkazu je u každého očkování **nalepený štítek vakcíny**, **datum podání** a **platnost do**. U každé položky ve formuláři vyber jednu z možností:
+- **Platné**: datum „platnost do“ je v budoucnu.
+- **Podáno dnes**: očkování chybělo nebo propadlo, tak ho podáš hned teď.
+- **Chybí**: očkování chybí a dnes ho podat **nejde**, třeba protože je pes nemocný nebo má horečku. Nemocného psa se neočkuje.
+
+### Jak se podává vakcína
+Vakcíny se dávají **pod kůži** (podkožně).
+1. Nadzvedni kůži mezi lopatkami do „stanu“.
+2. Jehlu zapíchni do spodní části stanu, rovnoběžně s tělem.
+3. Lehce povytáhni píst, a když se ve stříkačce neobjeví krev, vstříkni vakcínu.
+4. Po očkování nech psa 15–20 minut pod dohledem. Vzácně se objeví alergická reakce: otok tlamy, zvracení, slabost.
+
+### Co je povinné a co doporučené
+- **Vzteklina** — **povinná**. Smrtelná nemoc přenosná na člověka a služební pes je v kontaktu s lidmi. Při **úplně prvním** očkování naskočí ochrana až zhruba **za 4 týdny**. V tom případě dej v závěru omezení **Po doočkování**.
+- **Kombinovaná vakcína** (psinka, parvoviróza, hepatitida) — **povinná**. Chrání proti smrtelným virovým nemocem.
+- **Leptospiróza** — **povinná pro K9**. Bakterie z vody a od hlodavců, přenosná na člověka. Psi v terénu jsou ve velkém riziku. Očkuje se **každý rok**.
+- **Psincový kašel** — doporučený. Psi žijí v kotcích pohromadě a kašel se mezi nimi rychle šíří.
+
+### Odčervení
+Když pes dostal odčervovací tabletu **v posledních 3 měsících**, je to **Platné**. Jinak mu dej tabletu dnes (dávka podle hmotnosti, viz *Přehled léků a dávek*).
+
+### Ochrana proti blechám a klíšťatům
+Kapky na kůži za krkem, tableta nebo obojek. Zeptej se psovoda, co a kdy pes dostal, a podívej se na datum v průkazu.
+
+### Test na srdeční červy
+Srdeční červ se přenáší komáry a usazuje se v srdci. Test je jednoduchý:
+1. Odeber pár kapek krve (viz Krok 5).
+2. Kápni je do **rychlotestu** a přidej roztok podle návodu.
+3. Po 10 minutách odečti výsledek: **jen kontrolní čárka** znamená **negativní**, **dvě čárky** znamenají **pozitivní**.
+
+Pozitivní pes potřebuje léčbu a do jejího konce je **dočasně nezpůsobilý**.
+
+## Krok 3 — Klinické vyšetření
+
+Vyšetřuj **vždy ve stejném pořadí, od hlavy k ocasu**. Tak na nic nezapomeneš. Každou položku buď označíš **V pořádku**, nebo **Nález**. Co přesně jsi našel, pak zaklikneš v seznamu **Nálezy**.
+
+### Nejdřív vitální funkce
+Než začneš, změř **tep, dech, teplotu, barvu dásní a CRT** (jak, najdeš na stránce *Vitální funkce psa a kočky*). Do osvědčení se nezapisují. Když ale nejsou v normě (horečka, bledé dásně, zrychlený dech), pes není zdravý a prohlídka končí závěrem **Dočasně nezpůsobilý**.
+
+### Hmotnost
+Pes na váhu, psovod ho pochválí a udrží v klidu. Když velkou váhu nemáte, zvaž psovoda **s psem v náručí** a odečti hmotnost samotného psovoda. Pro představu: dospělý malinois má 25–30 kg, německý ovčák 30–40 kg.
+
+### Tělesná kondice
+Hodnotí se, jestli má pes správné množství tuku:
+1. **Pohmat žeber**: přejeď oběma dlaněmi po bocích hrudníku.
+2. **Pohled shora**: za žebry by měl být vidět **pas**.
+3. **Pohled z boku**: břicho za hrudníkem stoupá nahoru.
+
+Co zakliknout:
+- **Ideální**: žebra nahmatáš snadno pod tenkou vrstvou tuku, ale nejsou vidět. Pas je jasně vidět.
+- **Podvyživený**: žebra, páteř i kosti pánve jsou vidět, pes je „kost a kůže“.
+- **Nadváha**: žebra nahmatáš jen se zatlačením, pas skoro není.
+- **Obezita**: žebra nenahmatáš, pas není vůbec, na zádech a u kořene ocasu jsou tukové polštáře.
+
+Pracovní pes má být **spíš štíhlejší**. Každé kilo navíc zatěžuje klouby.
+
+### Oči
+Posviť baterkou do každého oka zvlášť.
+- **V pořádku**: oči jsou čisté a lesklé, obě zornice stejně velké a na světlo se zúží. Bělmo je bílé.
+- **Nález**: zarudnutí, hnisavý nebo vodnatý výtok, zakalená (mléčná) rohovka, pes mžourá nebo má přes oko přetažené třetí víčko.
+
+### Uši
+1. Zvedni boltec a podívej se dovnitř. **Přičichni**, zápach je první známka zánětu.
+2. Otoskopem se podívej do zvukovodu. U psa vede **nejdřív dolů a pak dovnitř**, proto boltec jemně táhni nahoru a ven, aby se zvukovod narovnal.
+
+- **V pořádku**: světle růžová kůže, trocha světlého mazu, žádný zápach.
+- **Nález**: tmavý nebo hnědý maz, zápach, zarudnutí, otok. Pes třepe hlavou nebo ucho bolí. To je obvykle **zánět zevního zvukovodu**.
+
+### Zuby a dutina ústní
+Tady musí psovod psa držet pevně. Náhubek sundej **jen s jeho souhlasem**.
+1. Nejdřív jen **zvedni pysky** a prohlédni přední zuby, špičáky a stoličky na boku.
+2. Pak tlamu otevři: jednou rukou chyť shora horní čelist **za špičáky**, druhou stáhni dolní čelist dolů.
+
+- **V pořádku**: bílé zuby, růžové vlhké dásně, žádný zápach.
+- **Nález**: hnědý **zubní kámen**, červené krvácející dásně, zápach, **zlomený zub**.
+
+Zlomené špičáky jsou u služebních psů časté (kousání do rukávu při výcviku). Když je na zlomené ploše vidět **růžová nebo tmavá tečka**, je obnažená zubní dřeň. Zub bolí a musí se ošetřit. Obranný pes bez zdravých špičáků nemůže zadržovat osoby.
+
+### Srdce (poslech)
+1. Pes stojí. Fonendoskop přilož na **levou stranu hrudníku těsně za loket**, kde srdce leží.
+2. Poslouchej aspoň 30 sekund a spočítej údery.
+3. Druhou rukou zároveň nahmatej **pulz na stehenní tepně** (vnitřní strana stehna, nahoře u třísla). Každý úder srdce má odpovídat jednomu pulzu.
+
+- **V pořádku**: pravidelné „tu-dum, tu-dum“, u velkého psa v klidu 60–100 úderů za minutu. Je **normální**, že se srdce při nádechu mírně zrychlí a při výdechu zpomalí.
+- **Nález**: **šelest** (syčení nebo šumění mezi údery), nepravidelný rytmus, pulz nesedí s údery srdce.
+
+### Plíce (poslech)
+Fonendoskop přikládej na **obě strany hrudníku**, vždy nahoře a dole, vpředu a vzadu. Psi si rádi čichají a tím přehlušují dech, tak psovi jemně podrž tlamu zavřenou.
+- **V pořádku**: tichý, jemný šum dechu, stejný na obou stranách.
+- **Nález**: praskání, pískání, chrčení, místo, kde dech **není slyšet vůbec**, nebo kašel.
+
+### Kůže a srst
+Projeď rukou srst **proti směru růstu** po celém těle: krk, záda, boky, břicho, ocas.
+- **V pořádku**: lesklá srst, čistá kůže bez ran.
+- **Nález**: lysá místa, šupiny, zarudnutí, strupy, boule pod kůží, **blechy** nebo **klíšťata**. Blechy se poznají podle černých zrníček v srsti, která na navlhčeném papíru zčervenají.
+
+**Hydratace**: na krku zvedni kožní řasu a pusť ji. Když se hned vrátí, pes má dost vody. Když zůstane chvíli „stát“, je dehydrovaný.
+
+### Tlapky a drápy
+Postupně zvedni **všechny čtyři tlapky** a roztáhni prsty.
+- **Polštářky**: bez prasklin, popálenin a zaseknutých střepů nebo trnů. Služební psi chodí po rozbitém skle, horkém asfaltu i sutinách.
+- **Drápy**: nemají ťukat o podlahu a nesmí být zlomené.
+- **Mezi prsty**: zarudnutí nebo bulky znamenají zánět.
+
+### Břicho (pohmat)
+Pes stojí. Polož ruce z obou stran na břicho a **jemně prsty zatlačuj**, postupně odpředu dozadu.
+- **V pořádku**: břicho je měkké a pes nereaguje.
+- **Nález**: pes se napne, ohlédne se, kňučí nebo uhýbá, což znamená bolest. Nebo nahmatáš bulku.
+
+**Pozor:** když je břicho **tvrdé a nafouknuté jako buben** a pes se marně snaží zvracet, jde o **torzi žaludku**. To je akutní stav, okamžitě přeruš prohlídku (viz *Torze žaludku (GDV)*).
+
+### Mízní uzliny
+Uzliny jsou malé „filtry“ pod kůží. Při infekci nebo nádoru se zvětší. Hmatej je **vždy vlevo i vpravo zároveň** a porovnej je:
+- **pod dolní čelistí** (dvě kuličky pod bradou u úhlu čelisti),
+- **před lopatkou** (na krku těsně před ramenem),
+- **za kolenem** zadní nohy (nejsnáze nahmatatelné).
+
+- **V pořádku**: velikost hrášku až fazole, pohyblivé, nebolestivé, vlevo i vpravo stejné.
+- **Nález**: velikost ořechu a víc, tvrdé, bolestivé nebo každá strana jiná. Pak udělej laboratoř a napiš to do poznámky.
+
+### Nálezy
+U všeho, co jsi výše označil jako **Nález**, zaklikni v seznamu, o co šlo (zubní kámen, zánět ucha, šelest…). Když tam něco chybí, vyber **Jiné** a popiš to v poznámce.
+
+## Krok 4 — Pohybový aparát
+
+Pro služebního psa je tohle **nejdůležitější část**. Běhá, skáče a pere se s lidmi. Pes s nemocnými klouby se ve službě rychle zničí.
+
+### Chůze a postoj
+Ať psovod psa provede po rovné ploše **10–15 metrů tam a zpět**, nejdřív krokem, pak klusem. Sleduj ho **zezadu, zepředu a z boku**.
+- **V pořádku**: pravidelný, souměrný krok, pes došlapuje na všechny nohy stejně.
+- **Nález**:
+- **kulhání na přední noze**: pes při došlapu na bolavou nohu **zvedá hlavu**,
+- **kulhání na zadní noze**: pes zvedá bok na bolavé straně,
+- **„zaječí poskakování“**: pes odráží obě zadní nohy současně. Typické pro **dysplazii kyčlí**,
+- ztuhlost, která po rozchození zmizí, ukazuje na artrózu.
+
+### Kyčle a lokty (RTG)
+**Co je dysplazie:** vrozená vada kloubu. Kloub do sebe nezapadá, jak má, a rychle se opotřebovává. Kloub bolí a pes časem kulhá. U velkých plemen (ovčáci, labradoři) je častá. **Těžká dysplazie pro službu vylučuje.**
+
+**Jak udělat snímek:**
+1. Pes musí ležet **úplně bez hnutí**, jinak je snímek rozmazaný. Proto se obvykle **sedatuje** (viz *Bolest a sedace*).
+2. **Kyčle**: pes leží na zádech, obě zadní nohy natažené dozadu, rovnoběžně vedle sebe, kolena mírně dovnitř.
+3. **Lokty**: pes leží na boku, vyšetřovaná přední noha je v lokti ohnutá.
+4. Snímkuj **obě strany**.
+
+**Jak snímek číst:**
+- **Kyčel**: hlavice stehenní kosti (kulička na jejím konci) má sedět **hluboko v jamce pánve**. Jamka ji má aspoň z poloviny zakrývat.
+- **Bez dysplazie**: kulička hezky kulatá a hluboko v jamce.
+- **Mírná dysplazie**: kulička trochu vylézá a jamka je mělká.
+- **Těžká dysplazie**: kulička je z velké části mimo jamku, zploštělá a kolem jsou kostní výrůstky (artróza).
+- **Loket**: kosti mají hladké plochy a pravidelnou mezeru kloubu. Výrůstky nebo nerovnosti znamenají dysplazii.
+
+U **vstupní** prohlídky se RTG dělá **vždy**. U pravidelné jen tehdy, když pes kulhá. Jinak zaklikni **Neprovedeno**.
+
+### Páteř
+Prsty přejížděj podél páteře **od krku až k ocasu** a lehce zatlač na každý obratel.
+- **V pořádku**: pes nereaguje.
+- **Nález**: pes se prohne, ucukne, otočí se nebo zakňučí. Ztuhlý krk otestuješ tak, že psovi nabídneš pamlsek u boku. Zdravý pes otočí hlavu až k boku bez problémů.
+
+### Zátěžový test
+Ověřuje, jestli pes **fyzicky vydrží práci**. Dělá se **bez náhubku**, protože pes se ochlazuje dýcháním tlamou.
+1. **V klidu** změř tep a dech.
+2. Psovod s psem **5–10 minut pracuje**: běh, aportování, skoky přes překážku. U obranných psů i zákus do rukávu.
+3. **Hned po skončení** změř tep a dech znovu, pak **po 5 a po 10 minutách**.
+
+Co zakliknout:
+- **Zvládl bez obtíží**: pes pracuje s chutí a do 10 minut má zase klidové hodnoty.
+- **Zvládl s obtížemi**: pes zpomaluje, chce odpočívat a zotavuje se 10–20 minut.
+- **Nezvládl**: pes odmítá pracovat, kulhá, vrávorá nebo zkolabuje, dásně mu zmodrají nebo se zotavuje déle než 20 minut.
+
+**Pozor:** když pes zkolabuje nebo je přehřátý, test **okamžitě ukonči** a ošetři ho (viz *Přehřátí a úpal*). Při teplotě vzduchu nad ~27 °C test nedělej a odlož ho.
+
+## Krok 5 — Laboratoř
+
+### Jak odebrat krev
+Krev se nejsnáz bere z žíly na **přední noze** (vepředu, mezi loktem a tlapkou).
+1. Psovod drží psa a palcem **přimáčkne žílu u lokte**, aby se naplnila a vystoupila.
+2. Místo ostříhej a vydezinfikuj.
+3. Jehlu zaveď **podél žíly** šikmo pod kůži a natáhni krev do zkumavek.
+4. Po vytažení jehly místo minutu tlač tamponem.
+
+**Moč** zachyť do čisté misky, když pes venku čůrá.
+
+### Co vyšetření ukáže
+- **Krevní obraz**: červené krvinky (chudokrevnost), bílé krvinky (infekce, zánět) a krevní destičky (srážení krve).
+- **Biochemie**: jak fungují **játra a ledviny** a hladina cukru.
+- **Moč**: ledviny, močové cesty, cukr v moči.
+
+Přístroj u každé hodnoty ukáže **referenční rozmezí** a hodnoty mimo něj vyznačí. Když je všechno v rozmezí, zaklikni **V normě**. Když něco vybočuje, zaklikni **Odchylky** a napiš to do poznámky. U vstupní prohlídky se dělá **všechno**. U pravidelné podle tvého uvážení.
+
+## Krok 6 — Prevence torze žaludku (gastropexe)
+**Torze žaludku** znamená, že se žaludek v břiše otočí a zaškrtí. Bez operace pes **umírá během hodin**. Nejvíc ohrožená jsou velká plemena s hlubokým hrudníkem: **ovčáci**, dogy a podobně.
+
+**Gastropexe** je malá preventivní operace. Žaludek se přišije ke stěně břicha a už se nemůže otočit.
+- **Provedena**: podle dokladů, nebo je vidět jizva na pravé straně břicha za žebry.
+- **Doporučena**: velký pes s hlubokým hrudníkem, u kterého ještě provedená nebyla. Psovodovi vysvětli proč. Dá se udělat třeba zároveň s kastrací.
+- **Není potřeba**: menší psi s mělkým hrudníkem (např. špringršpaněl).
+
+## Krok 7 — Závěr
+
+### Jak rozhodnout o způsobilosti
+- **Způsobilý**: všechno je v pořádku nebo jsou jen drobnosti (zubní kámen, trochu nadváhy). Povinná očkování jsou platná. Na RTG není dysplazie a zátěžový test pes zvládl.
+- **Způsobilý s omezením**: pes sloužit může, ale něco ho omezuje. Například:
+- **mírná dysplazie** → *Jen lehká zátěž* nebo *Bez zadržení osob*,
+- **zlomený špičák** → *Bez zadržení osob*,
+- **srdeční šelest bez potíží** → *Bez práce v horku*,
+- **první očkování proti vzteklině dnes** → *Po doočkování*.
+- **Dočasně nezpůsobilý**: problém se dá vyléčit a pes se pak vrátí. Například chybějící očkování u nemocného psa, zranění, zánět, pozitivní test na srdeční červy nebo zátěžový test nezvládnutý kvůli špatné kondici.
+- **Nezpůsobilý**: trvalý problém, se kterým pes sloužit nemůže. Například **těžká dysplazie**, vážné onemocnění srdce nebo opakovaně nezvládnutý zátěžový test.
+
+### Omezení
+Zaklikni všechna, která platí. Když žádné, vyber **Bez omezení**.
+
+### Platnost a další prohlídka
+- **12 měsíců**: běžný zdravý pes.
+- **6 měsíců**: starší pes (nad 8 let) nebo pes s omezením.
+- **Do kontroly**: dočasně nezpůsobilý pes. Osvědčení platí jen do příští prohlídky.
+
+**Další prohlídka** je u služebního psa standardně **za 6 měsíců**. Po nemoci nebo doočkování vyber příslušnou možnost.
+
+### Uložení
+Po uložení dostane osvědčení číslo **OSV-rok-pořadí**. Vedení oddělení ho může **zveřejnit odkazem** a poslat psovodovi nebo veliteli K9 jednotky.
+
+## Nejčastější chyby
+- Vyšetřovat psa **bez psovoda** nebo na něj sahat bez jeho svolení.
+- Přejet čtečkou jen krk a prohlásit, že pes **čip nemá**.
+- Zapsat **Způsobilý**, i když **chybí povinná vakcína**.
+- Dělat RTG **bez sedace**. Snímek je rozmazaný a nedá se podle něj rozhodnout.
+- Dělat **zátěžový test v horku** nebo u psa, který už při vyšetření měl horečku.
+- Zapomenout zakliknout v **Nálezech**, co přesně bylo špatně.`,
       },
       {
         title: 'Preventivní prohlídky K9',
