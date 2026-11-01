@@ -29,7 +29,7 @@ test('vánoční výzdoba: výchozí vypnutá, zapíná jen super admin, pak ji 
   await call(ctx, superAdmin, 'POST', '/api/admin/season', { season: '' });
   assert.doesNotMatch(await page(ctx, null, '/'), /data-season/);
   // the public website's visitors aren't logged in: the script and the snowdrift must load for them
-  for (const path of ['/season.js', '/assets/xmas-drift-corner.webp', '/assets/xmas-drift-strip.webp']) {
+  for (const path of ['/season.js', '/assets/xmas-drift-corner.webp', '/assets/xmas-drift-strip.webp', '/assets/xmas-tree.webp', '/assets/xmas-bauble.webp', '/assets/xmas-gifts.webp']) {
     const response = await worker.fetch(new Request(`https://ems.test${path}`), ctx.env, { waitUntil() {} });
     assert.equal(response.status, 200, path);
   }

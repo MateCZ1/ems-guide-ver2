@@ -83,6 +83,18 @@
     /* evening: the wallpaper dims a little so the lights glow (dark looks only) */
     '.xm-dusk{position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(120% 90% at 50% 0,rgba(4,8,20,.15),rgba(4,8,20,.45));opacity:var(--xm-night,0);transition:opacity 4s}',
     ':root[data-look="a"] .xm-dusk{display:none}',
+    /* vánoční stromek v pozadí (za obsahem, stojí v závěji vpravo dole); zdobí se postupně */
+    '.xm-tree{position:fixed;right:5vw;bottom:calc(30px * var(--xm-dk,1));height:min(320px,38vh);aspect-ratio:330/576;z-index:-1;pointer-events:none;transition:opacity 2s}',
+    '.xm-tree-img{position:absolute;inset:0;width:100%;height:100%}',
+    ':root:not([data-look="a"]) .xm-tree-img{filter:brightness(.82) saturate(.9)}',
+    '.xm-orn{position:absolute;width:9%;transform:translate(-50%,-20%) rotate(var(--r,0deg));filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}',
+    '.xm-tl{position:absolute;width:1.6%;aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%);background:#fff3c4;box-shadow:0 0 4px 1px rgba(255,214,120,calc(var(--xm-gm,.85) * .9)),0 0 10px 3px rgba(255,190,90,calc(var(--xm-gm,.85) * .45));animation:xm-twinkle var(--d,2.6s) ease-in-out infinite;animation-delay:var(--o,0s)}',
+    '@keyframes xm-twinkle{0%,100%{opacity:1}50%{opacity:.45}}',
+    '.xm-star{position:absolute;width:15%;left:50%;top:0;transform:translate(-50%,-55%);filter:drop-shadow(0 0 6px rgba(255,210,110,.9)) drop-shadow(0 0 14px rgba(255,190,80,calc(var(--xm-gm,.85) * .7)))}',
+    '.xm-gifts{position:absolute;bottom:-1%;left:60%;width:88%;transform:translateX(-50%)}',
+    'html.g-lite .xm-tl{animation:none}',
+    '@media (prefers-reduced-motion:reduce){.xm-tl{animation:none}}',
+    '@media (max-width:900px){.xm-tree{display:none}}',
     /* adventní věnec: a candle lights up every advent Sunday */
     '.xm-wreath{position:absolute;right:6px;top:50%;width:46px;height:38px;transform:translateY(-50%);pointer-events:none}',
     '.ph-brand .xm-wreath{position:static;transform:none;margin-left:6px;flex:none}',
@@ -670,6 +682,41 @@
     });
   }
 
+  // ---------- vánoční stromek ----------
+  // A spruce (Pixabay photo) fades in from mid-November to the 1st advent Sunday; from 1 December
+  // one ornament a day (24 by Christmas Eve), from St Nicholas' day a string of lights winds round
+  // it, the star goes on top on the 4th advent Sunday, presents appear on Christmas Eve.
+  // Points are where things can hang, measured on the photo (% of its width / height).
+  var TREE = {"w":659,"h":1150,"orn":[[53.1,55.8],[35.8,50.6],[74.1,45.4],[45.8,62.6],[49.5,82.4],[48.6,72.0],[82.2,65.2],[41.3,31.8],[71.3,59.5],[57.7,41.7],[60.4,19.3],[54.0,30.8],[51.3,14.1],[79.5,80.3],[36.7,80.3],[68.6,70.4],[33.1,67.3],[19.4,72.0],[23.1,80.3],[56.8,68.3],[81.3,73.6],[35.8,43.3],[29.4,56.9],[78.6,53.2]],"lights":[[50.5,12.2,1.0],[52.2,12.8,0.95],[55.9,13.5,0.82],[55.6,14.2,0.6],[55.7,14.8,0.33],[57.0,15.5,0.03],[42.5,22.3,-0.02],[40.7,23.0,0.28],[42.3,23.7,0.56],[42.8,24.3,0.78],[44.1,25.0,0.93],[48.8,25.6,1.0],[53.5,26.3,0.97],[56.6,27.0,0.85],[59.6,27.6,0.65],[65.4,28.3,0.39],[61.1,29.0,0.09],[39.7,35.8,-0.08],[36.3,36.5,0.23],[37.6,37.1,0.51],[41.6,37.8,0.75],[43.2,38.5,0.91],[49.2,39.1,0.99],[55.4,39.8,0.98],[59.2,40.5,0.88],[63.8,41.1,0.69],[64.9,41.8,0.44],[68.0,42.5,0.14],[29.3,49.3,-0.13],[26.8,49.9,0.17],[31.2,50.6,0.46],[35.2,51.3,0.71],[40.9,51.9,0.89],[48.0,52.6,0.99],[54.1,53.3,0.99],[60.1,53.9,0.9],[65.7,54.6,0.73],[76.1,55.3,0.49],[77.7,55.9,0.2],[78.7,56.6,-0.11],[18.5,63.4,0.12],[21.6,64.1,0.41],[25.9,64.7,0.67],[35.3,65.4,0.86],[43.3,66.1,0.98],[53.9,66.7,1.0],[63.7,67.4,0.92],[72.2,68.1,0.77],[79.8,68.7,0.53],[83.3,69.4,0.25],[82.4,70.1,-0.05],[25.3,76.9,0.06],[27.2,77.6,0.36],[27.9,78.2,0.63],[31.1,78.9,0.83],[38.6,79.6,0.96],[52.1,80.2,1.0],[63.6,80.9,0.94],[74.5,81.5,0.8],[82.9,82.2,0.58]],"top":[50.2,0.3]};
+  function tree() {
+    if (document.querySelector('.xm-tree')) return; // (also .xm-tree-front, the presents)
+    var eve = new Date(YEAR, 11, 24), fourth = new Date(YEAR, 11, 24 - eve.getDay()), first = new Date(fourth.getTime() - 21 * 86400000);
+    var t = NOW.getTime(), from = new Date(YEAR, 10, 15).getTime();
+    var show = Math.max(0, Math.min(1, (t - from) / (first.getTime() - from)));
+    if (show <= 0) return;
+    var decDay = NOW.getMonth() === 11 ? NOW.getDate() : NOW.getMonth() === 0 ? 31 : 0;
+    var ornaments = Math.min(24, decDay);
+    var lights = Math.round(TREE.lights.length * Math.max(0, Math.min(1, (decDay - 5) / 19)));
+    var star = t >= fourth.getTime();
+    var gifts = decDay >= 24;
+    var tints = ['', 'hue-rotate(-38deg) saturate(1.5) brightness(.95)', 'saturate(0) brightness(1.25)', '', 'hue-rotate(-38deg) saturate(1.5) brightness(.95)', 'hue-rotate(175deg) saturate(.9)'];
+    var html = '<div class="xm-tree" aria-hidden="true" style="opacity:' + show.toFixed(2) + '"><img class="xm-tree-img" src="/assets/xmas-tree.webp" alt="">';
+    // lights come on spread over the whole tree, not from the top down
+    TREE.lights.filter(function (l, i) { return ((i * 0.6180339887) % 1) < lights / TREE.lights.length; }).forEach(function (l, i) {
+      html += '<span class="xm-tl" style="left:' + l[0] + '%;top:' + l[1] + '%;opacity:' + (0.55 + l[2] * 0.45).toFixed(2) + ';--d:' + (2.2 + (i % 5) * 0.35).toFixed(2) + 's;--o:-' + ((i * 0.53) % 3).toFixed(2) + 's"></span>';
+    });
+    TREE.orn.slice(0, ornaments).forEach(function (o, i) {
+      var tint = tints[i % tints.length];
+      html += '<img class="xm-orn" src="/assets/xmas-bauble.webp" alt="" style="left:' + o[0] + '%;top:' + o[1] + '%;--r:' + (((i * 37) % 21) - 10) + 'deg;width:' + (7.5 + (i % 3) * 1.5) + '%' + (tint ? ';filter:' + tint + ' drop-shadow(0 1px 1px rgba(0,0,0,.35))' : '') + '">';
+    });
+    if (star) html += '<svg class="xm-star" viewBox="-12 -12 24 24"><defs><radialGradient id="xmStarG" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#fff8d6"/><stop offset=".5" stop-color="#ffd257"/><stop offset="1" stop-color="#c98a12"/></radialGradient></defs><path d="M0 -11 L3 -3.6 L10.9 -3.4 L4.7 1.4 L6.8 9 L0 4.6 L-6.8 9 L-4.7 1.4 L-10.9 -3.4 L-3 -3.6 Z" fill="url(#xmStarG)" stroke="#b9780c" stroke-width=".5" stroke-linejoin="round"/></svg>';
+    html += '</div>';
+    // the tree goes behind the snowdrift (it hides the foot of the trunk), the presents in front of it
+    var drift = document.querySelector('.xm-drift');
+    if (drift) drift.insertAdjacentHTML('beforebegin', html); else document.body.insertAdjacentHTML('beforeend', html);
+    if (gifts) document.body.insertAdjacentHTML('beforeend', '<div class="xm-tree xm-tree-front" aria-hidden="true"><img class="xm-gifts" src="/assets/xmas-gifts.webp" alt=""></div>');
+  }
+
   // ---------- atmosphere: how far into the season, and day or night ----------
   function atmosphere() {
     root.style.setProperty('--xm-fk', (0.6 + PROGRESS * 0.6).toFixed(3));  // frost reaches further into the tiles
@@ -695,6 +742,7 @@
     lights();
     snow();
     drift();
+    tree();
     hats();
     wreath();
     frost();
