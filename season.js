@@ -823,6 +823,8 @@
     setTimeout(function () { clearInterval(trail); el.remove(); flying = false; }, t * 1000 + 200);
   }
   function santa() {
+    // he flies from 1 December (until the decorations are switched off)
+    if (!(NOW.getMonth() === 11 || NOW.getMonth() === 0)) return;
     // now and then: the first flight after a minute or two, then every 3–6 minutes
     var next = function (ms) { setTimeout(function () { flySanta(); next((180 + Math.random() * 180) * 1000); }, ms); };
     var soon = false;
