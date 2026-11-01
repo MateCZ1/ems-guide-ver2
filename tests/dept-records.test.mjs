@@ -140,3 +140,30 @@ test('prémii za druh záznamu nastavuje jen super admin; autor ji dostane ve v�
   await call(ctx, sup, 'POST', '/api/admin/duty/exclude', { kind: 'dept', id: review[0].id, excluded: true, note: 'test' });
   assert.equal((await call(ctx, sup, 'GET', '/api/admin/duty')).body.rows.find((r) => r.discordId === '2')?.deptAmount || 0, 0);
 });
+
+test('klikací pole: dlaždice (jedna / více možností) a nadpisy částí', async () => {
+  const ctx = makeEnv();
+  const carla = await login(ctx, '3', READER);
+  const created = await call(ctx, carla, 'POST', '/api/dept-records/types', {
+    departmentId: 'kardiotest', name: 'Vyšetření', prefix: 'vys', subjectLabel: 'Pacient',
+    fields: [
+      { type: 'heading', label: 'Stav', required: true },
+      { type: 'tiles', label: 'Důvod', options: ['Úraz', 'Nemoc'], required: true },
+      { type: 'multi', label: 'Nálezy', options: ['Rána', 'Krvácení', 'Zlomenina'] },
+      { type: 'yesno', label: 'K9' },
+      { type: 'heading', label: 'Závěr' },
+      { type: 'textarea', label: 'Doporučení' },
+    ],
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const type = (await call(ctx, carla, 'GET', '/api/dept-records?departmentId=kardiotest')).body.types[0];
+  const [head, reason, findings, k9] = type.fields;
+  assert.equal(head.required, false, 'nadpis není povinný');
+  assert.equal((await call(ctx, carla, 'POST', '/api/dept-records', { typeId: type.id, subjectName: 'Rex', values: { [reason.id]: 'Jiné' } })).body.error, 'Vyplň „Důvod“.', 'jen nabídnuté dlaždice');
+  const saved = await call(ctx, carla, 'POST', '/api/dept-records', { typeId: type.id, subjectName: 'Rex', values: { [head.id]: 'x', [reason.id]: 'Úraz', [findings.id]: ['Zlomenina', 'Rána', 'Podvrh'], [k9.id]: 'ano' } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const detail = (await call(ctx, carla, 'GET', `/api/dept-records/detail?id=${saved.body.id}`)).body;
+  assert.deepEqual(detail.record.values[findings.id], ['Rána', 'Zlomenina'], 'v pořadí formuláře, bez neznámých');
+  assert.equal(detail.record.values[head.id], undefined, 'nadpis nemá hodnotu');
+  assert.match(detail.html, /I\. STAV[\s\S]*Rána, Zlomenina[\s\S]*Ano[\s\S]*II\. ZÁVĚR[\s\S]*Doporučení/);
+});

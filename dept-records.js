@@ -11,7 +11,9 @@
 //     author, counted in the bonus calculation like call reports (duty.js).
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
-const FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec' };
+// tiles / multi: options picked by clicking (one / several); heading: splits the form and the sheet into parts
+const FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', heading: 'Nadpis části' };
+const OPTION_TYPES = ['choice', 'tiles', 'multi'];
 const VISIBILITY = ['department', 'author'];
 const PRICE_MODES = ['off', 'optional', 'required'];
 const MAX_FIELDS = 40;
@@ -38,11 +40,11 @@ export function createDeptRecords(h) {
       let id = /^[a-z0-9]{4,12}$/.test(String(f.id || '')) ? String(f.id) : randomHex(4);
       while (seen.has(id)) id = randomHex(4);
       seen.add(id);
-      const field = { id, type: f.type, label, required: f.required === true };
+      const field = { id, type: f.type, label, required: f.type !== 'heading' && f.required === true };
       const help = line(f.help, 160);
       if (help) field.help = help;
-      if (f.type === 'choice') {
-        field.options = [...new Set((Array.isArray(f.options) ? f.options : String(f.options || '').split('\n')).map((o) => line(o, 60)).filter(Boolean))].slice(0, 20);
+      if (OPTION_TYPES.includes(f.type)) {
+        field.options = [...new Set((Array.isArray(f.options) ? f.options : String(f.options || '').split('\n')).map((o) => line(o, 60)).filter(Boolean))].slice(0, f.type === 'choice' ? 20 : 30);
         if (!field.options.length) return null;
       }
       return field;
@@ -89,7 +91,9 @@ export function createDeptRecords(h) {
       let value = '';
       if (f.type === 'text') value = line(v, 300);
       else if (f.type === 'textarea') value = text(v, 6000);
-      else if (f.type === 'choice') value = f.options.includes(String(v ?? '')) ? String(v) : '';
+      else if (f.type === 'choice' || f.type === 'tiles') value = f.options.includes(String(v ?? '')) ? String(v) : '';
+      else if (f.type === 'multi') { const picked = (Array.isArray(v) ? v : []).map(String).filter((o) => f.options.includes(o)); value = picked.length ? f.options.filter((o) => picked.includes(o)) : ''; }
+      else if (f.type === 'heading') continue;
       else if (f.type === 'date') value = YMD_RE.test(String(v || '')) ? String(v) : '';
       else if (f.type === 'yesno') value = ['ano', 'ne'].includes(v) ? v : '';
       else if (f.type === 'number') value = /^-?\d{1,12}([.,]\d{1,4})?$/.test(String(v ?? '').trim()) ? String(v).trim().replace(',', '.') : '';
@@ -108,6 +112,8 @@ export function createDeptRecords(h) {
     if (!v) return empty('Neuvedeno');
     if (f.type === 'date') return esc(day(v));
     if (f.type === 'person') return `${v.callsign ? `<b>${esc(v.callsign)}</b> ` : ''}${esc(v.name)}`;
+    if (Array.isArray(v)) return esc(v.join(', '));
+    if (f.type === 'yesno') return v === 'ano' ? 'Ano' : 'Ne';
     return esc(v);
   };
   const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
@@ -128,8 +134,17 @@ export function createDeptRecords(h) {
     let grid = [];
     const flush = () => { if (grid.length) parts.push(`<dl class="mr-head drec-grid">${grid.join('')}</dl>`); grid = []; };
     let n = 0;
+    let inPart = false; // after a heading, long texts belong to that part
     for (const f of fields) {
-      if (f.type === 'textarea') {
+      if (f.type === 'heading') {
+        flush();
+        parts.push(`<section class="ct-art"><h2>${ROMAN[n] || n + 1}. ${esc(f.label.toLocaleUpperCase('cs'))}</h2></section>`);
+        n += 1;
+        inPart = true;
+      } else if (f.type === 'textarea' && inPart) {
+        flush();
+        parts.push(`<div class="mr-item mr-block drec-sub"><h3>${esc(f.label)}</h3>${values[f.id] ? paragraphs(values[f.id]) : `<p>${empty('Neuvedeno')}</p>`}</div>`);
+      } else if (f.type === 'textarea') {
         flush();
         parts.push(`<section class="ct-art"><h2>${ROMAN[n] || n + 1}. ${esc(f.label.toLocaleUpperCase('cs'))}</h2><div class="mr-item mr-block">${values[f.id] ? paragraphs(values[f.id]) : `<p>${empty('Neuvedeno')}</p>`}</div></section>`);
         n += 1;
@@ -174,7 +189,7 @@ export function createDeptRecords(h) {
     };
   }
   const departmentName = async (env, id) => (await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(id).first())?.name || '';
-  const searchText = (subject, values, fields, author) => h.foldText([subject, author.name, author.callsign, ...fields.filter((f) => ['text', 'choice'].includes(f.type)).map((f) => values[f.id] || ''), ...fields.filter((f) => f.type === 'person').map((f) => values[f.id]?.name || '')].join(' ')).slice(0, 2000);
+  const searchText = (subject, values, fields, author) => h.foldText([subject, author.name, author.callsign, ...fields.filter((f) => ['text', 'choice', 'tiles', 'multi'].includes(f.type)).map((f) => [].concat(values[f.id] || '').join(' ')), ...fields.filter((f) => f.type === 'person').map((f) => values[f.id]?.name || '')].join(' ')).slice(0, 2000);
 
   // the price from the dialog → priced lines from the price list (server prices); never an agency
   async function readPrice(env, type, raw, strict, previous = null) {

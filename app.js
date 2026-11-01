@@ -13439,7 +13439,8 @@
   // Members write them in "Záznamy"; the Chief (or a deputy with the right)
   // designs the kinds in Správa → Druhy záznamů. A record is internal unless
   // the department's leaders publish it on a link (/dokument/…).
-  const DREC_FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec' };
+  const DREC_FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', heading: 'Nadpis části' };
+  const DREC_OPTION_TYPES = ['choice', 'tiles', 'multi'];
   const DREC_PRICE = { off: 'Bez ceny', optional: 'Cenu jde zaznamenat (nepovinně)', required: 'Cena je povinná' };
   const drecFilter = { departmentId: '', q: '', typeId: '', mine: false };
   let drecData = null;
@@ -13506,14 +13507,26 @@
     const id = `drecf-${f.id}`;
     const attrs = `id="${id}" data-drec-field="${escapeHtml(f.id)}"`;
     let input;
+    // clickable options (like the call report): tiles, several tiles, or a row of buttons
+    const picker = (options, picked, multi, kind) => {
+      const chosen = new Set([].concat(picked || []));
+      const hidden = `<input type="hidden" ${attrs} value="${escapeHtml(multi ? JSON.stringify([...chosen]) : (picked || ''))}"${multi ? ' data-drec-multi' : ''}>`;
+      const buttons = options.map(([key, label]) => `<button type="button" class="${kind === 'seg' ? 'cr-opt' : 'cr-tile'}" data-drec-pick="${escapeHtml(key)}" aria-pressed="${chosen.has(key)}">${escapeHtml(label)}</button>`).join('');
+      return `${hidden}<div class="${kind === 'seg' ? 'cr-seg' : 'cr-tiles'} drec-picker" data-drec-for="${escapeHtml(f.id)}"${multi ? ' data-multi' : ''}>${buttons}</div>`;
+    };
+    if (f.type === 'heading') return '';
     if (f.type === 'textarea') input = `<textarea ${attrs} rows="6" maxlength="6000">${escapeHtml(value || '')}</textarea>`;
+    else if (f.type === 'tiles' || f.type === 'multi') input = picker((f.options || []).map((o) => [o, o]), value, f.type === 'multi', 'tiles');
+    else if (f.type === 'choice' && (f.options || []).length <= 8) input = picker((f.options || []).map((o) => [o, o]), value, false, 'seg');
     else if (f.type === 'choice') input = `<select ${attrs}><option value="">— vyber —</option>${(f.options || []).map((option) => `<option${option === value ? ' selected' : ''}>${escapeHtml(option)}</option>`).join('')}</select>`;
-    else if (f.type === 'yesno') input = `<select ${attrs}><option value="">— vyber —</option><option value="ano"${value === 'ano' ? ' selected' : ''}>Ano</option><option value="ne"${value === 'ne' ? ' selected' : ''}>Ne</option></select>`;
+    else if (f.type === 'yesno') input = picker([['ano', 'Ano'], ['ne', 'Ne']], value, false, 'seg');
     else if (f.type === 'date') input = `<input type="date" ${attrs} value="${escapeHtml(value || '')}">`;
     else if (f.type === 'number') input = `<input type="text" inputmode="decimal" ${attrs} maxlength="20" value="${escapeHtml(value || '')}">`;
     else if (f.type === 'person') input = `<select ${attrs}><option value="">— vyber ze zaměstnanců —</option>${staff.map((person) => `<option value="${escapeHtml(person.id)}"${person.id === value?.id ? ' selected' : ''}>${escapeHtml(person.name)}${person.callsign ? ` (${escapeHtml(person.callsign)})` : ''}</option>`).join('')}</select>`;
     else input = `<input type="text" ${attrs} maxlength="300" value="${escapeHtml(value || '')}">`;
-    return `<label class="mr-f${f.type === 'textarea' ? ' wide' : ''}"><span class="mr-flabel">${escapeHtml(f.label)}${f.required ? ' <span class="mr-req">*</span>' : ''}</span>${input}${f.help ? `<small class="drec-help">${escapeHtml(f.help)}</small>` : ''}</label>`;
+    const clickable = input.includes('drec-picker');
+    const tag = clickable ? 'div' : 'label'; // a label around buttons would click the first one
+    return `<${tag} class="mr-f${f.type === 'textarea' || f.type === 'tiles' || f.type === 'multi' ? ' wide' : ''}"><span class="mr-flabel">${escapeHtml(f.label)}${f.required ? ' <span class="mr-req">*</span>' : ''}</span>${input}${f.help ? `<small class="drec-help">${escapeHtml(f.help)}</small>` : ''}</${tag}>`;
   }
 
   async function drecForm(body, { typeId, editId }) {
@@ -13542,10 +13555,10 @@
       <div class="ct-layout mr-layout">
         <form class="ct-form" id="drecForm" onsubmit="return false">
           <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.authorName)})` : `<b>${escapeHtml(type.name)}</b> — vystavíš ho pod svým jménem a podpisem.`}</span></div>
-          <fieldset><legend>${escapeHtml(type.name)}</legend>
+          <fieldset><legend>${escapeHtml(fields[0]?.type === 'heading' ? fields[0].label : type.name)}</legend>
             <div class="mr-field-grid">
               ${type.subjectLabel ? `<label class="mr-f wide"><span class="mr-flabel">${escapeHtml(type.subjectLabel)} <span class="mr-req">*</span></span><input id="drecSubject" maxlength="80" value="${escapeHtml(existing?.subjectName || '')}" placeholder="Jméno a příjmení"></label>` : ''}
-              ${fields.map((f) => drecFieldInput(f, values[f.id], data.staff)).join('')}
+              ${fields.map((f, i) => (f.type === 'heading' ? (i === 0 ? '' : `</div></fieldset><fieldset><legend>${escapeHtml(f.label)}</legend><div class="mr-field-grid">`) : drecFieldInput(f, values[f.id], data.staff))).join('')}
             </div>
           </fieldset>
           ${priced ? `<fieldset><legend>Cena ${type.priceMode === 'required' ? '<span class="mr-req">*</span>' : '<small>(nepovinné)</small>'}</legend><div id="drecPrice"></div></fieldset>` : ''}
@@ -13560,7 +13573,7 @@
     const read = () => ({
       id: existing?.id || undefined, typeId: type.id,
       subjectName: $('#drecSubject')?.value || '',
-      values: Object.fromEntries($$('[data-drec-field]', form).map((field) => [field.dataset.drecField, field.value])),
+      values: Object.fromEntries($$('[data-drec-field]', form).map((field) => [field.dataset.drecField, field.hasAttribute('data-drec-multi') ? JSON.parse(field.value || '[]') : field.value])),
       price: price ? { items: price.items.map((item) => ({ id: item.id, qty: item.qty })) } : null,
     });
     let timer = null;
@@ -13587,6 +13600,23 @@
       });
       drawPrice();
     }
+    // clicking an option: one of a kind (click again to clear), or several
+    form.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-drec-pick]');
+      if (!button) return;
+      const box = button.closest('.drec-picker');
+      const hidden = $(`[data-drec-field="${CSS.escape(box.dataset.drecFor)}"]`, form);
+      if (box.hasAttribute('data-multi')) {
+        button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        hidden.value = JSON.stringify($$('[data-drec-pick][aria-pressed="true"]', box).map((b) => b.dataset.drecPick));
+      } else {
+        const on = button.getAttribute('aria-pressed') !== 'true';
+        $$('[data-drec-pick]', box).forEach((b) => b.setAttribute('aria-pressed', 'false'));
+        button.setAttribute('aria-pressed', String(on));
+        hidden.value = on ? button.dataset.drecPick : '';
+      }
+      preview();
+    });
     form.addEventListener('input', preview);
     form.addEventListener('change', preview);
     preview();
@@ -13732,7 +13762,7 @@
         <select class="drec-ftype" aria-label="Druh pole">${Object.entries(DREC_FIELD_TYPES).map(([key, label]) => `<option value="${key}"${f.type === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
         <label class="pw-check"><input type="checkbox" class="drec-freq"${f.required ? ' checked' : ''}> povinné</label>
       </div>
-      <textarea class="drec-fopts" rows="3" placeholder="Možnosti — každá na nový řádek (např. Způsobilý / Nezpůsobilý)"${f.type === 'choice' ? '' : ' hidden'}>${escapeHtml((f.options || []).join('\n'))}</textarea>
+      <textarea class="drec-fopts" rows="3" placeholder="Možnosti — každá na nový řádek (např. Způsobilý / Nezpůsobilý)"${DREC_OPTION_TYPES.includes(f.type) ? '' : ' hidden'}>${escapeHtml((f.options || []).join('\n'))}</textarea>
       <input class="drec-fhelp" maxlength="160" value="${escapeHtml(f.help || '')}" placeholder="Nápověda pro autora (nepovinné)" aria-label="Nápověda">
       <div class="drec-field-tools">
         <button type="button" class="btn ghost small" data-move="-1" aria-label="Posunout výš"${i === 0 ? ' disabled' : ''}>↑</button>
@@ -13749,7 +13779,7 @@
     const draw = () => { list.innerHTML = t.fields.map(fieldRow).join(''); };
     draw();
     list.addEventListener('change', (event) => {
-      if (event.target.classList.contains('drec-ftype')) $('.drec-fopts', event.target.closest('.drec-field')).hidden = event.target.value !== 'choice';
+      if (event.target.classList.contains('drec-ftype')) $('.drec-fopts', event.target.closest('.drec-field')).hidden = !DREC_OPTION_TYPES.includes(event.target.value);
     });
     list.addEventListener('click', (event) => {
       const button = event.target.closest('button');
