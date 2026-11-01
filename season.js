@@ -9,6 +9,30 @@
   var root = document.documentElement;
   // the light look (A): white snow and frost would vanish on it, so they turn icy blue there
   var LIGHT = root.dataset.look === 'a';
+
+  // ---------- the calendar: winter builds up towards Christmas ----------
+  // (sessionStorage 'xm-now' lets a preview pretend another date; nobody else sets it)
+  var NOW = (function () { try { var v = sessionStorage.getItem('xm-now'); if (v) return new Date(v); } catch (e) { /* storage blocked */ } return new Date(); })();
+  var YEAR = NOW.getMonth() === 0 ? NOW.getFullYear() - 1 : NOW.getFullYear(); // early January still belongs to last year's Christmas
+  var day = function (m, d) { return new Date(YEAR, m, d).getTime(); };
+  // 0 on 1 November → 1 on Christmas Eve (stays 1 until the decorations are switched off)
+  var PROGRESS = Math.max(0, Math.min(1, (NOW.getTime() - day(10, 1)) / (day(11, 24) - day(10, 1))));
+  // advent Sundays: the 4th is the Sunday on or before 24 December, the others a week apart
+  var ADVENT = (function () {
+    var eve = new Date(YEAR, 11, 24), fourth = new Date(YEAR, 11, 24 - eve.getDay());
+    var lit = 0;
+    for (var k = 3; k >= 0; k--) if (NOW.getTime() >= fourth.getTime() - k * 7 * 86400000) lit++;
+    return lit;
+  })();
+  // 0 by day → 1 by night (Prague: dark from about 16:30 to 7:00 in winter), with a dusk and a dawn
+  function nightFactor() {
+    var t = new Date();
+    try { var v = sessionStorage.getItem('xm-now'); if (v) t = new Date(v); } catch (e) { /* storage blocked */ }
+    var parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Prague', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(t);
+    var h = Number(parts.find(function (p) { return p.type === 'hour'; }).value) + Number(parts.find(function (p) { return p.type === 'minute'; }).value) / 60;
+    var ramp = function (x, a, b) { return Math.max(0, Math.min(1, (x - a) / (b - a))); };
+    return h < 12 ? 1 - ramp(h, 6.5, 8) : ramp(h, 15.5, 17);
+  }
   root.classList.add('season-xmas');
 
   var css = [
@@ -27,7 +51,9 @@
     '.xm-glow{opacity:.85;animation:xm-glow var(--xm-d,3.2s) ease-in-out infinite;animation-delay:var(--xm-o,0s)}',
     '.xm-lit{animation:xm-lit var(--xm-d,3.2s) ease-in-out infinite;animation-delay:var(--xm-o,0s)}',
     '@keyframes xm-lit{0%,38%{opacity:1}50%,88%{opacity:.18}100%{opacity:1}}',
-    '@keyframes xm-glow{0%,38%{opacity:.85}50%,88%{opacity:0}100%{opacity:.85}}',
+    '@keyframes xm-glow{0%,38%{opacity:var(--xm-gm,.85)}50%,88%{opacity:0}100%{opacity:var(--xm-gm,.85)}}',
+    /* a bulb not switched on yet (more of them light up as Christmas gets closer) */
+    '.xm-off .xm-lit,.xm-off .xm-glow{animation:none;opacity:0}',
     'html.g-lite .xm-lit,html.g-lite .xm-glow{animation:none}',
     '@media (prefers-reduced-motion:reduce){.xm-lit,.xm-glow{animation:none}}',
     /* čepice na logu: lem sedí na levém rameni štítu, špička přepadá doprava */
@@ -39,20 +65,33 @@
     '.xm-ice{position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;overflow:hidden;box-shadow:inset 0 0 14px rgba(var(--xm-ice-rgb),.18),inset 0 1px 0 rgba(var(--xm-ice-rgb),.35)}',
     '.xm-ice::before,.xm-ice::after{content:"";position:absolute;inset:0;pointer-events:none}',
     /* kapradiny: levý horní roh výrazně, pravý dolní slaběji (otočená kopie) */
-    '.xm-ice::before{background:var(--xm-fern) 0 0/min(250px,55%) auto no-repeat,var(--xm-fern2) 100% 100%/min(170px,38%) auto no-repeat;opacity:var(--xm-fern-o,.95)}',
+    '.xm-ice::before{background:var(--xm-fern) 0 0/calc(min(250px,55%) * var(--xm-fk,1)) auto no-repeat,var(--xm-fern2) 100% 100%/calc(min(170px,38%) * var(--xm-fk,1)) auto no-repeat;opacity:var(--xm-fern-o,.95)}',
     /* ledové zrno, vidět jen u okrajů */
     '.xm-ice::after{background:var(--xm-grain) 0 0/180px 180px;opacity:var(--xm-grain-o,.5);-webkit-mask:radial-gradient(130% 100% at 0 0,#000 0,transparent 42%),radial-gradient(100% 90% at 100% 100%,#000 0,transparent 32%),linear-gradient(#000,transparent 12%);mask:radial-gradient(130% 100% at 0 0,#000 0,transparent 42%),radial-gradient(100% 90% at 100% 100%,#000 0,transparent 32%),linear-gradient(#000,transparent 12%)}',
     ':root{--xm-ice-rgb:225,240,255}',
     ':root[data-look="a"]{--xm-ice-rgb:90,135,190;--xm-fern-o:1;--xm-grain-o:.8}',
     /* závěj sněhu dole v okně: za obsahem, hned nad tapetou — jako sníh venku za sklem */
+    /* the drift grows towards Christmas (--xm-dk: 0.5 in early November → 1 on Christmas Eve) */
     '.xm-drift{position:fixed;left:0;right:0;bottom:0;height:150px;z-index:-1;pointer-events:none;overflow:hidden}',
-    '.xm-drift-strip{position:absolute;left:0;right:0;bottom:0;height:55px;background:url("/assets/xmas-drift-strip.webp") 0 100%/auto 55px repeat-x}',
-    '.xm-drift-c{position:absolute;bottom:0;height:150px;width:auto;max-width:none}',
+    '.xm-drift-strip{position:absolute;left:0;right:0;bottom:0;height:calc(55px * var(--xm-dk,1));background:url("/assets/xmas-drift-strip.webp") 0 100%/auto calc(55px * var(--xm-dk,1)) repeat-x}',
+    '.xm-drift-c{position:absolute;bottom:0;height:calc(150px * var(--xm-dk,1));width:auto;max-width:none}',
     '.xm-drift .xm-l{left:-4px}',
     '.xm-drift .xm-r{right:-4px;transform:scaleX(-1)}',
     /* the photo is daylight snow: at night (dark looks) a little dimmer and bluer */
     ':root:not([data-look="a"]) .xm-drift{filter:brightness(.8) saturate(.95)}',
-    '@media (max-width:640px){.xm-drift{height:96px}.xm-drift-c{height:96px}.xm-drift-strip{height:36px;background-size:auto 36px}}',
+    '@media (max-width:640px){.xm-drift{height:96px}.xm-drift-c{height:calc(96px * var(--xm-dk,1))}.xm-drift-strip{height:calc(36px * var(--xm-dk,1));background-size:auto calc(36px * var(--xm-dk,1))}}',
+    /* evening: the wallpaper dims a little so the lights glow (dark looks only) */
+    '.xm-dusk{position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(120% 90% at 50% 0,rgba(4,8,20,.15),rgba(4,8,20,.45));opacity:var(--xm-night,0);transition:opacity 4s}',
+    ':root[data-look="a"] .xm-dusk{display:none}',
+    /* adventní věnec: a candle lights up every advent Sunday */
+    '.xm-wreath{position:absolute;right:6px;top:50%;width:46px;height:38px;transform:translateY(-50%);pointer-events:none}',
+    '.ph-brand .xm-wreath{position:static;transform:none;margin-left:6px;flex:none}',
+    '.xm-flame{transform-box:fill-box;transform-origin:50% 100%;animation:xm-flicker 1.6s ease-in-out infinite alternate}',
+    '.xm-flame-glow{animation:xm-flicker-glow 1.6s ease-in-out infinite alternate}',
+    '@keyframes xm-flicker{0%{transform:scale(1,1) rotate(-2deg)}35%{transform:scale(.92,1.08) rotate(2deg)}70%{transform:scale(1.05,.94) rotate(-1deg)}100%{transform:scale(.96,1.04) rotate(1.5deg)}}',
+    '@keyframes xm-flicker-glow{0%{opacity:.75}50%{opacity:1}100%{opacity:.82}}',
+    'html.g-lite .xm-flame,html.g-lite .xm-flame-glow{animation:none}',
+    '@media (prefers-reduced-motion:reduce){.xm-flame,.xm-flame-glow{animation:none}}',
     /* rampouchy pod spodní hranou, občas z nich skane kapka */
     '.xm-icicles{position:absolute;pointer-events:none;z-index:3}',
     '.xm-icicles svg{display:block;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 1px 1.5px rgba(10,30,60,.25))}',
@@ -117,7 +156,10 @@
     var span = small ? 120 : Math.max(170, Math.min(230, W / 7));
     var swags = Math.max(2, Math.round(W / span));
     span = W / swags;
-    var sag = small ? 12 : 16, top = -1, perSwag = small ? 3 : 4;
+    // early November: 2 bulbs a swag, by Christmas Eve 6 (on a phone 2 → 4); a share of them
+    // only lights up as Christmas gets closer (half in November, all of them from mid-December)
+    var sag = small ? 12 : 16, top = -1, perSwag = Math.round(small ? 2 + PROGRESS * 2 : 2 + PROGRESS * 4);
+    var litShare = Math.min(1, 0.5 + PROGRESS * 0.65);
     var defs = '<defs><filter id="xmBlur" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="3.2"/></filter>'
       + COLORS.map(function (c, i) { return '<radialGradient id="xmGlass' + i + '" cx=".38" cy=".3" r=".75"><stop offset="0" stop-color="' + c[1] + '"/><stop offset=".45" stop-color="' + c[0] + '"/><stop offset="1" stop-color="' + c[2] + '"/></radialGradient>'; }).join('') + '</defs>';
     var wire = '', wire2 = '', hooks = '', bulbs = '', n = 0;
@@ -138,9 +180,10 @@
         var group = n % 3;
         var dur = '3.2';
         var offset = (-(group * 3.2 / 3) - Math.random() * 0.2).toFixed(2);
-        BULBS.push({ x: px, y: py, color: COLORS[c][0], group: group });
+        if (((n * 0.6180339887) % 1) <= litShare) BULBS.push({ x: px, y: py, color: COLORS[c][0], group: group });
         var s1 = small ? 0.82 : 1;
-        bulbs += '<g transform="translate(' + px.toFixed(1) + ' ' + py.toFixed(1) + ') rotate(' + angle.toFixed(1) + ') scale(' + s1 + ')" style="--xm-d:' + dur + 's;--xm-o:' + offset + 's">'
+        var off = ((n * 0.6180339887) % 1) > litShare; // spread evenly along the string
+        bulbs += '<g' + (off ? ' class="xm-off"' : '') + ' transform="translate(' + px.toFixed(1) + ' ' + py.toFixed(1) + ') rotate(' + angle.toFixed(1) + ') scale(' + s1 + ')" style="--xm-d:' + dur + 's;--xm-o:' + offset + 's">'
           + '<circle class="xm-glow" cx="0" cy="13" r="9" fill="' + COLORS[c][0] + '" filter="url(#xmBlur)"/>'
           + '<path d="M0 4.5 C4.6 4.5 5.4 9 5 12.5 C4.6 16 2.6 19.5 0 19.5 C-2.6 19.5 -4.6 16 -5 12.5 C-5.4 9 -4.6 4.5 0 4.5 Z" fill="' + COLORS[c][2] + '"/>'
           + '<path class="xm-lit" d="M0 4.5 C4.6 4.5 5.4 9 5 12.5 C4.6 16 2.6 19.5 0 19.5 C-2.6 19.5 -4.6 16 -5 12.5 C-5.4 9 -4.6 4.5 0 4.5 Z" fill="url(#xmGlass' + c + ')"/>'
@@ -196,7 +239,7 @@
       W = innerWidth; H = innerHeight;
       canvas.width = W * dpr; canvas.height = H * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      var want = Math.round(Math.min(90, W / 18));
+      var want = Math.round(Math.min(90, W / 18) * (0.35 + PROGRESS * 0.75)); // light in November, heavier by Christmas
       while (flakes.length < want) flakes.push(flake(true));
       flakes.length = want;
     }
@@ -586,16 +629,74 @@
       + '<img class="xm-drift-c xm-l" src="/assets/xmas-drift-corner.webp" alt=""><img class="xm-drift-c xm-r" src="/assets/xmas-drift-corner.webp" alt=""></div>');
   }
 
+  // ---------- adventní věnec ----------
+  // a fir ring with berries and four candles; one more burns every advent Sunday
+  function wreathSvg(lit) {
+    var out = '<svg class="xm-wreath" viewBox="0 0 46 38" aria-hidden="true"><defs>'
+      + '<radialGradient id="xmFlameG" cx=".5" cy=".7" r=".6"><stop offset="0" stop-color="#fff7d1"/><stop offset=".45" stop-color="#ffc24a"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></radialGradient>'
+      + '<radialGradient id="xmHaloG"><stop offset="0" stop-color="#ffb84d" stop-opacity=".55"/><stop offset="1" stop-color="#ffb84d" stop-opacity="0"/></radialGradient>'
+      + '<linearGradient id="xmCandleG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8f1020"/><stop offset=".45" stop-color="#d42a3c"/><stop offset="1" stop-color="#7a0d1b"/></linearGradient></defs>';
+    // the fir ring (seen a little from above): needles as short strokes round an ellipse
+    var needles = '';
+    for (var i = 0; i < 70; i++) {
+      var a = i / 70 * Math.PI * 2, rx = 18 + Math.sin(i * 1.7) * 1.2, ry = 6.5 + Math.cos(i * 2.3) * 0.8;
+      var x = 23 + Math.cos(a) * rx, y = 29 + Math.sin(a) * ry, d = a + Math.PI / 2 + Math.sin(i) * 0.6;
+      needles += '<path d="M' + (x - Math.cos(d) * 3).toFixed(1) + ' ' + (y - Math.sin(d) * 1.6).toFixed(1) + ' L' + (x + Math.cos(d) * 3).toFixed(1) + ' ' + (y + Math.sin(d) * 1.6).toFixed(1) + '" stroke="' + (i % 3 ? '#1f5a3b' : '#2f7a4f') + '" stroke-width="1.6" stroke-linecap="round"/>';
+    }
+    var ring = '<ellipse cx="23" cy="29" rx="18" ry="6.5" fill="none" stroke="#173f2a" stroke-width="5"/>' + needles
+      + [[9, 31], [17, 35], [30, 34.5], [38, 30], [14, 24.5], [33, 24.5]].map(function (b) { return '<circle cx="' + b[0] + '" cy="' + b[1] + '" r="1.3" fill="#d81b2c"/><circle cx="' + (b[0] - 0.4) + '" cy="' + (b[1] - 0.4) + '" r=".4" fill="#ff9aa2"/>'; }).join('');
+    // four candles: two at the back (smaller, higher), two at the front; lit in advent order
+    var candles = [{ x: 13, y: 24, h: 9 }, { x: 33, y: 24, h: 9 }, { x: 18, y: 31, h: 11 }, { x: 29, y: 31, h: 11 }];
+    var order = [2, 0, 1, 3]; // 1st Sunday front-left, 2nd back-left, 3rd back-right, 4th front-right
+    var back = '', front = '';
+    candles.forEach(function (cd, idx) {
+      var on = order.indexOf(idx) < lit;
+      var w = cd.h > 10 ? 4.2 : 3.6, top = cd.y - cd.h;
+      var g = '<rect x="' + (cd.x - w / 2) + '" y="' + top + '" width="' + w + '" height="' + cd.h + '" rx="1" fill="url(#xmCandleG)"/><ellipse cx="' + cd.x + '" cy="' + top + '" rx="' + (w / 2) + '" ry=".8" fill="#e5485a"/>'
+        + '<path d="M' + cd.x + ' ' + top + 'v-1.6" stroke="#2a1a12" stroke-width=".5"/>';
+      if (on) g += '<circle class="xm-flame-glow" cx="' + cd.x + '" cy="' + (top - 3.5) + '" r="6" fill="url(#xmHaloG)"/>'
+        + '<path class="xm-flame" d="M' + cd.x + ' ' + (top - 7) + ' C' + (cd.x + 1.8) + ' ' + (top - 4.5) + ' ' + (cd.x + 1.6) + ' ' + (top - 1.4) + ' ' + cd.x + ' ' + (top - 1.2) + ' C' + (cd.x - 1.6) + ' ' + (top - 1.4) + ' ' + (cd.x - 1.8) + ' ' + (top - 4.5) + ' ' + cd.x + ' ' + (top - 7) + ' Z" fill="url(#xmFlameG)" style="animation-delay:-' + (idx * 0.37).toFixed(2) + 's"/>';
+      if (idx < 2) back += g; else front += g;
+    });
+    return out + back + ring + front + '</svg>';
+  }
+  function wreath() {
+    var title = 'Adventní věnec' + (ADVENT ? ' — ' + ADVENT + '. adventní neděle' : '');
+    document.querySelectorAll('.sidebar .brand, .ph-brand').forEach(function (brand) {
+      if (brand.querySelector('.xm-wreath')) return;
+      if (!brand.classList.contains('ph-brand') && getComputedStyle(brand).position === 'static') brand.style.position = 'relative';
+      brand.insertAdjacentHTML('beforeend', wreathSvg(ADVENT));
+      brand.querySelector('.xm-wreath').insertAdjacentHTML('afterbegin', '<title>' + title + '</title>');
+    });
+  }
+
+  // ---------- atmosphere: how far into the season, and day or night ----------
+  function atmosphere() {
+    root.style.setProperty('--xm-fk', (0.6 + PROGRESS * 0.6).toFixed(3));  // frost reaches further into the tiles
+    root.style.setProperty('--xm-dk', (0.55 + PROGRESS * 0.45).toFixed(3)); // the drift piles higher
+    var dusk = document.querySelector('.xm-dusk');
+    if (!dusk) { dusk = document.createElement('div'); dusk.className = 'xm-dusk'; dusk.setAttribute('aria-hidden', 'true'); document.body.appendChild(dusk); }
+    var apply = function () {
+      var night = nightFactor();
+      root.style.setProperty('--xm-night', night.toFixed(3));
+      root.style.setProperty('--xm-gm', (0.4 + night * 0.6).toFixed(3)); // the bulbs' glow: soft by day, full at night
+    };
+    apply();
+    setInterval(apply, 5 * 60 * 1000);
+  }
+
   function start() {
     var flake = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 24 24"><g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round">'
       + [0, 60, 120].map(function (a) { return '<g transform="rotate(' + a + ')"><path d="M0 -10.5V10.5"/><path d="M-3 -7.5 0 -5 3 -7.5M-3 7.5 0 5 3 7.5"/></g>'; }).join('') + '</g></svg>';
     root.style.setProperty('--xm-flake', 'url("data:image/svg+xml,' + encodeURIComponent(flake) + '")');
     wipeSetup();
     frostImages();
+    atmosphere();
     lights();
     snow();
     drift();
     hats();
+    wreath();
     frost();
     if (document.body.classList.contains('ph-site')) { publicSite(); frost(); }
     else {
@@ -605,7 +706,7 @@
       new MutationObserver(function () {
         if (queued) return;
         queued = true;
-        setTimeout(function () { queued = false; hats(); frost(); }, 60);
+        setTimeout(function () { queued = false; hats(); wreath(); frost(); }, 60);
       }).observe(document.body, { childList: true, subtree: true });
     }
   }
