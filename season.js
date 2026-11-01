@@ -95,6 +95,28 @@
     'html.g-lite .xm-tl{animation:none}',
     '@media (prefers-reduced-motion:reduce){.xm-tl{animation:none}}',
     '@media (max-width:900px){.xm-tree{display:none}}',
+    /* Santa se soby: občas proletí v pozadí (za obsahem), sobi běží — nohy v cvalu */
+    '.xm-santa{position:fixed;left:0;top:var(--y,14vh);width:min(230px,30vw);z-index:-1;pointer-events:none;animation:xm-santa-x var(--t,13s) linear forwards}',
+    '.xm-santa-arc{animation:xm-santa-y var(--t,13s) ease-in-out forwards}',
+    '.xm-santa svg{display:block;width:100%;overflow:visible;filter:drop-shadow(0 0 3px rgba(255,214,120,.55)) drop-shadow(0 0 10px rgba(255,190,90,calc(var(--xm-gm,.85) * .4)))}',
+    ':root[data-look="a"] .xm-santa svg{filter:drop-shadow(0 1px 2px rgba(40,30,10,.35))}',
+    '@keyframes xm-santa-x{from{transform:translateX(-30vw)}to{transform:translateX(115vw)}}',
+    '@keyframes xm-santa-y{0%{transform:translateY(40px) rotate(-4deg)}50%{transform:translateY(-18px) rotate(0deg)}100%{transform:translateY(26px) rotate(3deg)}}',
+    '.xm-leg-f{animation:xm-leg-f .52s linear infinite}',
+    '.xm-leg-b{animation:xm-leg-b .52s linear infinite}',
+    '.xm-shin-f{animation:xm-shin-f .52s linear infinite}',
+    '.xm-shin-b{animation:xm-shin-b .52s linear infinite}',
+    '.xm-deer{animation:xm-deer-bob .52s ease-in-out infinite}',
+    '.xm-sleigh{animation:xm-sleigh 1.6s ease-in-out infinite}',
+    '@keyframes xm-leg-f{0%{transform:rotate(42deg)}45%{transform:rotate(-38deg)}70%{transform:rotate(-10deg)}100%{transform:rotate(42deg)}}',
+    '@keyframes xm-shin-f{0%{transform:rotate(-12deg)}30%{transform:rotate(-8deg)}55%{transform:rotate(-95deg)}80%{transform:rotate(-60deg)}100%{transform:rotate(-12deg)}}',
+    '@keyframes xm-leg-b{0%{transform:rotate(-40deg)}50%{transform:rotate(36deg)}75%{transform:rotate(10deg)}100%{transform:rotate(-40deg)}}',
+    '@keyframes xm-shin-b{0%{transform:rotate(20deg)}35%{transform:rotate(75deg)}60%{transform:rotate(30deg)}100%{transform:rotate(20deg)}}',
+    '@keyframes xm-deer-bob{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-2.4px) rotate(2deg)}}',
+    '@keyframes xm-sleigh{0%,100%{transform:translateY(0) rotate(-1.5deg)}50%{transform:translateY(2px) rotate(1.5deg)}}',
+    '.xm-spark{position:fixed;width:4px;height:4px;border-radius:50%;z-index:-1;pointer-events:none;background:#fff2c2;box-shadow:0 0 6px 2px rgba(255,205,110,.8);animation:xm-spark 1.6s ease-out forwards}',
+    ':root[data-look="a"] .xm-spark{background:#e2a93a;box-shadow:0 0 4px 1px rgba(200,140,30,.6)}',
+    '@keyframes xm-spark{from{opacity:1;transform:translate(0,0) scale(1)}to{opacity:0;transform:translate(var(--dx,-10px),22px) scale(.3)}}',
     /* adventní věnec: a candle lights up every advent Sunday */
     '.xm-wreath{position:absolute;right:6px;top:50%;width:46px;height:38px;transform:translateY(-50%);pointer-events:none}',
     '.ph-brand .xm-wreath{position:static;transform:none;margin-left:6px;flex:none}',
@@ -717,6 +739,86 @@
     if (gifts) document.body.insertAdjacentHTML('beforeend', '<div class="xm-tree xm-tree-front" aria-hidden="true"><img class="xm-gifts" src="/assets/xmas-gifts.webp" alt=""></div>');
   }
 
+  // ---------- Santa se soby ----------
+  // A golden silhouette: the sleigh with Santa and his sack, four reindeer on reins. Each
+  // reindeer's legs are jointed (hip/shoulder + knee) and gallop; the deer bob out of step.
+  function reindeerSvg(x, y, delay, scale) {
+    var d = 'animation-delay:-' + delay.toFixed(2) + 's';
+    function leg(cls, sx, sy, ux, uy, lx, ly, back) {
+      // upper leg from the joint (sx,sy) to the knee (ux,uy), then the shin to the hoof (lx,ly)
+      return '<g class="xm-leg-' + cls + '" style="transform-origin:' + sx + 'px ' + sy + 'px;' + d + (back ? '' : '') + '">'
+        + '<path d="M' + sx + ' ' + sy + ' L' + ux + ' ' + uy + '" stroke="url(#xmGold)" stroke-width="2" stroke-linecap="round"/>'
+        + '<g class="xm-shin-' + cls + '" style="transform-origin:' + ux + 'px ' + uy + 'px;' + d + '"><path d="M' + ux + ' ' + uy + ' L' + lx + ' ' + ly + '" stroke="url(#xmGold)" stroke-width="1.35" stroke-linecap="round"/></g></g>';
+    }
+    var farDelay = function (k) { return 'animation-delay:-' + (delay + k).toFixed(2) + 's'; };
+    return '<g transform="translate(' + x + ' ' + y + ') scale(' + scale + ')"><g class="xm-deer" style="' + d + '">'
+      // far legs (a touch darker, a little out of step)
+      + '<g opacity=".7" style="' + farDelay(0.08) + '">' + leg('f', 9, 1, 11, 10, 10, 18).replace(/animation-delay:-[\d.]+s/g, farDelay(0.08)) + leg('b', -9, 1, -13, 9, -10, 17).replace(/animation-delay:-[\d.]+s/g, farDelay(0.08)) + '</g>'
+      // tail, body, neck, head, ear, antlers
+      + '<path d="M-14 -3 L-18 -7 L-16 -1 Z" fill="url(#xmGold)"/>'
+      + '<path d="M-15 -1 C-15 -6 -8 -8 0 -8 C8 -8 12.5 -6.5 14 -3 C15.5 0.5 10 3.5 0 3.5 C-8 3.5 -15 3 -15 -1 Z" fill="url(#xmGold)"/>'
+      + '<path d="M8 -6.5 C10 -10 12 -13 14.5 -15.5 L18.5 -14 C16 -10.5 14.5 -6 13 -2 Z" fill="url(#xmGold)"/>'
+      + '<path d="M13.5 -16.5 C16.5 -19.5 21 -18.8 24.5 -15.8 L26.5 -13.6 C25 -12.4 22.5 -12.2 20.5 -12.6 L16.5 -12.8 Z" fill="url(#xmGold)"/>'
+      + '<path d="M15.5 -17.5 L13 -21 L17.5 -18.5 Z" fill="url(#xmGold)"/>'
+      + '<path d="M16.5 -18 L13.5 -25 L10.5 -28 M13.5 -25 L15.5 -29.5 M18.5 -18.5 L20 -26 L23.5 -29.5 M20 -26 L18 -30.5 M14.8 -21.5 L12 -22.5 M19.2 -22.5 L22 -23.8" stroke="url(#xmGold)" stroke-width="1.15" stroke-linecap="round" fill="none"/>'
+      // near legs
+      + leg('f', 9, 1, 11, 10, 10, 18) + leg('b', -9, 1, -13, 9, -10, 17)
+      + '</g></g>';
+  }
+  function santaSvg() {
+    var deer = [[118, 40, 0, 0.92], [158, 36, 0.13, 0.92], [198, 41, 0.26, 0.95], [238, 37, 0.39, 0.95]];
+    var reins = '<path d="M72 36 Q95 30 ' + (deer[0][0] - 12) + ' ' + (deer[0][1] - 4) + ' M' + (deer[0][0] + 10) + ' ' + (deer[0][1] - 6) + ' Q' + (deer[1][0] - 20) + ' ' + (deer[1][1] - 12) + ' ' + (deer[1][0] - 12) + ' ' + (deer[1][1] - 4)
+      + ' M' + (deer[1][0] + 10) + ' ' + (deer[1][1] - 6) + ' Q' + (deer[2][0] - 20) + ' ' + (deer[2][1] - 10) + ' ' + (deer[2][0] - 12) + ' ' + (deer[2][1] - 4)
+      + ' M' + (deer[2][0] + 10) + ' ' + (deer[2][1] - 6) + ' Q' + (deer[3][0] - 20) + ' ' + (deer[3][1] - 12) + ' ' + (deer[3][0] - 12) + ' ' + (deer[3][1] - 4) + '" stroke="url(#xmGold)" stroke-width=".9" fill="none" opacity=".85"/>';
+    var sleigh = '<g class="xm-sleigh" style="transform-origin:40px 44px">'
+      // the sack, Santa (coat, head, hat with pompom, beard), the sleigh body with a curled front and the runner
+      + '<path d="M18 30 C12 22 16 12 26 13 C33 14 36 22 33 30 Z" fill="url(#xmGold)" opacity=".92"/>'
+      + '<path d="M34 34 C33 24 38 18 45 18 C51 18 54 24 53 33 Z" fill="url(#xmGold)"/>'
+      + '<circle cx="47" cy="14.5" r="4.6" fill="url(#xmGold)"/>'
+      + '<path d="M43 12.5 C44 6 50 4.5 55 8.5 L57.5 6.5 L58.5 10 C55 9.6 51 10.5 50.5 12 Z" fill="url(#xmGold)"/><circle cx="58.6" cy="6.4" r="1.6" fill="url(#xmGold)"/>'
+      + '<path d="M49 17 C52 18 53.5 21 52 24 C50.5 22 49 20 49 17 Z" fill="url(#xmGold)"/>'
+      + '<path d="M54 24 L64 21.5" stroke="url(#xmGold)" stroke-width="1.6" stroke-linecap="round"/>'
+      + '<path d="M10 28 L62 28 C66 28 70 25 72 21 C75 16 79 18 77 23 C74 31 68 38 58 38 L20 38 C14 38 10 34 10 28 Z" fill="url(#xmGold)"/>'
+      + '<path d="M14 44 L66 44 C72 44 76 41 78 37 C79.5 34.5 82 35.5 81 38 C79 43.5 74 47 66 47 L12 47 C9 47 8 45 9.5 43.5 M24 38 L22 44 M54 38 L56 44" stroke="url(#xmGold)" stroke-width="1.5" fill="none" stroke-linecap="round"/>'
+      + '</g>';
+    return '<svg viewBox="0 0 270 60" aria-hidden="true"><defs><linearGradient id="xmGold" x1="0" y1="0" x2="0" y2="1">'
+      + (LIGHT ? '<stop offset="0" stop-color="#8a6420"/><stop offset="1" stop-color="#4f3610"/>' : '<stop offset="0" stop-color="#ffe7a3"/><stop offset=".55" stop-color="#e2b04e"/><stop offset="1" stop-color="#a5741c"/>')
+      + '</linearGradient></defs>' + sleigh + reins + deer.map(function (r) { return reindeerSvg(r[0], r[1], r[2], r[3]); }).join('') + '</svg>';
+  }
+  var flying = false;
+  function flySanta() {
+    if (flying || document.hidden || lite()) return;
+    flying = true;
+    var t = 12 + Math.random() * 4;
+    var el = document.createElement('div');
+    el.className = 'xm-santa';
+    el.setAttribute('aria-hidden', 'true');
+    el.style.setProperty('--t', t.toFixed(1) + 's');
+    el.style.setProperty('--y', (8 + Math.random() * 16).toFixed(1) + 'vh');
+    el.innerHTML = '<div class="xm-santa-arc">' + santaSvg() + '</div>';
+    document.body.appendChild(el);
+    // a trail of golden sparks from the sleigh
+    var trail = setInterval(function () {
+      var r = el.firstChild.getBoundingClientRect();
+      if (!r.width) return;
+      var sp = document.createElement('span');
+      sp.className = 'xm-spark';
+      sp.style.left = (r.left + r.width * 0.06 + Math.random() * 8) + 'px';
+      sp.style.top = (r.top + r.height * (0.55 + Math.random() * 0.3)) + 'px';
+      sp.style.setProperty('--dx', (-(8 + Math.random() * 18)).toFixed(0) + 'px');
+      document.body.appendChild(sp);
+      setTimeout(function () { sp.remove(); }, 1700);
+    }, 90);
+    setTimeout(function () { clearInterval(trail); el.remove(); flying = false; }, t * 1000 + 200);
+  }
+  function santa() {
+    // now and then: the first flight after a minute or two, then every 3–6 minutes
+    var next = function (ms) { setTimeout(function () { flySanta(); next((180 + Math.random() * 180) * 1000); }, ms); };
+    var soon = false;
+    try { soon = sessionStorage.getItem('xm-santa') === 'now'; } catch (e) { /* storage blocked */ }
+    next(soon ? 1500 : (60 + Math.random() * 60) * 1000);
+  }
+
   // ---------- atmosphere: how far into the season, and day or night ----------
   function atmosphere() {
     root.style.setProperty('--xm-fk', (0.6 + PROGRESS * 0.6).toFixed(3));  // frost reaches further into the tiles
@@ -743,6 +845,7 @@
     snow();
     drift();
     tree();
+    santa();
     hats();
     wreath();
     frost();
