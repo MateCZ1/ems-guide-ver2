@@ -1504,6 +1504,11 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 .drec-reg-profile dd { margin: 2px 0 0; font-size: 13.5px; }
 .drec-reg[open] { padding-bottom: 12px; }
 .drec-reg-link { margin: 0 0 12px; font-size: 13.5px; }
+.drec-suggest { grid-column: 1 / -1; display: grid; gap: 2px; margin-top: -4px; padding: 4px; border: 1px solid var(--g-hairline, rgba(127, 127, 127, .25)); border-radius: 12px; background: var(--g-surface-strong, var(--panel, rgba(20, 28, 44, .96))); max-height: 280px; overflow-y: auto; }
+.drec-suggest-item { display: grid; gap: 2px; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.drec-suggest-item small { color: var(--g-muted, var(--muted)); font-size: 12px; }
+.drec-suggest-item:hover, .drec-suggest-item.active { background: var(--g-accent-soft, rgba(80, 160, 255, .15)); }
+.drec-reg-note { grid-column: 1 / -1; margin: -4px 0 0; font-size: 13px; }
 .drec-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
 .drec-type { display: grid; gap: 10px; align-content: start; padding: 14px 16px; border-radius: 16px; }
 .drec-type.archived { opacity: .62; }

@@ -13569,6 +13569,74 @@
     return `<${tag} class="mr-f${f.type === 'textarea' || f.type === 'tiles' || f.type === 'multi' ? ' wide' : ''}"><span class="mr-flabel">${escapeHtml(f.label)}${f.required ? ' <span class="mr-req">*</span>' : ''}</span>${input}${f.help ? `<small class="drec-help">${escapeHtml(f.help)}</small>` : ''}</${tag}>`;
   }
 
+  // the subject's name suggests who is already in the registry; picking one fills its identifier
+  // (the chip number), so a typo can't start a second card for the same animal
+  async function drecRegistryAssist(form, fields) {
+    const keyField = fields.find((f) => f.type === 'registry');
+    const subject = $('#drecSubject');
+    const box = $('#drecSuggest');
+    const note = $('#drecRegNote');
+    if (!keyField || !subject || !box) return;
+    const keyInput = $(`[data-drec-field="${CSS.escape(keyField.id)}"]`, form);
+    let entries = [];
+    try { entries = (await fetchJson(`/api/dept-records/registry?departmentId=${encodeURIComponent(drecFilter.departmentId)}`)).entries || []; } catch { return; }
+    if (!entries.length || !$('#drecSuggest')) return;
+    const cleanKey = (value) => String(value || '').toUpperCase().replace(/[\s.-]/g, '');
+    const say = (html) => { note.innerHTML = html; note.hidden = !html; };
+    const describe = (entry) => entry.profile.filter((p) => !['Ano', 'Ne'].includes(p.value)).slice(0, 3).map((p) => p.value).join(' · ');
+    let shown = [];
+    let active = -1;
+    let picked = null; // the card chosen from the list: its number stays only while the name matches
+    const close = () => { box.hidden = true; subject.setAttribute('aria-expanded', 'false'); active = -1; };
+    const draw = () => {
+      const q = normalize(subject.value);
+      shown = entries.filter((entry) => !q || normalize(entry.subjectName).includes(q)).slice(0, 8);
+      if (!shown.length || (shown.length === 1 && shown[0] === picked && subject.value === picked.subjectName)) { close(); return; }
+      box.innerHTML = shown.map((entry, i) => `<button type="button" role="option" class="drec-suggest-item${i === active ? ' active' : ''}" aria-selected="${i === active}" data-i="${i}">
+        <b>${escapeHtml(entry.subjectName || 'Bez jména')}</b><small>${escapeHtml(keyField.label)} <span class="drec-reg-key">${escapeHtml(entry.key)}</span>${describe(entry) ? ` · ${escapeHtml(describe(entry))}` : ''}</small></button>`).join('');
+      box.hidden = false;
+      subject.setAttribute('aria-expanded', 'true');
+    };
+    const pick = (entry) => {
+      picked = entry;
+      subject.value = entry.subjectName;
+      keyInput.value = entry.key;
+      [subject, keyInput].forEach((input) => input.dispatchEvent(new Event('input', { bubbles: true })));
+      say(`🗂 Z kartotéky: ${escapeHtml(keyField.label)} <b class="drec-reg-key">${escapeHtml(entry.key)}</b> doplněno (${entry.records.length} ${entry.records.length === 1 ? 'předchozí záznam' : 'předchozí záznamy'}).`);
+      close();
+    };
+    subject.addEventListener('focus', draw);
+    subject.addEventListener('input', () => {
+      if (picked && subject.value.trim() !== picked.subjectName && cleanKey(keyInput.value) === picked.key) {
+        keyInput.value = '';
+        keyInput.dispatchEvent(new Event('input', { bubbles: true }));
+        picked = null;
+        say('');
+      }
+      active = -1;
+      draw();
+    });
+    subject.addEventListener('keydown', (event) => {
+      if (box.hidden) return;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); active = (active + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length; draw(); }
+      else if (event.key === 'Enter' && active >= 0) { event.preventDefault(); pick(shown[active]); }
+      else if (event.key === 'Escape') close();
+    });
+    subject.addEventListener('blur', () => setTimeout(close, 150));
+    box.addEventListener('mousedown', (event) => event.preventDefault());
+    box.addEventListener('click', (event) => { const item = event.target.closest('[data-i]'); if (item) pick(shown[Number(item.dataset.i)]); });
+    // a number typed by hand: say whose card it is (and fill an empty name)
+    keyInput.addEventListener('input', () => {
+      const entry = entries.find((e) => e.key === cleanKey(keyInput.value));
+      if (!entry) { if (!picked) say(''); return; }
+      if (!subject.value.trim()) { subject.value = entry.subjectName; subject.dispatchEvent(new Event('input', { bubbles: true })); picked = entry; }
+      say(normalize(subject.value) === normalize(entry.subjectName)
+        ? `🗂 Číslo patří do kartotéky: <b>${escapeHtml(entry.subjectName)}</b> (${entry.records.length} ${entry.records.length === 1 ? 'předchozí záznam' : 'předchozí záznamy'}).`
+        : `⚠️ Tohle číslo má v kartotéce <b>${escapeHtml(entry.subjectName)}</b>, ne „${escapeHtml(subject.value.trim())}“. Zkontroluj jméno nebo číslo.`);
+    });
+    if (keyInput.value) keyInput.dispatchEvent(new Event('input'));
+  }
+
   async function drecForm(body, { typeId, editId }) {
     const data = drecData;
     let existing = null;
@@ -13598,7 +13666,7 @@
           <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.authorName)})` : `<b>${escapeHtml(type.name)}</b> — vystavíš ho pod svým jménem a podpisem.`}</span></div>
           <fieldset><legend>${escapeHtml(fields[0]?.type === 'heading' ? fields[0].label : type.name)}</legend>
             <div class="mr-field-grid">
-              ${type.subjectLabel ? `<label class="mr-f wide"><span class="mr-flabel">${escapeHtml(type.subjectLabel)} <span class="mr-req">*</span></span><input id="drecSubject" maxlength="80" value="${escapeHtml(existing?.subjectName || '')}" placeholder="Jméno a příjmení"></label>` : ''}
+              ${type.subjectLabel ? `<label class="mr-f wide"><span class="mr-flabel">${escapeHtml(type.subjectLabel)} <span class="mr-req">*</span></span><input id="drecSubject" maxlength="80" value="${escapeHtml(existing?.subjectName || '')}" placeholder="${fields.some((f) => f.type === 'registry') ? 'Začni psát — nabídnu ty, kdo už jsou v kartotéce' : 'Jméno a příjmení'}" autocomplete="off"${fields.some((f) => f.type === 'registry') ? ' role="combobox" aria-autocomplete="list" aria-controls="drecSuggest" aria-expanded="false"' : ''}></label><div class="drec-suggest" id="drecSuggest" role="listbox" hidden></div><p class="drec-reg-note" id="drecRegNote" hidden></p>` : ''}
               ${fields.map((f, i) => (f.type === 'heading' ? (i === 0 ? '' : `</div></fieldset><fieldset><legend>${escapeHtml(f.label)}</legend><div class="mr-field-grid">`) : drecFieldInput(f, values[f.id], data.staff))).join('')}
             </div>
           </fieldset>
@@ -13661,6 +13729,7 @@
     form.addEventListener('input', preview);
     form.addEventListener('change', preview);
     preview();
+    drecRegistryAssist(form, fields);
     $('#drecSave').onclick = async () => {
       const button = $('#drecSave');
       const error = $('#drecError');
