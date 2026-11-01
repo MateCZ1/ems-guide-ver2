@@ -710,13 +710,14 @@
   // it, the star goes on top on the 4th advent Sunday, presents appear on Christmas Eve.
   // Points are where things can hang, measured on the photo (% of its width / height).
   var TREE = {"w":659,"h":1150,"orn":[[53.1,55.8],[35.8,50.6],[74.1,45.4],[45.8,62.6],[49.5,82.4],[48.6,72.0],[82.2,65.2],[41.3,31.8],[71.3,59.5],[57.7,41.7],[60.4,19.3],[54.0,30.8],[51.3,14.1],[79.5,80.3],[36.7,80.3],[68.6,70.4],[33.1,67.3],[19.4,72.0],[23.1,80.3],[56.8,68.3],[81.3,73.6],[35.8,43.3],[29.4,56.9],[78.6,53.2]],"lights":[[50.5,12.2,1.0],[52.2,12.8,0.95],[55.9,13.5,0.82],[55.6,14.2,0.6],[55.7,14.8,0.33],[57.0,15.5,0.03],[42.5,22.3,-0.02],[40.7,23.0,0.28],[42.3,23.7,0.56],[42.8,24.3,0.78],[44.1,25.0,0.93],[48.8,25.6,1.0],[53.5,26.3,0.97],[56.6,27.0,0.85],[59.6,27.6,0.65],[65.4,28.3,0.39],[61.1,29.0,0.09],[39.7,35.8,-0.08],[36.3,36.5,0.23],[37.6,37.1,0.51],[41.6,37.8,0.75],[43.2,38.5,0.91],[49.2,39.1,0.99],[55.4,39.8,0.98],[59.2,40.5,0.88],[63.8,41.1,0.69],[64.9,41.8,0.44],[68.0,42.5,0.14],[29.3,49.3,-0.13],[26.8,49.9,0.17],[31.2,50.6,0.46],[35.2,51.3,0.71],[40.9,51.9,0.89],[48.0,52.6,0.99],[54.1,53.3,0.99],[60.1,53.9,0.9],[65.7,54.6,0.73],[76.1,55.3,0.49],[77.7,55.9,0.2],[78.7,56.6,-0.11],[18.5,63.4,0.12],[21.6,64.1,0.41],[25.9,64.7,0.67],[35.3,65.4,0.86],[43.3,66.1,0.98],[53.9,66.7,1.0],[63.7,67.4,0.92],[72.2,68.1,0.77],[79.8,68.7,0.53],[83.3,69.4,0.25],[82.4,70.1,-0.05],[25.3,76.9,0.06],[27.2,77.6,0.36],[27.9,78.2,0.63],[31.1,78.9,0.83],[38.6,79.6,0.96],[52.1,80.2,1.0],[63.6,80.9,0.94],[74.5,81.5,0.8],[82.9,82.2,0.58]],"top":[50.2,0.3]};
-  function tree() {
+  function tree(when) {
     if (document.querySelector('.xm-tree')) return; // (also .xm-tree-front, the presents)
+    when = when || NOW;
     var eve = new Date(YEAR, 11, 24), fourth = new Date(YEAR, 11, 24 - eve.getDay()), first = new Date(fourth.getTime() - 21 * 86400000);
-    var t = NOW.getTime(), from = new Date(YEAR, 10, 15).getTime();
+    var t = when.getTime(), from = new Date(YEAR, 10, 15).getTime();
     var show = Math.max(0, Math.min(1, (t - from) / (first.getTime() - from)));
     if (show <= 0) return;
-    var decDay = NOW.getMonth() === 11 ? NOW.getDate() : NOW.getMonth() === 0 ? 31 : 0;
+    var decDay = when.getMonth() === 11 ? when.getDate() : when.getMonth() === 0 ? 31 : 0;
     var ornaments = Math.min(24, decDay);
     var lights = Math.round(TREE.lights.length * Math.max(0, Math.min(1, (decDay - 5) / 19)));
     var star = t >= fourth.getTime();
@@ -786,8 +787,8 @@
       + '</linearGradient></defs>' + sleigh + reins + deer.map(function (r) { return reindeerSvg(r[0], r[1], r[2], r[3]); }).join('') + '</svg>';
   }
   var flying = false;
-  function flySanta() {
-    if (flying || document.hidden || lite()) return;
+  function flySanta(force) {
+    if (flying || (!force && (document.hidden || lite()))) return;
     flying = true;
     var t = 12 + Math.random() * 4;
     var el = document.createElement('div');
@@ -819,6 +820,37 @@
     next(soon ? 1500 : (60 + Math.random() * 60) * 1000);
   }
 
+  // ---------- local copy only: a small panel to try the flight and the tree's phases ----------
+  function devPanel() {
+    if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
+    var from = new Date(YEAR, 10, 15), days = Math.round((new Date(YEAR, 11, 26) - from) / 86400000);
+    var box = document.createElement('div');
+    box.className = 'xm-dev';
+    box.innerHTML = '<b>Vánoce — jen lokálně</b><button type="button">✈ Spustit přelet</button>'
+      + '<label>Fáze stromku<input type="range" min="0" max="' + days + '" step="1"></label><span class="xm-dev-out"></span>';
+    document.body.appendChild(box);
+    var range = box.querySelector('input'), out = box.querySelector('.xm-dev-out');
+    var today = Math.round((NOW - from) / 86400000);
+    range.value = String(Math.max(0, Math.min(days, today)));
+    var show = function () {
+      var d = new Date(from.getTime() + Number(range.value) * 86400000);
+      document.querySelectorAll('.xm-tree').forEach(function (el) { el.remove(); });
+      tree(d);
+      var t = document.querySelector('.xm-tree:not(.xm-tree-front)');
+      out.textContent = d.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' }) + ' — '
+        + (t ? (t.style.opacity < 1 ? 'objevuje se (' + Math.round(t.style.opacity * 100) + ' %)' : 'stromek') + ', ozdoby ' + t.querySelectorAll('.xm-orn').length + ', světýlka ' + t.querySelectorAll('.xm-tl').length
+          + (t.querySelector('.xm-star') ? ', hvězda' : '') + (document.querySelector('.xm-tree-front') ? ', dárky' : '') : 'stromek ještě není');
+    };
+    range.addEventListener('input', show);
+    box.querySelector('button').addEventListener('click', function () { flySanta(true); });
+    show();
+    var st = document.createElement('style');
+    st.textContent = '.xm-dev{position:fixed;left:14px;bottom:14px;z-index:2147483646;display:grid;gap:8px;width:250px;padding:12px 14px;border-radius:14px;background:rgba(15,22,36,.92);color:#e8eef6;font:13px/1.4 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.4)}'
+      + '.xm-dev b{font-size:12px;color:#9db0c6;font-weight:700}.xm-dev button{min-height:34px;border:0;border-radius:10px;background:#d4a23a;color:#1a1204;font-weight:700;cursor:pointer}'
+      + '.xm-dev label{display:grid;gap:4px;font-weight:600}.xm-dev input{width:100%}.xm-dev-out{color:#c8d4e3;font-size:12px}';
+    document.head.appendChild(st);
+  }
+
   // ---------- atmosphere: how far into the season, and day or night ----------
   function atmosphere() {
     root.style.setProperty('--xm-fk', (0.6 + PROGRESS * 0.6).toFixed(3));  // frost reaches further into the tiles
@@ -846,6 +878,7 @@
     drift();
     tree();
     santa();
+    devPanel();
     hats();
     wreath();
     frost();
