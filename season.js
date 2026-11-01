@@ -820,34 +820,48 @@
     next(soon ? 1500 : (60 + Math.random() * 60) * 1000);
   }
 
-  // ---------- local copy only: a small panel to try the flight and the tree's phases ----------
+  // ---------- local copy only: a panel to try the flight and any day / hour of the season ----------
+  // The sliders pretend another date and time (sessionStorage 'xm-now') and reload, so all of
+  // it — snow, frost, drift, the string of lights, the wreath, the tree — is worked out for that moment.
   function devPanel() {
     if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
-    var from = new Date(YEAR, 10, 15), days = Math.round((new Date(YEAR, 11, 26) - from) / 86400000);
+    var from = new Date(YEAR, 10, 1), days = Math.round((new Date(YEAR, 11, 26) - from) / 86400000);
+    var faked = false;
+    try { faked = !!sessionStorage.getItem('xm-now'); } catch (e) { /* storage blocked */ }
     var box = document.createElement('div');
     box.className = 'xm-dev';
-    box.innerHTML = '<b>Vánoce — jen lokálně</b><button type="button">✈ Spustit přelet</button>'
-      + '<label>Fáze stromku<input type="range" min="0" max="' + days + '" step="1"></label><span class="xm-dev-out"></span>';
+    box.innerHTML = '<b>Vánoce — jen lokálně</b><button type="button" class="xm-dev-fly">✈ Spustit přelet</button>'
+      + '<label>Den<input type="range" class="xm-dev-day" min="0" max="' + days + '" step="1"></label>'
+      + '<label>Hodina<input type="range" class="xm-dev-hour" min="0" max="23.5" step="0.5"></label>'
+      + '<span class="xm-dev-out"></span>'
+      + '<button type="button" class="xm-dev-today"' + (faked ? '' : ' disabled') + '>Zpět na dnešek</button>';
     document.body.appendChild(box);
-    var range = box.querySelector('input'), out = box.querySelector('.xm-dev-out');
-    var today = Math.round((NOW - from) / 86400000);
-    range.value = String(Math.max(0, Math.min(days, today)));
-    var show = function () {
-      var d = new Date(from.getTime() + Number(range.value) * 86400000);
-      document.querySelectorAll('.xm-tree').forEach(function (el) { el.remove(); });
-      tree(d);
-      var t = document.querySelector('.xm-tree:not(.xm-tree-front)');
-      out.textContent = d.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' }) + ' — '
-        + (t ? (t.style.opacity < 1 ? 'objevuje se (' + Math.round(t.style.opacity * 100) + ' %)' : 'stromek') + ', ozdoby ' + t.querySelectorAll('.xm-orn').length + ', světýlka ' + t.querySelectorAll('.xm-tl').length
-          + (t.querySelector('.xm-star') ? ', hvězda' : '') + (document.querySelector('.xm-tree-front') ? ', dárky' : '') : 'stromek ještě není');
+    var day = box.querySelector('.xm-dev-day'), hour = box.querySelector('.xm-dev-hour'), out = box.querySelector('.xm-dev-out');
+    day.value = String(Math.max(0, Math.min(days, Math.floor((NOW - from) / 86400000))));
+    hour.value = String(NOW.getHours() + (NOW.getMinutes() >= 30 ? 0.5 : 0));
+    var picked = function () {
+      var d = new Date(from.getTime() + Number(day.value) * 86400000);
+      d.setHours(Math.floor(Number(hour.value)), Number(hour.value) % 1 ? 30 : 0, 0, 0);
+      return d;
     };
-    range.addEventListener('input', show);
-    box.querySelector('button').addEventListener('click', function () { flySanta(true); });
-    show();
+    var label = function () {
+      var d = picked();
+      out.textContent = d.toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' }) + ' ' + d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })
+        + ' · sezóna ' + Math.round(PROGRESS * 100) + ' % · svíčky ' + ADVENT + '/4';
+    };
+    var go = function () {
+      try { sessionStorage.setItem('xm-now', picked().toISOString()); } catch (e) { return; }
+      location.reload();
+    };
+    [day, hour].forEach(function (input) { input.addEventListener('input', label); input.addEventListener('change', go); });
+    box.querySelector('.xm-dev-fly').addEventListener('click', function () { flySanta(true); });
+    box.querySelector('.xm-dev-today').addEventListener('click', function () { try { sessionStorage.removeItem('xm-now'); } catch (e) { /* storage blocked */ } location.reload(); });
+    label();
     var st = document.createElement('style');
-    st.textContent = '.xm-dev{position:fixed;left:14px;bottom:14px;z-index:2147483646;display:grid;gap:8px;width:250px;padding:12px 14px;border-radius:14px;background:rgba(15,22,36,.92);color:#e8eef6;font:13px/1.4 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.4)}'
-      + '.xm-dev b{font-size:12px;color:#9db0c6;font-weight:700}.xm-dev button{min-height:34px;border:0;border-radius:10px;background:#d4a23a;color:#1a1204;font-weight:700;cursor:pointer}'
-      + '.xm-dev label{display:grid;gap:4px;font-weight:600}.xm-dev input{width:100%}.xm-dev-out{color:#c8d4e3;font-size:12px}';
+    st.textContent = '.xm-dev{position:fixed;left:14px;bottom:14px;z-index:2147483646;display:grid;gap:8px;width:260px;padding:12px 14px;border-radius:14px;background:rgba(15,22,36,.92);color:#e8eef6;font:13px/1.4 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.4)}'
+      + '.xm-dev b{font-size:12px;color:#9db0c6;font-weight:700}.xm-dev button{min-height:32px;border:0;border-radius:10px;background:#d4a23a;color:#1a1204;font-weight:700;cursor:pointer}'
+      + '.xm-dev .xm-dev-today{background:rgba(255,255,255,.12);color:#e8eef6}.xm-dev button:disabled{opacity:.4;cursor:default}'
+      + '.xm-dev label{display:grid;gap:2px;font-weight:600}.xm-dev input{width:100%}.xm-dev-out{color:#c8d4e3;font-size:12px}';
     document.head.appendChild(st);
   }
 
