@@ -2,7 +2,8 @@
 // Roster: 100 admin, 101 super admin, 2 Diego (EMT, Cardiology), 3 Carla (Chief of Cardiology), 4 Olga (no department).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { READER, ADMIN, SUPER, makeEnv, login, call } from './support/real-worker.mjs';
+import worker from '../_worker.js';
+import { READER, ADMIN, SUPER, makeEnv, login, call, discordFetch } from './support/real-worker.mjs';
 
 const POSUDEK = {
   departmentId: 'kardiotest', name: 'Psychologický posudek', prefix: 'psy', subjectLabel: 'Posuzovaná osoba',
@@ -196,4 +197,35 @@ test('kartotéka: záznamy se seskupí podle identifikátoru (číslo čipu), ú
   assert.deepEqual(reg.entries.map((e) => [e.key, e.subjectName, e.records.length]), [['203098100123456', 'Rex', 2], ['203098100999999', 'Micka', 1]]);
   assert.deepEqual(reg.entries[0].profile, [{ label: 'Plemeno', value: 'Malinois' }, { label: 'Druh', value: 'Pes' }], 'údaje z první části, novější první; diagnóza ne');
   assert.deepEqual(reg.entries[0].records.map((r) => r.typeName), ['Osvědčení', 'Zpráva']);
+});
+
+test('platnost: kartotéka ukáže do kdy platí nejnovější osvědčení, v 9:00 přijde upozornění týden předem a v den konce', async () => {
+  const ctx = makeEnv();
+  const carla = await login(ctx, '3', READER);
+  assert.equal((await call(ctx, carla, 'POST', '/api/dept-records/types', { departmentId: 'kardiotest', name: 'Osvědčení', prefix: 'osv', subjectLabel: 'Pes', fields: [
+    { type: 'registry', label: 'Čip' }, { type: 'date', label: 'Datum prohlídky' }, { type: 'validity', label: 'Platnost', options: ['6 měsíců', '12 měsíců', 'Do kontroly'] },
+  ] })).status, 200);
+  const type = (await call(ctx, carla, 'GET', '/api/dept-records?departmentId=kardiotest')).body.types[0];
+  const [chip, date, validity] = type.fields;
+  const write = (name, key, day, valid) => call(ctx, carla, 'POST', '/api/dept-records', { typeId: type.id, subjectName: name, values: { [chip.id]: key, [date.id]: day, [validity.id]: valid } });
+  assert.equal((await write('Ares', 'AA1', '2025-12-01', '12 měsíců')).status, 200); // older — replaced by the next one
+  await write('Ares', 'AA1', '2026-01-08', '6 měsíců'); // → 2026-07-08
+  await write('Bobo', 'BB2', '2025-07-01', '12 měsíců'); // → 2026-07-01
+  await write('Cid', 'CC3', '2026-03-01', '12 měsíců');
+  await write('Dax', 'DD4', '2026-06-01', 'Do kontroly');
+  const reg = (await call(ctx, carla, 'GET', '/api/dept-records/registry?departmentId=kardiotest')).body.entries;
+  assert.deepEqual(Object.fromEntries(reg.map((e) => [e.key, e.validity.until])), { AA1: '2026-07-08', BB2: '2026-07-01', CC3: '2027-03-01', DD4: null });
+  const original = globalThis.fetch;
+  globalThis.fetch = discordFetch(ctx.sent);
+  try {
+    // 07:00 UTC = 09:00 in Prague (summer time)
+    const pending = [];
+    await worker.scheduled({ cron: '0 * * * *', scheduledTime: Date.parse('2026-07-01T07:00:00Z') }, ctx.env, { waitUntil: (p) => pending.push(p) });
+    await Promise.all(pending);
+  } finally { globalThis.fetch = original; }
+  const bells = ctx.db.prepare("SELECT message, link FROM notifications WHERE discord_id = '3' AND kind = 'record_expiring' ORDER BY message").all();
+  assert.equal(bells.length, 2, JSON.stringify(bells));
+  assert.match(bells[0].message, /Ares \(Čip AA1\): platnost končí za 7 dní/);
+  assert.match(bells[1].message, /Bobo \(Čip BB2\): platnost končí dnes/);
+  assert.equal(bells[0].link, 'department/kardiotest/records/kartoteka~AA1');
 });

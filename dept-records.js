@@ -12,8 +12,10 @@
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 // tiles / multi: options picked by clicking (one / several); heading: splits the form and the sheet into parts
-const FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', registry: 'Kartotéka — identifikátor (např. číslo čipu)', heading: 'Nadpis části' };
-const OPTION_TYPES = ['choice', 'tiles', 'multi'];
+const FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', registry: 'Kartotéka — identifikátor (např. číslo čipu)', validity: 'Platnost (např. 6 měsíců)', heading: 'Nadpis části' };
+const OPTION_TYPES = ['choice', 'tiles', 'multi', 'validity'];
+// a validity option like "6 měsíců" / "1 rok" / "2 týdny"; anything else ("Do kontroly") has no end date
+const VALIDITY_RE = /(\d+)\s*(týd|tyd|den|dn|měs|mes|rok|let)/i;
 const VISIBILITY = ['department', 'author'];
 const PRICE_MODES = ['off', 'optional', 'required'];
 const REGISTRY_RE = /^[A-Z0-9]{3,40}$/;
@@ -95,7 +97,7 @@ export function createDeptRecords(h) {
       let value = '';
       if (f.type === 'text') value = line(v, 300);
       else if (f.type === 'textarea') value = text(v, 6000);
-      else if (f.type === 'choice' || f.type === 'tiles') value = f.options.includes(String(v ?? '')) ? String(v) : '';
+      else if (f.type === 'choice' || f.type === 'tiles' || f.type === 'validity') value = f.options.includes(String(v ?? '')) ? String(v) : '';
       else if (f.type === 'multi') { const picked = (Array.isArray(v) ? v : []).map(String).filter((o) => f.options.includes(o)); value = picked.length ? f.options.filter((o) => picked.includes(o)) : ''; }
       else if (f.type === 'heading') continue;
       else if (f.type === 'date') value = YMD_RE.test(String(v || '')) ? String(v) : '';
@@ -114,6 +116,22 @@ export function createDeptRecords(h) {
 
   // ---------- the sheet (the intranet and the public page show the same) ----------
   const day = (ymd) => (YMD_RE.test(String(ymd || '')) ? ymd.split('-').map(Number).reverse().map((n, i) => (i < 2 ? String(n).padStart(2, '0') : n)).join('.') : '');
+  // until when a record is valid: its validity option counted from the record's first date (or its issue day)
+  function validityOf(fields, values, createdAt) {
+    const f = fields.find((x) => x.type === 'validity');
+    const label = f && values[f.id];
+    if (!label) return null;
+    const from = fields.filter((x) => x.type === 'date').map((x) => values[x.id]).find((v) => YMD_RE.test(String(v || ''))) || h.pragueDate(new Date(createdAt || Date.now()));
+    const m = String(label).match(VALIDITY_RE);
+    if (!m) return { label, from, until: null };
+    const n = Number(m[1]);
+    const unit = m[2].toLowerCase();
+    const d = new Date(`${from}T12:00:00Z`);
+    if (unit.startsWith('m')) { const dayOfMonth = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n); d.setUTCDate(Math.min(dayOfMonth, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate())); }
+    else if (unit.startsWith('r') || unit.startsWith('l')) d.setUTCFullYear(d.getUTCFullYear() + n);
+    else d.setUTCDate(d.getUTCDate() + n * (unit.startsWith('t') ? 7 : 1));
+    return { label, from, until: d.toISOString().slice(0, 10) };
+  }
   const paragraphs = (value) => esc(value).split(/\n{2,}/).map((block) => `<p>${block.replace(/\n/g, '<br>')}</p>`).join('');
   const empty = (label) => `<span class="mr-empty">${esc(label)}</span>`;
   const shown = (f, v) => {
@@ -197,7 +215,7 @@ export function createDeptRecords(h) {
     };
   }
   const departmentName = async (env, id) => (await env.DB.prepare('SELECT name FROM roster_departments WHERE id = ?1').bind(id).first())?.name || '';
-  const searchText = (subject, values, fields, author) => h.foldText([subject, author.name, author.callsign, ...fields.filter((f) => ['text', 'choice', 'tiles', 'multi', 'registry'].includes(f.type)).map((f) => [].concat(values[f.id] || '').join(' ')), ...fields.filter((f) => f.type === 'person').map((f) => values[f.id]?.name || '')].join(' ')).slice(0, 2000);
+  const searchText = (subject, values, fields, author) => h.foldText([subject, author.name, author.callsign, ...fields.filter((f) => ['text', 'choice', 'tiles', 'multi', 'registry', 'validity'].includes(f.type)).map((f) => [].concat(values[f.id] || '').join(' ')), ...fields.filter((f) => f.type === 'person').map((f) => values[f.id]?.name || '')].join(' ')).slice(0, 2000);
 
   // the price from the dialog → priced lines from the price list (server prices); never an agency
   async function readPrice(env, type, raw, strict, previous = null) {
@@ -284,7 +302,9 @@ export function createDeptRecords(h) {
         const key = keyField && values[keyField.id];
         if (!key) continue;
         let entry = entries.get(key);
-        if (!entry) entries.set(key, entry = { key, keyLabel: keyField.label, subjectName: row.subject_name || '', profile: [], records: [] });
+        if (!entry) entries.set(key, entry = { key, keyLabel: keyField.label, subjectName: row.subject_name || '', profile: [], records: [], validity: null });
+        // the newest record with a validity decides (a new certificate replaces the old one)
+        if (!entry.validity) { const validity = validityOf(fields, values, row.created_at); if (validity) entry.validity = { ...validity, number: row.number, typeName: type.name, recordId: row.id }; }
         // the first part of a form (before its second heading) describes who it is about;
         // newer records win, older ones fill what the newer left out
         const firstPart = [];
@@ -478,6 +498,42 @@ export function createDeptRecords(h) {
   }
 
   // ---------- public (only while the leaders have it published) ----------
+  // 9:00 Prague: a week before a record's validity ends (and on the day), the department hears about it.
+  // Only the newest record of each registry card counts — a new certificate replaces the old one.
+  async function remindExpiring(env, now) {
+    if (h.pragueHour(now) !== 9) return;
+    const today = h.pragueDate(now);
+    const soon = h.addDaysYmd(today, 7);
+    const { results } = await env.DB.prepare(`SELECT r.id, r.department_id, r.number, r.subject_name, r.form_json, r.values_json, r.created_at, t.name AS type_name
+      FROM dept_records r JOIN dept_record_types t ON t.id = r.type_id
+      WHERE r.cancelled_at IS NULL AND t.fields_json LIKE '%"validity"%' ORDER BY r.created_at DESC LIMIT 5000`).all();
+    const seen = new Set();
+    const due = [];
+    for (const row of results || []) {
+      const fields = parse(row.form_json, {}).fields || [];
+      const values = parse(row.values_json, {});
+      const keyField = fields.find((f) => f.type === 'registry');
+      const key = keyField && values[keyField.id];
+      const card = `${row.department_id}:${key || row.id}`;
+      if (seen.has(card)) continue;
+      const validity = validityOf(fields, values, row.created_at);
+      if (!validity) continue;
+      seen.add(card);
+      if (validity.until === soon || validity.until === today) due.push({ row, validity, key, keyLabel: keyField?.label || '' });
+    }
+    for (const { row, validity, key, keyLabel } of due) {
+      const department = await env.DB.prepare('SELECT name, discord_role_id FROM roster_departments WHERE id = ?1').bind(row.department_id).first();
+      const link = `department/${row.department_id}/records/${key ? `kartoteka~${encodeURIComponent(key)}` : row.id}`;
+      const when = validity.until === today ? 'končí dnes' : `končí za 7 dní (${h.czDateLong(validity.until)})`;
+      const text = `⏳ ${row.type_name} ${row.number} — ${row.subject_name || 'bez jména'}${key ? ` (${keyLabel} ${key})` : ''}: platnost ${when}. Je čas na novou prohlídku.`;
+      const leaders = await h.departmentLeaders(env, row.department_id, 'records');
+      for (const id of leaders) await h.notify(env, id, 'record_expiring', text, link);
+      const role = /^\d{5,25}$/.test(department?.discord_role_id || '') ? String(department.discord_role_id) : null;
+      await h.botNotify(env, 'record_expiring', [], `${text}\n${department?.name ? `Oddělení: ${department.name}\n` : ''}${h.siteLink(env, link)}`, null,
+        { send: true, roles: role ? [role] : [], users: role ? [] : leaders.slice(0, 20), everyone: null, withDefaultRole: true });
+    }
+  }
+
   async function publicPage(request, env, token) {
     const site = h.publicSite();
     const missing = () => site.shell(env, { title: 'Dokument nenalezen', status: 404, body: '<section class="ph-section ph-wrap ph-narrow"><h1>Dokument nenalezen</h1><p>Odkaz je neplatný, nebo dokument už není zveřejněný.</p></section>' });
@@ -495,5 +551,5 @@ export function createDeptRecords(h) {
     return site.shell(env, { title: `${title} ${r.number}`, body, head: `<link rel="stylesheet" href="/contract.css?v=${site.assetVersion()}"><script src="/contract.js?v=${site.assetVersion()}" defer></script><meta name="robots" content="noindex">` });
   }
 
-  return { route, publicPage, FIELD_TYPES };
+  return { route, publicPage, remindExpiring, FIELD_TYPES };
 }

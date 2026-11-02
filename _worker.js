@@ -50,7 +50,7 @@ const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isA
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const callReports = () => (callReportsInstance ||= createCallReports({ agencyTreatments: () => agencyTreatments(), canMeds: (env, session) => fieldMeds().allowed(env, session), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
-const deptRecords = () => (deptRecordsInstance ||= createDeptRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, canViewDepartment, canDepartment, rankScope, rankAllows, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+const deptRecords = () => (deptRecordsInstance ||= createDeptRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, pragueHour, addDaysYmd, notify, botNotify, siteLink, departmentLeaders, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, canViewDepartment, canDepartment, rankScope, rankAllows, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const fieldMeds = () => (fieldMedsInstance ||= createFieldMeds({ json, isAdmin, loadRosterPositions }));
 const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, isSuperAdmin, discordErrorText, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
@@ -7204,6 +7204,7 @@ const BOT_EVENTS = [
   { key: 'msu_request', audience: 'channel', label: 'Žádost o zkoušku MSU', who: 'Když si někdo zažádá o zkoušku MSU.' },
   { key: 'emergency_alert', audience: 'channel', label: 'Hromadné neštěstí (poplach)', who: 'Když někdo vyhlásí poplach. Zpráva s tlačítkem „Jdu do služby“ — nastav kanál a roli, kterou má označit (např. všechny z EMS).' },
   { key: 'leadership_message', audience: 'channel', label: 'Nová zpráva vedení', who: 'Když někdo napíše vedení (nebo zprávu doplní). Do kanálu jde jen jméno a předmět, text zůstává na webu.' },
+  { key: 'record_expiring', audience: 'channel', label: 'Končí platnost záznamu oddělení', who: 'V 9:00 týden předem a v den konce platnosti (např. osvědčení služebního psa K9). Označí roli daného oddělení; bez role jeho vedení.' },
   { key: 'contract_expiring', audience: 'channel', label: 'Smlouva brzy končí', who: '7 dní před koncem platnosti smlouvy (v 9:00). Vyber kanál vedení.' },
   { key: 'contract_signed', audience: 'channel', label: 'Smlouva podepsána druhou stranou', who: 'Když druhá strana podepíše smlouvu přes odkaz.' },
   { key: 'activity_check', audience: 'channel', label: 'Kontrola aktivity vyhlášena', who: 'Když admin vyhlásí kontrolu aktivity (označí obecnou roli EMS).' },
@@ -9187,6 +9188,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('cash reminder', () => remindCashBalance(env, now));
   await run('activity check reminder', () => remindActivityCheck(env, now));
   await run('contract expiry', () => remindExpiringContracts(env, now));
+  await run('record validity', () => deptRecords().remindExpiring(env, now));
   await run('gov settlements', () => govSettlements().hourly(env, now));
   await run('news editors', () => publicSite().syncNewsEditors(env));
   // a few per run (each sends a DM), spread over 9:00–20:00 so a big batch still goes out the same day

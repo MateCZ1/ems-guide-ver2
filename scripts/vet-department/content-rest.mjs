@@ -203,7 +203,7 @@ export const CERT_TYPE = {
     { type: 'heading', label: 'Závěr' },
     { type: 'tiles', label: 'Zdravotní způsobilost ke službě', required: true, options: ['Způsobilý', 'Způsobilý s omezením', 'Dočasně nezpůsobilý', 'Nezpůsobilý'] },
     { type: 'multi', label: 'Omezení', options: ['Bez omezení', 'Jen lehká zátěž', 'Bez zadržení osob', 'Bez práce v horku', 'Do kontroly mimo výcvik', 'Po doočkování'] },
-    { type: 'tiles', label: 'Platnost osvědčení', required: true, options: ['6 měsíců', '12 měsíců', 'Do kontroly'] },
+    { type: 'validity', label: 'Platnost osvědčení', required: true, options: ['6 měsíců', '12 měsíců', 'Do kontroly'] },
     { type: 'tiles', label: 'Další prohlídka', options: ['Za 6 měsíců', 'Za 12 měsíců', 'Po doléčení', 'Po doočkování'] },
     { type: 'textarea', label: 'Poznámka', help: 'Nepovinné — jen když je potřeba dopsat něco, co v nabídce není.' },
   ],

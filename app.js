@@ -243,6 +243,7 @@
   ICON_PATHS.checklist = '<path d="M10.5 7H20M10.5 12H20M10.5 17H20"/><path d="m3.5 7 1.5 1.5L7.5 6M3.5 12l1.5 1.5 2.5-2.5M3.5 17l1.5 1.5 2.5-2.5"/>';
   ICON_PATHS.stethoscope = '<path d="M6 4v5a4 4 0 0 0 8 0V4"/><path d="M10 13v2.5a4.5 4.5 0 0 0 9 0V13"/><circle cx="19" cy="11" r="2"/>';
   ICON_PATHS.logout = '<path d="M10 5H6a1.5 1.5 0 0 0-1.5 1.5v11A1.5 1.5 0 0 0 6 19h4"/><path d="m14.5 8 4 4-4 4"/><path d="M18.5 12H9.5"/>';
+  ICON_PATHS.syringe = '<path d="m17 3 4 4M19 5l-9.5 9.5M14 4l6 6M15.5 8.5l-9 9-3 .5.5-3 9-9"/><path d="m3.5 20.5 2-2"/>';
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
@@ -13308,6 +13309,7 @@
     if (nodeId === 'uniforms' && department.uniformsEnabled) return renderDepartmentUniforms();
     if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
     if (nodeId === 'records') return renderDepartmentRecords(departmentPageCache.subId);
+    if (nodeId === 'doses' && department.id === VET_DEPARTMENT) return renderVetDoses();
     if (nodeId === 'record-types' && deptCan('records')) return renderDepartmentRecordTypes(departmentPageCache.subId);
     if (nodeId === 'manage' && deptCanManage()) return renderDepartmentManage();
     if (nodeId === 'settings' && departmentPageCache.canEdit) return renderDepartmentSettingsPage();
@@ -13439,8 +13441,8 @@
   // Members write them in "Záznamy"; the Chief (or a deputy with the right)
   // designs the kinds in Správa → Druhy záznamů. A record is internal unless
   // the department's leaders publish it on a link (/dokument/…).
-  const DREC_FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', registry: 'Kartotéka — identifikátor (např. číslo čipu)', heading: 'Nadpis části' };
-  const DREC_OPTION_TYPES = ['choice', 'tiles', 'multi'];
+  const DREC_FIELD_TYPES = { text: 'Krátký text', textarea: 'Delší text', choice: 'Výběr z možností', tiles: 'Dlaždice (jedna možnost)', multi: 'Dlaždice (více možností)', date: 'Datum', yesno: 'Ano / ne', number: 'Číslo', person: 'Zaměstnanec', registry: 'Kartotéka — identifikátor (např. číslo čipu)', validity: 'Platnost (např. 6 měsíců)', heading: 'Nadpis části' };
+  const DREC_OPTION_TYPES = ['choice', 'tiles', 'multi', 'validity'];
   const DREC_PRICE = { off: 'Bez ceny', optional: 'Cenu jde zaznamenat (nepovinně)', required: 'Cena je povinná' };
   const drecFilter = { departmentId: '', q: '', typeId: '', mine: false };
   let drecData = null;
@@ -13454,6 +13456,98 @@
     drecData = await fetchJson(`/api/dept-records?${params}`);
     return drecData;
   }
+  // ---------- veterinary: dose calculator (doses from the department's "Přehled léků a dávek") ----------
+  const VET_DEPARTMENT = 'veterinary';
+  // dose per kg [min, max]; conc = the usual vial (mg or µg per ml) → volume; only: 'dog' | 'cat'
+  const VET_DOSES = [
+    ['Resuscitace a akutní stavy', [
+      { name: 'Adrenalin', dose: [0.01], unit: 'mg', conc: 1, route: 'i.v.', note: 'KPR — každý druhý cyklus (3–5 min).' },
+      { name: 'Atropin', dose: [0.04], unit: 'mg', conc: 0.5, route: 'i.v.', note: 'Pomalý srdeční rytmus, otrava organofosfáty.' },
+      { name: 'Naloxon', dose: [0.04], unit: 'mg', conc: 0.4, route: 'i.v. / i.m.', note: 'Opioidy, kontakt K9 s drogami. Nebo 4 mg do nosu. Lze opakovat.' },
+      { name: 'Kyselina tranexamová', dose: [10], unit: 'mg', conc: 100, route: 'i.v. pomalu', note: 'Krvácení po úrazu.' },
+    ]],
+    ['Infuze', [
+      { name: 'Šokový bolus (krystaloid)', dose: [15, 20], cat: [5, 10], unit: 'ml', route: 'i.v. za 15 min', note: 'Pak zhodnotit a případně opakovat.' },
+      { name: 'Udržovací infuze', dose: [2, 3], unit: 'ml/h', route: 'i.v.', note: 'Za hodinu.' },
+    ]],
+    ['Bolest', [
+      { name: 'Butorfanol', dose: [0.2, 0.4], unit: 'mg', conc: 10, route: 'i.v. / i.m.', note: 'Lehká až střední bolest, sedace.' },
+      { name: 'Metadon', dose: [0.2, 0.5], unit: 'mg', conc: 10, route: 'i.v. / i.m.', note: 'Silná bolest.', only: 'dog' },
+      { name: 'Buprenorfin', dose: [0.01, 0.02], unit: 'mg', conc: 0.3, route: 'i.v. / i.m. / do tlamy', note: 'Vhodný pro kočky.' },
+      { name: 'Meloxikam — 1. den', dose: [0.2], unit: 'mg', conc: 5, route: 's.c. / p.o.', note: 'Jen hydratované zvíře bez šoku. U koček jen po rozhodnutí veterináře.', only: 'dog' },
+      { name: 'Meloxikam — další dny', dose: [0.1], unit: 'mg', conc: 5, route: 'p.o. 1× denně', note: 'Jen hydratované zvíře bez šoku.', only: 'dog' },
+    ]],
+    ['Sedace a křeče', [
+      { name: 'Dexmedetomidin i.v.', dose: [2, 5], unit: 'µg', conc: 500, route: 'i.v.', note: 'Sedace; zpomaluje srdce.' },
+      { name: 'Dexmedetomidin i.m.', dose: [5, 10], unit: 'µg', conc: 500, route: 'i.m.', note: 'Sedace; zpomaluje srdce.' },
+      { name: 'Diazepam', dose: [0.5], unit: 'mg', conc: 5, route: 'i.v. / rektálně', note: 'Křeče.' },
+      { name: 'Midazolam', dose: [0.2, 0.5], unit: 'mg', conc: 5, route: 'i.m. / do nosu', note: 'Křeče, když nejde zavést kanyla.' },
+    ]],
+    ['Žaludek a zvracení', [
+      { name: 'Maropitant', dose: [1], unit: 'mg', conc: 10, route: 's.c. / i.v. 1× denně', note: 'Proti zvracení.' },
+      { name: 'Apomorfin', dose: [0.03], unit: 'mg', conc: 3, route: 'i.v.', note: 'Vyvolání zvracení.', only: 'dog' },
+      { name: 'Dexmedetomidin (zvracení)', dose: [7], unit: 'µg', conc: 500, route: 'i.m.', note: 'Vyvolání zvracení u kočky.', only: 'cat' },
+    ]],
+    ['Antibiotika', [
+      { name: 'Cefazolin', dose: [22], unit: 'mg', conc: 100, route: 'i.v.', note: 'Rány, chirurgie.' },
+      { name: 'Amoxicilin + kys. klavulanová', dose: [12.5, 20], unit: 'mg', route: 'p.o. 2× denně', note: 'Tablety — dávka v mg.' },
+    ]],
+    ['Další', [
+      { name: 'Furosemid', dose: [2], unit: 'mg', conc: 50, route: 'i.v. / i.m.', note: 'Otok plic.' },
+      { name: 'Vitamin K1', dose: [2.5, 5], unit: 'mg', route: 'p.o. denně 3–4 týdny', note: 'Otrava jedem na hlodavce.' },
+    ]],
+  ];
+  const vetState = { species: 'dog', weight: '' };
+  const vetNum = (value, digits = 2) => Number(value.toFixed(digits)).toLocaleString('cs-CZ', { maximumFractionDigits: digits });
+  function renderVetDoses() {
+    const body = deptNodeShell('doses', 'Kalkulačka dávek', 'Zadej druh a hmotnost zvířete — dávky z „Přehledu léků a dávek“ se přepočítají na mg a ml. Orientační pro roleplay, rozhoduje ošetřující veterinář. Lidské léky proti bolesti zvířatům nepodáváme.');
+    body.innerHTML = `
+      <div class="vet-dose-controls g-glass">
+        <div class="cr-seg" role="radiogroup" aria-label="Druh">${[['dog', '🐕 Pes'], ['cat', '🐈 Kočka']].map(([key, label]) => `<button type="button" class="cr-opt" data-vet-species="${key}" aria-pressed="${vetState.species === key}">${label}</button>`).join('')}</div>
+        <label class="vet-dose-weight"><span>Hmotnost</span><input type="text" inputmode="decimal" id="vetWeight" maxlength="6" placeholder="např. 28" value="${escapeHtml(vetState.weight)}" aria-label="Hmotnost v kg"><b>kg</b></label>
+        <div class="vet-dose-quick">${[4, 10, 20, 30, 40].map((kg) => `<button type="button" class="btn ghost small" data-vet-kg="${kg}">${kg} kg</button>`).join('')}</div>
+        <input type="search" class="admin-search" id="vetDoseSearch" placeholder="Hledat lék…" aria-label="Hledat lék">
+      </div>
+      <div id="vetDoseList"></div>
+      <p class="edit-note">Objem počítá s běžným balením (uvedeným u léku). Máš-li jinou koncentraci, přepočítej: ml = dávka ÷ koncentrace.</p>`;
+    const draw = () => {
+      const kg = Number(String(vetState.weight).replace(',', '.'));
+      const valid = kg > 0 && kg <= 120;
+      const q = normalize($('#vetDoseSearch').value);
+      const cell = (drug) => {
+        const dose = vetState.species === 'cat' && drug.cat ? drug.cat : drug.dose;
+        const perKg = `${dose.map((d) => vetNum(d, 3)).join('–')} ${drug.unit === 'ml/h' ? 'ml/kg/h' : `${drug.unit}/kg`}`;
+        if (!valid) return { perKg, amount: '—', volume: '' };
+        const amount = dose.map((d) => d * kg);
+        const unit = drug.unit === 'ml/h' ? 'ml/h' : drug.unit;
+        const volume = drug.conc ? `${amount.map((a) => vetNum(a / drug.conc)).join('–')} ml` : '';
+        return { perKg, amount: `${amount.map((a) => vetNum(a, a < 1 ? 3 : 1)).join('–')} ${unit}`, volume };
+      };
+      $('#vetDoseList').innerHTML = VET_DOSES.map(([group, drugs]) => {
+        const rows = drugs.filter((drug) => !q || normalize(`${drug.name} ${drug.note}`).includes(q));
+        if (!rows.length) return '';
+        return `<section class="vet-dose-group"><h3>${escapeHtml(group)}</h3><div class="vet-dose-rows">${rows.map((drug) => {
+          const off = drug.only && drug.only !== vetState.species;
+          const c = cell(drug);
+          return `<div class="vet-dose-row${off ? ' off' : ''}">
+            <div class="vet-dose-name"><b>${escapeHtml(drug.name)}</b><small>${escapeHtml(c.perKg)} · ${escapeHtml(drug.route)}${drug.conc ? ` · balení ${vetNum(drug.conc, 3)} ${drug.unit}/ml` : ''}</small></div>
+            <div class="vet-dose-out">${off ? `<span class="drec-valid pending">jen ${drug.only === 'dog' ? 'pes' : 'kočka'}</span>` : `<b>${escapeHtml(c.amount)}</b>${c.volume ? `<span>${escapeHtml(c.volume)}</span>` : ''}`}</div>
+            <p class="vet-dose-note">${escapeHtml(drug.note)}</p>
+          </div>`;
+        }).join('')}</div></section>`;
+      }).join('') || '<div class="empty-card">Žádný lék neodpovídá hledání.</div>';
+    };
+    body.addEventListener('click', (event) => {
+      const species = event.target.closest('[data-vet-species]');
+      const quick = event.target.closest('[data-vet-kg]');
+      if (species) { vetState.species = species.dataset.vetSpecies; $$('[data-vet-species]', body).forEach((b) => b.setAttribute('aria-pressed', String(b === species))); draw(); }
+      if (quick) { vetState.weight = quick.dataset.vetKg; $('#vetWeight').value = vetState.weight; draw(); }
+    });
+    $('#vetWeight').oninput = (event) => { vetState.weight = event.target.value; draw(); };
+    $('#vetDoseSearch').oninput = draw;
+    draw();
+  }
+
   const drecHref = (sub) => `${departmentHref('records')}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
 
   async function renderDepartmentRecords(subId) {
@@ -13511,15 +13605,41 @@
     let query = initialQuery ? decodeURIComponent(initialQuery) : '';
     body.innerHTML = `${drecTabs('kartoteka')}
       <p class="edit-note">Kartotéka se skládá sama ze záznamů: každý záznam s vyplněným polem „${escapeHtml(keyLabel)}“ se zařadí ke stejnému číslu. Údaje nahoře karty jsou z nejnovějšího záznamu.</p>
-      <div class="calls-toolbar"><div class="calls-toolbar-main"><input type="search" class="admin-search" id="drecRegSearch" placeholder="${escapeHtml(keyLabel)}, jméno nebo údaj z karty…" value="${escapeHtml(query)}"></div></div>
+      <div class="calls-toolbar"><div class="calls-toolbar-main"><input type="search" class="admin-search" id="drecRegSearch" placeholder="${escapeHtml(keyLabel)}, jméno nebo údaj z karty…" value="${escapeHtml(query)}"></div><div class="calls-filters" id="drecRegFilters"></div></div>
       <div id="drecRegList"></div>`;
-    const entries = data.entries.map((entry) => ({ ...entry, text: normalize([entry.key, entry.subjectName, ...entry.profile.map((p) => p.value), ...entry.records.map((r) => `${r.number} ${r.subjectName}`)].join(' ')) }));
+    const today = todayYmd();
+    const daysTo = (ymd) => Math.round((new Date(`${ymd}T12:00:00Z`) - new Date(`${today}T12:00:00Z`)) / 864e5);
+    // validity of the newest certificate: ok / soon (30 days) / expired / pending (no end date, e.g. "Do kontroly")
+    const validityState = (v) => (!v ? null : !v.until ? 'pending' : daysTo(v.until) < 0 ? 'expired' : daysTo(v.until) <= 30 ? 'soon' : 'ok');
+    const validityBadge = (v) => {
+      const state = validityState(v);
+      if (!state) return '';
+      const days = v.until ? daysTo(v.until) : 0;
+      const text = state === 'pending' ? `${v.label}` : state === 'expired' ? `propadlé od ${czDay(v.until)}` : state === 'soon' ? (days === 0 ? 'končí dnes' : `končí za ${czechCount(days, 'den', 'dny', 'dní')}`) : `platí do ${czDay(v.until)}`;
+      return `<span class="drec-valid ${state}" title="${escapeHtml(`${v.typeName} ${v.number} · ${v.label}`)}">${escapeHtml(text)}</span>`;
+    };
+    let only = '';
+    const entries = data.entries.map((entry) => ({ ...entry, state: validityState(entry.validity), text: normalize([entry.key, entry.subjectName, ...entry.profile.map((p) => p.value), ...entry.records.map((r) => `${r.number} ${r.subjectName}`)].join(' ')) }));
+    const counts = { soon: entries.filter((e) => e.state === 'soon').length, expired: entries.filter((e) => e.state === 'expired').length };
+    if (entries.some((e) => e.state)) {
+      $('#drecRegFilters').innerHTML = `<div class="gf-seg drec-valid-filter" role="tablist">${[['', 'Všechny'], ['soon', `Končí do 30 dní (${counts.soon})`], ['expired', `Propadlé (${counts.expired})`]].map(([key, label]) => `<button type="button" data-valid-filter="${key}" class="${only === key ? 'active' : ''}">${label}</button>`).join('')}</div>`;
+      $('#drecRegFilters').onclick = (event) => {
+        const button = event.target.closest('[data-valid-filter]');
+        if (!button) return;
+        only = button.dataset.validFilter;
+        $$('[data-valid-filter]').forEach((b) => b.classList.toggle('active', b === button));
+        draw();
+      };
+    }
     const draw = () => {
       const q = normalize(query);
-      const shown = q ? entries.filter((entry) => entry.text.includes(q) || entry.key.toLowerCase().includes(q.replace(/\s/g, ''))) : entries;
+      const shown = (q ? entries.filter((entry) => entry.text.includes(q) || entry.key.toLowerCase().includes(q.replace(/\s/g, ''))) : entries)
+        .filter((entry) => !only || entry.state === only)
+        .sort((a, b) => (only ? (a.validity?.until || '').localeCompare(b.validity?.until || '') : 0));
       $('#drecRegList').innerHTML = shown.length ? `<div class="drec-reg-list">${shown.map((entry) => `<details class="drec-reg g-glass"${shown.length === 1 ? ' open' : ''}>
         <summary>
           <span class="drec-reg-main"><b>${escapeHtml(entry.subjectName || 'Bez jména')}</b><small>${escapeHtml(keyLabel)}: <span class="drec-reg-key">${escapeHtml(entry.key)}</span></small></span>
+          ${validityBadge(entry.validity)}
           <span class="drec-reg-meta">${entry.records.length} ${entry.records.length === 1 ? 'záznam' : entry.records.length < 5 ? 'záznamy' : 'záznamů'}<small>naposledy ${escapeHtml(formatEditDate(entry.records[0].createdAt))}</small></span>
         </summary>
         ${entry.profile.length ? `<dl class="drec-reg-profile">${entry.profile.map((p) => `<div><dt>${escapeHtml(p.label)}</dt><dd>${escapeHtml(p.value)}</dd></div>`).join('')}</dl>` : ''}
@@ -13527,7 +13647,7 @@
           <span class="ct-row-main"><b>${escapeHtml(r.typeName)}</b><small>${escapeHtml(r.number)}${r.subjectName && r.subjectName !== entry.subjectName ? ` · ${escapeHtml(r.subjectName)}` : ''}</small></span>
           <span class="ct-row-date">${escapeHtml(formatEditDate(r.createdAt))}<small>${r.authorCallsign ? `${escapeHtml(r.authorCallsign)} ` : ''}${escapeHtml(r.authorName || '')}</small></span>
         </a>`).join('')}</div>
-      </details>`).join('')}</div>` : `<div class="empty-card">${q ? 'Nic nenalezeno.' : `Zatím žádný záznam s vyplněným polem „${escapeHtml(keyLabel)}“.`}</div>`;
+      </details>`).join('')}</div>` : `<div class="empty-card">${only ? 'Žádná karta v tomhle stavu.' : q ? 'Nic nenalezeno.' : `Zatím žádný záznam s vyplněným polem „${escapeHtml(keyLabel)}“.`}</div>`;
     };
     draw();
     $('#drecRegSearch').oninput = (event) => { query = event.target.value; draw(); };
@@ -13555,7 +13675,7 @@
     };
     if (f.type === 'heading') return '';
     if (f.type === 'textarea') input = `<textarea ${attrs} rows="6" maxlength="6000">${escapeHtml(value || '')}</textarea>`;
-    else if (f.type === 'tiles' || f.type === 'multi') input = picker((f.options || []).map((o) => [o, o]), value, f.type === 'multi', 'tiles');
+    else if (f.type === 'tiles' || f.type === 'multi' || f.type === 'validity') input = picker((f.options || []).map((o) => [o, o]), value, f.type === 'multi', 'tiles');
     else if (f.type === 'choice' && (f.options || []).length <= 8) input = picker((f.options || []).map((o) => [o, o]), value, false, 'seg');
     else if (f.type === 'choice') input = `<select ${attrs}><option value="">— vyber —</option>${(f.options || []).map((option) => `<option${option === value ? ' selected' : ''}>${escapeHtml(option)}</option>`).join('')}</select>`;
     else if (f.type === 'yesno') input = picker([['ano', 'Ano'], ['ne', 'Ne']], value, false, 'seg');
@@ -13566,7 +13686,45 @@
     else input = `<input type="text" ${attrs} maxlength="300" value="${escapeHtml(value || '')}">`;
     const clickable = input.includes('drec-picker');
     const tag = clickable ? 'div' : 'label'; // a label around buttons would click the first one
-    return `<${tag} class="mr-f${f.type === 'textarea' || f.type === 'tiles' || f.type === 'multi' ? ' wide' : ''}"><span class="mr-flabel">${escapeHtml(f.label)}${f.required ? ' <span class="mr-req">*</span>' : ''}</span>${input}${f.help ? `<small class="drec-help">${escapeHtml(f.help)}</small>` : ''}</${tag}>`;
+    return `<${tag} class="mr-f${f.type === 'textarea' || f.type === 'tiles' || f.type === 'multi' || f.type === 'validity' ? ' wide' : ''}"><span class="mr-flabel">${escapeHtml(f.label)}${f.required ? ' <span class="mr-req">*</span>' : ''}</span>${input}${f.help ? `<small class="drec-help">${escapeHtml(f.help)}</small>` : ''}</${tag}>`;
+  }
+
+  // a public form's answers → a new record of a department: questions and fields are paired by
+  // the words of their titles, choices by the words of the options (so "Vstupní prohlídka — nový pes"
+  // lands on "Vstupní (nový pes)"); what doesn't pair stays empty for the person to fill in
+  const DREC_STEMS = { psa: 'pes', psem: 'pes', psovi: 'pes', psi: 'pes', psu: 'pes' };
+  const DREC_STOP = new Set(['nebo', 'pro', 'kdy', 'jak', 'vas', 'vam', 'pokud', 'pri', 'jen', 'bez', 'ktery', 'ktera']);
+  const drecWords = (value) => new Set(normalize(value).split(' ').filter((w) => w.length >= 3 && !DREC_STOP.has(w)).map((w) => DREC_STEMS[w] || w.slice(0, 5)));
+  const drecSimilar = (a, b) => {
+    const x = drecWords(a); const y = drecWords(b);
+    if (!x.size || !y.size) return 0;
+    let both = 0;
+    x.forEach((w) => { if (y.has(w)) both += 1; });
+    // a short label wholly inside a longer question ("Psovod" in "Hodnost, jméno a příjmení psovoda") counts too
+    return Math.max(both / (x.size + y.size - both), (both / x.size) * 0.6);
+  };
+  function drecPrefill(type, questions, answers) {
+    const asked = questions.filter((q) => q.type !== 'section' && answers[q.id] !== undefined && answers[q.id] !== '' && !(Array.isArray(answers[q.id]) && !answers[q.id].length));
+    const best = (label, pool, floor) => pool.map((q) => [q, drecSimilar(label, q.title)]).filter(([, score]) => score >= floor).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const option = (options, answer) => options.find((o) => normalize(o) === normalize(answer)) || options.map((o) => [o, drecSimilar(o, answer)]).filter(([, score]) => score >= 0.5).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const out = { subjectName: '', values: {}, filled: 0 };
+    if (type.subjectLabel) {
+      const q = best(type.subjectLabel, asked.filter((x) => ['short', 'paragraph'].includes(x.type)), 0.2);
+      if (q) out.subjectName = String(answers[q.id]).slice(0, 80);
+    }
+    for (const f of type.fields) {
+      if (['heading', 'person', 'date'].includes(f.type)) continue;
+      const q = best(f.label, asked, 0.3);
+      if (!q) continue;
+      const list = [].concat(answers[q.id]).map(String);
+      let value = '';
+      if (['text', 'textarea', 'number', 'registry'].includes(f.type)) value = list.join(', ');
+      else if (['choice', 'tiles', 'validity'].includes(f.type)) value = option(f.options || [], list[0]) || '';
+      else if (f.type === 'multi') { const picked = new Set(list.map((a) => option(f.options || [], a)).filter(Boolean)); value = picked.size ? (f.options || []).filter((o) => picked.has(o)) : ''; }
+      else if (f.type === 'yesno') value = /^ano/.test(normalize(list[0])) ? 'ano' : /^ne/.test(normalize(list[0])) ? 'ne' : '';
+      if (value && value.length) { out.values[f.id] = value; out.filled += 1; }
+    }
+    return out;
   }
 
   // the subject's name suggests who is already in the registry; picking one fills its identifier
@@ -13656,6 +13814,12 @@
     const fields = existing ? [...type.fields, ...(existing.form.fields || []).filter((f) => !type.fields.some((c) => c.id === f.id))] : type.fields;
     // a new record: required dates start as today (they can still be changed)
     const values = existing ? existing.values : Object.fromEntries(fields.filter((f) => f.type === 'date' && f.required).map((f) => [f.id, todayYmd()]));
+    // started from a public form's answer (Veřejné formuláře → Založit záznam)
+    let prefill = null;
+    if (!existing) {
+      try { prefill = JSON.parse(sessionStorage.getItem('drecPrefill') || 'null'); } catch { prefill = null; }
+      if (prefill?.typeId === type.id) { Object.assign(values, prefill.values || {}); try { sessionStorage.removeItem('drecPrefill'); } catch { /* ignore */ } } else prefill = null;
+    }
     const priced = type.priceMode !== 'off';
     let price = existing?.price || null;
     const draftBase = `drec:${existing ? existing.id : `new-${type.id}`}`;
@@ -13663,7 +13827,7 @@
       <p><a class="back-link ct-back" href="${existing ? drecHref(existing.id) : drecHref()}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>
       <div class="ct-layout mr-layout">
         <form class="ct-form" id="drecForm" onsubmit="return false">
-          <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.authorName)})` : `<b>${escapeHtml(type.name)}</b> — vystavíš ho pod svým jménem a podpisem.`}</span></div>
+          ${prefill ? `<div class="ct-auto drec-prefilled"><span>📋 Předvyplněno z žádosti${prefill.source ? ` <b>${escapeHtml(prefill.source)}</b>` : ''} — údaje zkontroluj, co se nepodařilo spárovat, doplň.</span></div>` : ''}<div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.authorName)})` : `<b>${escapeHtml(type.name)}</b> — vystavíš ho pod svým jménem a podpisem.`}</span></div>
           <fieldset><legend>${escapeHtml(fields[0]?.type === 'heading' ? fields[0].label : type.name)}</legend>
             <div class="mr-field-grid">
               ${type.subjectLabel ? `<label class="mr-f wide"><span class="mr-flabel">${escapeHtml(type.subjectLabel)} <span class="mr-req">*</span></span><input id="drecSubject" maxlength="80" value="${escapeHtml(existing?.subjectName || '')}" placeholder="${fields.some((f) => f.type === 'registry') ? 'Začni psát — nabídnu ty, kdo už jsou v kartotéce' : 'Jméno a příjmení'}" autocomplete="off"${fields.some((f) => f.type === 'registry') ? ' role="combobox" aria-autocomplete="list" aria-controls="drecSuggest" aria-expanded="false"' : ''}></label><div class="drec-suggest" id="drecSuggest" role="listbox" hidden></div><p class="drec-reg-note" id="drecRegNote" hidden></p>` : ''}
@@ -13679,6 +13843,11 @@
     const form = $('#drecForm');
     bindDraft($('#drecSubject'), `${draftBase}:subject`);
     $$('textarea[data-drec-field], input[type="text"][data-drec-field]', form).forEach((field) => bindDraft(field, `${draftBase}:${field.dataset.drecField}`));
+    if (prefill) {
+      // the request wins over an older unsent draft
+      if ($('#drecSubject')) { $('#drecSubject').value = prefill.subjectName || ''; $('#drecSubject').dispatchEvent(new Event('input', { bubbles: true })); }
+      $$('textarea[data-drec-field], input[type="text"][data-drec-field]', form).forEach((field) => { field.value = values[field.dataset.drecField] || ''; field.dispatchEvent(new Event('input', { bubbles: true })); });
+    }
     const read = () => ({
       id: existing?.id || undefined, typeId: type.id,
       subjectName: $('#drecSubject')?.value || '',
@@ -14105,6 +14274,7 @@
         ${deptCan('people') ? '' : link('people', 'folder', 'Moje složka')}
         ${department.recordTypes || deptCan('records') ? link('records', 'doc', 'Záznamy') : ''}
         ${department.coronerEnabled ? link('deaths', 'clipboard', 'Záznamy o úmrtí') : ''}
+        ${department.id === VET_DEPARTMENT ? link('doses', 'syringe', 'Kalkulačka dávek') : ''}
         ${department.uniformsEnabled ? link('uniforms', 'shirt', 'Oblečení') : ''}
         ${departmentTree().length ? '<div class="nav-heading">Sekce</div>' : ''}
         ${departmentTree().map((section) => `
@@ -15191,6 +15361,25 @@
 
   // the IC name from the answers ("Jméno a příjmení"), never the Discord nick
   const gfRespName = (r) => r.icName || (r.code ? `Žádost ${r.code}` : 'Bez jména');
+  // a response can start a department record with what it already says (name, owner, chip…)
+  async function gfRecordButtons(response) {
+    const box = $('#gfToRecord');
+    if (!box) return;
+    try { gfState.recordTypes ||= (await fetchJson(`/api/dept-records?departmentId=${encodeURIComponent(gfState.departmentId)}`)).types.filter((type) => !type.archived && type.canWrite); } catch { return; }
+    const types = gfState.recordTypes;
+    if (!types.length || $('#gfToRecord') !== box) return;
+    const ranked = types.map((type) => ({ type, prefill: drecPrefill(type, response.questions, response.answers) })).sort((a, b) => b.prefill.filled - a.prefill.filled);
+    box.innerHTML = `<span class="gf-note">Založit z žádosti záznam (údaje se předvyplní):</span><div class="ct-actions">${ranked.map(({ type, prefill }, i) => `<button type="button" class="btn ${i === 0 && prefill.filled ? 'primary' : 'ghost'} small" data-gf-record="${escapeHtml(type.id)}">${escapeHtml(type.name)}${prefill.filled ? ` <small>(${prefill.filled} ${prefill.filled === 1 ? 'údaj' : prefill.filled < 5 ? 'údaje' : 'údajů'})</small>` : ''}</button>`).join('')}</div>`;
+    box.hidden = false;
+    box.onclick = (event) => {
+      const button = event.target.closest('[data-gf-record]');
+      if (!button) return;
+      const { type, prefill } = ranked.find((item) => item.type.id === button.dataset.gfRecord);
+      try { sessionStorage.setItem('drecPrefill', JSON.stringify({ typeId: type.id, subjectName: prefill.subjectName, values: prefill.values, source: response.code ? `ID ${response.code}` : gfRespName(response) })); } catch { /* ignore */ }
+      location.hash = `department/${gfState.departmentId}/records/new-${encodeURIComponent(type.id)}`;
+    };
+  }
+
   function gfIndividual(host) {
     const { data } = gfState;
     const searchText = (r) => `${r.icName} ${r.code}`.toLocaleLowerCase('cs');
@@ -15211,6 +15400,7 @@
           <dl class="gf-answers">${selected.questions.map((q) => (q.type === 'section'
             ? `<dt class="gf-ans-sec">${escapeHtml(q.title)}</dt>`
             : `<dt>${escapeHtml(q.title)}</dt><dd>${gfAnswerText(q, selected.answers[q.id]) || '<span class="gf-note">bez odpovědi</span>'}</dd>`)).join('')}</dl>
+          <div class="gf-to-record" id="gfToRecord" hidden></div>
           ${selected.respondentId ? `<p class="gf-sender">Odesláno přes Discord: <b>${escapeHtml(selected.name || '—')}</b>${selected.username ? ` (@${escapeHtml(selected.username)})` : ''} · ID <button type="button" class="gf-sender-id" data-copy-id="${escapeHtml(selected.respondentId)}" title="Zkopírovat ID">${escapeHtml(selected.respondentId)}</button></p>` : ''}
         </div>
         <form class="gf-card gf-handle" id="gfHandle">
@@ -15225,6 +15415,7 @@
       </div>
     </div>`;
     $$('[data-gf-resp]', host).forEach((button) => button.onclick = () => { gfState.responseId = button.dataset.gfResp; gfIndividual(host); });
+    gfRecordButtons(selected);
     $('[data-copy-id]', host)?.addEventListener('click', async (event) => {
       const id = event.currentTarget.dataset.copyId;
       try { await navigator.clipboard.writeText(id); showToast('ID zkopírováno.'); } catch { prompt('Zkopíruj ID:', id); }
