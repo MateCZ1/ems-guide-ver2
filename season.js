@@ -589,48 +589,6 @@
     }
   }
 
-  // wipe the frost with the pointer: every touch leaves a clear spot that freezes over again
-  // in ~8 s. The spots are CSS gradients in the mask (nothing to load, so nothing flickers).
-  var wiping = new Map();
-  var WIPE_MS = 8000, WIPE_R = 30;
-  function wipeSetup() {
-    document.addEventListener('pointermove', function (event) {
-      var tile = event.target.closest && event.target.closest('.xm-frost');
-      var ice = tile && tile.querySelector(':scope > .xm-ice');
-      if (!ice) return;
-      var rect = tile.getBoundingClientRect();
-      var spots = wiping.get(ice) || [];
-      var x = event.clientX - rect.left, y = event.clientY - rect.top, now = performance.now();
-      var last = spots[spots.length - 1];
-      if (last && Math.hypot(last.x - x, last.y - y) < 10) { last.t = now; } else spots.push({ x: x, y: y, t: now });
-      if (spots.length > 24) spots.shift();
-      wiping.set(ice, spots);
-      tick();
-    }, { passive: true });
-  }
-  var ticking = false;
-  function tick() {
-    if (ticking) return;
-    ticking = true;
-    requestAnimationFrame(function step() {
-      var now = performance.now();
-      wiping.forEach(function (spots, ice) {
-        var live = spots.filter(function (p) { return now - p.t < WIPE_MS; });
-        if (!live.length) { ice.style.webkitMaskImage = ice.style.maskImage = ''; ice.style.webkitMaskComposite = ice.style.maskComposite = ''; wiping.delete(ice); return; }
-        wiping.set(ice, live);
-        var layers = live.map(function (p) {
-          var k = (now - p.t) / WIPE_MS; // 0 fresh → 1 frozen again
-          var clear = Math.round((1 - k) * 100);
-          return 'radial-gradient(circle ' + WIPE_R + 'px at ' + Math.round(p.x) + 'px ' + Math.round(p.y) + 'px,rgba(0,0,0,' + (k * 0.9).toFixed(2) + ') 0,rgba(0,0,0,' + (k * 0.9).toFixed(2) + ') ' + Math.max(0, 55 - clear * 0.3).toFixed(0) + '%,#000 100%)';
-        });
-        var mask = layers.join(',');
-        ice.style.webkitMaskImage = mask; ice.style.maskImage = mask;
-        ice.style.webkitMaskComposite = 'source-in'; ice.style.maskComposite = 'intersect';
-      });
-      if (wiping.size) requestAnimationFrame(step); else ticking = false;
-    });
-  }
-
   // the menu scrolls, so its snow and icicles sit in a fixed layer laid over its edges
   function sidebarDecor() {
     var side = document.querySelector('.sidebar');
@@ -896,7 +854,6 @@
     var flake = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 24 24"><g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round">'
       + [0, 60, 120].map(function (a) { return '<g transform="rotate(' + a + ')"><path d="M0 -10.5V10.5"/><path d="M-3 -7.5 0 -5 3 -7.5M-3 7.5 0 5 3 7.5"/></g>'; }).join('') + '</g></svg>';
     root.style.setProperty('--xm-flake', 'url("data:image/svg+xml,' + encodeURIComponent(flake) + '")');
-    wipeSetup();
     frostImages();
     atmosphere();
     lights();
