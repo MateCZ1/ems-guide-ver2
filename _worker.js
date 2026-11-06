@@ -12351,17 +12351,27 @@ async function issueContract(request, env, session) {
   if (missing.length) return json({ ok: false, error: `Vyplň: ${missing.join(', ')}.` }, 400);
   const signerId = String(body?.signerOnlineId || '').trim();
   if (signerId && !/^\d{15,22}$/.test(signerId)) return json({ ok: false, error: 'Online ID podepisujícího je číslo (Discord ID, 17–19 číslic).' }, 400);
-  const year = pragueDate().slice(0, 4);
-  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM contracts WHERE number LIKE ?1').bind(`SAMS-SM-${year}-%`).first();
-  const number = `SAMS-SM-${year}-${String((count?.n || 0) + 1).padStart(3, '0')}`;
+  const prefix = `SAMS-SM-${pragueDate().slice(0, 4)}-`;
   const id = crypto.randomUUID();
   const token = Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-  await env.DB.prepare(
-    `INSERT INTO contracts (id, number, template_id, title, subtitle, sams_label, party_label, party_short, body, values_json, party_kind, party_name, party_address, party_rep, party_rep_role,
-       valid_from, valid_to, issued_by_id, issued_by_name, issued_by_role, created_at, public_token, fields_json, signer_online_id)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)`
-  ).bind(id, number, draft.templateId, draft.title, draft.subtitle, draft.samsLabel, draft.partyLabel, draft.partyShort, draft.body, JSON.stringify(draft.values), draft.partyKind, draft.partyName,
-    draft.partyAddress || null, draft.partyRep || null, draft.partyRepRole || null, draft.validFrom, draft.validTo, session.sub, draft.issuedByName, draft.issuedByRole || null, draft.createdAt, token, JSON.stringify(draft.fields), signerId || null).run();
+  let number = null;
+  for (let attempt = 0; attempt < 4 && !number; attempt += 1) {
+    // the highest number, not the count: deleted contracts leave gaps
+    const last = await env.DB.prepare('SELECT MAX(CAST(substr(number, ?2) AS INTEGER)) AS n FROM contracts WHERE number LIKE ?1').bind(`${prefix}%`, prefix.length + 1).first();
+    const candidate = `${prefix}${String((last?.n || 0) + 1).padStart(3, '0')}`;
+    try {
+      await env.DB.prepare(
+        `INSERT INTO contracts (id, number, template_id, title, subtitle, sams_label, party_label, party_short, body, values_json, party_kind, party_name, party_address, party_rep, party_rep_role,
+           valid_from, valid_to, issued_by_id, issued_by_name, issued_by_role, created_at, public_token, fields_json, signer_online_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)`
+      ).bind(id, candidate, draft.templateId, draft.title, draft.subtitle, draft.samsLabel, draft.partyLabel, draft.partyShort, draft.body, JSON.stringify(draft.values), draft.partyKind, draft.partyName,
+        draft.partyAddress || null, draft.partyRep || null, draft.partyRepRole || null, draft.validFrom, draft.validTo, session.sub, draft.issuedByName, draft.issuedByRole || null, draft.createdAt, token, JSON.stringify(draft.fields), signerId || null).run();
+      number = candidate;
+    } catch (error) {
+      if (!/UNIQUE/i.test(String(error?.message || error))) throw error; // the number was just taken; try again
+    }
+  }
+  if (!number) return json({ ok: false, error: 'Číslo smlouvy se nepodařilo přidělit. Zkus to prosím znovu.' }, 503);
   await logActivity(env, session, 'contract.issue', `${number} — ${draft.title} (${draft.partyName})`, { id });
   return json({ ok: true, id, number, publicUrl: contractPublicUrl(env, token, request) });
 }

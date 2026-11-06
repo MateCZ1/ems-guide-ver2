@@ -429,3 +429,17 @@ test('potvrzení o převzetí hotovosti podepíše předávající na odkazu sml
   assert.equal(payment.payerOnlineId, '888777666555444');
   assert.equal((await signForm(ctx, path, '', { receipt: paid.id, name: 'X Y Z', agree: '1' })).status, 400);
 });
+
+test('číslo smlouvy: po smazání starší smlouvy se další vystaví s novým číslem, nekoliduje s existující', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  const first = await issue(ctx, admin);
+  const second = await issue(ctx, admin);
+  const third = await issue(ctx, admin);
+  assert.match(third.body.number, /-003$/);
+  assert.equal((await call(ctx, admin, 'DELETE', '/api/contracts', { id: first.body.id })).status, 200);
+  const next = await issue(ctx, admin);
+  assert.equal(next.status, 200, JSON.stringify(next.body));
+  assert.match(next.body.number, /-004$/, 'nejvyšší číslo + 1, ne počet + 1');
+  assert.notEqual(next.body.number, second.body.number);
+});
