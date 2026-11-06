@@ -12,6 +12,8 @@
 //   • the issuer (or leadership) can correct it or cancel it; only a super
 //     admin deletes. The issuer's name carries their titles (issuerName).
 
+import { nextDocNumber } from './doc-numbers.js';
+
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const ICD_RE = /^[A-Z][0-9]{2}(\.[0-9A-Z]{1,2})?$/;
@@ -556,8 +558,7 @@ export function createMedicalRecords(h) {
       const name = await h.issuerName(env, session);
       const role = draft.issuedByRole || await h.issuerRole(env, session) || null;
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM medical_records WHERE number LIKE ?1').bind(`SAMS-LZ-${year}-%`).first();
-        const number = `SAMS-LZ-${year}-${String((count?.n || 0) + 1 + attempt).padStart(3, '0')}`;
+        const number = await nextDocNumber(env, 'medical_records', `SAMS-LZ-${year}-`);
         const code = newCode();
         try {
           await env.DB.prepare(`INSERT INTO medical_records (id, number, code, public_token, kind, patient_name, patient_birth, department_id, department_name, fields_json,

@@ -192,3 +192,14 @@ test('zápis výjezdu: podezření na vnitřní krvácení — jen trup, doporu�
   assert.ok(B.diagnoses({ ...belly, injuries: [{ type: 'internal', part: 'chest' }] }).some((d) => d.code === 'S27.1'), 'hrudník → hemotorax');
   assert.match(B.describe({ ...belly, outcome: 'transport' }), /suspektní vnitřní krvácení v oblasti břicha/);
 });
+
+test('číslo výjezdu: i po víc smazaných navazuje na nejvyšší', async () => {
+  const ctx = makeEnv();
+  const emt = await login(ctx, '2', READER);
+  const made = await call(ctx, emt, 'POST', '/api/call-reports', report());
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  ctx.db.prepare('UPDATE call_reports SET number = ? WHERE id = ?').run(made.body.number.replace(/\d{3}$/, '009'), made.body.id);
+  const next = await call(ctx, emt, 'POST', '/api/call-reports', report({ patientName: 'Jane Doe' }));
+  assert.equal(next.status, 200, JSON.stringify(next.body));
+  assert.match(next.body.number, /-010$/);
+});

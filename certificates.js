@@ -6,6 +6,8 @@
 //   • absolvent ho otevře na odkazu /certifikat/<token> bez přihlášení, nebo
 //     ho najde pod svým online ID na stránce „Moje smlouvy a certifikáty“.
 
+import { nextDocNumber } from './doc-numbers.js';
+
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const ONLINE_ID_RE = /^\d{15,22}$/;
 
@@ -169,15 +171,24 @@ export function createCertificates(h) {
       if (!h.isYmd(completedOn) || completedOn > h.pragueDate()) return h.json({ ok: false, error: 'Zadej datum absolvování (ne v budoucnu).' }, 400);
       const months = Number(course.validity_months) || 0;
       const year = h.pragueDate().slice(0, 4);
-      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM certificates WHERE number LIKE ?1').bind(`SAMS-CRT-${year}-%`).first();
-      const number = `SAMS-CRT-${year}-${String((count?.n || 0) + 1).padStart(3, '0')}`;
       const id = crypto.randomUUID();
       const token = Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-      await env.DB.prepare(`INSERT INTO certificates (id, number, course_id, course_name, course_description, department_id, holder_name, holder_online_id, completed_on, valid_to, note,
-          issued_by_id, issued_by_name, issued_by_role, created_at, public_token) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`)
-        .bind(id, number, course.id, course.name, course.description || null, course.department_id || null, holderName, holderOnlineId || null, completedOn,
-          months ? addMonthsYmd(completedOn, months) : null, text(input.note, 600) || null, session.sub, await h.issuerName(env, session),
-          line(input.issuedByRole, 120) || await h.issuerRole(env, session) || null, nowIso(), token).run();
+      const issuedByName = await h.issuerName(env, session);
+      const issuedByRole = line(input.issuedByRole, 120) || await h.issuerRole(env, session) || null;
+      let number = null;
+      for (let attempt = 0; attempt < 4 && !number; attempt += 1) {
+        const candidate = await nextDocNumber(env, 'certificates', `SAMS-CRT-${year}-`);
+        try {
+          await env.DB.prepare(`INSERT INTO certificates (id, number, course_id, course_name, course_description, department_id, holder_name, holder_online_id, completed_on, valid_to, note,
+              issued_by_id, issued_by_name, issued_by_role, created_at, public_token) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`)
+            .bind(id, candidate, course.id, course.name, course.description || null, course.department_id || null, holderName, holderOnlineId || null, completedOn,
+              months ? addMonthsYmd(completedOn, months) : null, text(input.note, 600) || null, session.sub, issuedByName, issuedByRole, nowIso(), token).run();
+          number = candidate;
+        } catch (error) {
+          if (!/UNIQUE/i.test(String(error?.message || error))) throw error; // the number was just taken; try again
+        }
+      }
+      if (!number) return h.json({ ok: false, error: 'Certifikát se nepodařilo uložit, zkus to prosím znovu.' }, 500);
       await h.logActivity(env, session, 'certificate.issue', `${number} — ${course.name} (${holderName})`, { id });
       const link = publicUrl(env, token, request);
       // the holder gets the link by DM when we know their online ID (best effort)

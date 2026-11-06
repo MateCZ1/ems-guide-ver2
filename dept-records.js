@@ -9,6 +9,8 @@
 //     income "Příjmy oddělení",
 //   • a super admin may give a kind of record a bonus — $ per record for its
 //     author, counted in the bonus calculation like call reports (duty.js).
+import { nextDocNumber } from './doc-numbers.js';
+
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 // tiles / multi: options picked by clicking (one / several); heading: splits the form and the sheet into parts
@@ -442,8 +444,7 @@ export function createDeptRecords(h) {
       const year = h.pragueDate().slice(0, 4);
       const id = crypto.randomUUID();
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM dept_records WHERE number LIKE ?1').bind(`${type.prefix}-${year}-%`).first();
-        const number = `${type.prefix}-${year}-${String((count?.n || 0) + 1 + attempt).padStart(3, '0')}`;
+        const number = await nextDocNumber(env, 'dept_records', `${type.prefix}-${year}-`);
         try {
           await env.DB.prepare(`INSERT INTO dept_records (id, type_id, department_id, number, subject_name, form_json, values_json, price_json, author_id, author_name, author_callsign, bonus_amount, search_text, created_at, updated_at)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)`)

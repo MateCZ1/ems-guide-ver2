@@ -229,3 +229,15 @@ test('platnost: kartotéka ukáže do kdy platí nejnovější osvědčení, v 9
   assert.match(bells[1].message, /Bobo \(Čip BB2\): platnost končí dnes/);
   assert.equal(bells[0].link, 'department/kardiotest/records/kartoteka~AA1');
 });
+
+test('číslo záznamu oddělení: i po víc smazaných navazuje na nejvyšší', async () => {
+  const ctx = makeEnv();
+  const carla = await login(ctx, '3', READER);
+  await call(ctx, carla, 'POST', '/api/dept-records/types', { departmentId: 'kardiotest', name: 'Zpráva', prefix: 'zpr', subjectLabel: 'Pacient', fields: [{ type: 'text', label: 'Poznámka' }] });
+  const type = (await call(ctx, carla, 'GET', '/api/dept-records?departmentId=kardiotest')).body.types[0];
+  const write = () => call(ctx, carla, 'POST', '/api/dept-records', { typeId: type.id, subjectName: 'Rex', values: {} });
+  const made = await write();
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  ctx.db.prepare('UPDATE dept_records SET number = ? WHERE id = ?').run(made.body.number.replace(/\d{3}$/, '009'), made.body.id);
+  assert.match((await write()).body.number, /-010$/);
+});

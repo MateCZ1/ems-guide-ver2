@@ -130,3 +130,13 @@ test('lékařská zpráva: operace je její součást — ambulantně bez oddíl
   assert.equal(old.status, 400);
   assert.match(old.body.error, /součástí lékařské zprávy/);
 });
+
+test('číslo záznamu: i po víc smazaných navazuje na nejvyšší', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  const made = await call(ctx, admin, 'POST', '/api/medical-records', surgery());
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  ctx.db.prepare('UPDATE medical_records SET number = ? WHERE id = ?').run(made.body.number.replace(/\d{3}$/, '009'), made.body.id);
+  const next = await call(ctx, admin, 'POST', '/api/medical-records', surgery());
+  assert.match(next.body.number, /-010$/);
+});

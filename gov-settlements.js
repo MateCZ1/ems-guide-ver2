@@ -12,6 +12,8 @@
 // Nastavení (odpovědné osoby, interval, upomínka) je v bot_config
 // 'gov_settlement_settings' a kopíruje se do každého nového vyúčtování.
 
+import { nextDocNumber } from './doc-numbers.js';
+
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const ONLINE_ID_RE = /^\d{15,21}$/;
 const DEFAULT_ANCHOR = '2026-01-05'; // pondělí — období vždy pondělí–neděle, stejně jako týdny Financí a prémií
@@ -372,13 +374,21 @@ export function createGovSettlements(h) {
       if (to > h.addDaysYmd(h.pragueDate(), 14)) return h.json({ ok: false, error: 'Konec období může být nejvýš 14 dní dopředu.' }, 400);
       const settings = await loadSettings(env);
       const year = h.pragueDate().slice(0, 4);
-      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM gov_settlements WHERE number LIKE ?1').bind(`SAMS-VY-${year}-%`).first();
-      const number = `SAMS-VY-${year}-${String((count?.n || 0) + 1).padStart(3, '0')}`;
       const token = Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) => byte.toString(16).padStart(2, '0')).join('');
       const id = crypto.randomUUID();
       const at = nowIso();
-      await env.DB.prepare(`INSERT INTO gov_settlements (id, number, public_token, period_from, period_to, status, version, responsible, created_by_id, created_by_name, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, 'draft', 0, ?6, ?7, ?8, ?9, ?9)`).bind(id, number, token, from, to, JSON.stringify(settings.responsible), String(session.sub), session.displayName || null, at).run();
+      let number = null;
+      for (let attempt = 0; attempt < 4 && !number; attempt += 1) {
+        const candidate = await nextDocNumber(env, 'gov_settlements', `SAMS-VY-${year}-`);
+        try {
+          await env.DB.prepare(`INSERT INTO gov_settlements (id, number, public_token, period_from, period_to, status, version, responsible, created_by_id, created_by_name, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, 'draft', 0, ?6, ?7, ?8, ?9, ?9)`).bind(id, candidate, token, from, to, JSON.stringify(settings.responsible), String(session.sub), session.displayName || null, at).run();
+          number = candidate;
+        } catch (error) {
+          if (!/UNIQUE/i.test(String(error?.message || error))) throw error; // the number was just taken; try again
+        }
+      }
+      if (!number) return h.json({ ok: false, error: 'Vyúčtování se nepodařilo uložit, zkus to prosím znovu.' }, 500);
       const claimed = await claimItems(env, id, to);
       await h.logActivity(env, session, 'gov_settlement.create', `${number} (${czRange(from, to)}), ${claimed} položek`, { id });
       return h.json({ ok: true, id, number, claimed });

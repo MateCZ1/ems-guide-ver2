@@ -8,6 +8,7 @@
 //   • internal by default; leadership can publish one on a link (/vyjezd/<token>)
 //     when someone asks for it, and take it back,
 //   • the author (or leadership) corrects or cancels it; only a super admin deletes.
+import { nextDocNumber } from './doc-numbers.js';
 import './call-report-builder.js';
 
 const B = globalThis.EMS_CALL_BUILDER;
@@ -278,8 +279,7 @@ export function createCallReports(h) {
       const year = h.pragueDate().slice(0, 4);
       const id = crypto.randomUUID();
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM call_reports WHERE number LIKE ?1').bind(`SAMS-VJ-${year}-%`).first();
-        const number = `SAMS-VJ-${year}-${String((count?.n || 0) + 1 + attempt).padStart(3, '0')}`;
+        const number = await nextDocNumber(env, 'call_reports', `SAMS-VJ-${year}-`);
         try {
           await env.DB.prepare(`INSERT INTO call_reports (id, number, patient_name, patient_sex, location, occurred_at, reason, outcome, answers_json, team_json, description, note,
               author_id, author_name, author_callsign, search_text, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)`)

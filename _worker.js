@@ -1,3 +1,4 @@
+import { nextDocNumber } from './doc-numbers.js';
 import { createPublicSite } from './public-site.js';
 import { createDuty } from './duty.js';
 import { createCertificates } from './certificates.js';
@@ -12356,9 +12357,7 @@ async function issueContract(request, env, session) {
   const token = Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) => byte.toString(16).padStart(2, '0')).join('');
   let number = null;
   for (let attempt = 0; attempt < 4 && !number; attempt += 1) {
-    // the highest number, not the count: deleted contracts leave gaps
-    const last = await env.DB.prepare('SELECT MAX(CAST(substr(number, ?2) AS INTEGER)) AS n FROM contracts WHERE number LIKE ?1').bind(`${prefix}%`, prefix.length + 1).first();
-    const candidate = `${prefix}${String((last?.n || 0) + 1).padStart(3, '0')}`;
+    const candidate = await nextDocNumber(env, 'contracts', prefix);
     try {
       await env.DB.prepare(
         `INSERT INTO contracts (id, number, template_id, title, subtitle, sams_label, party_label, party_short, body, values_json, party_kind, party_name, party_address, party_rep, party_rep_role,

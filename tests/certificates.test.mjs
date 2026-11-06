@@ -78,3 +78,16 @@ test('veřejný odkaz bez přihlášení, zrušení a Můj účet', async () => 
   const superAdmin = await login(ctx, '101', SUPER);
   assert.equal((await call(ctx, superAdmin, 'DELETE', '/api/certificates', { id: made.id })).status, 200);
 });
+
+test('číslo certifikátu: po mezeře v číslování navazuje na nejvyšší', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const course = (await call(ctx, admin, 'POST', '/api/certificate-courses', { name: 'Kurz', validityMonths: 0 })).body;
+  const issue = () => call(ctx, admin, 'POST', '/api/certificates', { courseId: course.id, holderName: 'John Smith', completedOn: '2026-10-10' });
+  const first = await issue();
+  await issue();
+  ctx.db.prepare('DELETE FROM certificates WHERE id = ?').run(first.body.id); // zůstane jen -002
+  const next = await issue();
+  assert.equal(next.status, 200, JSON.stringify(next.body));
+  assert.match(next.body.number, /-003$/);
+});

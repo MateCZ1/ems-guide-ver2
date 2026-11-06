@@ -237,3 +237,15 @@ test('opravy jen k evidenci: autoservis místo poznámky, ve vyúčtování zvl�
   assert.deepEqual(ctx.db.prepare("SELECT kind, status FROM staff_expenses ORDER BY kind, status").all().map((row) => `${row.kind}:${row.status}`), ['fuel:reimbursed', 'repair:logged', 'repair:logged', 'repair:logged']);
   assert.equal((await call(ctx, admin, 'POST', '/api/admin/staff-expenses/payout', { discordId: '2' })).body.total, 300, 'vyplatí se jen tankování');
 });
+
+test('číslo vyúčtování: po smazání staršího nekoliduje s existujícím', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const make = () => call(ctx, admin, 'POST', '/api/admin/gov-settlements', { from: shift(pragueToday(), -5), to: pragueToday() });
+  const first = await make();
+  await make();
+  ctx.db.prepare('DELETE FROM gov_settlements WHERE id = ?').run(first.body.id);
+  const next = await make();
+  assert.equal(next.status, 200, JSON.stringify(next.body));
+  assert.match(next.body.number, /-003$/);
+});
