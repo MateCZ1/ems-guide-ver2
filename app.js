@@ -13692,7 +13692,9 @@
     else input = `<input type="text" ${attrs} maxlength="300" value="${escapeHtml(value || '')}">`;
     const clickable = input.includes('drec-picker');
     const tag = clickable ? 'div' : 'label'; // a label around buttons would click the first one
-    return `<${tag} class="mr-f${f.type === 'textarea' || f.type === 'tiles' || f.type === 'multi' || f.type === 'validity' ? ' wide' : ''}"><span class="mr-flabel">${escapeHtml(f.label)}${f.required ? ' <span class="mr-req">*</span>' : ''}</span>${input}${f.help ? `<small class="drec-help">${escapeHtml(f.help)}</small>` : ''}</${tag}>`;
+    // options as buttons get the whole row, so longer labels don't wrap into tall pills (yes/no stays half)
+    const wide = ['textarea', 'tiles', 'multi', 'validity'].includes(f.type) || (f.type === 'choice' && clickable);
+    return `<${tag} class="mr-f${wide ? ' wide' : ''}"><span class="mr-flabel">${escapeHtml(f.label)}${f.required ? ' <span class="mr-req">*</span>' : ''}</span>${input}${f.help ? `<small class="drec-help">${escapeHtml(f.help)}</small>` : ''}</${tag}>`;
   }
 
   // a public form's answers → a new record of a department: questions and fields are paired by

@@ -967,7 +967,8 @@ h1 .ph-dept-en { font-size: 16px; }
 #mrList { margin-top: 14px; }
 #mrList .ct-row-date { display: grid; justify-items: end; }
 #mrList .ct-row-date small { color: var(--g-muted, var(--muted)); font-size: 11.5px; }
-.mr-field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+/* two columns while each gets 240px, one column in a narrow form (also beside the preview on a desktop) */
+.mr-field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(240px, calc((100% - 12px) / 2)), 1fr)); gap: 10px 12px; }
 .mr-field-grid .wide { grid-column: 1 / -1; }
 .mr-code { font-family: ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .04em; }
 @media (max-width: 640px) { .mr-field-grid { grid-template-columns: 1fr; } }
