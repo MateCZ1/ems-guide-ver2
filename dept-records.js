@@ -49,6 +49,7 @@ export function createDeptRecords(h) {
       while (seen.has(id)) id = randomHex(4);
       seen.add(id);
       const field = { id, type: f.type, label, required: f.type !== 'heading' && f.required === true };
+      if (f.type === 'person' && f.onlyDept === true) field.onlyDept = true; // pick only from the department's members
       const help = line(f.help, 160);
       if (help) field.help = help;
       if (OPTION_TYPES.includes(f.type)) {
@@ -85,14 +86,20 @@ export function createDeptRecords(h) {
   const loadRecord = (env, id) => env.DB.prepare('SELECT * FROM dept_records WHERE id = ?1').bind(String(id || '')).first();
 
   // ---------- the answers, checked against the form ----------
-  async function readValues(env, fields, raw, { strict }) {
+  async function readValues(env, fields, raw, { strict, departmentId = '', previous = {} }) {
     const input = raw && typeof raw === 'object' ? raw : {};
     const values = {};
     const people = fields.filter((f) => f.type === 'person').map((f) => String(input[f.id]?.id ?? input[f.id] ?? '')).filter(Boolean);
     const byId = new Map();
+    const members = new Set();
     if (people.length) {
-      const { results } = await env.DB.prepare(`SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 AND discord_id IN (${people.map((_, i) => `?${i + 1}`).join(', ')})`).bind(...people).all();
-      for (const row of results || []) byId.set(String(row.discord_id), { id: String(row.discord_id), name: row.full_name, callsign: row.tag ? `${row.tag}-${row.number}` : '' });
+      const marks = people.map((_, i) => `?${i + 2}`).join(', ');
+      const { results } = await env.DB.prepare(`SELECT m.discord_id, m.tag, m.number, m.full_name, d.department_id AS member FROM roster_members m
+        LEFT JOIN roster_member_departments d ON d.discord_id = m.discord_id AND d.department_id = ?1 WHERE m.active = 1 AND m.discord_id IN (${marks})`).bind(departmentId, ...people).all();
+      for (const row of results || []) {
+        byId.set(String(row.discord_id), { id: String(row.discord_id), name: row.full_name, callsign: row.tag ? `${row.tag}-${row.number}` : '' });
+        if (row.member) members.add(String(row.discord_id));
+      }
     }
     for (const f of fields) {
       const v = input[f.id];
@@ -105,7 +112,15 @@ export function createDeptRecords(h) {
       else if (f.type === 'date') value = YMD_RE.test(String(v || '')) ? String(v) : '';
       else if (f.type === 'yesno') value = ['ano', 'ne'].includes(v) ? v : '';
       else if (f.type === 'number') value = /^-?\d{1,12}([.,]\d{1,4})?$/.test(String(v ?? '').trim()) ? String(v).trim().replace(',', '.') : '';
-      else if (f.type === 'person') value = byId.get(String(v?.id ?? v ?? '')) || '';
+      else if (f.type === 'person') {
+        const id = String(v?.id ?? v ?? '');
+        value = byId.get(id) || '';
+        // a correction may keep a person who has left the department since
+        if (value && f.onlyDept && !members.has(id) && String(previous[f.id]?.id || '') !== id) {
+          if (strict) return { error: `Do pole „${f.label}“ jde vybrat jen člen oddělení.` };
+          value = '';
+        }
+      }
       else if (f.type === 'registry') {
         value = registryKey(v);
         if (value && !REGISTRY_RE.test(value)) { if (strict) return { error: `„${f.label}“ může obsahovat jen písmena a číslice (3 až 40 znaků).` }; value = value.slice(0, 40); }
@@ -271,7 +286,8 @@ export function createDeptRecords(h) {
       if (url.searchParams.get('mine') === '1') { args.push(String(session.sub)); where.push(`author_id = ?${args.length}`); }
       if (q) { args.push(`%${q.replace(/[%_]/g, '')}%`, q.toUpperCase()); where.push(`(search_text LIKE ?${args.length - 1} OR UPPER(number) = ?${args.length})`); }
       const { results } = await env.DB.prepare(`SELECT id, type_id, number, subject_name, author_id, author_name, author_callsign, price_json, public_token, created_at, cancelled_at FROM dept_records WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 300`).bind(...args).all();
-      const staff = await env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY full_name COLLATE NOCASE').all();
+      const staff = await env.DB.prepare(`SELECT m.discord_id, m.tag, m.number, m.full_name, d.department_id AS member FROM roster_members m
+        LEFT JOIN roster_member_departments d ON d.discord_id = m.discord_id AND d.department_id = ?1 WHERE m.active = 1 ORDER BY m.full_name COLLATE NOCASE`).bind(departmentId).all();
       return h.json({
         ok: true, canManage: can.manage, canDelete: h.isSuperAdmin(session), me: String(session.sub),
         types: (typeRows || []).filter((row) => can.manage || !row.archived).map((row) => typeView(row, { canWrite: can.canWrite({ ...row, archived: Boolean(row.archived) }), count: 0 })),
@@ -280,7 +296,7 @@ export function createDeptRecords(h) {
           authorName: row.author_name, authorCallsign: row.author_callsign, total: parse(row.price_json, null)?.total || 0,
           isPublic: Boolean(row.public_token), createdAt: row.created_at, cancelledAt: row.cancelled_at,
         })),
-        staff: (staff.results || []).map((row) => ({ id: String(row.discord_id), name: row.full_name, callsign: row.tag ? `${row.tag}-${row.number}` : '' })),
+        staff: (staff.results || []).map((row) => ({ id: String(row.discord_id), name: row.full_name, callsign: row.tag ? `${row.tag}-${row.number}` : '', member: Boolean(row.member) })),
       });
     }
 
@@ -421,7 +437,7 @@ export function createDeptRecords(h) {
       const subjectLabel = type.subject_label || '';
       const subjectName = subjectLabel ? line(input.subjectName ?? existing?.subject_name, 80) : '';
       if (!preview && subjectLabel && subjectName.length < 3) return h.json({ ok: false, error: `Vyplň „${subjectLabel}“.` }, 400);
-      const read = await readValues(env, fields, input.values, { strict: !preview });
+      const read = await readValues(env, fields, input.values, { strict: !preview, departmentId: type.department_id, previous: existing ? parse(existing.values_json, {}) : {} });
       if (read.error) return h.json({ ok: false, error: read.error }, 400);
       const priced = await readPrice(env, type, input.price, !preview, existing ? parse(existing.price_json, null) : null);
       if (priced.error) return h.json({ ok: false, error: priced.error }, 400);

@@ -13688,7 +13688,7 @@
     else if (f.type === 'date') input = `<input type="date" ${attrs} value="${escapeHtml(value || '')}">`;
     else if (f.type === 'number') input = `<input type="text" inputmode="decimal" ${attrs} maxlength="20" value="${escapeHtml(value || '')}">`;
     else if (f.type === 'registry') input = `<input type="text" ${attrs} class="drec-reg-input" maxlength="40" autocomplete="off" spellcheck="false" value="${escapeHtml(value || '')}">`;
-    else if (f.type === 'person') input = `<select ${attrs}><option value="">— vyber ze zaměstnanců —</option>${staff.map((person) => `<option value="${escapeHtml(person.id)}"${person.id === value?.id ? ' selected' : ''}>${escapeHtml(person.name)}${person.callsign ? ` (${escapeHtml(person.callsign)})` : ''}</option>`).join('')}</select>`;
+    else if (f.type === 'person') input = `<select ${attrs}><option value="">— vyber ${f.onlyDept ? 'ze členů oddělení' : 'ze zaměstnanců'} —</option>${staff.filter((person) => !f.onlyDept || person.member || person.id === value?.id).map((person) => `<option value="${escapeHtml(person.id)}"${person.id === value?.id ? ' selected' : ''}>${escapeHtml(person.name)}${person.callsign ? ` (${escapeHtml(person.callsign)})` : ''}</option>`).join('')}</select>`;
     else input = `<input type="text" ${attrs} maxlength="300" value="${escapeHtml(value || '')}">`;
     const clickable = input.includes('drec-picker');
     const tag = clickable ? 'div' : 'label'; // a label around buttons would click the first one
@@ -14049,6 +14049,7 @@
         <input class="drec-flabel" maxlength="80" value="${escapeHtml(f.label || '')}" placeholder="Název pole, např. Závěr posudku" aria-label="Název pole">
         <select class="drec-ftype" aria-label="Druh pole">${Object.entries(DREC_FIELD_TYPES).map(([key, label]) => `<option value="${key}"${f.type === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
         <label class="pw-check"><input type="checkbox" class="drec-freq"${f.required ? ' checked' : ''}> povinné</label>
+        <label class="pw-check drec-fdept"${f.type === 'person' ? '' : ' hidden'}><input type="checkbox" class="drec-fonly"${f.onlyDept ? ' checked' : ''}> jen členové oddělení</label>
       </div>
       <textarea class="drec-fopts" rows="3" placeholder="Možnosti — každá na nový řádek (např. Způsobilý / Nezpůsobilý)"${DREC_OPTION_TYPES.includes(f.type) ? '' : ' hidden'}>${escapeHtml((f.options || []).join('\n'))}</textarea>
       <input class="drec-fhelp" maxlength="160" value="${escapeHtml(f.help || '')}" placeholder="Nápověda pro autora (nepovinné)" aria-label="Nápověda">
@@ -14061,13 +14062,16 @@
     const sync = () => {
       t.fields = $$('.drec-field', list).map((row) => {
         const old = t.fields[Number(row.dataset.i)] || {};
-        return { ...(old.id ? { id: old.id } : {}), label: $('.drec-flabel', row).value, type: $('.drec-ftype', row).value, required: $('.drec-freq', row).checked, help: $('.drec-fhelp', row).value, options: $('.drec-fopts', row).value.split('\n').map((x) => x.trim()).filter(Boolean) };
+        return { ...(old.id ? { id: old.id } : {}), label: $('.drec-flabel', row).value, type: $('.drec-ftype', row).value, required: $('.drec-freq', row).checked, onlyDept: $('.drec-ftype', row).value === 'person' && $('.drec-fonly', row).checked, help: $('.drec-fhelp', row).value, options: $('.drec-fopts', row).value.split('\n').map((x) => x.trim()).filter(Boolean) };
       });
     };
     const draw = () => { list.innerHTML = t.fields.map(fieldRow).join(''); };
     draw();
     list.addEventListener('change', (event) => {
-      if (event.target.classList.contains('drec-ftype')) $('.drec-fopts', event.target.closest('.drec-field')).hidden = !DREC_OPTION_TYPES.includes(event.target.value);
+      if (event.target.classList.contains('drec-ftype')) {
+        $('.drec-fopts', event.target.closest('.drec-field')).hidden = !DREC_OPTION_TYPES.includes(event.target.value);
+        $('.drec-fdept', event.target.closest('.drec-field')).hidden = event.target.value !== 'person';
+      }
     });
     list.addEventListener('click', (event) => {
       const button = event.target.closest('button');

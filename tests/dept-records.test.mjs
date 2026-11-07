@@ -241,3 +241,21 @@ test('číslo záznamu oddělení: i po víc smazaných navazuje na nejvyšší'
   ctx.db.prepare('UPDATE dept_records SET number = ? WHERE id = ?').run(made.body.number.replace(/\d{3}$/, '009'), made.body.id);
   assert.match((await write()).body.number, /-010$/);
 });
+
+test('pole zaměstnanec „jen členové oddělení“: nabídka i server pustí jen členy', async () => {
+  const ctx = makeEnv();
+  const carla = await login(ctx, '3', READER); // Chief of kardiotest; Diego (2) is a member, Olga (4) is not
+  await call(ctx, carla, 'POST', '/api/dept-records/types', { departmentId: 'kardiotest', name: 'Let', prefix: 'let', subjectLabel: 'Pacient', fields: [
+    { type: 'person', label: 'Pilot', required: true, onlyDept: true }, { type: 'person', label: 'Svědek' },
+  ] });
+  const list = (await call(ctx, carla, 'GET', '/api/dept-records?departmentId=kardiotest')).body;
+  const [pilot, witness] = list.types[0].fields;
+  assert.equal(pilot.onlyDept, true);
+  assert.equal(witness.onlyDept, undefined);
+  assert.equal(list.staff.find((s) => s.id === '2').member, true);
+  assert.equal(list.staff.find((s) => s.id === '4').member, false);
+  const write = (who) => call(ctx, carla, 'POST', '/api/dept-records', { typeId: list.types[0].id, subjectName: 'John Doe', values: { [pilot.id]: who, [witness.id]: '4' } });
+  assert.equal((await write('4')).body.error, 'Do pole „Pilot“ jde vybrat jen člen oddělení.');
+  const ok = await write('2');
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+});
