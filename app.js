@@ -17220,6 +17220,7 @@
   const ACTIVITY_ACTION_LABELS = {
     'announcement.create': 'Zveřejnil/a oznámení',
     'announcement.delete': 'Ukončil/a oznámení',
+    'announcement.poll_close': 'Ukončil/a hlasování',
     'test.assign': 'Zadal test',
     'test.cancel': 'Zrušil test',
     'test.grade': 'Obodoval test',
@@ -17346,6 +17347,14 @@
         <label for="announcementMessageInput">Text (přijde všem do zvonečku)</label>
         <textarea id="announcementMessageInput" rows="4" maxlength="1000" placeholder="Např. V sobotu 20:00 proběhne údržba serveru, appka nebude pár minut dostupná…"></textarea>
         <small class="announcement-char-count" id="announcementCharCount">0/1000</small>
+        <label class="announce-ack-toggle"><input type="checkbox" id="announcementPollToggle"> <span><b>Přidat hlasování</b><small>Lidé, pro které je oznámení, vyberou jednu možnost — na webu (pruh nahoře a zvoneček) nebo tlačítkem pod zprávou na Discordu. Hlas jde změnit, dokud hlasování běží. Skončí s oznámením, nebo ho ukončíš dřív.</small></span></label>
+        <div class="announce-poll-editor" id="announcementPollEditor" hidden>
+          <div id="announcementPollOptions"></div>
+          <div class="announce-poll-tools">
+            <button type="button" class="btn ghost small" id="announcementPollAdd">+ Přidat možnost</button>
+            <label class="pw-check"><input type="checkbox" id="announcementPollAnonymous"> Tajné hlasování <small>(jména hlasujících neuvidí nikdo, jen počty)</small></label>
+          </div>
+        </div>
         <label class="announce-ack-toggle"><input type="checkbox" id="announcementRequireAck"> <span><b>Vyžadovat potvrzení</b><small>Komu je oznámení určené, tomu bude nahoře na webu svítit pruh s tlačítkem „Beru na vědomí“, dokud ho nepotvrdí. Platí, dokud ho neuzavřeš. Uvidíš, kdo ho ještě nepotvrdil.</small></span></label>
         <div id="announcementExpiryBlock">
         <label>Ve zvonečku do</label>
@@ -17390,6 +17399,24 @@
     };
     $('#announcementMessageInput').oninput = () => { updatePreview(); discordPing.refresh(); };
     $('#announcementRequireAck').onchange = (event) => { $('#announcementExpiryBlock').hidden = event.target.checked; };
+    // poll options: start with Ano / Ne, up to 6
+    const pollOptionsBox = $('#announcementPollOptions');
+    const drawPollOptions = (values) => {
+      pollOptionsBox.innerHTML = values.map((value, index) => `<div class="announce-poll-option">
+        <input type="text" maxlength="40" value="${escapeHtml(value)}" placeholder="Možnost ${index + 1}" aria-label="Možnost ${index + 1}">
+        ${values.length > 2 ? `<button type="button" class="btn ghost small" data-poll-remove="${index}" aria-label="Odebrat možnost">✕</button>` : ''}
+      </div>`).join('');
+      $('#announcementPollAdd').hidden = values.length >= 6;
+      $$('[data-poll-remove]', pollOptionsBox).forEach((button) => button.onclick = () => {
+        const current = pollOptionValues();
+        current.splice(Number(button.dataset.pollRemove), 1);
+        drawPollOptions(current);
+      });
+    };
+    const pollOptionValues = () => $$('input', pollOptionsBox).map((input) => input.value);
+    drawPollOptions(['Ano', 'Ne']);
+    $('#announcementPollAdd').onclick = () => { drawPollOptions([...pollOptionValues(), '']); $$('input', pollOptionsBox).at(-1)?.focus(); };
+    $('#announcementPollToggle').onchange = (event) => { $('#announcementPollEditor').hidden = !event.target.checked; };
     $('#announcementExpiryInput').oninput = () => {
       $$('.announcement-expiry-chips button', container).forEach((b) => b.classList.remove('active'));
       updatePreview();
@@ -17411,6 +17438,10 @@
       const expiryVal = $('#announcementExpiryInput').value;
       if (!expiryVal && !requireAck) return;
       const expiresAt = new Date(expiryVal || Date.now() + 86400e3);
+      const poll = $('#announcementPollToggle').checked
+        ? { options: pollOptionValues().map((value) => value.trim()).filter(Boolean), anonymous: $('#announcementPollAnonymous').checked }
+        : null;
+      if (poll && new Set(poll.options).size < 2) { $('#announcementMsg').textContent = 'Hlasování potřebuje aspoň 2 různé možnosti.'; return; }
       if (!confirm(requireAck ? 'Zveřejnit povinné oznámení? Každému, pro koho je, bude svítit pruh, dokud ho nepotvrdí.' : `Poslat tohle oznámení všem do zvonečku (do ${expiresAt.toLocaleString('cs')})?`)) return;
       const btn = $('#announcementPublishBtn');
       btn.disabled = true;
@@ -17421,7 +17452,7 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
-          body: JSON.stringify({ message, expiresAt: expiresAt.toISOString(), requireAck, discordPing: discordPing.value() }),
+          body: JSON.stringify({ message, expiresAt: expiresAt.toISOString(), requireAck, poll, discordPing: discordPing.value() }),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Zveřejnění selhalo.');
@@ -17429,6 +17460,10 @@
         $('#announcementMsg').textContent = requireAck ? 'Zveřejněno — čeká se na potvrzení.' : 'Zveřejněno — všem přišlo do zvonečku.';
         $('#announcementRequireAck').checked = false;
         $('#announcementExpiryBlock').hidden = false;
+        $('#announcementPollToggle').checked = false;
+        $('#announcementPollEditor').hidden = true;
+        $('#announcementPollAnonymous').checked = false;
+        drawPollOptions(['Ano', 'Ne']);
         updatePreview();
         loadAnnouncementsAdminData();
         loadNotifications();
@@ -17452,11 +17487,29 @@
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst oznámení.');
       const active = result.announcements.filter((entry) => entry.active);
+      const pollBlock = (entry) => {
+        const poll = entry.poll;
+        if (!poll) return '';
+        const max = Math.max(1, ...poll.counts);
+        return `<div class="announce-poll-results">
+          <div class="announce-poll-head"><b>🗳 Hlasování</b> <span class="chip ${poll.open ? 'acc' : ''}">${poll.open ? 'běží' : 'skončilo'}</span>${poll.anonymous ? ' <span class="chip">tajné</span>' : ''}
+            <small>hlasovalo ${poll.total} z ${poll.eligible}</small>
+            ${poll.open && entry.active ? `<button type="button" class="btn ghost small" data-poll-close="${escapeHtml(entry.id)}">Ukončit hlasování</button>` : ''}</div>
+          ${poll.options.map((option, index) => `<div class="announce-poll-bar">
+            <span class="announce-poll-label">${escapeHtml(option)}</span>
+            <span class="announce-poll-track"><i style="width:${Math.round((poll.counts[index] / max) * 100)}%"></i></span>
+            <b>${poll.counts[index]}</b>
+            ${poll.voters && poll.voters[index].length ? `<small class="announce-poll-names">${poll.voters[index].map(escapeHtml).join(', ')}</small>` : ''}
+          </div>`).join('')}
+          ${poll.open && poll.notVoted.length ? `<details class="announce-acks"><summary>Ještě nehlasovalo ${poll.notVoted.length}</summary><ul>${poll.notVoted.map((label) => `<li>${escapeHtml(label)}</li>`).join('')}</ul></details>` : ''}
+        </div>`;
+      };
       currentWrap.innerHTML = active.length ? active.map((entry) => (entry.requiresAck ? `
         <div class="empty-card announcement-current-card mandatory">
           <div>
             <b>📣 ${escapeHtml(entry.message)}</b> <span class="announce-ack-chip">Povinné</span><br>
             <small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · zveřejněno ${new Date(entry.createdAt).toLocaleString('cs')}</small>
+            ${pollBlock(entry)}
             ${entry.acks ? `<details class="announce-acks"><summary>Potvrdilo <b>${entry.acks.confirmed} z ${entry.acks.total}</b>${entry.acks.pending.length ? ` · čeká ${entry.acks.pending.length}` : ' · všichni ✓'}</summary>${entry.acks.pending.length ? `<ul>${entry.acks.pending.map((person) => `<li>${escapeHtml(person.label)}</li>`).join('')}</ul>` : ''}</details>` : ''}
           </div>
           <div class="announce-ack-tools">
@@ -17465,10 +17518,20 @@
           </div>
         </div>` : `
         <div class="empty-card announcement-current-card">
-          <div><b>📣 ${escapeHtml(entry.message)}</b><br><small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small></div>
+          <div><b>📣 ${escapeHtml(entry.message)}</b><br><small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small>${pollBlock(entry)}</div>
           <button type="button" class="btn ghost admin-delete" data-announcement-end="${escapeHtml(entry.id)}">Ukončit teď</button>
         </div>`)).join('') : '<p class="announce-none">Teď žádné oznámení neplatí.</p>';
-      $$('[data-announcement-end]', currentWrap).forEach((button) => button.onclick = () => endAnnouncementNow(button.dataset.announcementEnd));
+      $$('[data-announcement-end]', currentWrap).forEach((button) => button.onclick = () => endAnnouncementNow(button.dataset.announcementEnd, Boolean(active.find((entry) => entry.id === button.dataset.announcementEnd)?.poll)));
+      $$('[data-poll-close]', currentWrap).forEach((button) => button.onclick = async () => {
+        if (!confirm('Ukončit hlasování? Oznámení zůstane, ale hlasovat už nepůjde. Na Discordu se místo tlačítek ukáže výsledek.')) return;
+        try {
+          await postJson('/api/admin/announcements/poll-close', { id: button.dataset.pollClose });
+          showToast('Hlasování ukončeno.');
+          loadAnnouncementsAdminData();
+        } catch (error) {
+          alert(error.message);
+        }
+      });
       $$('[data-announcement-remind]', currentWrap).forEach((button) => button.onclick = async () => {
         button.disabled = true;
         try {
@@ -17499,6 +17562,7 @@
           <div class="admin-row-info">
             <b>${escapeHtml(entry.message)}</b>
             <small>${entry.active ? '🟢 Aktivní' : '⚪ Skončilo'} · ${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · zveřejněno ${new Date(entry.createdAt).toLocaleString('cs')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small>
+            ${!entry.active && entry.poll ? pollBlock(entry) : ''}
           </div>
         </div>`).join('');
     } catch (error) {
@@ -17507,8 +17571,8 @@
     }
   }
 
-  async function endAnnouncementNow(id) {
-    if (!confirm('Ukončit tohle oznámení hned teď? Zmizí všem ze zvonečku.')) return;
+  async function endAnnouncementNow(id, hasPoll = false) {
+    if (!confirm(hasPoll ? 'Ukončit tohle oznámení hned teď? Zmizí všem ze zvonečku a hlasování skončí — výsledek zůstane v historii.' : 'Ukončit tohle oznámení hned teď? Zmizí všem ze zvonečku.')) return;
     try {
       const response = await fetch('/api/admin/announcements', {
         method: 'DELETE',
@@ -20737,6 +20801,11 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         <div class="ack-text"><b>Nové předpisy oddělení ${escapeHtml(entry.departmentName)}</b><span>${escapeHtml(entry.summary)}</span></div>
         <a class="btn primary small" href="#department/${encodeURIComponent(entry.departmentId)}/rules">Přečíst a potvrdit</a>
       </div>`),
+      ...(data.polls || []).map((entry) => `<div class="ack-item poll">
+        <span class="ack-icon" aria-hidden="true">🗳</span>
+        <div class="ack-text"><b>Hlasování${entry.author ? ` · ${escapeHtml(entry.author)}` : ''}</b><span>${escapeHtml(entry.message)}</span></div>
+        <div class="ack-poll-options">${entry.options.map((option, index) => `<button type="button" class="btn small" data-poll-vote="${escapeHtml(entry.id)}" data-option="${index}">${escapeHtml(option)}</button>`).join('')}</div>
+      </div>`),
       ...data.announcements.map((entry) => `<div class="ack-item">
         <span class="ack-icon" aria-hidden="true">📣</span>
         <div class="ack-text"><b>Povinné oznámení${entry.author ? ` · ${escapeHtml(entry.author)}` : ''}</b><span>${escapeHtml(entry.message)}</span></div>
@@ -20756,6 +20825,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         button.disabled = false;
       }
     });
+    $$('[data-poll-vote]', bar).forEach((button) => button.onclick = () => castPollVote(button));
     $$('[data-ack-dept-check]', bar).forEach((button) => button.onclick = async () => {
       button.disabled = true;
       try {
@@ -20778,6 +20848,21 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     });
     clearTimeout(pendingAcksTimer);
     pendingAcksTimer = setTimeout(loadPendingAcks, 5 * 60e3);
+  }
+
+  // a vote from the pending bar or the bell (the same endpoint as the Discord buttons)
+  async function castPollVote(button) {
+    const group = button.closest('.ack-poll-options, .notification-poll-options');
+    $$('button', group).forEach((other) => { other.disabled = true; });
+    try {
+      const result = await postJson('/api/announcements/vote', { id: button.dataset.pollVote, option: Number(button.dataset.option) });
+      showToast(`Hlas zaznamenán: ${result.choice}`);
+      loadPendingAcks();
+      loadNotifications();
+    } catch (error) {
+      alert(error.message);
+      $$('button', group).forEach((other) => { other.disabled = false; });
+    }
   }
 
   // A newly published version of the internal rules locks the site until the
@@ -20987,13 +21072,32 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       list.innerHTML = '<div class="notifications-empty">Zatím žádná upozornění.</div>';
       return;
     }
-    list.innerHTML = state.notifications.map((entry) => `
+    const pollHtml = (entry) => {
+      const poll = entry.poll;
+      const id = entry.id.replace(/^announcement:/, '');
+      const total = poll.counts ? poll.counts.reduce((sum, n) => sum + n, 0) : 0;
+      return `<div class="notification-poll">
+        <div class="notification-poll-options">${poll.options.map((option, index) => `<button type="button" class="btn small${poll.myVote === index ? ' primary' : ''}" data-poll-vote="${escapeHtml(id)}" data-option="${index}"${poll.open ? '' : ' disabled'}>${escapeHtml(option)}${poll.counts ? ` <span>${poll.counts[index]}</span>` : ''}</button>`).join('')}</div>
+        <small>${poll.open ? (poll.myVote === null ? '🗳 Vyber jednu možnost — počty uvidíš po hlasování.' : `🗳 Hlasoval/a jsi · celkem ${czechCount(total, 'hlas', 'hlasy', 'hlasů')} · hlas můžeš změnit`) : `🗳 Hlasování skončilo · celkem ${czechCount(total, 'hlas', 'hlasy', 'hlasů')}`}</small>
+      </div>`;
+    };
+    list.innerHTML = state.notifications.map((entry) => entry.poll ? `
+      <div class="notification-item announcement poll${entry.read ? '' : ' unread'}" data-notification-id="${escapeHtml(entry.id)}" data-link="">
+        <span class="notification-tag">📣 Oznámení s hlasováním</span>
+        <span>${escapeHtml(entry.message)}</span>
+        ${pollHtml(entry)}
+        <small>${entry.author ? `${escapeHtml(entry.author)} · ` : ''}${entry.audienceLabel ? `pro ${escapeHtml(entry.audienceLabel)} · ` : ''}${new Date(entry.createdAt).toLocaleString('cs')}</small>
+      </div>` : `
       <button type="button" class="notification-item${entry.kind === 'announcement' ? ' announcement' : ''}${entry.read ? '' : ' unread'}" data-notification-id="${escapeHtml(entry.id)}" data-link="${escapeHtml(entry.link || '')}">
         ${entry.kind === 'announcement' ? '<span class="notification-tag">📣 Oznámení</span>' : ''}
         <span>${escapeHtml(entry.message)}</span>
         <small>${entry.kind === 'announcement' ? `${entry.author ? `${escapeHtml(entry.author)} · ` : ''}${entry.audienceLabel ? `pro ${escapeHtml(entry.audienceLabel)} · ` : ''}` : ''}${new Date(entry.createdAt).toLocaleString('cs')}</small>
       </button>`).join('');
-    $$('.notification-item', list).forEach((button) => button.onclick = () => openNotification(button.dataset.notificationId, button.dataset.link));
+    $$('.notification-item', list).forEach((button) => button.onclick = (event) => {
+      if (event.target.closest('[data-poll-vote]')) return;
+      openNotification(button.dataset.notificationId, button.dataset.link);
+    });
+    $$('[data-poll-vote]', list).forEach((button) => button.addEventListener('click', () => castPollVote(button)));
   }
 
   async function openNotification(id, link) {

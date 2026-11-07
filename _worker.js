@@ -348,6 +348,8 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/announcements/close' && request.method === 'POST') return closeMandatoryAnnouncement(request, env, session);
   if (url.pathname === '/api/admin/announcements/remind' && request.method === 'POST') return remindMandatoryAnnouncement(request, env, session);
   if (url.pathname === '/api/announcements/ack' && request.method === 'POST') return ackAnnouncement(request, env, session);
+  if (url.pathname === '/api/announcements/vote' && request.method === 'POST') return voteAnnouncement(request, env, session);
+  if (url.pathname === '/api/admin/announcements/poll-close' && request.method === 'POST') return closeAnnouncementPoll(request, env, session);
   if (url.pathname === '/api/pending' && request.method === 'GET') return getPendingAcks(env, session);
   if (url.pathname === '/api/activity-check/ack' && request.method === 'POST') return ackActivityCheck(request, env, session);
   if (url.pathname === '/api/admin/activity-checks' && request.method === 'GET') return listActivityChecks(env, session);
@@ -1051,13 +1053,152 @@ async function announcementAckStats(env, rows) {
 async function closeMandatoryAnnouncement(request, env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   const body = await readBody(request);
-  const row = await env.DB.prepare('SELECT id, message FROM announcements WHERE id = ?1 AND requires_ack = 1').bind(String(body?.id || '')).first();
+  const row = await env.DB.prepare('SELECT * FROM announcements WHERE id = ?1 AND requires_ack = 1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Oznámení nenalezeno.' }, 404);
   const nowIso = new Date().toISOString();
   // closing ends the announcement too (it was open-ended while it had to be confirmed)
-  await env.DB.prepare('UPDATE announcements SET closed_at = ?2, expires_at = ?2 WHERE id = ?1').bind(row.id, nowIso).run();
+  await env.DB.prepare('UPDATE announcements SET closed_at = ?2, expires_at = ?2, poll_closed_at = COALESCE(poll_closed_at, ?2) WHERE id = ?1').bind(row.id, nowIso).run();
+  if (row.poll_json) await syncPollDiscordPost(env, { ...row, closed_at: nowIso, expires_at: nowIso, poll_closed_at: row.poll_closed_at || nowIso });
   await logActivity(env, session, 'announcement.close', row.message.slice(0, 80), { id: row.id });
   return json({ ok: true });
+}
+
+// ---------- hlasování v oznámení ----------
+// An announcement can carry a poll: 2–6 options, one vote per active member it
+// is for, changeable while it's open. Votes come from the web (pending bar,
+// bell) and from buttons on the Discord post; the buttons show live counts.
+const POLL_PREFIX = 'poll:';
+const POLL_MAX_OPTIONS = 6;
+
+function cleanPoll(raw) {
+  if (!raw || raw === false) return null;
+  const options = [...new Set((Array.isArray(raw.options) ? raw.options : []).map((option) => String(option || '').replace(/\s+/g, ' ').trim().slice(0, 40)).filter(Boolean))];
+  if (options.length < 2) return { error: 'Hlasování potřebuje aspoň 2 různé možnosti.' };
+  if (options.length > POLL_MAX_OPTIONS) return { error: `Hlasování může mít nejvýš ${POLL_MAX_OPTIONS} možností.` };
+  return { options, anonymous: raw.anonymous === true };
+}
+
+function parsePoll(row) {
+  if (!row?.poll_json) return null;
+  try {
+    const poll = JSON.parse(row.poll_json);
+    return Array.isArray(poll?.options) && poll.options.length >= 2 ? poll : null;
+  } catch {
+    return null;
+  }
+}
+
+const pollIsOpen = (row) => !row.poll_closed_at && !row.closed_at && row.expires_at > new Date().toISOString();
+
+async function pollVotesFor(env, ids) {
+  const votes = new Map(ids.map((id) => [id, []]));
+  if (!ids.length) return votes;
+  const { results } = await env.DB.prepare(`SELECT announcement_id, discord_id, member_name, option_index FROM announcement_votes WHERE announcement_id IN (${ids.map((_, i) => `?${i + 1}`).join(',')}) ORDER BY voted_at`).bind(...ids).all();
+  for (const row of (results || [])) votes.get(row.announcement_id)?.push(row);
+  return votes;
+}
+
+const pollCounts = (poll, votes) => poll.options.map((_, index) => votes.filter((vote) => vote.option_index === index).length);
+
+function pollDiscordComponents(id, poll, counts) {
+  const buttons = poll.options.map((option, index) => ({
+    type: 2, style: 2, label: `${option} · ${counts[index] || 0}`.slice(0, 80), custom_id: `${POLL_PREFIX}${id}:${index}`,
+  }));
+  const rows = [];
+  for (let i = 0; i < buttons.length; i += 5) rows.push({ type: 1, components: buttons.slice(i, i + 5) });
+  return rows;
+}
+
+function pollResultLine(poll, counts) {
+  const total = counts.reduce((sum, n) => sum + n, 0);
+  return `🗳 **Hlasování skončilo** — ${poll.options.map((option, index) => `${option}: **${counts[index]}**`).join(' · ')} (celkem ${total})`;
+}
+
+// the Discord post: live counts on the buttons while open, the result line once it ends
+async function syncPollDiscordPost(env, row) {
+  const poll = parsePoll(row);
+  let post = null;
+  try { post = row.discord_post ? JSON.parse(row.discord_post) : null; } catch { /* ignore */ }
+  if (!poll || !post?.channelId || !post?.messageId || !botToken(env)) return;
+  const counts = pollCounts(poll, (await pollVotesFor(env, [row.id])).get(row.id));
+  const open = pollIsOpen(row);
+  const body = open
+    ? { components: pollDiscordComponents(row.id, poll, counts) }
+    : { content: `${String(post.text || '').replace(/\n🗳 \*\*Hlasování\*\*[^\n]*/, '')}\n${pollResultLine(poll, counts)}`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } };
+  try {
+    const response = await fetch(`${API}/channels/${encodeURIComponent(post.channelId)}/messages/${encodeURIComponent(post.messageId)}`, {
+      method: 'PATCH', headers: { Authorization: `Bot ${botToken(env)}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!response.ok) console.error('poll post update failed:', response.status);
+  } catch (error) {
+    console.error('poll post update failed:', error?.message || error);
+  }
+}
+
+// one vote of an active member the announcement is for; `null` error = done
+async function castPollVote(env, row, voterId, option) {
+  const poll = parsePoll(row);
+  if (!poll) return { error: 'Tohle oznámení nemá hlasování.' };
+  if (!pollIsOpen(row)) return { error: 'Hlasování už skončilo.', closed: true };
+  if (!Number.isInteger(option) || option < 0 || option >= poll.options.length) return { error: 'Neplatná možnost.' };
+  const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(String(voterId)).first();
+  if (!member) return { error: 'Hlasovat můžou jen aktivní zaměstnanci EMS ze seznamu personálu.' };
+  if (!announcementVisibleTo(row, await announcementViewer(env, { sub: String(voterId) }))) return { error: 'Tohle hlasování není určené pro tebe.' };
+  await env.DB.prepare(
+    `INSERT INTO announcement_votes (announcement_id, discord_id, member_name, option_index, voted_at) VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(announcement_id, discord_id) DO UPDATE SET option_index = ?4, member_name = ?3, voted_at = ?5`
+  ).bind(row.id, String(voterId), member.full_name, option, new Date().toISOString()).run();
+  return { error: null, poll, choice: poll.options[option] };
+}
+
+async function voteAnnouncement(request, env, session) {
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM announcements WHERE id = ?1').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Oznámení nenalezeno.' }, 404);
+  const result = await castPollVote(env, row, session.sub, Number(body?.option));
+  if (result.error) return json({ ok: false, error: result.error }, result.closed ? 409 : 400);
+  await syncPollDiscordPost(env, row);
+  return json({ ok: true, choice: result.choice });
+}
+
+async function closeAnnouncementPoll(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  const body = await readBody(request);
+  const row = await env.DB.prepare('SELECT * FROM announcements WHERE id = ?1 AND poll_json IS NOT NULL').bind(String(body?.id || '')).first();
+  if (!row) return json({ ok: false, error: 'Hlasování nenalezeno.' }, 404);
+  const nowIso = new Date().toISOString();
+  if (!row.poll_closed_at) await env.DB.prepare('UPDATE announcements SET poll_closed_at = ?2 WHERE id = ?1').bind(row.id, nowIso).run();
+  await syncPollDiscordPost(env, { ...row, poll_closed_at: row.poll_closed_at || nowIso });
+  await logActivity(env, session, 'announcement.poll_close', row.message.slice(0, 80), { id: row.id });
+  return json({ ok: true });
+}
+
+// open polls this member hasn't voted in yet (the bar on top of the page)
+async function pendingPolls(env, session) {
+  const nowIso = new Date().toISOString();
+  const [{ results }, member, viewer] = await Promise.all([
+    env.DB.prepare(
+      `SELECT a.* FROM announcements a WHERE a.poll_json IS NOT NULL AND a.poll_closed_at IS NULL AND a.closed_at IS NULL AND a.expires_at > ?2
+         AND NOT EXISTS (SELECT 1 FROM announcement_votes v WHERE v.announcement_id = a.id AND v.discord_id = ?1)
+       ORDER BY a.created_at ASC`
+    ).bind(session.sub, nowIso).all(),
+    env.DB.prepare('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
+    announcementViewer(env, session),
+  ]);
+  if (!member) return [];
+  return (results || []).filter((row) => announcementVisibleTo(row, viewer)).map((row) => ({
+    id: row.id, message: row.message, author: row.created_by_name || '', options: parsePoll(row)?.options || [], expiresAt: row.expires_at,
+  })).filter((entry) => entry.options.length);
+}
+
+// what a member sees in the bell: their vote, and the counts once they've voted (or it ended)
+function pollForMember(row, votes, memberId) {
+  const poll = parsePoll(row);
+  if (!poll) return null;
+  const mine = votes.find((vote) => vote.discord_id === memberId);
+  const open = pollIsOpen(row);
+  return { options: poll.options, open, myVote: mine ? mine.option_index : null, counts: mine || !open ? pollCounts(poll, votes) : null };
 }
 
 async function remindMandatoryAnnouncement(request, env, session) {
@@ -1307,7 +1448,7 @@ async function remindOneActivityCheck(env, check, now) {
 // everything a member still has to confirm, for the bar on top of the page
 async function getPendingAcks(env, session) {
   if (!env.DB) return json({ ok: true, announcements: [], activityCheck: null });
-  const [announcements, check, departmentRules, departmentChecks] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env), pendingDepartmentRules(env, session), pendingDepartmentChecks(env, session)]);
+  const [announcements, check, departmentRules, departmentChecks, polls] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env), pendingDepartmentRules(env, session), pendingDepartmentChecks(env, session), pendingPolls(env, session)]);
   let activityCheck = null;
   if (check) {
     const [acked, member, onLeave] = await Promise.all([
@@ -1317,7 +1458,7 @@ async function getPendingAcks(env, session) {
     ]);
     if (!acked && member && !onLeave.has(session.sub)) activityCheck = { id: check.id, deadline: check.deadline, message: check.message || '' };
   }
-  return json({ ok: true, announcements, activityCheck, departmentRules, departmentChecks });
+  return json({ ok: true, announcements, activityCheck, departmentRules, departmentChecks, polls });
 }
 
 async function listNotifications(env, session) {
@@ -1326,17 +1467,20 @@ async function listNotifications(env, session) {
     env.DB.prepare('SELECT id, kind, message, link, read, created_at FROM notifications WHERE discord_id = ?1 ORDER BY created_at DESC LIMIT 30').bind(session.sub).all(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE discord_id = ?1 AND read = 0').bind(session.sub).first(),
     env.DB.prepare(
-      `SELECT a.id, a.message, a.created_by_id, a.created_by_name, a.created_at, a.expires_at, a.audience, a.audience_label,
+      `SELECT a.id, a.message, a.created_by_id, a.created_by_name, a.created_at, a.expires_at, a.audience, a.audience_label, a.poll_json, a.poll_closed_at, a.closed_at,
               EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.discord_id = ?1) AS is_read
        FROM announcements a WHERE a.expires_at > ?2 ORDER BY a.created_at DESC LIMIT 20`
     ).bind(session.sub, new Date().toISOString()).all(),
     announcementViewer(env, session),
   ]);
   const emergencyAlert = await emergency().active(env);
-  const announcements = (announcementRows || []).filter((row) => announcementVisibleTo(row, viewer)).slice(0, 10).map((row) => ({
+  const visibleAnnouncements = (announcementRows || []).filter((row) => announcementVisibleTo(row, viewer)).slice(0, 10);
+  const pollVotes = await pollVotesFor(env, visibleAnnouncements.filter((row) => row.poll_json).map((row) => row.id));
+  const announcements = visibleAnnouncements.map((row) => ({
     id: `${ANNOUNCEMENT_ID_PREFIX}${row.id}`, kind: 'announcement', message: row.message, link: null,
     read: Boolean(row.is_read), createdAt: row.created_at, expiresAt: row.expires_at, author: row.created_by_name || '',
     audienceLabel: row.audience ? (row.audience_label || '') : '',
+    poll: row.poll_json ? pollForMember(row, pollVotes.get(row.id) || [], String(session.sub)) : null,
   }));
   return json({
     ok: true,
@@ -1383,10 +1527,25 @@ async function listAnnouncements(env, session) {
   if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
   if (!env.DB) return json({ ok: true, announcements: [] });
   const { results } = await env.DB.prepare(
-    'SELECT id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack, closed_at FROM announcements ORDER BY created_at DESC LIMIT 30'
+    'SELECT id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack, closed_at, poll_json, poll_closed_at FROM announcements ORDER BY created_at DESC LIMIT 30'
   ).all();
   const nowIso = new Date().toISOString();
   const ackStats = await announcementAckStats(env, results.filter((row) => !row.closed_at));
+  const pollRows = results.filter((row) => row.poll_json);
+  const [pollVotes, viewers] = pollRows.length ? await Promise.all([pollVotesFor(env, pollRows.map((row) => row.id)), activeMemberViewers(env)]) : [new Map(), new Map()];
+  const pollResults = (row) => {
+    const poll = parsePoll(row);
+    if (!poll) return null;
+    const votes = pollVotes.get(row.id) || [];
+    const voted = new Set(votes.map((vote) => vote.discord_id));
+    const audience = [...viewers.values()].filter((viewer) => announcementVisibleTo({ audience: row.audience }, viewer));
+    return {
+      options: poll.options, anonymous: Boolean(poll.anonymous), open: pollIsOpen(row),
+      counts: pollCounts(poll, votes), total: votes.length, eligible: audience.length,
+      voters: poll.anonymous ? null : poll.options.map((_, index) => votes.filter((vote) => vote.option_index === index).map((vote) => vote.member_name || '?')),
+      notVoted: audience.filter((viewer) => !voted.has(viewer.id)).map((viewer) => viewer.label),
+    };
+  };
   return json({
     ok: true,
     announcements: results.map((row) => ({
@@ -1400,6 +1559,7 @@ async function listAnnouncements(env, session) {
       expiresAt: row.expires_at,
       active: row.expires_at > nowIso,
       audienceLabel: row.audience ? (row.audience_label || '') : '',
+      poll: row.poll_json ? pollResults(row) : null,
     })),
   });
 }
@@ -1425,6 +1585,8 @@ async function createAnnouncement(request, env, session) {
   if (!expiresAt || Number.isNaN(expiresAt.getTime())) return json({ ok: false, error: 'Neplatné datum konce platnosti.' }, 400);
   if (expiresAt.getTime() <= Date.now()) return json({ ok: false, error: 'Konec platnosti musí být v budoucnu.' }, 400);
   if (!requireAck && expiresAt.getTime() > Date.now() + 90 * 86400000) return json({ ok: false, error: 'Nejdéle 90 dní dopředu.' }, 400);
+  const poll = cleanPoll(body?.poll);
+  if (poll?.error) return json({ ok: false, error: poll.error }, 400);
   const ping = await resolveAuthorPing(env, session, body?.discordPing);
   if (ping?.error) return json({ ok: false, error: ping.error }, 403);
 
@@ -1432,15 +1594,20 @@ async function createAnnouncement(request, env, session) {
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
-    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)'
-  ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString(), target ? JSON.stringify(target.audience) : null, target ? target.label : null, requireAck ? 1 : 0).run();
+    'INSERT INTO announcements (id, message, created_by_id, created_by_name, created_at, expires_at, audience, audience_label, requires_ack, poll_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)'
+  ).bind(id, message, session.sub, session.displayName, nowIso, expiresAt.toISOString(), target ? JSON.stringify(target.audience) : null, target ? target.label : null, requireAck ? 1 : 0, poll ? JSON.stringify(poll) : null).run();
 
   await logActivity(env, session, 'announcement.create', message.slice(0, 80), { expiresAt: expiresAt.toISOString(), audience: target?.label || 'všichni' });
   // "Cenzura": the Discord post only says there's something new on the web.
   const discordText = ping?.hideText
-    ? `📣 Na webu je nové oznámení${target ? ' pro vás' : ''} — přečti si ho ve zvonečku: ${siteLink(env, 'home')}`
-    : `📣 **${requireAck ? 'Povinné oznámení' : 'Oznámení'}:** ${message}\n— ${session.displayName || 'vedení'}${requireAck ? `\nPotvrď ho na webu tlačítkem „Beru na vědomí“: ${siteLink(env, 'home')}` : ''}`;
-  await botNotify(env, 'announcement_created', [], discordText, null, ping);
+    ? `📣 Na webu je nové oznámení${target ? ' pro vás' : ''}${poll ? ' s hlasováním' : ''} — přečti si ho ve zvonečku: ${siteLink(env, 'home')}`
+    : `📣 **${requireAck ? 'Povinné oznámení' : 'Oznámení'}:** ${message}\n— ${session.displayName || 'vedení'}${requireAck ? `\nPotvrď ho na webu tlačítkem „Beru na vědomí“: ${siteLink(env, 'home')}` : ''}${poll ? `\n🗳 **Hlasování** — klikni na jednu z možností níž (hlas můžeš změnit), nebo hlasuj na webu ve zvonečku.` : ''}`;
+  // the options as buttons — not when the text is hidden (they'd give it away)
+  const components = poll && !ping?.hideText ? pollDiscordComponents(id, poll, poll.options.map(() => 0)) : null;
+  const posted = await botNotify(env, 'announcement_created', [], discordText, null, ping, components);
+  if (posted && components) {
+    await env.DB.prepare('UPDATE announcements SET discord_post = ?2 WHERE id = ?1').bind(id, JSON.stringify({ ...posted, text: discordText })).run();
+  }
   return json({
     ok: true,
     announcement: { id, message, createdByName: session.displayName, createdAt: nowIso, expiresAt: expiresAt.toISOString(), active: true },
@@ -1460,7 +1627,15 @@ async function deleteAnnouncement(request, env, session) {
   const id = String(body?.id || '').trim();
   if (!id) return json({ ok: false, error: 'Chybí ID.' }, 400);
 
-  await env.DB.prepare('DELETE FROM announcements WHERE id = ?1').bind(id).run();
+  const existing = await env.DB.prepare('SELECT * FROM announcements WHERE id = ?1').bind(id).first();
+  if (existing?.poll_json) {
+    // with a poll it only ends, so the results stay in the history
+    const nowIso = new Date().toISOString();
+    await env.DB.prepare('UPDATE announcements SET expires_at = ?2, poll_closed_at = COALESCE(poll_closed_at, ?2) WHERE id = ?1').bind(id, nowIso).run();
+    await syncPollDiscordPost(env, { ...existing, expires_at: nowIso, poll_closed_at: existing.poll_closed_at || nowIso });
+  } else {
+    await env.DB.prepare('DELETE FROM announcements WHERE id = ?1').bind(id).run();
+  }
   await logActivity(env, session, 'announcement.delete', id, null);
   return json({ ok: true });
 }
@@ -7514,6 +7689,27 @@ async function roleButtonClick(env, interaction) {
   return whisper(add ? `✅ Hotovo, máš roli <@&${button.roleId}>.` : `Roli <@&${button.roleId}> jsme ti odebrali.`);
 }
 
+async function pollButtonClick(env, interaction) {
+  const whisper = (content) => ({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
+  const [id, index] = String(interaction.data?.custom_id || '').slice(POLL_PREFIX.length).split(':');
+  const userId = String(interaction.member?.user?.id || interaction.user?.id || '');
+  const row = await env.DB.prepare('SELECT * FROM announcements WHERE id = ?1').bind(id).first();
+  if (!row || !parsePoll(row)) return { type: 7, data: { components: [] } }; // deleted on the web
+  const result = await castPollVote(env, row, userId, Number(index));
+  if (result.closed) {
+    // ended in the meantime: put the final result on the post right away
+    const poll = parsePoll(row);
+    const counts = pollCounts(poll, (await pollVotesFor(env, [row.id])).get(row.id));
+    let post = null;
+    try { post = row.discord_post ? JSON.parse(row.discord_post) : null; } catch { /* ignore */ }
+    const base = String(post?.text || interaction.message?.content || '').replace(/\n🗳 \*\*Hlasování\*\*[^\n]*/, '');
+    return { type: 7, data: { content: `${base}\n${pollResultLine(poll, counts)}`.slice(0, 2000), components: [], allowed_mentions: { parse: [] } } };
+  }
+  if (result.error) return whisper(result.error);
+  await syncPollDiscordPost(env, row);
+  return whisper(`🗳 Tvůj hlas: **${result.choice}**. Změnit ho můžeš kliknutím na jinou možnost, dokud hlasování běží.`);
+}
+
 async function changeMemberRole(env, guildId, discordId, roleId, add) {
   try {
     const response = await fetch(`${API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordId)}/roles/${encodeURIComponent(roleId)}`, {
@@ -11113,6 +11309,10 @@ async function handleDiscordInteraction(request, env) {
   // treatments of agencies and employee costs, recorded straight from Discord
   if ((interaction.type === 3 || interaction.type === 5) && discordLogging().isLogInteraction(customId)) return reply(await discordLogging().interaction(env, interaction));
   if (interaction.type === 3 && customId.startsWith(ROLE_BUTTON_PREFIX)) return reply(await roleButtonClick(env, interaction));
+  if (interaction.type === 3 && customId.startsWith(POLL_PREFIX)) {
+    if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
+    return reply(await pollButtonClick(env, interaction));
+  }
   if (interaction.type !== 3 || !customId.startsWith(DEFECT_FIX_PREFIX)) return whisper('Tohle tlačítko už nefunguje.');
   if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
 
