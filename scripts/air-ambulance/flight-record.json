@@ -4,7 +4,7 @@
   "prefix": "LZS",
   "subjectLabel": "Pacient",
   "visibility": "department",
-  "priceMode": "optional",
+  "priceMode": "off",
   "fields": [
     { "type": "heading", "label": "Aktivace" },
     { "type": "date", "label": "Datum letu", "required": true },
