@@ -13377,6 +13377,7 @@
     return null;
   }
 
+  let pendingDeptTool = null; // { departmentId, run, at } — a sidebar tool waiting for the department home
   function renderDepartmentHome() {
     const { department } = departmentPageCache;
     document.title = `${department.name} · EMS Internal System`;
@@ -13417,6 +13418,11 @@
         </div>
       </section>` : ''}`;
     fillDepartmentHomeCards(department.id);
+    if (pendingDeptTool) {
+      const pending = pendingDeptTool;
+      pendingDeptTool = null;
+      if (pending.departmentId === department.id && Date.now() - pending.at < 15000) pending.run();
+    }
   }
 
   // ----- the optional "Oblečení" section: the department's own uniforms -----
@@ -14290,7 +14296,8 @@
         if (tool === 'section') openDepartmentNodeEditor({ kind: 'section' });
         else toggleDepartmentLogs();
       };
-      if (departmentPageCache.nodeId) { location.hash = departmentHref(null).slice(1); setTimeout(run, 400); } else run();
+      // the tool lives on the department's home: go there first and run it once the home is drawn
+      if (departmentPageCache.nodeId) { pendingDeptTool = { departmentId: departmentPageCache.department.id, run, at: Date.now() }; location.hash = departmentHref(null).slice(1); } else run();
     });
     $$('a', host).forEach((anchor) => anchor.addEventListener('click', closeSidebar));
   }
