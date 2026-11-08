@@ -130,3 +130,23 @@ test('vnitřní krvácení bez rány: zdroj může být orgán nebo jen tepna / 
   assert.match(vein.opTechnique, /pánevních žilních plexů/);
   assert.ok(vein.otherDx.some((dx) => /^S32\.8/.test(dx.code)));
 });
+
+test('běžné úrazy a nemoci: vykloubení, pokousání, KPR, cukrovka', () => {
+  const find = (key) => sandbox.window.EMS_MR_PRESETS.report.find((preset) => preset.key === key);
+  const c = { g: (m) => m, P: 'Pacient', dx: (code) => ({ code, name: names.get(code) }), has: (code) => names.has(code) };
+  const shoulder = find('dislocation').build({ joint: 'shoulder', side: 'r', mech: 'fall', recur: 'no', fx: 'no', nv: 'no', reduce: 'ok', dispo: 'auto', treat: 'ambulant' }, c);
+  assert.equal(shoulder.mainDx.code, 'S43.0');
+  assert.equal(shoulder.disposition, 'Propuštění do domácí péče (Discharged Home)');
+  const wild = find('bite').build({ animal: 'wild', region: 'lower', place: 'lytko', side: 'l', depth: 'deep', struct: [], dispo: 'auto' }, c);
+  assert.ok(wild.otherDx.some((dx) => dx.code === 'Z20.3'), 'divoké zvíře → vzteklina');
+  assert.ok(wild.meds.some((m) => /vzteklin/.test(m.name)));
+  const k9 = find('bite').build({ animal: 'k9', region: 'upper', place: 'paze', side: 'r', depth: 'superficial', dispo: 'auto' }, c);
+  assert.ok(!k9.otherDx.some((dx) => dx.code === 'Z20.3'), 'služební pes je očkovaný');
+  const dead = find('cpr').build({ cause: 'heart', witness: 'no', rhythm: 'asys', duration: '40', rosc: 'no' }, c);
+  assert.equal(dead.mainDx.code, 'I46.9');
+  assert.match(dead.outcome, /^Exitus letalis/);
+  assert.equal(dead.disposition, '');
+  assert.equal(find('cpr').build({ cause: 'heart', witness: 'yes', rhythm: 'vf', duration: '10', rosc: 'yes' }, c).mainDx.code, 'I46.0');
+  assert.equal(find('diabetes').build({ kind: 'hypo', dtype: '1', cause: 'skipped', gcs: '6', dispo: 'auto' }, c).mainDx.code, 'E10.0', 'diabetik v kómatu, ne E15');
+  assert.equal(find('diabetes').build({ kind: 'hyper', dtype: '1', cause2: 'skipped', gcs: '13', dispo: 'auto' }, c).mainDx.code, 'E10.1');
+});
