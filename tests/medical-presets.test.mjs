@@ -94,3 +94,39 @@ test('více zranění v jednom záznamu: hlavní diagnóza z prvního, ostatní 
   assert.equal(new Set(merged.meds.map((m) => m.name)).size, merged.meds.length, 'léky bez opakování');
   assert.equal(merged.vitals.spo2, '89');
 });
+
+test('krvácení do mozku: tepenné povrchové = epidurální, žilní povrchové = subdurální, hloubkové = nitromozkové; útlak → operace a JIP', () => {
+  const brain = sandbox.window.EMS_MR_PRESETS.report.find((preset) => preset.key === 'brainbleed');
+  const c = { g: (m) => m, P: 'Pacient', dx: (code) => ({ code, name: names.get(code) }), has: (code) => names.has(code) };
+  const base = { cause: 'trauma', mech: 'fall', side: 'l', size: 'small', pupils: 'equal', anticoag: 'no', gcs: '15', breath: 'ok', dispo: 'auto', treat: 'ambulant' };
+  assert.equal(brain.build({ ...base, vessel: 'arterial', depth: 'surface' }, c).mainDx.code, 'S06.40');
+  assert.equal(brain.build({ ...base, vessel: 'venous', depth: 'surface' }, c).mainDx.code, 'S06.50');
+  assert.equal(brain.build({ ...base, vessel: 'arterial', depth: 'deep' }, c).mainDx.code, 'S06.30');
+  const spont = brain.build({ ...base, cause: 'spont', vessel: 'arterial', depth: 'deep' }, c);
+  assert.equal(spont.mainDx.code, 'I61.0');
+  assert.ok(spont.otherDx.some((dx) => dx.code === 'I10'));
+  assert.match(spont.neuro, /Pravostranná hemiparéza/, 'krvácení vlevo → slabost vpravo');
+  const big = brain.build({ ...base, vessel: 'arterial', depth: 'surface', size: 'large', pupils: 'dilated', gcs: '6', treat: 'operative', compl: 'no', loss: '300' }, c);
+  assert.equal(big.treatment, 'Operativně');
+  assert.match(big.opProcedure, /kraniektomie/);
+  assert.equal(big.disposition, 'Překlad na ICU (Intensive Care Unit)');
+  assert.ok(big.otherDx.some((dx) => dx.code === 'G93.5'));
+});
+
+test('vnitřní krvácení bez rány: zdroj může být orgán nebo jen tepna / žíla; neotevřená rána, embolizace, operace', () => {
+  const internal = sandbox.window.EMS_MR_PRESETS.report.find((preset) => preset.key === 'internal');
+  const c = { g: (m) => m, P: 'Pacient', dx: (code) => ({ code, name: names.get(code) }), has: (code) => names.has(code) };
+  const base = { mech: 'traffic', gcs: '15', breath: 'ok', dispo: 'auto', treat: 'ambulant', manage: 'observe' };
+  const spleen = internal.build({ ...base, area: 'abdomen', source: 'spleen', grade: 'small' }, c);
+  assert.equal(spleen.mainDx.code, 'S36.00', 'neotevřená rána');
+  assert.match(spleen.summary, /bez zevní rány/);
+  const artery = internal.build({ ...base, area: 'thigh', side: 'r', source: 'art', grade: 'massive', manage: 'embolize' }, c);
+  assert.equal(artery.mainDx.code, 'S75.0');
+  assert.match(artery.chief, /tepenné vnitřní krvácení/);
+  assert.match(artery.procedures, /embolizací/);
+  assert.ok(artery.otherDx.some((dx) => dx.code === 'R57.1'));
+  const vein = internal.build({ ...base, area: 'pelvis', side: '', source: 'vein', pelvfx: 'yes', grade: 'moderate', treat: 'operative', transf: '2', compl: 'no', loss: '800' }, c);
+  assert.match(vein.chief, /žilní vnitřní krvácení/);
+  assert.match(vein.opTechnique, /pánevních žilních plexů/);
+  assert.ok(vein.otherDx.some((dx) => /^S32\.8/.test(dx.code)));
+});
