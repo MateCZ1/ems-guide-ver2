@@ -330,4 +330,12 @@ export const ALS_GLOSSARY = [
   ['CaCl / kalcium', 'CaCl|kalcium|kalci*|glukonát*', 'Vápník (kalcium) jako lék – chlorid nebo glukonát vápenatý do žíly. Stabilizuje srdce při vysokém draslíku a pomáhá při otravě léky na srdce a po transfuzi.'],
   ['SOS (tlačítko)', 'SOS', 'Tlačítko v intranetu pro vyhlášení hromadného neštěstí – spustí poplach na webu i na Discordu.'],
   ['AV (atrioventrikulární)', 'AV', 'Atrioventrikulární = síňokomorový. AV uzel spojuje síně s komorami; AV blokáda je porucha tohoto spojení.'],
+  ['SAMPLE', 'SAMPLE', 'Pomůcka pro anamnézu: S – příznaky, A – alergie, M – léky, P – předchozí nemoci, L – poslední jídlo a pití, E – co se stalo před potížemi.'],
+  ['OPQRST', 'OPQRST', 'Pomůcka pro popis bolesti: O – začátek, P – co ji zhoršuje či zlepšuje, Q – jaká je, R – kam vystřeluje, S – síla 0–10, T – jak dlouho trvá.'],
+  ['Heimlichův manévr', 'Heimlich*', 'Prudké stlačení nadbřišku zezadu u dušení cizím tělesem – tlak vzduchu z plic vytlačí sousto z dýchacích cest.'],
+  ['Autoinjektor', 'autoinjektor*|adrenalinov* pero|adrenalinov* pera|adrenalinov* perem', 'Pero s předem připravenou dávkou adrenalinu, které nosí lidé s těžkou alergií. Přitlačí se na stehno a lék se sám vstříkne do svalu.'],
+  ['Scoop (lopatková nosítka)', 'scoop*|lopatkov* nosítk*', 'Nosítka, která se rozdělí na dvě poloviny a zasunou pod pacienta z obou stran – není nutné ho otáčet.'],
+  ['Vakuová matrace', 'vakuov* matrac*', 'Matrace plná kuliček; po odsátí vzduchu ztuhne podle těla a znehybní celého pacienta (páteř, pánev, stehno).'],
+  ['Naloxon', 'naloxon*', 'Protilátka proti opioidům (heroin, fentanyl, morfin). Obnoví dýchání, ale působí kratší dobu než opioid – pacient se může znovu utlumit.'],
+  ['Katetrizační sál', 'katetriza*', 'Pracoviště v nemocnici, kde lékaři tenkou hadičkou přes tepnu v ruce nebo třísle otevřou ucpanou věnčitou tepnu při infarktu.'],
 ];

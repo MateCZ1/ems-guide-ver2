@@ -2889,9 +2889,9 @@
   addEventListener('scroll', () => alsTip(null), { passive: true });
 
   function renderAlsGlossary(view) {
-    document.title = 'Slovníček · Kurz ALS';
+    document.title = 'Slovníček · Kurzy';
     const all = [...alsCourse.glossary].sort((a, b) => a.term.localeCompare(b.term, 'cs'));
-    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurz ALS</a></div><h1>Slovníček</h1><p>Všechny zkratky a odborné pojmy z kurzu vysvětlené běžnou řečí. V lekcích jsou podtržené – stačí na ně najet nebo ťuknout.</p></header>
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurzy</a></div><h1>Slovníček</h1><p>Všechny zkratky a odborné pojmy z kurzu vysvětlené běžnou řečí. V lekcích jsou podtržené – stačí na ně najet nebo ťuknout.</p></header>
       <section class="pw-card als-glossary"><input type="search" id="alsGlossSearch" placeholder="Hledat pojem nebo zkratku…" aria-label="Hledat ve slovníčku"><dl id="alsGlossList"></dl></section>`;
     const fold = (text) => String(text).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
     const draw = () => {
@@ -2903,59 +2903,107 @@
     draw();
   }
 
+  // Kurzy BLS → ALS → ALS+: #kurz = výběr kurzu, #kurz/<kurz> = přehled, #kurz/<kurz>/test,
+  // #kurz/<lekce>, #kurz/slovnik, #kurz/admin. The server says which courses are visible
+  // (access rule + the previous course passed); alsCurrent = the open course with progress.
+  let alsCurrent = null;
+  const alsHref = (...parts) => `#kurz/${parts.map(encodeURIComponent).join('/')}`;
+  async function alsLoadCourse(id, fresh = false) {
+    if (fresh || alsCurrent?.id !== id) alsCurrent = await fetchJson(`/api/als/course?id=${encodeURIComponent(id)}`);
+    return alsCurrent;
+  }
+  const alsFail = (view, error) => { view.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; };
+
   async function renderAlsCourse(arg) {
     const view = $('#specialView');
-    document.title = 'Kurz ALS · EMS Internal System';
-    if (!state.alsAccess) { view.innerHTML = '<div class="empty-card">Ke kurzu ALS zatím nemáš přístup.</div>'; return; }
+    document.title = 'Kurzy · EMS Internal System';
+    if (!state.alsAccess) { view.innerHTML = '<div class="empty-card">Ke kurzům zatím nemáš přístup.</div>'; return; }
     view.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
-    try { alsCourse = await fetchJson('/api/als'); } catch (error) { view.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
-    if (arg === 'admin') return renderAlsAdmin(view);
-    if (arg === 'test') return renderAlsExam(view);
-    if (arg === 'slovnik') return renderAlsGlossary(view);
-    if (arg) return renderAlsLesson(view, arg);
-    const all = alsCourse.modules.flatMap((m) => m.lessons);
-    const done = all.filter((l) => alsCourse.progress[l.id]).length;
-    const pct = Math.round((done / Math.max(1, all.length)) * 100);
-    const passed = alsCourse.attempts.find((a) => a.passed);
-    const nextLesson = all.find((l) => !alsCourse.progress[l.id]);
+    try { alsCourse = await fetchJson('/api/als'); } catch (error) { alsFail(view, error); return; }
+    const [first, second] = String(arg || '').split('/');
+    if (first === 'admin') return renderAlsAdmin(view);
+    if (first === 'slovnik') return renderAlsGlossary(view);
+    if (first === 'test') return renderAlsExam(view, 'alsplus');
+    const course = alsCourse.courses.find((c) => c.id === first);
+    if (course) {
+      if (!course.visible) { view.innerHTML = `<div class="empty-card">🔒 Kurz ${escapeHtml(course.short)} se odemkne po složení závěrečného testu kurzu ${escapeHtml(course.requires || '')}.</div>`; return; }
+      return second === 'test' ? renderAlsExam(view, course.id) : renderAlsOverview(view, course.id);
+    }
+    if (first) return renderAlsLesson(view, first);
+    return renderAlsCourses(view);
+  }
+
+  function renderAlsCourses(view) {
     view.innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span>Výcvik</div><h1>Kurz ALS</h1>
-        <p>Pokročilá přednemocniční péče podle doporučení American Heart Association: monitor LIFEPAK, EKG a rytmy, 12svodové EKG, kapnografie, resuscitace, arytmie, dýchací cesty, šok, trauma, toxikologie, porodnictví, děti a hromadná neštěstí.</p>
-        <p class="special-note">Výukový materiál pro RP. Dávky jsou pro dospělé podle AHA, není-li uvedeno jinak.</p></header>
+      <header class="special-head"><div class="eyebrow"><span></span>Výcvik</div><h1>Kurzy</h1>
+        <p>Tři navazující kurzy podle doporučení American Heart Association. Každý končí závěrečným testem a další kurz se odemkne až po jeho složení.</p>
+        <p class="special-note">Výukový materiál pro RP.</p></header>
+      <div class="als-course-grid">${alsCourse.courses.map((c) => {
+        const pct = Math.round((c.done / Math.max(1, c.lessonsTotal)) * 100);
+        const status = c.passed ? '<span class="chip acc">✓ Složeno</span>' : c.visible ? '' : '<span class="chip">🔒 Zamčeno</span>';
+        return `<section class="pw-card als-course-card${c.visible ? '' : ' locked'}">
+          <header><span class="als-course-badge">${escapeHtml(c.short)}</span>${status}</header>
+          <h2>${escapeHtml(c.title)}</h2>
+          <p class="als-course-for">Pro: ${escapeHtml(c.audience || '')}</p>
+          <p>${escapeHtml(c.summary || '')}</p>
+          ${c.visible ? `<div class="als-progress"><div><span>${c.done} z ${c.lessonsTotal} lekcí</span><span>${pct} %</span></div><div class="als-bar"><i style="width:${pct}%"></i></div></div>
+            <a class="btn${c.passed ? '' : ' primary'}" href="${alsHref(c.id)}">${c.passed ? 'Otevřít' : c.done ? 'Pokračovat' : 'Začít kurz'}</a>`
+          : `<p class="als-hint">Odemkne se po složení kurzu ${escapeHtml(c.requires || '')}.</p>`}
+        </section>`;
+      }).join('')}</div>
+      <div class="als-overview-actions als-course-links"><a class="btn ghost" href="#kurz/slovnik">📖 Slovníček</a>${alsCourse.canManage ? '<a class="btn ghost" href="#kurz/admin">Přístup a výsledky</a>' : ''}</div>`;
+  }
+
+  async function renderAlsOverview(view, id) {
+    let course;
+    try { course = await alsLoadCourse(id, true); } catch (error) { alsFail(view, error); return; }
+    document.title = `Kurz ${course.short} · EMS Internal System`;
+    const all = course.modules.flatMap((m) => m.lessons);
+    const done = all.filter((l) => course.progress[l.id]).length;
+    const pct = Math.round((done / Math.max(1, all.length)) * 100);
+    const passed = course.attempts.find((a) => a.passed);
+    const nextLesson = all.find((l) => !course.progress[l.id]);
+    view.innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurzy</a></div><h1>${escapeHtml(course.title)}</h1>
+        <p>${escapeHtml(course.summary || '')}</p>
+        <p class="special-note">Pro: ${escapeHtml(course.audience || '')}. Dávky jsou pro dospělé podle AHA, není-li uvedeno jinak.</p></header>
       <section class="pw-card als-overview">
         <div class="als-progress"><div><b>${done} z ${all.length} lekcí</b><span>${pct} %</span></div><div class="als-bar"><i style="width:${pct}%"></i></div></div>
         <div class="als-overview-actions">
-          ${nextLesson ? `<a class="btn primary" href="#kurz/${encodeURIComponent(nextLesson.id)}">${done ? 'Pokračovat' : 'Začít kurz'}: ${escapeHtml(nextLesson.title)}</a>` : ''}
-          <a class="btn${done === all.length && !passed ? ' primary' : ''}" href="#kurz/test">Závěrečný test${passed ? ' ✓' : ''}</a>
+          ${nextLesson ? `<a class="btn primary" href="${alsHref(nextLesson.id)}">${done ? 'Pokračovat' : 'Začít kurz'}: ${escapeHtml(nextLesson.title)}</a>` : ''}
+          <a class="btn${done === all.length && !passed ? ' primary' : ''}" href="${alsHref(course.id, 'test')}">Závěrečný test${passed ? ' ✓' : ''}</a>
           <a class="btn ghost" href="#kurz/slovnik">📖 Slovníček</a>
-          ${alsCourse.canManage ? '<a class="btn ghost" href="#kurz/admin">Přístup a výsledky</a>' : ''}
+          ${course.canManage ? '<a class="btn ghost" href="#kurz/admin">Přístup a výsledky</a>' : ''}
         </div>
-        ${passed ? `<p class="als-passed">✅ Závěrečný test složen (${passed.score}/${passed.total}).</p>` : `<p class="als-hint">Závěrečný test (${alsCourse.examSize} otázek, hranice ${alsCourse.passPercent} %) se otevře po dokončení všech lekcí.</p>`}
+        ${passed ? `<p class="als-passed">✅ Závěrečný test složen (${passed.score}/${passed.total}).</p>` : `<p class="als-hint">Závěrečný test (${course.examSize} otázek, hranice ${course.passPercent} %) se otevře po dokončení všech lekcí.</p>`}
       </section>
-      <div class="als-modules">${alsCourse.modules.map((m, mi) => {
-        const mDone = m.lessons.filter((l) => alsCourse.progress[l.id]).length;
+      <div class="als-modules">${course.modules.map((m, mi) => {
+        const mDone = m.lessons.filter((l) => course.progress[l.id]).length;
         return `<section class="pw-card als-module">
           <header><span class="als-num">${mi + 1}</span><div><h2>${escapeHtml(m.title)}</h2><p>${escapeHtml(m.summary || '')}</p></div><span class="chip${mDone === m.lessons.length ? ' acc' : ''}">${mDone}/${m.lessons.length}</span></header>
-          <ol class="als-lessons">${m.lessons.map((l) => { const p = alsCourse.progress[l.id]; return `<li><a href="#kurz/${encodeURIComponent(l.id)}"><span class="als-check${p ? ' done' : ''}" aria-hidden="true">${p ? '✓' : ''}</span><span class="als-ltitle">${escapeHtml(l.title)}</span><small>${p ? `${p.score}/${p.total}` : `${l.minutes} min`}</small></a></li>`; }).join('')}</ol>
+          <ol class="als-lessons">${m.lessons.map((l) => { const p = course.progress[l.id]; return `<li><a href="${alsHref(l.id)}"><span class="als-check${p ? ' done' : ''}" aria-hidden="true">${p ? '✓' : ''}</span><span class="als-ltitle">${escapeHtml(l.title)}</span><small>${p ? `${p.score}/${p.total}` : `${l.minutes} min`}</small></a></li>`; }).join('')}</ol>
         </section>`;
       }).join('')}</div>`;
   }
 
   async function renderAlsLesson(view, id) {
     let data;
-    try { data = await fetchJson(`/api/als/lesson?id=${encodeURIComponent(id)}`); } catch (error) { view.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
-    const { lesson, prev, next } = data;
-    document.title = `${lesson.title} · Kurz ALS`;
+    try {
+      data = await fetchJson(`/api/als/lesson?id=${encodeURIComponent(id)}`);
+      await alsLoadCourse(data.courseId);
+    } catch (error) { alsFail(view, error); return; }
+    const { lesson, prev, next, courseId, courseShort } = data;
+    document.title = `${lesson.title} · Kurz ${courseShort}`;
     const quiz = lesson.quiz || [];
-    const prog = alsCourse.progress[lesson.id];
+    const prog = alsCurrent.progress[lesson.id];
     view.innerHTML = `
-      <header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurz ALS</a> · ${escapeHtml(lesson.moduleTitle)}</div><h1>${escapeHtml(lesson.title)}</h1>${lesson.summary ? `<p>${escapeHtml(lesson.summary)}</p>` : ''}</header>
+      <header class="special-head"><div class="eyebrow"><span></span><a href="${alsHref(courseId)}">Kurz ${escapeHtml(courseShort)}</a> · ${escapeHtml(lesson.moduleTitle)}</div><h1>${escapeHtml(lesson.title)}</h1>${lesson.summary ? `<p>${escapeHtml(lesson.summary)}</p>` : ''}</header>
       <article class="pw-card als-lesson">${lesson.blocks.map(alsBlockHtml).join('')}</article>
       ${quiz.length ? `<section class="pw-card als-quiz" id="alsQuiz"><h2>Kontrolní otázky</h2>${prog ? `<p class="als-hint">Lekci máš hotovou (${prog.score}/${prog.total}). Otázky si můžeš zopakovat.</p>` : '<p class="als-hint">Odpověz na všechny otázky — lekce se tím označí jako hotová.</p>'}
         ${quiz.map((q, qi) => `<div class="als-q" data-q="${qi}"><p class="als-qtext"><b>${qi + 1}.</b> ${escapeHtml(q.q)}</p>${q.ecg || q.twelve || q.capno ? `<figure class="als-wave">${alsWave(q)}</figure>` : ''}
           <div class="als-options">${q.options.map((o, oi) => `<button type="button" class="als-option" data-option="${oi}">${escapeHtml(o)}</button>`).join('')}</div><div class="als-explain" hidden></div></div>`).join('')}
         <div class="als-quiz-result" id="alsQuizResult" hidden></div></section>` : ''}
-      <nav class="als-nav">${prev ? `<a class="btn ghost" href="#kurz/${encodeURIComponent(prev.id)}">← ${escapeHtml(prev.title)}</a>` : '<span></span>'}<a class="btn ghost" href="#kurz">Přehled kurzu</a>${next ? `<a class="btn" href="#kurz/${encodeURIComponent(next.id)}">${escapeHtml(next.title)} →</a>` : '<a class="btn" href="#kurz/test">Závěrečný test →</a>'}</nav>`;
+      <nav class="als-nav">${prev ? `<a class="btn ghost" href="${alsHref(prev.id)}">← ${escapeHtml(prev.title)}</a>` : '<span></span>'}<a class="btn ghost" href="${alsHref(courseId)}">Přehled kurzu</a>${next ? `<a class="btn" href="${alsHref(next.id)}">${escapeHtml(next.title)} →</a>` : `<a class="btn" href="${alsHref(courseId, 'test')}">Závěrečný test →</a>`}</nav>`;
     // vysvětlivky jen ve výkladu – v otázkách by často prozradily odpověď
     const used = alsLinkTerms($('.als-lesson', view));
     const termsHtml = alsTermsListHtml(used);
@@ -2979,20 +3027,22 @@
           const out = $('#alsQuizResult');
           out.hidden = false;
           out.innerHTML = `<b>${score} z ${quiz.length} správně.</b> ${score === quiz.length ? 'Výborně.' : 'Projdi si vysvětlení u chybných odpovědí.'}`;
-          try { await postJson('/api/als/progress', { lessonId: lesson.id, score }); alsCourse.progress[lesson.id] = { score: Math.max(score, prog?.score || 0), total: quiz.length }; } catch (error) { showToast(error.message); }
+          try { await postJson('/api/als/progress', { lessonId: lesson.id, score }); alsCurrent.progress[lesson.id] = { score: Math.max(score, prog?.score || 0), total: quiz.length }; } catch (error) { showToast(error.message); }
         }
       });
     });
   }
 
-  async function renderAlsExam(view) {
-    document.title = 'Závěrečný test · Kurz ALS';
-    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurz ALS</a></div><h1>Závěrečný test</h1>
-      <p>${alsCourse.examSize} náhodných otázek ze všech lekcí. Ke složení je potřeba aspoň ${alsCourse.passPercent} % správných odpovědí. Výsledek uvidíš hned po odeslání, i s vysvětlením chyb.</p></header>
+  async function renderAlsExam(view, courseId) {
+    let course;
+    try { course = await alsLoadCourse(courseId, true); } catch (error) { alsFail(view, error); return; }
+    document.title = `Závěrečný test · Kurz ${course.short}`;
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurzy</a> · <a href="${alsHref(course.id)}">Kurz ${escapeHtml(course.short)}</a></div><h1>Závěrečný test</h1>
+      <p>${course.examSize} náhodných otázek ze všech lekcí kurzu ${escapeHtml(course.short)}. Ke složení je potřeba aspoň ${course.passPercent} % správných odpovědí. Výsledek uvidíš hned po odeslání, i s vysvětlením chyb.</p></header>
       <section class="pw-card" id="alsExamBox"><button type="button" class="btn primary" id="alsExamStart">Začít test</button></section>`;
     $('#alsExamStart').onclick = async () => {
       let exam;
-      try { exam = await fetchJson('/api/als/exam'); } catch (error) { $('#alsExamBox').innerHTML = `<p>${escapeHtml(error.message)}</p>`; return; }
+      try { exam = await fetchJson(`/api/als/exam?course=${encodeURIComponent(course.id)}`); } catch (error) { $('#alsExamBox').innerHTML = `<p>${escapeHtml(error.message)}</p>`; return; }
       const picks = {};
       const box = $('#alsExamBox');
       box.innerHTML = `${exam.questions.map((q, qi) => `<div class="als-q" data-id="${escapeHtml(q.id)}"><p class="als-qtext"><b>${qi + 1}.</b> ${escapeHtml(q.q)}</p>${q.ecg || q.twelve || q.capno ? `<figure class="als-wave">${alsWave(q)}</figure>` : ''}
@@ -3007,38 +3057,41 @@
         const missing = exam.questions.length - Object.keys(picks).length;
         if (missing && !confirm(`Nemáš zodpovězeno ${missing} otázek. Odeslat i tak?`)) return;
         let result;
-        try { result = await postJson('/api/als/exam', { ids: exam.ids, issued: exam.issued, token: exam.token, answers: picks }); } catch (error) { alert(error.message); return; }
+        try { result = await postJson('/api/als/exam', { course: course.id, ids: exam.ids, issued: exam.issued, token: exam.token, answers: picks }); } catch (error) { alert(error.message); return; }
         for (const r of result.results) {
           const qBox = $(`.als-q[data-id="${CSS.escape(r.id)}"]`, box);
           $$('.als-option', qBox).forEach((b) => { b.disabled = true; if (Number(b.dataset.option) === r.answer) b.classList.add('right'); else if (Number(b.dataset.option) === r.given) b.classList.add('wrong'); });
           if (!r.correct && r.explain) { const ex = $('.als-explain', qBox); ex.hidden = false; ex.innerHTML = markdownToHtml(r.explain, 'als'); }
         }
-        $('.als-exam-foot', box).innerHTML = `<b class="${result.passed ? 'als-ok' : 'als-bad'}">${result.passed ? '✅ Složeno' : '❌ Nesloženo'} — ${result.score} z ${result.total} (${Math.round((result.score / result.total) * 100)} %)</b><a class="btn" href="#kurz">Zpět na přehled</a>`;
+        const nextCourse = alsCourse.courses[alsCourse.courses.findIndex((c) => c.id === course.id) + 1];
+        $('.als-exam-foot', box).innerHTML = `<b class="${result.passed ? 'als-ok' : 'als-bad'}">${result.passed ? '✅ Složeno' : '❌ Nesloženo'} — ${result.score} z ${result.total} (${Math.round((result.score / result.total) * 100)} %)</b>${result.passed && nextCourse ? `<span class="als-hint">Pokud k němu máš přístup, odemkl se ti kurz ${escapeHtml(nextCourse.short)}.</span>` : ''}<a class="btn" href="#kurz">Zpět na kurzy</a>`;
         box.scrollIntoView({ behavior: 'smooth' });
       };
     };
   }
 
   async function renderAlsAdmin(view) {
-    document.title = 'Přístup ke kurzu ALS';
+    document.title = 'Přístup ke kurzům';
     let data;
-    try { data = await fetchJson('/api/als/admin'); } catch (error) { view.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
-    const rule = data.rule;
-    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurz ALS</a></div><h1>Přístup a výsledky</h1><p>Super admin vidí kurz vždy. Ostatní podle nastavení níž — stačí splnit jedno z pravidel. Kdo kurz dokončí a složí test, tomu můžeš vystavit certifikát v Správa → Certifikáty.</p></header>
-      <section class="pw-card als-access">
-        <label>Hodnost od <select id="alsMinPos"><option value="">— nikdo podle hodnosti —</option>${data.positions.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === rule.minPositionId ? ' selected' : ''}>${escapeHtml(p.name)} a výš</option>`).join('')}</select></label>
-        <fieldset><legend>Oddělení</legend><div class="als-checks">${data.departments.map((d) => `<label class="pw-check"><input type="checkbox" value="${escapeHtml(d.id)}" data-als-dept${rule.departments.includes(d.id) ? ' checked' : ''}> ${escapeHtml(d.name)}</label>`).join('') || '<small>Žádná oddělení.</small>'}</div></fieldset>
-        <fieldset><legend>Konkrétní lidé</legend><div class="als-checks">${data.people.map((p) => `<label class="pw-check"><input type="checkbox" value="${escapeHtml(p.id)}" data-als-person${rule.people.includes(p.id) ? ' checked' : ''}> ${escapeHtml(p.label)}</label>`).join('')}</div></fieldset>
-        <div class="ct-actions"><button type="button" class="btn primary" id="alsAccessSave">Uložit přístup</button></div>
-      </section>
-      <section class="pw-card"><h2>Kdo kurz dělá</h2>${data.learners.length ? `<table class="als-table"><thead><tr><th>Zaměstnanec</th><th>Lekce</th><th>Test</th><th>Přístup</th></tr></thead><tbody>${data.learners.map((l) => `<tr><td>${escapeHtml(l.label)}</td><td>${l.done}/${data.lessonsTotal}</td><td>${l.examBest === null ? '—' : `${l.passed ? '✅' : '❌'} ${l.examBest} %`}</td><td>${l.access ? 'ano' : 'odebrán'}</td></tr>`).join('')}</tbody></table>` : '<p class="als-hint">Zatím nikdo.</p>'}</section>`;
-    $('#alsAccessSave').onclick = async () => {
-      try {
-        await postJson('/api/als/access', { minPositionId: $('#alsMinPos').value, departments: $$('[data-als-dept]:checked').map((x) => x.value), people: $$('[data-als-person]:checked').map((x) => x.value) });
-        showToast('Přístup ke kurzu uložen.');
-        renderAlsAdmin(view);
-      } catch (error) { alert(error.message); }
-    };
+    try { data = await fetchJson('/api/als/admin'); } catch (error) { alsFail(view, error); return; }
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurzy</a></div><h1>Přístup a výsledky</h1><p>Super admin vidí všechny kurzy vždy. Ostatní podle nastavení u každého kurzu — stačí splnit jedno z pravidel. Kurzy se odemykají postupně: i s přístupem uvidí člen ALS až po složení BLS a ALS+ až po složení ALS. Kdo kurz složí, tomu můžeš vystavit certifikát ve Správa → Certifikáty.</p></header>
+      ${data.courses.map((c) => { const rule = c.rule; const k = escapeHtml(c.id); return `<section class="pw-card als-access" data-als-course="${k}">
+        <h2>${escapeHtml(c.title)}</h2>
+        <label>Hodnost od <select data-als-minpos><option value="">— nikdo podle hodnosti —</option>${data.positions.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === rule.minPositionId ? ' selected' : ''}>${escapeHtml(p.name)} a výš</option>`).join('')}</select></label>
+        <details><summary>Oddělení (${rule.departments.length})</summary><div class="als-checks">${data.departments.map((d) => `<label class="pw-check"><input type="checkbox" value="${escapeHtml(d.id)}" data-als-dept${rule.departments.includes(d.id) ? ' checked' : ''}> ${escapeHtml(d.name)}</label>`).join('') || '<small>Žádná oddělení.</small>'}</div></details>
+        <details><summary>Konkrétní lidé (${rule.people.length})</summary><div class="als-checks">${data.people.map((p) => `<label class="pw-check"><input type="checkbox" value="${escapeHtml(p.id)}" data-als-person${rule.people.includes(p.id) ? ' checked' : ''}> ${escapeHtml(p.label)}</label>`).join('')}</div></details>
+        <div class="ct-actions"><button type="button" class="btn primary" data-als-save>Uložit přístup ke kurzu ${escapeHtml(c.short)}</button></div>
+        <h3>Kdo kurz dělá</h3>${c.learners.length ? `<div class="als-table-wrap"><table class="als-table"><thead><tr><th>Zaměstnanec</th><th>Lekce</th><th>Test</th><th>Přístup</th></tr></thead><tbody>${c.learners.map((l) => `<tr><td>${escapeHtml(l.label)}</td><td>${l.done}/${c.lessonsTotal}</td><td>${l.examBest === null ? '—' : `${l.passed ? '✅' : '❌'} ${l.examBest} %`}</td><td>${l.access ? 'ano' : 'ne'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="als-hint">Zatím nikdo.</p>'}
+      </section>`; }).join('')}`;
+    $$('[data-als-course]', view).forEach((section) => {
+      $('[data-als-save]', section).onclick = async () => {
+        try {
+          await postJson('/api/als/access', { course: section.dataset.alsCourse, minPositionId: $('[data-als-minpos]', section).value, departments: $$('[data-als-dept]:checked', section).map((x) => x.value), people: $$('[data-als-person]:checked', section).map((x) => x.value) });
+          showToast('Přístup ke kurzu uložen.');
+          renderAlsAdmin(view);
+        } catch (error) { alert(error.message); }
+      };
+    });
   }
 
   // Léky na výjezdu: the crew picks what the patient has (the same reason + XABCDE as the
@@ -11943,7 +11996,7 @@
       <div class="nav-heading">Výcvik</div>
       ${link('library', 'library', 'grid', 'Materiály')}
       ${link('practice', 'practice', 'target', 'Procvičování')}
-      ${state.alsAccess ? link('kurz', 'kurz', 'pulse', 'Kurz ALS') : ''}
+      ${state.alsAccess ? link('kurz', 'kurz', 'pulse', 'Kurzy') : ''}
       ${link('scenarios', 'scenarios', 'compass', 'Modelové situace')}
       ${link('badges', 'badges', 'award', 'Odznaky')}`;
   }
@@ -20662,7 +20715,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         return renderDepartmentPage(departmentId, nodeId || null, subId || null);
       }
       if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
-      if (hash === 'kurz' || hash.startsWith('kurz/')) return renderSpecial('kurz', decodeURIComponent(hash.split('/')[1] || '') || null);
+      if (hash === 'kurz' || hash.startsWith('kurz/')) return renderSpecial('kurz', decodeURIComponent(hash.slice(5)) || null);
       if (hash === 'records' || hash.startsWith('records/')) return renderSpecial('records', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'runs' || hash.startsWith('runs/')) return renderSpecial('runs', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'patients' || hash.startsWith('patients/')) return renderSpecial('patients', decodeURIComponent(hash.slice('patients/'.length)) || null);
