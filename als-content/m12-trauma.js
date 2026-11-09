@@ -19,7 +19,6 @@ export default {
         'Turniket nepovolovat v terénu; konverze (převedení na tlakový obvaz) jen podle protokolu, ne u šoku a ne po více než 2 hodinách.',
       ]),
       B('danger', 'Pánevní pás', 'Mechanismus (pád z výšky, motorka, sražený chodec) + šok = **nasadit pánevní pás na velké trochantery**, ne na kyčelní kosti. Pánev nevyšetřovat opakovaným stlačováním.'),
-      B('rp', 'V RP', '/me utahuje turniket vysoko na stehně, dokud krvácení neustane, a píše čas na pásku  →  /do Přestalo krvácení z rány? Je hmatný pulz na noze?'),
     ], [
       Q('Jaké je první písmeno MARCH a co znamená?', ['M – monitor', 'M – masivní krvácení', 'M – medikace', 'M – mozek'], 1, 'Vykrvácení zabije dřív než dýchací cesty.'),
       Q('Turniket nestačí. Co dál?', ['Povolit', 'Druhý turniket těsně nad prvním', 'Tlakový obvaz pod turniket', 'Nic'], 1, 'Dva turnikety vedle sebe.'),

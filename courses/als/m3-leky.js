@@ -36,7 +36,7 @@ EMT a Advanced EMT nepodávají léky kromě kyslíku, cukru ústy a pomoci s pa
       ],
       quiz: [
         Q('Co uděláš vždy před podáním léku?', ['Nic', 'Zeptáš se na alergie a zkontroluješ kontraindikace', 'Změříš teplotu', 'Zavoláš rodinu'], 1, 'Základ bezpečnosti.'),
-        Q('Kde najdeš dávky a kalkulačku podle hmotnosti?', ['Na Discordu', 'V intranetu – Léky na výjezdu', 'Nikde', 'V kalendáři'], 1, 'Sekce Léky na výjezdu.'),
+        Q('Kde najdeš dávky a kalkulačku podle hmotnosti?', ['V kalendáři akcí', 'V intranetu – Léky na výjezdu', 'Nikde', 'Ve vozidlech'], 1, 'Sekce Léky na výjezdu.'),
       ],
     }),
 

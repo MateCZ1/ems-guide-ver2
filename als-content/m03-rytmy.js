@@ -51,7 +51,6 @@ export default {
       ]),
       ECG('wpw', 'WPW v sinusovém rytmu: krátké PR, „delta vlna“ (pozvolný začátek QRS), lehce rozšířený QRS.'),
       B('danger', 'Adenosin – kontraindikace a pozor', 'Astma (bronchospasmus), AV blokáda II.–III. stupně, nepravidelná nebo polymorfní široká tachykardie (AF s WPW). Pacienti po transplantaci srdce nebo na dipyridamolu → dávku snížit na 3 mg.'),
-      B('rp', 'V RP', '/me nechá pacienta foukat do stříkačky a pak ho položí se zvednutými nohami  →  /do Zpomalil se rytmus na monitoru?'),
     ], [
       Q('Jak se podává adenosin?', ['Pomalu během 5 minut', 'Rychlou injekcí a ihned propláchnout 20 ml', 'Intramuskulárně', 'Do infuze 500 ml'], 1, 'Adenosin má poločas několik sekund – musí se k srdci dostat rychle.'),
       Q('Druhá dávka adenosinu u dospělého je:', ['3 mg', '6 mg', '12 mg', '24 mg'], 2, 'AHA: 6 mg, poté 12 mg (případně ještě 12 mg).'),

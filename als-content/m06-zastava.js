@@ -52,7 +52,6 @@ export default {
       ]),
       B('tip', 'Uzavřená smyčka komunikace', 'Vedoucí: „Podej adrenalin 1 mg i.o.“ → „Podávám adrenalin 1 mg i.o.“ → „Adrenalin podán.“ Bez potvrzení se příkaz nepočítá.'),
       P('**Mechanická KPR** (LUCAS a podobné) není lepší než kvalitní ruční, ale pomůže při **transportu, v úzkém prostoru, při dlouhé resuscitaci a u katetrizace**. Nasazení nesmí způsobit dlouhou pauzu.'),
-      B('rp', 'V RP', '/me vede resuscitaci a hlídá čas  →  /do Kolik minut uběhlo od poslední dávky adrenalinu?'),
     ], [
       Q('Frekvence kompresí podle AHA?', ['60–80/min', '100–120/min', '140–160/min', 'Co nejrychleji'], 1, 'Rychlejší komprese jsou mělčí a neúčinné.'),
       Q('Ventilace při KPR po zajištění dýchacích cest?', ['30:2', '1 dech každých 6 s, komprese bez přerušení', '1 dech každé 2 s', 'Bez ventilace'], 1, '10 dechů za minutu.'),
@@ -143,7 +142,6 @@ export default {
         'Informování blízkých – klidně, jasně, slovo „zemřel/a“.',
         'Nehýbat s tělem a předměty, pokud jde o možný trestný čin – předat SASP.',
       ]),
-      B('rp', 'V RP', '/me naposledy kontroluje monitor a pulz, ukončuje resuscitaci  →  /do Je na monitoru stále rovná čára ve dvou svodech? — pak konstatuje čas úmrtí a zapisuje ho do lékařského záznamu.'),
     ], [
       Q('Která situace je důvod resuscitaci NEukončovat předčasně?', ['Asystolie po 30 min ALS u starého pacienta', 'Hypotermie po pádu do studené vody', 'Jisté známky smrti', 'Platné DNR'], 1, 'Hypotermie chrání mozek – prodloužená KPR a ECMO.'),
       Q('Co patří mezi jisté známky smrti?', ['Široké zornice', 'Posmrtné skvrny a ztuhlost', 'Asystolie 1 minutu', 'Nízký tlak'], 1, 'Široké zornice a krátká asystolie nejsou jisté známky.'),

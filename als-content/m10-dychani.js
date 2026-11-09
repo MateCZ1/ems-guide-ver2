@@ -42,7 +42,6 @@ export default {
         'Neúspěch / opakování → **prstová torakostomie** (podle oprávnění): řez 3–4 cm ve stejném místě, tupá preparace nad žebrem, prst do pohrudniční dutiny.',
       ]),
       B('tip', 'Otevřený pneumotorax', 'Nasávající rána hrudníku → **ventilovaný hrudní obvaz** (chest seal s ventilem). Zhoršení po krytí = vzniká tenzní PNO → odlepit okraj / dekomprese.'),
-      B('rp', 'V RP', '/me vyhmatá 5. mezižebří před střední axilární čárou a zavádí dekompresní jehlu nad horní okraj žebra  →  /do Ozvalo se syčení? Zlepšil se tlak a dýchání?'),
     ], [
       Q('Doporučené místo jehlové dekomprese u dospělého?', ['2. mezižebří u sterna', '4.–5. mezižebří před střední axilární čárou', 'Pod žebro v 8. mezižebří', 'Do břicha'], 1, 'Tenčí hrudní stěna, vyšší úspěšnost.'),
       Q('Proč zavádět jehlu nad horní okraj žebra?', ['Je to snazší', 'Pod dolním okrajem žebra vede céva a nerv', 'Kvůli bolesti', 'Nezáleží'], 1, 'Mezižeberní svazek.'),

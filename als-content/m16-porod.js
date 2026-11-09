@@ -11,7 +11,6 @@ export default {
         ['Předčasný porod', 'Před 37. týdnem', 'Teplo (fólie / sáček u nezralých), připravit resuscitaci novorozence'],
       ]),
       B('danger', 'Nikdy netlač na fundus', 'Tlak na děložní fundus u dystokie ramének zhorší zaklínění a může poranit dítě i matku.'),
-      B('rp', 'V RP', '/me zvedne rodičce nohy maximálně k břichu a kolega tlačí nad sponou  →  /do Uvolnilo se raménko a dítě se porodilo?'),
     ], [
       Q('Hlavička se po porodu stáhne k hrázi a ramínka nejdou. První manévr?', ['Tlak na fundus', 'McRoberts + tlak nad sponou', 'Tah za hlavičku', 'Čekat'], 1, 'HELPERR.'),
       Q('Výhřez pupečníku – co uděláš?', ['Vrátíš pupečník zpět', 'Nadzvedneš předléhající část a uložíš matku do koleno-loketní polohy', 'Přestřihneš pupečník', 'Nic'], 1, 'Uvolnit tlak na pupečník.'),

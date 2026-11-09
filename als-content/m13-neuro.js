@@ -21,7 +21,6 @@ export default {
         'Předhlásit „stroke alert“, poloha s hlavou 30°, nic ústy (polykání).',
       ]),
       B('danger', 'Krvácení vs. ischemie', 'V terénu je nerozlišíš – rozhodne CT. Nepodávej aspirin ani antikoagulancia. Prudká bolest hlavy „nejhorší v životě“ → podezření na subarachnoidální krvácení.'),
-      B('rp', 'V RP', '/me požádá pacienta, aby se usmál a předpažil obě ruce  →  /do Klesá jeden koutek nebo jedna ruka? Mluví srozumitelně?'),
     ], [
       Q('Co je u CMP nejdůležitější zjistit od rodiny?', ['Krevní skupinu', 'Kdy byl naposledy zdravý (last known well)', 'Jméno praktického lékaře', 'Pojišťovnu'], 1, 'Rozhoduje o trombolýze a trombektomii.'),
       Q('Co vyloučíš jako první u příznaků CMP?', ['Infarkt', 'Hypoglykémii', 'Zlomeninu', 'Astma'], 1, 'Nízký cukr umí napodobit hemiparézu.'),

@@ -19,7 +19,6 @@ export default {
         '**Každý nestabilní pacient:** pady nalep preventivně – kdyby se zhoršil, máš okamžitě defibrilaci, kardioverzi i stimulaci.',
       ]),
       B('tip', 'Pady vs. 4svodový kabel', 'Pady umí monitorovat, defibrilovat i stimulovat, ale signál je hrubší. Pro **čtení rytmu a ST** používej 4svod nebo 12svod. Pro **terapii** vždy pady.'),
-      B('rp', 'Jak to zahrát', '/me přikládá elektrody monitoru a nasazuje saturační čidlo  →  /do Co ukazuje monitor? (rytmus, frekvence, saturace)'),
     ], [
       Q('Pacient leží v bezvědomí, nedýchá. Co na LIFEPAK napojíš jako první?', ['4svodový EKG kabel', 'Terapeutické elektrody (pady) a analýza rytmu', 'Saturační čidlo', '12svodové EKG'], 1, 'U zástavy rozhoduje čas do výboje – pady umí rytmus ukázat i hned defibrilovat.'),
       Q('Proč nalepit pady i nestabilnímu pacientovi, který má pulz?', ['Kvůli lepšímu EKG', 'Aby šla okamžitě defibrilace, kardioverze i stimulace, kdyby se zhoršil', 'Protože to vyžaduje přístroj', 'Kvůli měření tlaku'], 1, 'Preventivně nalepené pady šetří drahocenné vteřiny.'),

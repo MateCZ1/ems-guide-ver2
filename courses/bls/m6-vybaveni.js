@@ -57,7 +57,6 @@ U pacienta v bezvědomí jazyk zapadá dozadu. **Ústní vzduchovod** (zahnutá 
 Když pacient nedýchá nebo dýchá nedostatečně, dýcháš za něj. Masku přitlač na obličej (palec a ukazovák tvoří „C“ na masce, ostatní prsty „E“ zvedají bradu), hlavu mírně zakloň. Stlač vak tak, aby se **hrudník zvedl** – nic víc. Ve dvou to jde lépe: jeden drží masku oběma rukama, druhý mačká vak. Kyslík připoj k vaku.`,
       blocks: [
         T(['Pomůcka', 'Kdy'], [['Nosní kanyla 1–6 l/min', 'Mírná potřeba kyslíku'], ['Maska s rezervoárem 10–15 l/min', 'Těžká dušnost, šok, otrava CO'], ['Ústní vzduchovod', 'Hluboké bezvědomí, nedáví se'], ['Nosní vzduchovod', 'Snížené vědomí, ne u úrazu obličeje'], ['Vak s maskou', 'Nedýchá nebo dýchá nedostatečně']]),
-        B('rp', 'V RP', '/me přitiskne masku na obličej a začne dýchat vakem  →  /do Zvedá se hrudník při každém vdechu?'),
       ],
       quiz: [
         Q('Pacient s ústním vzduchovodem se začne dávit. Co uděláš?', ['Zatlačíš víc', 'Vytáhneš ho', 'Necháš ho', 'Dáš větší'], 1, 'Dávící se pacient ho nesnese – může zvracet.'),

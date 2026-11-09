@@ -2806,7 +2806,7 @@
         return `<div class="als-table-wrap">${block.title ? `<div class="als-table-title">${escapeHtml(block.title)}</div>` : ''}<table class="als-table"><thead><tr>${head.map((x) => `<th>${escapeHtml(x)}</th>`).join('')}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${alsInline(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
       }
       case 'steps': return `<div class="als-steps">${block.title ? `<div class="als-steps-title">${escapeHtml(block.title)}</div>` : ''}<ol>${block.items.map((item) => `<li>${markdownToHtml(item, 'als').replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ol></div>`;
-      case 'box': return `<aside class="als-box ${escapeHtml(block.tone || 'tip')}"><b class="als-box-head">${escapeHtml(block.title || ({ danger: 'Pozor', tip: 'Tip', rp: 'V RP', aha: 'AHA' })[block.tone] || '')}</b>${markdownToHtml(block.md, 'als')}</aside>`;
+      case 'box': return `<aside class="als-box ${escapeHtml(block.tone || 'tip')}"><b class="als-box-head">${escapeHtml(block.title || ({ danger: 'Pozor', tip: 'Tip', aha: 'AHA' })[block.tone] || '')}</b>${markdownToHtml(block.md, 'als')}</aside>`;
       default: return '';
     }
   }
@@ -2936,8 +2936,7 @@
   function renderAlsCourses(view) {
     view.innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>Výcvik</div><h1>Kurzy</h1>
-        <p>Tři navazující kurzy podle doporučení American Heart Association. Každý končí závěrečným testem a další kurz se odemkne až po jeho složení.</p>
-        <p class="special-note">Výukový materiál pro RP.</p></header>
+        <p>Tři navazující kurzy podle doporučení American Heart Association. Každý končí závěrečným testem a další kurz se odemkne až po jeho složení.</p></header>
       <div class="als-course-grid">${alsCourse.courses.map((c) => {
         const pct = Math.round((c.done / Math.max(1, c.lessonsTotal)) * 100);
         const status = c.passed ? '<span class="chip acc">✓ Složeno</span>' : c.visible ? '' : '<span class="chip">🔒 Zamčeno</span>';

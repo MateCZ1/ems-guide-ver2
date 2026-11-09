@@ -22,7 +22,6 @@ Typicky **svíravá, tlaková bolest za hrudní kostí** („jako by mi na hrudi
 5. Připrav AED – infarkt může vyvolat zástavu.`,
       blocks: [
         B('danger', 'Zástava hrozí', 'Pacient s infarktem se může během minut zastavit. Měj AED u sebe a pacienta nespouštěj z očí.'),
-        B('rp', 'V RP', '/me posadí pacienta do polosedu a ptá se, kde přesně ho bolí  →  /do Kam bolest vystřeluje a jak dlouho trvá?'),
       ],
       quiz: [
         Q('Typická bolest při infarktu je:', ['Píchavá při doteku', 'Svíravá tlaková za hrudní kostí, může vystřelovat do ruky a čelisti', 'Jen v kolenou', 'Svědivá'], 1, 'Klasický popis.'),

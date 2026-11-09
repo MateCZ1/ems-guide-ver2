@@ -93,7 +93,6 @@ Spoustu informací nevyčteš z vyšetření: že pacient bere léky na ředěn�
 
 U bolesti se ptáš podrobněji: kdy začala (**O**nset), co ji zhoršuje nebo zlepšuje (**P**rovokace), jaká je (**Q**uality – tlak, pálení, píchání), kam vystřeluje (**R**adiace), jak je silná (**S**everity 0–10) a jak dlouho trvá (**T**ime).`,
       blocks: [
-        B('rp', 'V RP', '/me se ptá pacienta na alergie a léky, které užívá  →  /do Je pacient na něco alergický a jaké bere léky?'),
       ],
       quiz: [
         Q('Co znamená M v SAMPLE?', ['Mechanismus', 'Medikace – jaké léky bere', 'Monitor', 'Mozek'], 1, 'Léky ovlivňují léčbu (ředění krve, inzulin).'),

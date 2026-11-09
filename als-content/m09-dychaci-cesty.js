@@ -81,7 +81,6 @@ export default {
         'Fixace (držák), zapsat hloubku u zubů.',
         'Při **každém přesunu** pacienta znovu zkontroluj kapnografii.',
       ]),
-      B('rp', 'V RP', '/me zavádí kanylu pod kontrolou videolaryngoskopu a napojuje kapnometr  →  /do Ukazuje kapnometr pravidelnou křivku?'),
     ], [
       Q('Po intubaci slyšíš dýchání jen vpravo. Pravděpodobně:', ['Kanyla v jícnu', 'Kanyla v pravém bronchu – povytáhnout', 'Pneumotorax vpravo', 'Normál'], 1, 'Pravý bronchus je přímější.'),
       Q('Jaká pomůcka je vhodná při KPR místo intubace?', ['Žádná', 'Supraglotická pomůcka (i-gel)', 'Jen nosní kanyla', 'Tracheostomie'], 1, 'SGA umožní nepřerušované komprese.'),

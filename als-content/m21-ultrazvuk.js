@@ -38,7 +38,6 @@ export default {
         'U nestabilního pacienta s pozitivním FAST = chirurgie, ne CT.',
       ]),
       P('**Pneumotorax na ultrazvuku:** chybí klouzání pleury, chybí „B-linie“; v M-módu „čárový kód“ místo „mořského pobřeží“. Místo, kde se klouzání zase objevuje, je „lung point“ – potvrzuje pneumotorax.'),
-      B('rp', 'V RP', '/me přikládá sondu na pravý bok mezi játra a ledvinu  →  /do Je mezi játry a ledvinou černý proužek tekutiny?'),
     ], [
       Q('Nejcitlivější místo pro volnou tekutinu v břiše při FAST:', ['Nad sponou', 'Pravý horní kvadrant (Morisonův prostor)', 'Pupek', 'Levé podbřišek'], 1, 'Tekutina tam steká u ležícího pacienta.'),
       Q('Na lineární sondě chybí klouzání pleury a v M-módu je „čárový kód“:', ['Normál', 'Pneumotorax', 'Hemotorax', 'Plicní edém'], 1, 'Vzduch mezi pleurami.'),

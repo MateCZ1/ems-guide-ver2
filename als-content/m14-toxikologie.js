@@ -101,7 +101,6 @@ export default {
         'Po sedaci okamžitě: monitor, **kapnografie**, SpO₂, glykemie, teplota, chlazení.',
         'Tekutiny (rhabdomyolýza, acidóza), připravenost zajistit DC.',
       ]),
-      B('rp', 'V RP', '/me připraví ketamin a domluví se se SASP na bezpečném přidržení končetiny  →  /do Zklidnil se pacient? Dýchá pravidelně?'),
     ], [
       Q('Dávka ketaminu i.m. pro těžkou agitaci?', ['0,1 mg/kg', '4 mg/kg', '20 mg/kg', '50 mg vždy'], 1, 'Rychlá disociativní sedace.'),
       Q('Proč nikdy nepoutat agitovaného pacienta na břiše?', ['Je to nepohodlné', 'Riziko poziční asfyxie a náhlé smrti', 'Kvůli SASP', 'Nezáleží'], 1, 'Omezí dýchání u pacienta s extrémní spotřebou kyslíku.'),

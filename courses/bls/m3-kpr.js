@@ -23,7 +23,6 @@ Po 30 stlačeních dej **2 vdechy** vakem s maskou – každý asi 1 vteřinu, j
       blocks: [
         S('Postup', ['Bezpečnost, oslov a zatřes ramenem.', 'Nedýchá normálně → volej pomoc a AED / defibrilátor.', '30 kompresí: střed hrudníku, 5–6 cm, 100–120/min.', '2 vdechy vakem s maskou.', 'Pokračuj 30 : 2, střídejte se každé 2 minuty.', 'Jakmile je AED, nalep elektrody a postupuj podle něj.']),
         B('danger', 'Lapavé dechy', 'Chrčivé občasné nádechy nejsou dýchání. Pacient s lapavými dechy je v zástavě – masíruj.'),
-        B('rp', 'V RP', '/me klekne k pacientovi a začne s nepřímou masáží srdce, hlasitě počítá  →  /do Zvedá se hrudník při vdechu?'),
       ],
       quiz: [
         Q('Jak hluboko stlačovat hrudník dospělého?', ['1–2 cm', '5–6 cm', '10 cm', 'Co nejméně'], 1, 'AHA: 5–6 cm.'),

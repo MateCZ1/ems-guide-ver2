@@ -7,7 +7,7 @@ export default {
       intro: 'Intranet je místo, kde se zapisuje služba a výjezdy. Ze zápisů se počítají prémie, statistiky a v případě potřeby se podle nich dohledá, co se stalo.',
       vyklad: `### Nástup a konec služby
 
-Když začínáš službu, klikni nahoře na **„Nastoupit do služby“** (jde to i přes Discord). Když končíš, službu ukonči. Během služby ti systém občas připomene, jestli jsi pořád ve službě – potvrď to. Docházka slouží k výpočtu prémií a k přehledu, kdo je zrovna k dispozici. Když na službu zapomeneš, napiš o opravu.
+Když začínáš službu, klikni nahoře na **„Nastoupit do služby“**. Když končíš, službu ukonči. Během služby ti systém občas připomene, jestli jsi pořád ve službě – potvrď to. Docházka slouží k výpočtu prémií a k přehledu, kdo je zrovna k dispozici. Když na službu zapomeneš, napiš o opravu.
 
 ### Zápis výjezdu
 
@@ -24,7 +24,7 @@ V sekci **„Pacienti“** najdeš historii pacientů – když se k někomu vra
         S('Po výjezdu', ['Otevři Zápisy výjezdů (nebo Průvodce výjezdem).', 'Vyplň pacienta, co se stalo, nález XABCDE.', 'Zapiš, co jsi udělal a kdy.', 'Kam a komu jsi pacienta předal.', 'Ulož.']),
       ],
       quiz: [
-        Q('Kde zapíšeš výjezd?', ['Na papír', 'V intranetu – Zápisy výjezdů / Průvodce výjezdem', 'Nikam', 'Do Discordu do chatu'], 1, 'Ze zápisů jsou prémie i důkaz.'),
+        Q('Kde zapíšeš výjezd?', ['Na papír', 'V intranetu – Zápisy výjezdů / Průvodce výjezdem', 'Nikam', 'Kolegovi do soukromé zprávy'], 1, 'Ze zápisů jsou prémie i důkaz.'),
         Q('Proč zapisovat čas turniketu?', ['Nemusí se', 'Je to důležitá informace pro nemocnici a důkaz', 'Kvůli prémiím', 'Pro zábavu'], 1, 'Čas turniketu rozhoduje o končetině.'),
       ],
     }),
@@ -61,7 +61,7 @@ Nahoře je **hledání (Ctrl K)** – napiš, co hledáš, a najde stránku, čl
         B('tip', 'Nevíš si rady?', 'Zeptej se služebně staršího kolegy nebo napiš vedení. Lepší se zeptat než hádat.'),
       ],
       quiz: [
-        Q('Kde požádáš o omluvenku z povinné akce?', ['V soukromé zprávě', 'V sekci Žádosti', 'Nikde', 'Na Discordu do obecného chatu'], 1, 'Vše se schvaluje v Žádostech.'),
+        Q('Kde požádáš o omluvenku z povinné akce?', ['V soukromé zprávě', 'V sekci Žádosti', 'Nikde', 'Jen ústně kolegovi'], 1, 'Vše se schvaluje v Žádostech.'),
         Q('Kde najdeš pravidla nemocnice?', ['Materiály', 'Interní předpisy', 'Kalendář', 'Vozidla'], 1, 'Interní předpisy.'),
       ],
     }),

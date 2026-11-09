@@ -41,7 +41,6 @@ export default {
       T(['Velkých čtverců mezi R', 'Frekvence'], [['1', '300'], ['2', '150'], ['3', '100'], ['4', '75'], ['5', '60'], ['6', '50']], 'Rychlé počítání frekvence („300–150–100–75–60–50“)'),
       ECG('afib', 'Zcela nepravidelný rytmus bez P vln, úzké QRS → fibrilace síní.'),
       ECG('avb1', 'Pravidelný rytmus, P před každým QRS, ale PR přes 0,20 s → AV blokáda I. stupně.'),
-      B('rp', 'V RP', '/me sleduje monitor a počítá komplexy na šestisekundovém pásku  →  /do Je rytmus pravidelný? Jsou vidět vlny P?'),
     ], [
       Q('Mezi dvěma R kmity jsou přesně 3 velké čtverce. Jaká je frekvence?', ['60/min', '75/min', '100/min', '150/min'], 2, '300 ÷ 3 = 100.'),
       Q('Jak spočítáš frekvenci u nepravidelného rytmu?', ['300 ÷ velké čtverce', 'Počet QRS na 6s pásku × 10', 'Odhadem', 'Podle SpO₂'], 1, 'Metoda 6 sekund funguje i u nepravidelných rytmů.'),
