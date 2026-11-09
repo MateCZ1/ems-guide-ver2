@@ -15,6 +15,8 @@ import { ALS_VYKLAD } from './als-content/vyklad/index.js';
 import { BLS_MODULES } from './courses/bls/index.js';
 import { ALS_BASIC_MODULES } from './courses/als/index.js';
 import { NEM1_MODULES } from './courses/nem1/index.js';
+import { NEM2_MODULES } from './courses/nem2/index.js';
+import { NEM3_MODULES } from './courses/nem3/index.js';
 
 const PASS_RATIO = 0.85;
 const EXAM_TTL_MS = 3 * 3600 * 1000;
@@ -24,6 +26,8 @@ const COURSES = [
   { id: 'als', short: 'ALS', title: 'ALS – rozšířená péče', audience: 'Paramedic a výš', summary: 'Základy pro paramedika: monitor a výboj, poznat nebezpečné rytmy, 12svod a infarkt, resuscitace podle AHA, žilní a kostní vstup, i-gel, léky paramedika, šok, porod a děti.', modules: ALS_BASIC_MODULES, examSize: 30, accessKey: 'course_access_als', track: 'field' },
   { id: 'alsplus', short: 'ALS+', title: 'ALS+ – pokročilá péče', audience: 'Nejvyšší výjezdová kvalifikace', summary: 'Všechno do hloubky: EKG a 12svod, kapnografie, RSI a koniotomie, ventilátor, kardioverze a stimulace, ultrazvuk, toxikologie a antidota, PALS a další.', modules: ALS_MODULES, examSize: 40, accessKey: 'als_access', legacy: true, track: 'field' },
   { id: 'nem1', short: 'Nemocnice I', title: 'Nemocnice I – příjem, vyšetření a malé výkony', audience: 'Intern Doctor a výš', summary: 'Příjem a vyšetření pacienta, varovné skóre, laboratoř, EKG a RTG hrudníku, bezpečné předepisování, dokumentace a souhlas. Na sále sterilita, nástroje, místní znecitlivění, šití ran, malé výkony a péče po operaci.', modules: NEM1_MODULES, examSize: 30, accessKey: 'course_access_nem1', track: 'hospital' },
+  { id: 'nem2', short: 'Nemocnice II', title: 'Nemocnice II – akutní interna a běžné operace', audience: 'Resident a výš', summary: 'Akutní koronární syndrom, srdeční selhání, arytmie, embolie, zápal plic, sepse, ledviny a ionty, cukrovka, krvácení do trávicího traktu, mrtvice, krev a krevní plyny. Na sále příprava k operaci, místní znecitlivění, náhlé příhody břišní, slepé střevo, žlučník, neprůchodnost a kýla, poranění končetin, zlomeniny, hrudní drén, obličej a oko, komplikace.', modules: NEM2_MODULES, examSize: 35, accessKey: 'course_access_nem2', track: 'hospital' },
+  { id: 'nem3', short: 'Nemocnice III', title: 'Nemocnice III – intenzivní péče a úrazová chirurgie', audience: 'Attending a výš', summary: 'Šoky a vazopresory, selhání dýchání, ultrazvuk u lůžka, zástava v nemocnici, protijedy, etika a hromadná neštěstí. Damage control, masivní transfuze, laparotomie, poranění sleziny, jater, střeva, ledvin, hrudníku, srdce, velkých cév, mozku a krku. Vedení týmu a kazuistiky.', modules: NEM3_MODULES, examSize: 35, accessKey: 'course_access_nem3', track: 'hospital' },
 ];
 // řady kurzů: v každé se odemyká postupně (další kurz až po složení předchozího)
 const TRACKS = [{ id: 'field', title: 'Výjezdy' }, { id: 'hospital', title: 'Nemocnice' }];
