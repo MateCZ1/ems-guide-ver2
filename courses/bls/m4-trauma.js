@@ -19,7 +19,7 @@ Na menší krvácení stačí **tlakový obvaz** – gáza na ránu a pevně obv
 
 ### Krok 3: Turniket
 
-Když krvácí končetina a tlak nestačí, nebo když je krvácení masivní od začátku, přilož **turniket** – pás, který končetinu sevře tak silně, že zastaví průtok krve. Dává se **5–8 cm nad ránu** (ne přes kloub), utahuje se, **dokud krvácení úplně nepřestane**. Bolí to – to je v pořádku. **Zapiš čas** (na turniket i do záznamu). Turniket už nepovoluješ – to udělá lékař v nemocnici. Když jeden nestačí, přilož druhý nad první.`,
+Když krvácí končetina a tlak nestačí, nebo když je krvácení masivní od začátku, přilož **turniket** – pás, který končetinu sevře tak silně, že zastaví průtok krve. Dává se **5–8 cm nad ránu** (ne přes kloub), utahuje se, **dokud krvácení úplně nepřestane**. Bolí to – to je v pořádku. **Zapiš čas** (na turniket i do záznamu). Turniket už nepovoluješ – to udělá lékař v nemocnici. Když krvácení nepřestane, **zkontroluj nasazení** (je nad ránou, ne přes kloub, pás nemá vůli) a **dotáhni víc**, dokud krvácení úplně neustane.`,
       blocks: [
         S('Postup', ['Rukavice.', 'Silný přímý tlak na ránu.', 'Menší krvácení → tlakový obvaz.', 'Hluboká rána → zabalit gázou a 3 min tlačit.', 'Masivní krvácení z končetiny → turniket 5–8 cm nad ránu, utáhnout do zástavy krvácení.', 'Zapsat čas turniketu, volat Paramedica.']),
       ],

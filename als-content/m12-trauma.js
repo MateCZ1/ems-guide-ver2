@@ -8,20 +8,20 @@ export default {
         ['M – Massive hemorrhage', 'Turniket na končetinu „vysoko a těsně“, balení rány hemostatickou gázou + tlak 3 min, pánevní pás, junkční krvácení (třísla, podpaží) – balení a tlak'],
         ['A – Airway', 'Poloha, nosní vzduchovod, u poranění obličeje vsedě v předklonu, koniotomie'],
         ['R – Respiration', 'Hrudní obvaz s ventilem, dekomprese tenzního PNO'],
-        ['C – Circulation', 'Druhý turniket, i.v./i.o., TXA, krev, permisivní hypotenze'],
+        ['C – Circulation', 'Kontrola a dotažení turniketu, i.v./i.o., TXA, krev, permisivní hypotenze'],
         ['H – Hypotermie / Head', 'Zabalit (izotermická fólie, deka), poranění mozku – cíle SpO₂, tlak, EtCO₂'],
       ]),
       S('Turniket', [
         'Pod tlakem palby / ve spěchu: **vysoko a těsně** na končetinu přes oblečení.',
         'Při klidném vyšetření: 5–8 cm nad ránu, utahovat, **dokud krvácení neustane a nezmizí periferní pulz**.',
-        'Nestačí-li – **druhý turniket těsně nad prvním**.',
+        'Nestačí-li – **zkontroluj nasazení** (nad ránou, ne přes kloub, pás bez vůle) a **dotáhni víc**, dokud krvácení neustane.',
         'Zapiš **čas** (na turniket i do záznamu).',
         'Turniket nepovolovat v terénu; konverze (převedení na tlakový obvaz) jen podle protokolu, ne u šoku a ne po více než 2 hodinách.',
       ]),
       B('danger', 'Pánevní pás', 'Mechanismus (pád z výšky, motorka, sražený chodec) + šok = **nasadit pánevní pás na velké trochantery**, ne na kyčelní kosti. Pánev nevyšetřovat opakovaným stlačováním.'),
     ], [
       Q('Jaké je první písmeno MARCH a co znamená?', ['M – monitor', 'M – masivní krvácení', 'M – medikace', 'M – mozek'], 1, 'Vykrvácení zabije dřív než dýchací cesty.'),
-      Q('Turniket nestačí. Co dál?', ['Povolit', 'Druhý turniket těsně nad prvním', 'Tlakový obvaz pod turniket', 'Nic'], 1, 'Dva turnikety vedle sebe.'),
+      Q('Turniket nestačí. Co dál?', ['Povolit', 'Zkontrolovat nasazení a dotáhnout víc', 'Tlakový obvaz pod turniket', 'Nic'], 1, 'Nejčastější příčinou je špatné nasazení nebo málo utažený pás.'),
       Q('Kam patří pánevní pás?', ['Na pas', 'Na úroveň velkých trochanterů', 'Na břicho', 'Na stehna'], 1, 'Jinak pánev nesevře.'),
     ]),
 

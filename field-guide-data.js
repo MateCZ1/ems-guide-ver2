@@ -245,7 +245,7 @@ window.FIELD_GUIDE_DATA = {
       "alert": "Nepřerušujte účinný tlak na ránu. Použitou pomůcku opravujte současně s přípravou transportu a informováním cílového pracoviště.",
       "steps": [
         "Znovu odhalte zdroj a zkontrolujte polohu, těsnost a techniku použité pomůcky.",
-        "Neúčinný turniket více dotáhněte. Pokud to nestačí, přiložte druhý těsně vedle prvního směrem k tělu.",
+        "Neúčinný turniket zkontrolujte (je nad ránou, ne přes kloub, pás bez vůle) a více dotáhněte, dokud krvácení úplně neustane.",
         "Pokud vyplnění rány nefunguje, materiál odstraňte, ránu znovu vyplňte od zdroje krvácení a nepřerušovaně tlačte.",
         "Vyžádejte pokročilou podporu a oznamte nekontrolované krvácení cílovému pracovišti."
       ],

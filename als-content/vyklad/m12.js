@@ -6,7 +6,7 @@ Dřív se při každém zásahu začínalo dýchacími cestami (ABC). Zkušenost
 
 ### Turniket – jak funguje
 
-Turniket je pás, který stáhne končetinu tak silně, že zastaví průtok krve tepnou. Končetina pod ním přestane krvácet, ale také nedostává krev – proto se zapisuje čas, kdy byl naložen. Bez krve vydrží končetina bezpečně kolem dvou hodin, tedy dost na převoz k chirurgovi. Utahuje se, dokud krvácení **úplně** neustane – povolený turniket, který zastaví jen žilní odtok, krvácení naopak zhorší. Když jeden nestačí (silné stehno), přiloží se druhý těsně nad první.
+Turniket je pás, který stáhne končetinu tak silně, že zastaví průtok krve tepnou. Končetina pod ním přestane krvácet, ale také nedostává krev – proto se zapisuje čas, kdy byl naložen. Bez krve vydrží končetina bezpečně kolem dvou hodin, tedy dost na převoz k chirurgovi. Utahuje se, dokud krvácení **úplně** neustane – povolený turniket, který zastaví jen žilní odtok, krvácení naopak zhorší. Když krvácení nepřestane, nejčastěji je turniket špatně nasazený nebo málo utažený: zkontroluj, že je nad ránou a ne přes kloub, že pás nemá vůli, a dotáhni ho víc, dokud krvácení úplně neustane.
 
 ### Rány, kam turniket nejde
 
