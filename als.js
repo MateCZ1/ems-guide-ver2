@@ -8,6 +8,7 @@
 import { ALS_MODULES } from './als-content/index.js';
 import { ALS_GLOSSARY } from './als-content/glossary.js';
 import { ALS_INTRO } from './als-content/intro.js';
+import { ALS_VYKLAD } from './als-content/vyklad/index.js';
 
 const ACCESS_KEY = 'als_access';
 const EXAM_SIZE = 40;
@@ -127,8 +128,15 @@ export function createAls(h) {
       const lesson = lessonById.get(String(url.searchParams.get('id') || ''));
       if (!lesson) return h.json({ ok: false, error: 'Lekce nenalezena.' }, 404);
       const index = lessons.indexOf(lesson);
+      // lesson = „Jednoduše“ + výklad (učebnicový text) + shrnutí (tabulky, postupy, varování)
       const intro = ALS_INTRO[lesson.id];
-      return h.json({ ok: true, lesson: intro ? { ...lesson, blocks: [{ t: 'box', tone: 'simple', title: 'Jednoduše', md: intro }, ...lesson.blocks] } : lesson, prev: lessons[index - 1] ? { id: lessons[index - 1].id, title: lessons[index - 1].title } : null, next: lessons[index + 1] ? { id: lessons[index + 1].id, title: lessons[index + 1].title } : null });
+      const vyklad = ALS_VYKLAD[lesson.id];
+      const blocks = [
+        ...(intro ? [{ t: 'box', tone: 'simple', title: 'Jednoduše', md: intro }] : []),
+        ...(vyklad ? [{ t: 'p', md: vyklad }, { t: 'p', md: '### Shrnutí, tabulky a postup v kostce' }] : []),
+        ...lesson.blocks,
+      ];
+      return h.json({ ok: true, lesson: { ...lesson, blocks }, prev: lessons[index - 1] ? { id: lessons[index - 1].id, title: lessons[index - 1].title } : null, next: lessons[index + 1] ? { id: lessons[index + 1].id, title: lessons[index + 1].title } : null });
     }
     if (path === '/api/als/progress' && method === 'POST') {
       const lesson = lessonById.get(String(input.lessonId || ''));

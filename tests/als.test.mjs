@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { ALS_MODULES } from '../als-content/index.js';
 import { ALS_GLOSSARY } from '../als-content/glossary.js';
 import { ALS_INTRO } from '../als-content/intro.js';
+import { ALS_VYKLAD } from '../als-content/vyklad/index.js';
 import { READER, SUPER, makeEnv, login, call } from './support/real-worker.mjs';
 
 const sandbox = { window: {} };
@@ -101,4 +102,17 @@ test('slovníček a úvody: každá lekce má „Jednoduše“, hesla jsou unik�
   const lesson = (await call(ctx, boss, 'GET', '/api/als/lesson?id=lp-spo2')).body.lesson;
   assert.equal(lesson.blocks[0].title, 'Jednoduše');
   assert.ok(lesson.blocks.some((b) => /Masimo Rainbow/.test(b.md || '')), 'vysvětlení, jak se měří SpCO a SpMet');
+});
+
+test('výklad: každá lekce má učebnicový text (aspoň ~150 slov) a server ho vloží za „Jednoduše“', async () => {
+  for (const m of ALS_MODULES) for (const l of m.lessons) {
+    assert.ok(ALS_VYKLAD[l.id], `výklad chybí: ${l.id}`);
+    assert.ok(ALS_VYKLAD[l.id].split(/\s+/).length >= 150, `krátký výklad: ${l.id}`);
+  }
+  const ctx = makeEnv();
+  const boss = await login(ctx, '101', SUPER);
+  const lesson = (await call(ctx, boss, 'GET', '/api/als/lesson?id=kpr-algoritmus')).body.lesson;
+  assert.equal(lesson.blocks[0].title, 'Jednoduše');
+  assert.match(lesson.blocks[1].md, /Co se děje v těle při zástavě/);
+  assert.match(lesson.blocks[2].md, /Shrnutí/);
 });

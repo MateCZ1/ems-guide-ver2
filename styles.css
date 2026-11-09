@@ -4297,3 +4297,7 @@ details.cost-person > summary span { margin-left: auto; }
   .als-terms dl, .als-glossary dl { grid-template-columns: 1fr; }
   .als-terms dd, .als-glossary dd { margin-bottom: 8px; }
 }
+
+.als-text h3 { margin: 18px 0 6px; font-size: 16.5px; }
+.als-text h3:first-child { margin-top: 0; }
+.als-text p { margin: 0 0 10px; }
