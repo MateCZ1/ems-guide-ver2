@@ -4213,3 +4213,68 @@ details.cost-person > summary span { margin-left: auto; }
 .reprice-table td small { color: var(--muted); }
 .reprice-table td:nth-child(n+3) { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .reprice-ok { color: var(--green, #3ecf8e) !important; }
+
+/* ---------- Kurz ALS ---------- */
+.als-overview { display: grid; gap: 12px; }
+.als-progress > div:first-child { display: flex; justify-content: space-between; font-size: 14px; }
+.als-bar { height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--muted) 18%, transparent); overflow: hidden; margin-top: 6px; }
+.als-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.als-overview-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.als-hint { color: var(--muted); font-size: 13px; margin: 0; }
+.als-passed { margin: 0; font-weight: 600; }
+.als-modules { display: grid; gap: 14px; margin-top: 14px; }
+.als-module header { display: flex; align-items: flex-start; gap: 12px; }
+.als-module header > div { flex: 1; min-width: 0; }
+.als-module h2 { margin: 0 0 2px; font-size: 17px; }
+.als-module header p { margin: 0; color: var(--muted); font-size: 13px; }
+.als-num { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.als-lessons { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+.als-lessons a { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; color: var(--text); text-decoration: none; }
+.als-lessons a:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.als-check { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line-strong, var(--line)); display: grid; place-items: center; font-size: 12px; }
+.als-check.done { background: var(--accent); border-color: var(--accent); color: #fff; }
+.als-ltitle { flex: 1; min-width: 0; }
+.als-lessons small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.als-lesson { display: grid; gap: 14px; }
+.als-text { line-height: 1.6; }
+.als-text > :first-child { margin-top: 0; }
+.als-text > :last-child { margin-bottom: 0; }
+.als-wave { margin: 0; }
+.als-wave .als-strip { display: block; width: 100%; height: auto; border-radius: 10px; }
+.als-wave figcaption { margin-top: 6px; color: var(--muted); font-size: 13px; }
+.als-wave figcaption p { margin: 0; }
+.als-table-wrap { overflow-x: auto; }
+.als-table-title { font-weight: 700; margin-bottom: 6px; }
+.als-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.als-table th, .als-table td { text-align: left; vertical-align: top; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+.als-table th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.als-steps { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.als-steps-title { font-weight: 700; margin-bottom: 6px; }
+.als-steps ol { margin: 0; padding-left: 22px; display: grid; gap: 5px; }
+.als-steps li p { margin: 0; }
+.als-box { border-radius: 12px; padding: 11px 14px; border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.als-box > b { display: block; margin-bottom: 3px; }
+.als-box p { margin: 0; }
+.als-box p + p, .als-box ul { margin-top: 6px; }
+.als-box.danger { border-left-color: #e5484d; background: color-mix(in srgb, #e5484d 8%, transparent); }
+.als-box.rp { border-left-color: #8e6bf5; background: color-mix(in srgb, #8e6bf5 8%, transparent); }
+.als-box.aha { border-left-color: #d1442f; background: color-mix(in srgb, #d1442f 6%, transparent); }
+.als-quiz { display: grid; gap: 16px; margin-top: 14px; }
+.als-quiz h2 { margin: 0; }
+.als-q { display: grid; gap: 8px; }
+.als-qtext { margin: 0; line-height: 1.5; }
+.als-options { display: grid; gap: 6px; }
+.als-option { text-align: left; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+.als-option:hover:not(:disabled) { border-color: var(--accent); }
+.als-option.picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.als-option.right { border-color: #2f9e66; background: color-mix(in srgb, #2f9e66 14%, var(--panel)); }
+.als-option.wrong { border-color: #e5484d; background: color-mix(in srgb, #e5484d 12%, var(--panel)); }
+.als-option:disabled { cursor: default; }
+.als-explain { font-size: 13.5px; color: var(--muted); }
+.als-explain p { margin: 0; display: inline; }
+.als-quiz-result, .als-exam-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.als-ok { color: #2f9e66; } .als-bad { color: #e5484d; }
+.als-nav { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin-top: 14px; }
+.als-access { display: grid; gap: 12px; }
+.als-access select { margin-left: 6px; }
+.als-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; max-height: 260px; overflow-y: auto; }

@@ -5,6 +5,7 @@ import { createCertificates } from './certificates.js';
 import { createMedicalRecords } from './medical-records.js';
 import { createCallReports } from './call-reports.js';
 import { createDeptRecords } from './dept-records.js';
+import { createAls } from './als.js';
 import { createEmergency } from './emergency.js';
 import { createFieldMeds } from './field-meds.js';
 import { createStaffPhotos } from './staff-photos.js';
@@ -52,6 +53,8 @@ const certificates = () => (certificatesInstance ||= createCertificates({ json, 
 const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const callReports = () => (callReportsInstance ||= createCallReports({ agencyTreatments: () => agencyTreatments(), canMeds: (env, session) => fieldMeds().allowed(env, session), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const deptRecords = () => (deptRecordsInstance ||= createDeptRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, pragueHour, addDaysYmd, notify, botNotify, siteLink, departmentLeaders, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, canViewDepartment, canDepartment, rankScope, rankAllows, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
+let alsInstance = null;
+const als = () => (alsInstance ||= createAls({ json, isSuperAdmin, loadRosterPositions, logActivity }));
 const fieldMeds = () => (fieldMedsInstance ||= createFieldMeds({ json, isAdmin, loadRosterPositions }));
 const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, isSuperAdmin, discordErrorText, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
@@ -294,6 +297,7 @@ async function route(request, env) {
       newsEditor: await publicSite().isNewsEditor(env, session),
       // drugs only from Paramedic up (EMT and Advanced EMT may not give them)
       canMeds: await fieldMeds().allowed(env, session),
+      alsAccess: await als().hasAccess(env, session),
       viewAs: session.viewAs || null,
       canViewAs: isAdmin(realSession),
       viewAsDepartments: isAdmin(realSession) ? (await loadRosterDepartments(env)).map((department) => ({ id: department.id, name: department.name })) : [],
@@ -431,6 +435,9 @@ async function route(request, env) {
   if (emergencyResponse) return emergencyResponse;
   const deptRecordResponse = await deptRecords().route(request, env, session, url);
   if (deptRecordResponse) return deptRecordResponse;
+  // kurz ALS (pokročilá péče v terénu)
+  const alsResponse = await als().route(request, env, session, url);
+  if (alsResponse) return alsResponse;
   const callReportResponse = await callReports().route(request, env, session, url);
   if (callReportResponse) return callReportResponse;
   const patientsResponse = await callReports().patients(request, env, session, url);
