@@ -8,8 +8,6 @@ export const ALS_GLOSSARY = [
   ['AHA', 'AHA', 'American Heart Association – americká kardiologická společnost. Každých pár let vydává doporučené postupy resuscitace a akutní kardiologie, podle kterých se řídí záchranky v USA i tento kurz.'],
   ['ALS', 'ALS', 'Advanced Life Support – rozšířená neodkladná péče. Všechno nad rámec základní první pomoci: monitor, léky do žíly, defibrilace ručně, zajištění dýchacích cest. Opak je BLS.'],
   ['BLS', 'BLS', 'Basic Life Support – základní neodkladná péče: masáž srdce, dýchání z úst do úst / vakem a AED. Umí ji i laik.'],
-  ['PALS', 'PALS', 'Pediatric Advanced Life Support – rozšířená resuscitace dětí podle AHA (jiné dávky a energie podle hmotnosti).'],
-  ['NRP', 'NRP', 'Neonatal Resuscitation Program – postup resuscitace novorozence hned po porodu.'],
   ['EMS', 'EMS', 'Emergency Medical Services – zdravotnická záchranná služba.'],
   ['SASP', 'SASP', 'San Andreas State Police – státní policie. Volá se, když je potřeba zajistit bezpečnost, uzavřít prostor nebo zadržet člověka.'],
   ['SAFR', 'SAFR', 'San Andreas Fire Rescue – hasiči. Řídí zásah u požáru, vyprošťování a nebezpečných látek.'],
@@ -282,20 +280,13 @@ export const ALS_GLOSSARY = [
   ['Omrzliny', 'omrzlin*', 'Zmrznutí tkání (prsty, uši, nos). Ohřívat jen tehdy, když už znovu nezmrznou.'],
   ['Urémie / dialýza', 'urémi*|dialýz*|dialyzovan*', 'Selhání ledvin – v krvi se hromadí odpadní látky a draslík. Dialýza = umělé čištění krve přístrojem několikrát týdně.'],
 
-  // ---------- porod, děti ----------
+  // ---------- porod ----------
   ['Eklampsie / preeklampsie', 'eklampsi*|preeklampsi*', 'Preeklampsie = vysoký tlak a poškození orgánů v těhotenství (po 20. týdnu, nebo do 6 týdnů po porodu). Eklampsie = přidají se křeče. Léčí se hořčíkem.'],
   ['Dystokie ramének', 'dystoki*|McRoberts*|HELPERR', 'Hlavička je venku, ale ramínka se zaklíní za sponu. Řeší se McRobertsovým manévrem (stehna matky prudce k břichu) a tlakem nad sponou; HELPERR je pomůcka s pořadím kroků.'],
   ['Výhřez pupečníku', 'výhřez*|pupečník*', 'Pupečník vyklouzne před dítě a dítě ho při porodu stlačí – plod se dusí. Je potřeba nadzvednout dítě z pupečníku a rychle transportovat.'],
   ['Konec pánevní', 'konec pánevní|koncem pánevním', 'Dítě se rodí zadečkem nebo nožičkami napřed.'],
   ['Fundus dělohy', 'fundus*', 'Horní okraj dělohy, nahmatatelný přes břicho.'],
   ['Poporodní krvácení', 'poporodní*', 'Silné krvácení po porodu, nejčastěji protože se děloha nestáhne. Masáž dělohy, oxytocin, TXA.'],
-  ['MR SOPA', 'MR SOPA', 'Pomůcka, když ventilace novorozence nefunguje: Maska (dotěsnit) – Reposition (poloha hlavy) – Suction (odsát) – Open mouth (otevřít ústa) – Pressure (zvýšit tlak) – Alternativní dýchací cesty.'],
-  ['Novorozenec / zlatá minuta', 'novorozen*|zlatá minuta', 'Novorozenec = dítě v prvních 28 dnech. „Zlatá minuta“: do 60 sekund po porodu musí nedýchající novorozenec dostat umělé vdechy.'],
-  ['Preduktální saturace', 'preduktáln*|pravou ruku|pravá ruka', 'U novorozence se saturace měří na pravé ruce – odpovídá krvi, která jde do mozku.'],
-  ['PAT (pediatrický trojúhelník)', 'PAT|TICLS', 'Rychlé hodnocení dítěte „od dveří“: vzhled (tonus, reakce, pohled, utěšitelnost, řeč/pláč = TICLS), dýchání a barva kůže.'],
-  ['Broselowova páska', 'Broselow*', 'Barevný metr pro děti: podle délky dítěte ukáže odhad hmotnosti a správné dávky léků a velikosti pomůcek.'],
-  ['Krup / epiglotitida / bronchiolitida', 'krup*|epiglotit*|bronchiolit*', 'Dětské infekce dýchacích cest: krup (štěkavý kašel, stridor), epiglotitida (otok příklopky hrtanu – slinění, sedí v předklonu, život ohrožující), bronchiolitida (kojenci, pískoty).'],
-  ['TEN-4', 'TEN-4', 'Pomůcka pro podezření na týrání: modřiny na trupu (Torso), uších (Ear) a krku (Neck) u dítěte do 4 let, nebo jakékoli modřiny u dítěte do 4 měsíců.'],
 
   // ---------- ostatní pojmy ----------
   ['Indikace / kontraindikace', 'indikac*|kontraindik*', 'Indikace = důvod, proč lék nebo výkon použít. Kontraindikace = důvod, proč ho NEpoužít (byl by nebezpečný).'],

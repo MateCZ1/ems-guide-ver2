@@ -95,7 +95,7 @@ export default {
         'Podél skalpelu zavést **bougie** do průdušnice.',
         'Po bougie zasunout **kanylu 6,0** s manžetou, nafouknout, ventilovat, **potvrdit kapnografií**.',
       ]),
-      B('danger', 'Jehlová koniotomie', 'Jehlová koniotomie u dospělých má vysoké selhání; u dětí do ~10 let se dává přednost jehle (chirurgická je kontraindikovaná). Postupuj podle protokolu.'),
+      B('danger', 'Jehlová koniotomie', 'Jehlová koniotomie u dospělých má vysoké selhání – přednost má chirurgická. Postupuj podle protokolu.'),
     ], [
       Q('Kdy přistoupit ke koniotomii?', ['Až po zástavě', 'Když nejde intubace ani oxygenace jinými prostředky a saturace klesá', 'Vždy jako první', 'Nikdy v terénu'], 1, 'CICO situace.'),
       Q('Co zavádíš po řezu membránou jako první vodič?', ['Prst', 'Bougie', 'Žaludeční sondu', 'Nic'], 1, 'Technika skalpel–bougie–kanyla.'),

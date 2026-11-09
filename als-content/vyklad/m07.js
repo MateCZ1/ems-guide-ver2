@@ -25,7 +25,7 @@ Srdce za minutu vypumpuje množství krve = objem jednoho stahu × počet stahů
 
 ### Nejdřív příčina
 
-Pomalý tep často způsobuje něco, co jde napravit: nedostatek kyslíku (srdce bez kyslíku zpomaluje – u dětí je to nejčastější příčina), infarkt spodní stěny (postihuje AV uzel), předávkování léky na tlak, vysoký draslík nebo podchlazení. Proto vždy zajisti kyslík a natoč 12svodové EKG.
+Pomalý tep často způsobuje něco, co jde napravit: nedostatek kyslíku (srdce bez kyslíku zpomaluje), infarkt spodní stěny (postihuje AV uzel), předávkování léky na tlak, vysoký draslík nebo podchlazení. Proto vždy zajisti kyslík a natoč 12svodové EKG.
 
 ### Atropin
 

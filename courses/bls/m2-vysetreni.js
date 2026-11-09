@@ -70,7 +70,7 @@ Rychlý tep a rychlé dýchání bývají první známkou, že něco není v po�
       quiz: [
         Q('Normální dechová frekvence dospělého je:', ['5–8', '12–20', '30–40', '50'], 1, 'Dospělý v klidu.'),
         Q('Saturace 88 % znamená:', ['Normál', 'Nedostatek kyslíku – varování', 'Vysoký tlak', 'Horečku'], 1, 'Pod 94 % je varování.'),
-        Q('U koho vždy změříš cukr?', ['Jen u diabetiků', 'U každého zmateného nebo v bezvědomí', 'Nikdy', 'Jen u dětí'], 1, 'Nízký cukr umí napodobit mnoho stavů.'),
+        Q('U koho vždy změříš cukr?', ['Jen u diabetiků', 'U každého zmateného nebo v bezvědomí', 'Nikdy', 'Jen u sportovců'], 1, 'Nízký cukr umí napodobit mnoho stavů.'),
       ],
     }),
 

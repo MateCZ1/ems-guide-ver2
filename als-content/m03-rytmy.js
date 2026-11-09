@@ -120,7 +120,7 @@ export default {
       Q('Na monitoru je sinusový rytmus 50/min, ale pacient nemá pulz. Jde o:', ['Sinusovou bradykardii', 'PEA', 'Asystolii', 'VF'], 1, 'Organizovaná elektrika bez pulzu = PEA.'),
       Q('Kdy podat první adrenalin u asystolie?', ['Po 3 výbojích', 'Co nejdříve', 'Po 10 minutách', 'Nikdy'], 1, 'U nedefibrilovatelného rytmu co nejdřív, pak každé 3–5 min.'),
       Q('Úzká PEA u pacienta po bodném poranění hrudníku. Na co myslet?', ['Hyperkalémie', 'Tamponáda srdce nebo tenzní pneumotorax', 'Hypoglykémie', 'Otrava CO'], 1, 'Mechanické příčiny – řeš je (dekomprese, transport k torakotomii).'),
-      Q('Patří atropin do léčby asystolie podle AHA?', ['Ano, 1 mg každé 3 minuty', 'Ne', 'Ano, 3 mg najednou', 'Jen u dětí'], 1, 'Atropin byl z algoritmu zástavy odstraněn (2010).'),
+      Q('Patří atropin do léčby asystolie podle AHA?', ['Ano, 1 mg každé 3 minuty', 'Ne', 'Ano, 3 mg najednou', 'Jen u seniorů'], 1, 'Atropin byl z algoritmu zástavy odstraněn (2010).'),
     ]),
 
     L('ry-bloky', 'AV blokády', 14, 'I., II. (Wenckebach, Mobitz II) a III. stupeň – který je nebezpečný.', [

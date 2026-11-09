@@ -1,7 +1,7 @@
 import { T, S, B, Q, ECG, LX } from '../_h.js';
 
 export default {
-  id: 'a-situace', title: 'Typické situace', summary: 'Pomalý a rychlý tep, šok a krvácení, anafylaxe, porod a děti.',
+  id: 'a-situace', title: 'Typické situace', summary: 'Pomalý a rychlý tep, šok a krvácení, anafylaxe a porod.',
   lessons: [
     LX('a-arytmie', 'Příliš pomalý a příliš rychlý tep', 10, 'Stabilní, nebo nestabilní – a kdy volat ALS+.', {
       intro: 'U pacienta s pomalým nebo rychlým tepem rozhoduje jediná otázka: je stabilní? Stabilního převezeš pod dohledem. Nestabilního musí rychle léčit ALS+ – výbojem nebo stimulací.',
@@ -80,7 +80,7 @@ Rychlý nástup po alergenu (bodnutí, jídlo, lék) a postižení **dýchání*
 
 ### Postup
 
-1. **Adrenalin 0,5 mg do svalu** (zevní strana stehna), dítě 0,01 mg/kg. Je to **první a nejdůležitější lék** – nečekej na nic jiného. Opakuj po 5 minutách, pokud se nezlepšuje.
+1. **Adrenalin 0,5 mg do svalu** (zevní strana stehna). Je to **první a nejdůležitější lék** – nečekej na nic jiného. Opakuj po 5 minutách, pokud se nezlepšuje.
 2. **Poloha**: dušný vsedě, s nízkým tlakem vleže se zvednutýma nohama. Nestavět ho – může se zhroutit.
 3. **Kyslík** vysokým průtokem.
 4. **Vstup** a **bolus tekutin** 10 ml/kg (opakovat) při nízkém tlaku – cévy jsou roztažené a v oběhu „chybí“ objem.
@@ -105,7 +105,7 @@ Připomenutí: **1 mg adrenalinu do žíly je jen pro zástavu**, nikdy pro anaf
       intro: 'Porod není nemoc. Většina dětí se narodí sama a tvým úkolem je být u toho, podepřít, osušit a zahřát. Je ale pár varovných situací, které musíš znát.',
       vyklad: `### Jedeme, nebo rodíme?
 
-Ptej se: Kolikáté dítě? Kdy jsou kontrakce (stahy) a jak často? Odtekla plodová voda? Má **tlak na konečník** a nutkání tlačit? Pokud **hlavička je vidět** v pochvě (koruna), na převoz je pozdě – rodí se na místě.
+Ptej se: Kolikátý porod? Kdy jsou kontrakce (stahy) a jak často? Odtekla plodová voda? Má **tlak na konečník** a nutkání tlačit? Pokud **hlavička je vidět** v pochvě (koruna), na převoz je pozdě – rodí se na místě.
 
 ### Normální porod
 
@@ -116,64 +116,20 @@ Ptej se: Kolikáté dítě? Kdy jsou kontrakce (stahy) a jak často? Odtekla plo
 5. Pupečník **podvaž** dvakrát asi 10 a 15 cm od dítěte a přestřihni mezi tím (nespěchej, po minutě).
 6. Placenta vyjde do 30 minut – netahej za pupečník. Vezmi ji s sebou do nemocnice.
 
-### Novorozenec
-
-Normální dítě pláče, je růžové (ruce a nohy mohou být chvíli modré) a hýbe se. Když **nedýchá**: osuš a stimuluj (třením zad, plosky nohou), a pokud nezačne dýchat, **5 vdechů vakem** s malou maskou, pak dál dýchat. Tep pod 60 → masáž **3 : 1** (tři stlačení, jeden vdech).
-
 ### Varovné situace → volej ALS+ / převoz
 
 - **Krvácení po porodu** přes 500 ml – masíruj dělohu přes břicho (tvrdá koule pod pupkem), přilož dítě k prsu.
 - Jako první se ukáže **zadeček, nožička nebo pupečník**.
-- Porod před 37. týdnem, dítě nedýchá.`,
+- Porod před 37. týdnem.`,
       blocks: [
-        S('Po narození', ['Osušit, zahřát.', 'Dýchá, pláče?', 'Na hruď matce.', 'Pupečník po 1 min podvázat a přestřihnout.', 'Placenta – nechat vyjít samotnou.']),
+        S('Po narození', ['Osušit, zahřát.', 'Na hruď matce.', 'Pupečník po 1 min podvázat a přestřihnout.', 'Placenta – nechat vyjít samotnou.']),
         B('danger', 'Pupečník napřed', 'Když se jako první objeví pupečník, je dítě v ohrožení. Matka do polohy na kolenou a loktech, volej ALS+ a jeď.'),
       ],
       quiz: [
         Q('Je vidět hlavička. Co uděláš?', ['Rychle převoz', 'Porod na místě', 'Zatlačíš hlavičku zpět', 'Čekáš'], 1, 'Na převoz je pozdě.'),
-        Q('Novorozenec po osušení a stimulaci nedýchá. Další krok?', ['Masáž 30:2', '5 vdechů vakem s malou maskou', 'Čekat 10 minut', 'Adrenalin'], 1, 'Novorozence zachraňuje hlavně dýchání.'),
         Q('Co uděláš s placentou?', ['Tahat za pupečník', 'Nechat vyjít samotnou a vzít do nemocnice', 'Vyhodit', 'Nic'], 1, 'Nemocnice ji zkontroluje.'),
       ],
     }),
 
-    LX('a-deti', 'Děti: dávky podle hmotnosti', 10, 'Jak odhadnout váhu dítěte a spočítat dávku.', {
-      intro: 'Dítě není malý dospělý. Léky a tekutiny se počítají podle hmotnosti, a protože ji často nevíš, musíš ji umět odhadnout. Pak ti pomůže kalkulačka v intranetu.',
-      vyklad: `### Odhad hmotnosti
-
-Zeptej se rodičů – většinou to vědí. Když ne, orientačně pro děti 1–10 let:
-
-**Hmotnost (kg) = (věk + 4) × 2**
-
-Dítě 5 let ≈ (5 + 4) × 2 = 18 kg. Novorozenec má asi 3,5 kg, roční dítě asi 10 kg.
-
-### Dávky podle hmotnosti
-
-V sekci **Léky na výjezdu** zadáš hmotnost a uvidíš dávku. Přesto si pamatuj ty nejdůležitější:
-
-- **Adrenalin při zástavě:** 0,01 mg/kg do žíly nebo kosti.
-- **Adrenalin při anafylaxi:** 0,01 mg/kg do svalu (max 0,5 mg).
-- **Výboj:** první **2 J/kg**, další **4 J/kg**.
-- **Tekutiny:** bolus **10–20 ml/kg**.
-- **Midazolam na křeče:** 5 mg i.m. (13–40 kg).
-- **Paracetamol:** 15 mg/kg.
-
-### Proč jsou děti jiné
-
-- Zástava u dětí je skoro vždy z **nedostatku kyslíku** (udušení, utonutí, dušnost), ne ze srdce. Proto u nich dýchání znamená ještě víc.
-- Děti dlouho drží normální tlak, pak se náhle zhorší. **Rychlý tep, bledost a ospalost** jsou varování.
-- Pozor na **podchlazení** – malé děti rychle ztrácejí teplo.
-
-### Komunikace
-
-Mluv s dítětem na jeho úrovni, nech rodiče u něj, vysvětli, co děláš. Klidné dítě se lépe vyšetřuje.`,
-      blocks: [
-        T(['Co', 'Dávka'], [['Odhad hmotnosti (1–10 let)', '(věk + 4) × 2'], ['Adrenalin KPR', '0,01 mg/kg i.v./i.o.'], ['Adrenalin anafylaxe', '0,01 mg/kg i.m. (max 0,5 mg)'], ['Výboj', '2 J/kg, pak 4 J/kg'], ['Bolus tekutin', '10–20 ml/kg']]),
-      ],
-      quiz: [
-        Q('Odhadovaná hmotnost 6letého dítěte?', ['10 kg', '20 kg', '40 kg', '6 kg'], 1, '(6 + 4) × 2 = 20 kg.'),
-        Q('První výboj u dítěte s fibrilací komor?', ['200 J', '2 J/kg', '10 J/kg', '50 J'], 1, 'Pak 4 J/kg.'),
-        Q('Nejčastější příčina zástavy u dětí?', ['Infarkt', 'Nedostatek kyslíku', 'Alergie', 'Cukr'], 1, 'Proto je u dětí klíčové dýchání.'),
-      ],
-    }),
   ],
 };

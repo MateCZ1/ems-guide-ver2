@@ -102,7 +102,7 @@ Zapiš čas, místo a velikost kanyly a vše, co jsi jí podal.`,
         B('tip', 'Žíla nejde?', 'Dva pokusy nebo 90 vteřin, pak intraoseální vstup. Neztrácej čas.'),
       ],
       quiz: [
-        Q('Kdy přejdeš na intraoseální vstup?', ['Nikdy', 'Když se do žíly nedostaneš rychle (2 pokusy / 90 s) nebo při zástavě', 'Vždy jako první', 'Jen u dětí'], 1, 'Stejně rychlý jako žíla.'),
+        Q('Kdy přejdeš na intraoseální vstup?', ['Nikdy', 'Když se do žíly nedostaneš rychle (2 pokusy / 90 s) nebo při zástavě', 'Vždy jako první', 'Jen u seniorů'], 1, 'Stejně rychlý jako žíla.'),
         Q('Jaký tlak je cílem u krvácejícího pacienta po úrazu (bez poranění hlavy)?', ['140/90', 'Systolický 80–90 mmHg', '60', '200'], 1, 'Permisivní hypotenze.'),
         Q('Jakou kanylu u krvácení?', ['Co nejmenší', 'Co největší', 'Žádnou', 'Na tom nezáleží'], 1, 'Větší kanyla = rychlejší průtok.'),
       ],

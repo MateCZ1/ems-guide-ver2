@@ -83,7 +83,7 @@ Když nic z toho nemá a je při vědomí, páteř chránit nemusíš. U bodnýc
       ],
       quiz: [
         Q('Pacient po úderu do hlavy opakovaně zvrací a je ospalý. Co to znamená?', ['Je unavený', 'Varovné známky – nemocnice, volat PM', 'Nic', 'Otravu'], 1, 'Možné krvácení nebo otok mozku.'),
-        Q('Kdy chránit páteř?', ['Vždy u každého úrazu', 'Bezvědomí, bolest páteře, porucha citlivosti nebo hybnosti, opilost', 'Nikdy', 'Jen u dětí'], 1, 'Cíleně podle známek.'),
+        Q('Kdy chránit páteř?', ['Vždy u každého úrazu', 'Bezvědomí, bolest páteře, porucha citlivosti nebo hybnosti, opilost', 'Nikdy', 'Jen u seniorů'], 1, 'Cíleně podle známek.'),
       ],
     }),
 
@@ -105,7 +105,7 @@ Když nic z toho nemá a je při vědomí, páteř chránit nemusíš. U bodnýc
 
 ### Kdy je to vážné
 
-Velká plocha (dlaň pacienta je asi 1 % těla), popáleniny obličeje, rukou, genitálu nebo kloubů, III. stupeň, elektrický proud, chemikálie, děti a senioři. A hlavně **dýchací cesty**: chrapot, saze v ústech, ožehnuté chloupky v nose, pobyt v hořící místnosti – dýchací cesty mohou otékat a zavřít se. Volej Paramedica okamžitě.
+Velká plocha (dlaň pacienta je asi 1 % těla), popáleniny obličeje, rukou, genitálu nebo kloubů, III. stupeň, elektrický proud, chemikálie, senioři. A hlavně **dýchací cesty**: chrapot, saze v ústech, ožehnuté chloupky v nose, pobyt v hořící místnosti – dýchací cesty mohou otékat a zavřít se. Volej Paramedica okamžitě.
 
 ### Chemikálie a proud
 

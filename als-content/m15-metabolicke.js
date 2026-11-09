@@ -54,7 +54,7 @@ export default {
       B('danger', '„Cool first, transport second“', 'U úpalu (sportovec, kokain, horko) rozhoduje, za jak dlouho klesne teplota pod 39 °C. Ponoření do ledové vody je nejúčinnější; jinak mokré prostěradlo + ventilátor, led do třísel a podpaží.'),
     ], [
       Q('Běžec, 41 °C, zmatený. Priorita?', ['Rychlý transport bez chlazení', 'Okamžité chlazení ponořením / agresivně', 'Paracetamol', 'Jen tekutiny p.o.'], 1, 'Úpal – chladit hned.'),
-      Q('Pomůže paracetamol u úpalu?', ['Ano, hodně', 'Ne – nejde o horečku z infekce', 'Ano, 2 g', 'Jen u dětí'], 1, 'Termoregulace není „přenastavená“.'),
+      Q('Pomůže paracetamol u úpalu?', ['Ano, hodně', 'Ne – nejde o horečku z infekce', 'Ano, 2 g', 'Jen u seniorů'], 1, 'Termoregulace není „přenastavená“.'),
     ]),
 
     L('mt-potapeni-proud', 'Potápění, úraz elektřinou a blesk', 10, 'Dekompresní nemoc, arteriální plynová embolie, proud.', [

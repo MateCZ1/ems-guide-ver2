@@ -157,7 +157,7 @@ Kousnutí (kromě obličeje), silně znečištěné a staré rány, bodné rány
 - **Matracový steh (Donati)** – u napjatých ran, dobře vyvrací okraje.
 - **Pokračovací steh** – rychlý, u dlouhých ran bez napětí.
 - **Podkožní (intradermální) steh** – na obličeji, kosmeticky nejlepší.
-- **Lepení a náplasťové stehy** – malé povrchní rány bez napětí, děti.
+- **Lepení a náplasťové stehy** – malé povrchní rány bez napětí.
 
 Materiál: na kůži **nevstřebatelné** vlákno (obličej tenké 5-0 až 6-0, trup a končetiny 3-0 až 4-0); do hloubky **vstřebatelné** vlákno.
 

@@ -1,61 +1,5 @@
-// Výklad – moduly Děti, Analgezie, Vedení zásahu a Lékový přehled.
+// Výklad – moduly Analgezie, Vedení zásahu a Lékový přehled.
 export default {
-  'de-hodnoceni': `### Dítě není malý dospělý
-
-Děti mají jiné normální hodnoty: kojenec má tep klidně 140 a dýchá 40krát za minutu – u dospělého by to byl poplach, u miminka je to normál. Proto se hodnoty vždy porovnávají s tabulkou pro věk.
-
-### Proč se děti zhoršují náhle
-
-Děti mají obrovskou schopnost kompenzace. Když krvácí nebo jsou dehydratované, tep stoupne a cévy se stáhnou – a tlak zůstává normální dlouho. Když konečně klesne, rezervy jsou vyčerpané a dítě se rychle zhroutí. **Nízký tlak u dítěte je velmi pozdní a velmi vážná známka.** Dřív si všimneš rychlého tepu, studených rukou a nohou, pomalého kapilárního návratu a toho, že dítě je „nějaké divné“ – apatické, nereaguje na rodiče.
-
-### Pohled ode dveří
-
-Pediatrický trojúhelník (PAT) se dělá dřív, než na dítě sáhneš: Jak vypadá (hýbe se, dívá se, dá se utěšit, pláče silně)? Jak dýchá (zatahuje mezi žebry, chrčí, sedí v předklonu)? Jakou má barvu (bledé, mramorované, modré)? Za pár vteřin víš, jestli je dítě vážně nemocné.
-
-### Proč dávky podle hmotnosti
-
-Dítě dostává léky podle kilogramů. Když hmotnost nevíš, odhadneš ji (pro děti 1–10 let přibližně (věk + 4) × 2) nebo použiješ Broselowovu pásku, která podle délky těla ukáže hmotnost i dávky. Chyba v dávce je u dětí mnohem nebezpečnější než u dospělých.
-
-### Pomalý tep = nedostatek kyslíku
-
-U dětí se srdce zastaví většinou proto, že selhalo dýchání. Pomalý tep u dítěte je proto poplach: první léčba je kyslík a dýchání za dítě, ne léky na srdce.`,
-
-  'de-kpr': `### V čem je resuscitace dětí jiná
-
-U dospělých se srdce nejčastěji zastaví samo (infarkt, arytmie). U dětí obvykle selže nejdřív dýchání a srdce se zastaví až z nedostatku kyslíku. Proto má u dětí větší váhu **dýchání**: poměr kompresí a vdechů je při dvou zachráncích 15 : 2 (u dospělých 30 : 2) a pomalý tep pod 60 se známkami špatného prokrvení se masíruje, i když pulz je ještě hmatný.
-
-### Jak hluboko
-
-Hrudník se stlačuje do třetiny své hloubky – u kojence asi 4 cm (dvěma prsty nebo palci), u dítěte asi 5 cm (jednou nebo dvěma dlaněmi).
-
-### Léky a výboje podle váhy
-
-Všechno se počítá na kilogram: adrenalin 0,01 mg/kg, výboj 2 J/kg a pak 4 J/kg. Aby nedošlo k chybě, dávku i objem říkáš nahlas a druhý člověk ji zkontroluje („dítě 20 kilo, adrenalin 0,2 miligramu, to jsou 2 mililitry“).
-
-### SVT u dětí
-
-Děti mohou mít SVT s tepem i přes 220 za minutu. Kojenec je pak bledý, nejí, je ospalý. Léčí se podobně jako u dospělých – vagový manévr (u kojence led na obličej), adenosin podle váhy, u nestabilního výboj.`,
-
-  'de-specifika': `### Dýchací cesty dětí
-
-Dětské dýchací cesty jsou úzké. Malý otok, který dospělému nevadí, může dítěti cestu skoro ucpat. Proto jsou infekce krku a hrtanu u dětí tak nebezpečné.
-
-**Krup** je virová infekce hrtanu: štěkavý kašel (jako tuleň), chrapot a pískavý zvuk při nádechu (stridor), často v noci. Pomáhá klid, chladný vzduch, kortikoid (dexametazon) a při těžkém stridoru adrenalin inhalací.
-
-**Epiglotitida** je bakteriální zánět hrtanové příklopky – dnes vzácná, ale smrtelně nebezpečná. Dítě je vysoce horečnaté, „toxické“, slintá (nedokáže polknout), sedí v předklonu a nechce si lehnout. Jakékoli rozrušení (vyšetření krku, píchání, odloučení od rodiče) může vyvolat úplné ucpání. Proto se dítě nechá rodiči na klíně, kyslík se dává „z dálky“ a rychle se jede do nemocnice.
-
-### Cizí těleso
-
-Kojenci a batolata dávají vše do úst. Když se dusí a kašlou, nech je kašlat. Když kašel neúčinný a dítě je při vědomí: u kojence 5 úderů mezi lopatky (hlavou dolů na předloktí) a 5 stlačení hrudníku; u většího dítěte Heimlichův manévr. V bezvědomí se začíná resuscitace.
-
-### Dehydratace a horečnaté křeče
-
-Malé děti rychle dehydratují (průjem, zvracení). Hledáš suchá ústa, málo mokrých plenek, vpadlé oči a fontanelu, rychlý tep. **Horečnaté křeče** (od půl roku do 5 let) vypadají děsivě, ale obvykle jsou krátké a neškodné – hlavní je bezpečí a hledání příčiny horečky.
-
-### Týrání
-
-Bohužel i to patří k práci záchranáře. Podezřelé jsou modřiny u dítěte, které ještě nechodí, modřiny na uších, krku a trupu, popáleniny tvaru předmětů a příběh, který nesedí ke zranění nebo se mění. Nesoudíš a neobviňuješ – pečlivě zdokumentuješ, co vidíš a co slyšíš, a předáš to dál podle postupu.`,
-
   'an-bolest': `### Proč tlumit bolest
 
 Bolest není jen nepříjemná – zvyšuje tep a tlak, zhoršuje dýchání (pacient se zlomenými žebry dýchá mělce), vyčerpává a vyvolává strach. Dobře utlumená bolest zlepšuje stav pacienta a usnadňuje ošetření. Zároveň ale silné léky proti bolesti mohou utlumit dýchání nebo snížit tlak, proto se dávají cíleně a s rozmyslem.
@@ -159,7 +103,7 @@ Tahle tabulka není učebnice – je to tahák na rychlé připomenutí, když u
 
 ### Pět kontrol před každým lékem
 
-Chyby v lécích jsou jednou z nejčastějších chyb v medicíně. Proto se před podáním vždy zkontroluje: správný **pacient**, správný **lék** (přečti nápis na ampuli, ne jen barvu), správná **dávka** (u dětí přepočítej), správná **cesta** (do žíly, do svalu, pod jazyk) a správný **čas**. Dávku řekni nahlas a nech si ji zopakovat.
+Chyby v lécích jsou jednou z nejčastějších chyb v medicíně. Proto se před podáním vždy zkontroluje: správný **pacient**, správný **lék** (přečti nápis na ampuli, ne jen barvu), správná **dávka**, správná **cesta** (do žíly, do svalu, pod jazyk) a správný **čas**. Dávku řekni nahlas a nech si ji zopakovat.
 
 ### Pozor na koncentrace
 

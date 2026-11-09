@@ -1,4 +1,4 @@
-// Výklad – modul Porodnictví a novorozenec.
+// Výklad – modul Porodnictví.
 export default {
   'po-komplikace': `### Většina porodů zvládne sama
 
@@ -28,23 +28,4 @@ Pomáhá **masáž dělohy** přes břicho (rukou krouživě stlačuješ dělohu
 
 Lékem je **hořčík** (magnesium sulfát) do žíly nebo do svalu – zklidní mozek a předchází dalším křečím. Žena leží na levém boku (aby děloha neležela na velké žíle), v klidném a tlumeném prostředí. Hořčík ve vysokých dávkách může utlumit dýchání a reflexy – protijedem je kalcium. Definitivní léčbou je porod v nemocnici.`,
 
-  'po-novorozenec': `### První minuta života
-
-Před porodem dítě dostává kyslík pupečníkem a jeho plíce jsou plné tekutiny. Při prvních nádeších se plíce musí rozvinout a vytlačit tekutinu – to vyžaduje silné první vdechy. Většina dětí to zvládne sama: zakřičí, dýchá, zrůžoví.
-
-### Proč osušit a zahřát
-
-Novorozenec je mokrý a malý – ztrácí teplo neuvěřitelně rychle. Chlad ho vyčerpá a zhorší dýchání. Proto se hned osuší (tření ho zároveň stimuluje k dýchání), mokrá rouška se vymění za suchou a dítě se zahřeje, ideálně na matčině kůži.
-
-### Proč je dýchání všechno
-
-Když novorozenec nedýchá nebo má pomalý tep, téměř vždy je příčinou **nedostatek kyslíku**, ne nemocné srdce. Jakmile začne dostávat kyslík do plic, srdce se samo zrychlí. Proto se nedýchajícímu novorozenci do **60 vteřin** po porodu začíná dýchat vakem s maskou („zlatá minuta“). Nejlepší známka úspěchu je, že tep stoupá.
-
-### Kdy masáž srdce
-
-Jen když tep zůstane pod 60 za minutu i po 30 vteřinách **dobré** ventilace (hrudník se zvedá). Pak se na tři stlačení dává jeden vdech. Když to nepomůže, podává se adrenalin.
-
-### Proč nezačínat se 100% kyslíkem
-
-Zdravý novorozenec má po porodu přirozeně nízkou saturaci, která během 10 minut postupně stoupá. Příliš mnoho kyslíku je pro novorozence škodlivé. Proto se donošené dítě začíná ventilovat obyčejným vzduchem a kyslík se přidává podle saturace měřené na **pravé ruce** (tam teče krev, která jde do mozku).`,
 };

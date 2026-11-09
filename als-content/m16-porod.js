@@ -1,14 +1,14 @@
 import { P, T, S, B, D, Q, L } from './_h.js';
 
 export default {
-  id: 'porod', title: 'Porodnictví a novorozenec', summary: 'Porod v terénu a jeho komplikace, poporodní krvácení, eklampsie, resuscitace novorozence (NRP).',
+  id: 'porod', title: 'Porodnictví', summary: 'Porod v terénu a jeho komplikace, poporodní krvácení a eklampsie.',
   lessons: [
     L('po-komplikace', 'Komplikace porodu', 16, 'Dystokie ramének, konec pánevní, výhřez pupečníku.', [
       T(['Komplikace', 'Poznáš', 'Postup'], [
         ['Dystokie ramének', 'Hlavička se po porodu „stáhne“ zpět k hrázi („želví znamení“)', '**HELPERR**: volat pomoc, **McRobertsův manévr** (stehna maximálně k břichu) + **tlak nad sponou** (ne na fundus), poloha „na čtyřech“, vybavení zadní ručky'],
         ['Konec pánevní', 'Jako první se rodí zadeček / nožky', '**Ruce pryč**, nechat rodit, podpírat tělo; když hlavička nejde do 3 min – manévr podle protokolu, vytvořit dýchací prostor prsty'],
         ['Výhřez pupečníku', 'Pupečník v pochvě nebo před hlavičkou', 'Poloha koleno-loket / Trendelenburg, **rukou nadzvednout předléhající část** z pupečníku, pupečník nevracet, vlhce krýt, transport'],
-        ['Předčasný porod', 'Před 37. týdnem', 'Teplo (fólie / sáček u nezralých), připravit resuscitaci novorozence'],
+        ['Předčasný porod', 'Před 37. týdnem', 'Rychlý převoz do porodnice'],
       ]),
       B('danger', 'Nikdy netlač na fundus', 'Tlak na děložní fundus u dystokie ramének zhorší zaklínění a může poranit dítě i matku.'),
     ], [
@@ -39,23 +39,5 @@ export default {
       Q('Útlum dechu po hořčíku. Antidotum?', ['Naloxon', 'Kalcium glukonát', 'Flumazenil', 'Atropin'], 1, 'Kalcium antagonizuje hořčík.'),
     ]),
 
-    L('po-novorozenec', 'Resuscitace novorozence (NRP)', 16, 'Zlatá minuta: teplo, dýchání, ventilace – komprese až když tep zůstane nízký.', [
-      S('Algoritmus NRP (AHA)', [
-        '**Hned po porodu:** donošené? dýchá / křičí? dobrý tonus? → ano: na matku, osušit, teplo.',
-        'Jinak: **osušit, zahřát, polohovat** hlavu (lehce podložit ramena), odsát jen při obstrukci, stimulovat.',
-        '**Apnoe / lapavé dechy nebo tep pod 100/min → ventilace přetlakem do 60 s** („zlatá minuta“), 40–60 dechů/min, SpO₂ čidlo na **pravou ruku**.',
-        'Kyslík: donošené začít **21 %** (vzduch), nedonošené 21–30 %, titrovat podle cílové SpO₂.',
-        'Tep pod 100 přes ventilaci → zkontroluj **MR SOPA** (maska, poloha, odsátí, otevřená ústa, tlak, alternativní DC).',
-        '**Tep pod 60/min po 30 s účinné ventilace → komprese 3:1** (90 kompresí + 30 dechů/min), kyslík 100 %, zajistit DC.',
-        'Tep stále pod 60 → **adrenalin 0,01–0,03 mg/kg i.v./i.o.** (endotracheálně 0,05–0,1 mg/kg), objem 10 ml/kg při podezření na krevní ztrátu.',
-      ]),
-      T(['Čas po porodu', 'Cílová SpO₂ (pravá ruka)'], [['1 min', '60–65 %'], ['2 min', '65–70 %'], ['3 min', '70–75 %'], ['4 min', '75–80 %'], ['5 min', '80–85 %'], ['10 min', '85–95 %']]),
-      B('tip', 'Ventilace je všechno', 'Většina novorozenců potřebuje jen osušit, zahřát a ventilovat. Tep stoupá, když ventilace funguje – nejlepší známka úspěchu.'),
-    ], [
-      Q('Novorozenec nedýchá, tep 80/min. Co do 60 s?', ['Komprese', 'Ventilace přetlakem', 'Adrenalin', 'Jen stimulace'], 1, 'Zlatá minuta.'),
-      Q('Kdy zahájit komprese u novorozence?', ['Tep pod 100', 'Tep pod 60 po 30 s účinné ventilace', 'Hned po porodu', 'Nikdy'], 1, 'Poměr 3:1.'),
-      Q('S jakou koncentrací kyslíku začít ventilaci donošeného?', ['100 %', '21 % (vzduch)', '50 %', 'Bez kyslíku a bez vzduchu'], 1, 'Titrovat podle cílové SpO₂.'),
-      Q('Kam nasadit saturační čidlo u novorozence?', ['Levá noha', 'Pravá ruka (preduktálně)', 'Ucho', 'Čelo'], 1, 'Odráží okysličení mozku.'),
-    ]),
   ],
 };

@@ -1,7 +1,7 @@
 import { ECG, T, S, B, Q, LX } from '../_h.js';
 
 export default {
-  id: 'b-kpr', title: 'Resuscitace a AED', summary: 'Poznat zástavu, kvalitní komprese, dýchání vakem, AED, resuscitace dětí, dušení a zotavovací poloha.',
+  id: 'b-kpr', title: 'Resuscitace a AED', summary: 'Poznat zástavu, kvalitní komprese, dýchání vakem, AED, dušení a zotavovací poloha.',
   lessons: [
     LX('b-kpr-dospely', 'Resuscitace dospělého', 12, 'Jak poznat zástavu a jak správně masírovat a dýchat.', {
       intro: 'Když se zastaví srdce, krev přestane proudit a mozek začne během minut odumírat. Masáž srdce (komprese) krev pohání, dokud se srdce nerozběhne – a ty ji umíš udělat.',
@@ -63,41 +63,13 @@ Na monitoru LIFEPAK je AED režim také. Paramedic ho umí ovládat ručně – 
       ],
     }),
 
-    LX('b-kpr-deti', 'Resuscitace dětí a kojenců', 10, 'Co je u dětí jinak a proč.', {
-      intro: 'Děti se zastavují jinak než dospělí – obvykle proto, že přestanou dýchat. Proto má u nich velký význam dýchání a masáž se dělá jemněji.',
-      vyklad: `### Proč jsou děti jiné
-
-U dospělých se srdce zastaví většinou samo (infarkt, arytmie). U dětí obvykle nejdřív selže dýchání (dušení, utonutí, těžká infekce) a srdce se zastaví až z nedostatku kyslíku. Proto se u dítěte začíná **5 úvodními vdechy** a dýchání se dává větší váha.
-
-### Jak
-
-- **Kojenec (do 1 roku):** masíruj dvěma prsty (nebo oběma palci s dlaněmi kolem hrudníku) na dolní polovině hrudní kosti, hloubka asi **4 cm**. Hlavu nezakláněj moc – stačí neutrální poloha.
-- **Dítě:** jednou nebo dvěma dlaněmi, hloubka asi **5 cm**.
-- Rychlost stejná jako u dospělých: **100–120 za minutu**.
-- Poměr: když jste dva záchranáři, **15 kompresí : 2 vdechy**; když jsi sám, 30 : 2.
-- Vdechy jen tak silné, aby se hrudník zvedl – malé plíce, malý objem.
-
-### AED u dětí
-
-AED se používá i u dětí. U malých dětí se použijí dětské elektrody (nebo dětský režim), elektrody se mohou nalepit dopředu na hrudník a dozadu mezi lopatky, aby se nedotýkaly.`,
-      blocks: [
-        T(['', 'Dospělý', 'Dítě', 'Kojenec'], [['Začátek', '30 kompresí', '5 vdechů', '5 vdechů'], ['Čím', 'Dvě dlaně', '1–2 dlaně', '2 prsty / 2 palce'], ['Hloubka', '5–6 cm', '~5 cm', '~4 cm'], ['Poměr (2 záchranáři)', '30 : 2', '15 : 2', '15 : 2']]),
-      ],
-      quiz: [
-        Q('Čím začínáš resuscitaci dítěte?', ['30 kompresemi', '5 úvodními vdechy', 'AED', 'Voláním rodičů'], 1, 'U dětí je příčinou obvykle nedostatek kyslíku.'),
-        Q('Poměr kompresí a vdechů u dítěte, když jste dva:', ['30 : 2', '15 : 2', '5 : 1', '50 : 2'], 1, 'Dětské 15 : 2.'),
-        Q('Jak masíruješ kojence?', ['Celou vahou těla', 'Dvěma prsty nebo palci, asi 4 cm', 'Pěstí', 'Vůbec'], 1, 'Malý hrudník.'),
-      ],
-    }),
-
     LX('b-duseni', 'Dušení cizím tělesem a zotavovací poloha', 8, 'Jak uvolnit zaseknuté sousto a jak uložit pacienta v bezvědomí, který dýchá.', {
       intro: 'Zaseknuté sousto může ucpat dýchací cesty během vteřin. A pacient v bezvědomí, který dýchá, potřebuje polohu, ve které se neudusí vlastním jazykem nebo zvratky.',
       vyklad: `### Dušení
 
 Když člověk **kašle a mluví**, dýchací cesty nejsou úplně ucpané – povzbuzuj ho ke kašli, kašel je nejsilnější nástroj. Když **nemůže mluvit, dýchat ani kašlat** a drží se za krk, je cesta ucpaná:
 
-- **Dospělý a dítě:** 5 úderů mezi lopatky (předkloněný pacient, dlaní), když nepomohou, 5 stlačení nadbřišku (**Heimlichův manévr** – stojíš za ním, pěst nad pupkem, druhou rukou ji obejmeš a prudce trhneš dovnitř a nahoru). Střídej.
-- **Kojenec:** položíš ho na předloktí hlavou dolů, 5 úderů mezi lopatky, pak otočíš a 5 stlačení hrudníku dvěma prsty. Nikdy Heimlich u kojence.
+- 5 úderů mezi lopatky (předkloněný pacient, dlaní), když nepomohou, 5 stlačení nadbřišku (**Heimlichův manévr** – stojíš za ním, pěst nad pupkem, druhou rukou ji obejmeš a prudce trhneš dovnitř a nahoru). Střídej.
 - **Když ztratí vědomí:** polož ho a začni resuscitaci – komprese mohou těleso vytlačit. Před každými vdechy se podívej do úst; vidíš-li těleso, vytáhni ho.
 
 ### Zotavovací poloha
@@ -110,7 +82,6 @@ Pozor: u podezření na poranění páteře otáčíš opatrně, ideálně ve v�
       ],
       quiz: [
         Q('Dusící se člověk silně kašle. Co uděláš?', ['Heimlich', 'Povzbudíš ke kašli', 'Údery do zad hned', 'Položíš ho'], 1, 'Kašel je nejúčinnější.'),
-        Q('U kojence se Heimlichův manévr:', ['Dělá', 'Nedělá – údery mezi lopatky a stlačení hrudníku', 'Dělá dvakrát', 'Dělá vleže'], 1, 'Riziko poranění břicha.'),
         Q('Pacient v bezvědomí dýchá normálně. Poloha?', ['Na zádech', 'Zotavovací poloha na boku', 'V sedě', 'Na břiše'], 1, 'Volné dýchací cesty, zvratky vytečou.'),
       ],
     }),

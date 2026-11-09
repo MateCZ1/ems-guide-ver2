@@ -92,11 +92,6 @@ export const ALS_INTRO = {
   // porod
   'po-komplikace': 'Většina porodů proběhne sama, ale některé se zkomplikují: zaseknutá ramínka, porod nožičkami napřed, vyhřezlý pupečník. Naučíš se, co v té chvíli udělat.',
   'po-krvaceni': 'Silné krvácení po porodu a záchvaty křečí v těhotenství (eklampsie) jsou nejčastější příčiny úmrtí matek. Obojí má jasnou léčbu.',
-  'po-novorozenec': 'Většina novorozenců potřebuje jen osušit, zahřát a případně pomoct s prvními nádechy. Resuscitace novorozence je hlavně o dýchání, ne o masáži.',
-  // děti
-  'de-hodnoceni': 'Děti mají jiné normální hodnoty tepu, dechu a tlaku a dlouho se tváří „v pořádku“, než se náhle zhorší. Naučíš se je rychle zhodnotit.',
-  'de-kpr': 'U dětí se všechno počítá podle hmotnosti – dávky léků i síla výboje. A zástava je u dětí obvykle následek nedostatku kyslíku, ne nemoci srdce.',
-  'de-specifika': 'Nejčastější vážné stavy dětí: dušení, záněty hrtanu, dehydratace, horečnaté křeče. A jak poznat, že dítě může být týrané.',
   // analgezie
   'an-bolest': 'Tlumit bolest není luxus – bolest zhoršuje stav pacienta. Naučíš se, který lék kdy použít a na co si dát pozor (tlak, dýchání).',
   'an-sedace': 'Některé úkony (výboj, narovnání kloubu) se dělají v krátkém uspání. Lekce ukazuje léky a bezpečnost – hlavně hlídání dýchání.',

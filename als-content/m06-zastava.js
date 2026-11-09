@@ -134,7 +134,7 @@ export default {
         ['ALS pravidlo: navíc bez svědků z okolí + bez KPR laiky', 'Velmi nízká šance na přežití'],
         ['Doplňkově: asystolie a EtCO₂ pod 10 mmHg po 20 minutách kvalitní ALS', 'Podporuje rozhodnutí'],
       ]),
-      P('**Nikdy neukončuj** u: hypotermie, tonutí ve studené vodě, otravy (zvláště sedativy), u dětí bez konzultace, u přetrvávající VF (zvaž transport s mechanickou KPR), u těhotných.'),
+      P('**Nikdy neukončuj** u: hypotermie, tonutí ve studené vodě, otravy (zvláště sedativy), u přetrvávající VF (zvaž transport s mechanickou KPR), u těhotných.'),
       S('Konstatování smrti (dokumentace)', [
         'Čas ukončení resuscitace = čas úmrtí.',
         'Poslední rytmus (asystolie ve 2 svodech, ověřená), EtCO₂, celková doba KPR, počet výbojů a léků.',

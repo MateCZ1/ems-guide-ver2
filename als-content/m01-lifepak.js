@@ -69,7 +69,7 @@ export default {
       P('Defibrilace je **jediná** léčba, která ukončí fibrilaci komor (VF) a bezpulzovou komorovou tachykardii (pVT). Každá minuta zdržení snižuje šanci na přežití o 7–10 %. LIFEPAK 15 je **bifázický** přístroj – výchozí energie podle protokolu obvykle **200 J, 300 J, 360 J** (stupňování).'),
       T(['Umístění padů', 'Kdy'], [
         ['Anterolaterální: pod pravou klíční kost + levý bok (pod podpaží, střední axilární čára)', 'Standard, nejrychlejší'],
-        ['Anteroposteriorní: levý hrudník vpředu + mezi lopatky vzadu', 'Kardiostimulace, děti, kardioverze síní, „vector change“ u refrakterní VF'],
+        ['Anteroposteriorní: levý hrudník vpředu + mezi lopatky vzadu', 'Kardiostimulace, kardioverze síní, „vector change“ u refrakterní VF'],
         ['Kardiostimulátor / ICD pod kůží', 'Pad alespoň 8 cm od přístroje'],
       ]),
       S('Manuální defibrilace (AHA)', [

@@ -11,7 +11,7 @@ Před každým podáním si v hlavě projdi:
 
 1. **Správný pacient** – ten, komu lék opravdu patří.
 2. **Správný lék** – přečti nahlas název na ampulce.
-3. **Správná dávka** – u dětí a lehkých lidí podle hmotnosti.
+3. **Správná dávka** – u velmi lehkých lidí podle hmotnosti.
 4. **Správná cesta** – do žíly (i.v.), do svalu (i.m.), pod jazyk, ústy, inhalačně.
 5. **Správný čas** – kdy byla poslední dávka?
 6. **Správný zápis** – co, kolik, kdy, kudy a jak pacient zareagoval.
@@ -128,7 +128,7 @@ Při **nízkém cukru** (pod 4 mmol/l), když pacient **nemůže polykat** nebo 
 
 ### Midazolam
 
-Zastavuje **křeče**, které trvají **přes 5 minut** nebo se opakují. Nejjednodušší je **do svalu** (stehno): 10 mg u dospělého nad 40 kg, 5 mg u dítěte 13–40 kg. Když křeče trvají, jednou zopakuj po 10 minutách. Může utlumit dýchání – měj vak.
+Zastavuje **křeče**, které trvají **přes 5 minut** nebo se opakují. Nejjednodušší je **do svalu** (stehno): 10 mg (u velmi lehkého pacienta pod 40 kg 5 mg). Když křeče trvají, jednou zopakuj po 10 minutách. Může utlumit dýchání – měj vak.
 
 ### Naloxon
 
@@ -142,7 +142,7 @@ Na některé **otravy tabletami** do 1 hodiny od spolknutí. Na sebe naváže je
       blocks: [
         D([
           ['Glukóza 40 %', '40 ml i.v.', 'Kontrola za 10 min'],
-          ['Midazolam', '10 mg i.m. (nad 40 kg), 5 mg i.m. (13–40 kg)', 'Křeče přes 5 min; opakovat jednou po 10 min'],
+          ['Midazolam', '10 mg i.m. (pod 40 kg 5 mg)', 'Křeče přes 5 min; opakovat jednou po 10 min'],
           ['Naloxon', '0,4 mg i.v./i.m. (2 mg do nosu)', 'Opakovat po 2–3 min; cíl = dýchá'],
           ['Aktivní uhlí', '1 g/kg ústy (dospělý 50 g)', 'Do 1 h; NE při poruše vědomí, louhy, benzín'],
         ], 'Vědomí, křeče a otravy'),
@@ -167,7 +167,7 @@ Doplní objem v cévách. Bolus **10 ml/kg** (obvykle 250–500 ml) a znovu poso
 ### Adrenalin – pozor na dvě dávky
 
 - **Zástava oběhu:** **1 mg do žíly nebo kosti** každých 3–5 minut. Ředěný (1 mg v 10 ml).
-- **Anafylaxe:** **0,5 mg do svalu** (stehno), u dítěte 0,01 mg/kg. Neředěný (1 mg v 1 ml). Lze opakovat po 5 minutách.
+- **Anafylaxe:** **0,5 mg do svalu** (stehno). Neředěný (1 mg v 1 ml). Lze opakovat po 5 minutách.
 
 Záměna je smrtelná: 1 mg do žíly pacientovi s pulzem může vyvolat infarkt nebo fibrilaci. **Do žíly jen při zástavě.**
 
@@ -179,7 +179,7 @@ Jen při **fibrilaci komor / VT bez pulzu**: **300 mg po 3. výboji**, **150 mg 
           ['Kyselina tranexamová', '1 g i.v. během 10 min', 'Jen do 3 h od úrazu'],
           ['Ringerův / fyziologický roztok', 'bolus 10 ml/kg', 'Cíl TK 80–90 (hlava 110)'],
           ['Adrenalin – zástava', '1 mg i.v./i.o. každých 3–5 min', 'Ředěný'],
-          ['Adrenalin – anafylaxe', '0,5 mg i.m. (dítě 0,01 mg/kg)', 'Neředěný, do stehna'],
+          ['Adrenalin – anafylaxe', '0,5 mg i.m.', 'Neředěný, do stehna'],
           ['Amiodaron', '300 mg po 3. výboji, 150 mg po 5.', 'Jen VF / VT bez pulzu'],
         ], 'Krvácení a zástava'),
         B('danger', 'Adrenalin do žíly', 'Pacientovi s pulzem nikdy nedávej 1 mg adrenalinu do žíly. U anafylaxe vždy do svalu.'),

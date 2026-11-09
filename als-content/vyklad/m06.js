@@ -120,7 +120,7 @@ Po dlouhé resuscitaci bez úspěchu je šance na přežití s dobrým stavem mo
 
 ### Kdy pokračovat déle
 
-Podchlazení, utonutí ve studené vodě, otrava léky, děti, těhotné a přetrvávající fibrilace – tam mohou lidé přežít i dlouhou resuscitaci. Tam se nevzdává rychle a konzultuje se.
+Podchlazení, utonutí ve studené vodě, otrava léky, těhotné a přetrvávající fibrilace – tam mohou lidé přežít i dlouhou resuscitaci. Tam se nevzdává rychle a konzultuje se.
 
 ### Jak to udělat lidsky
 

@@ -53,7 +53,7 @@ Lidokain 1 % = 10 mg/ml. **Bez adrenalinu 4,5 mg/kg (max 300 mg), s adrenalinem 
 
 ### Kdy místní znecitlivění nestačí
 
-Velká rána, hluboké struktury, nespolupracující pacient, děti, nutnost úplného uvolnění svalů (velké klouby), dlouhý výkon. Pak se domluv s **anesteziologií** – o celkové a svodné anestezii rozhoduje ona.
+Velká rána, hluboké struktury, nespolupracující pacient, nutnost úplného uvolnění svalů (velké klouby), dlouhý výkon. Pak se domluv s **anesteziologií** – o celkové a svodné anestezii rozhoduje ona.
 
 ### Otrava místním anestetikem – postup
 
@@ -121,7 +121,7 @@ Krev (krevní obraz, CRP, ionty, jaterní testy, lipáza, laktát), moč, **těh
       intro: 'Zánět červovitého přívěsku slepého střeva (apendicitida) je nejčastější akutní břišní operace. Neléčený přívěsek může prasknout a způsobit zánět celé pobřišnice.',
       vyklad: `### Diagnóza
 
-Typicky: bolest začne **kolem pupku**, během hodin se přesune do **pravého podbřišku** (McBurneyův bod – třetina vzdálenosti od kyčelní kosti k pupku), nechutenství, nevolnost, mírná horečka. Bolest při pohybu, kašli, otřesu. Krev: zvýšené leukocyty a CRP. Ultrazvuk (u dětí a žen), CT u nejasných dospělých.
+Typicky: bolest začne **kolem pupku**, během hodin se přesune do **pravého podbřišku** (McBurneyův bod – třetina vzdálenosti od kyčelní kosti k pupku), nechutenství, nevolnost, mírná horečka. Bolest při pohybu, kašli, otřesu. Krev: zvýšené leukocyty a CRP. Ultrazvuk (hlavně u štíhlých a u žen), CT u nejasných případů.
 
 Pozor: u starších, těhotných a při přívěsku uloženém netypicky (za slepým střevem, v pánvi) jsou příznaky jiné.
 

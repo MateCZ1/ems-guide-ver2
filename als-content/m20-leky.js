@@ -42,7 +42,6 @@ export default {
         ['Ondansetron', '4 mg i.v.', 'Nevolnost'],
       ], 'Přehled'),
       B('danger', 'Pět kontrol před podáním', 'Správný pacient – správný lék – správná dávka – správná cesta – správný čas. Řekni dávku nahlas, druhý člověk ji zopakuje.'),
-      P('Dávky pro děti najdeš v modulu **Děti (PALS)** – vždy podle hmotnosti.'),
     ], [
       Q('Adrenalin u anafylaxe dospělého:', ['1 mg i.v.', '0,5 mg i.m.', '0,05 mg s.c.', '5 mg'], 1, 'Koncentrace 1 mg/ml.'),
       Q('Hydroxokobalamin se podává u:', ['Otravy CO samotné', 'Kyanidu', 'Opioidů', 'Hypoglykémie'], 1, '5 g i.v.'),
