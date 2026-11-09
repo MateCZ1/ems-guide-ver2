@@ -128,12 +128,24 @@ test('kurzy se odemykají postupně: ALS až po BLS, ALS+ až po ALS', async () 
     const bank = bankOf(modules);
     const res = await call(ctx, diego, 'POST', '/api/als/exam', { course: id, ids: exam.ids, issued: exam.issued, token: exam.token, answers: Object.fromEntries(exam.ids.map((q) => [q, bank.get(q)])) });
     assert.equal(res.body.passed, true);
+    return res.body;
   };
-  await pass('bls', BLS_MODULES);
+  const blsResult = await pass('bls', BLS_MODULES);
+  // passing adds the credential after the name and issues a certificate (once)
+  assert.deepEqual(blsResult.awarded.credentials, ['BLS']);
+  assert.match(blsResult.awarded.certificate.number, /^SAMS-CRT-\d{4}-/);
+  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'BLS');
+  const cert = ctx.db.prepare("SELECT holder_name, course_name, issued_by_id FROM certificates WHERE holder_online_id = '2'").get();
+  assert.equal(cert.holder_name, 'Diego Ramirez');
+  assert.match(cert.course_name, /^BLS/);
   assert.deepEqual(await states(), { bls: true, als: true, alsplus: false, nem1: true, nem2: false, nem3: false });
-  await pass('als', ALS_BASIC_MODULES);
+  const alsResult = await pass('als', ALS_BASIC_MODULES);
+  assert.deepEqual(alsResult.awarded.credentials, ['ACLS']);
+  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'ACLS, BLS', 'US pořadí');
   assert.deepEqual(await states(), { bls: true, als: true, alsplus: true, nem1: true, nem2: false, nem3: false });
   await pass('nem1', NEM1_MODULES);
+  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'MD, ACLS, BLS');
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM certificates WHERE holder_online_id = '2'").get().n, 3);
   assert.deepEqual(await states(), { bls: true, als: true, alsplus: true, nem1: true, nem2: true, nem3: false });
   await pass('nem2', NEM2_MODULES);
   assert.equal((await states()).nem3, true);

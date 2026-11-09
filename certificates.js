@@ -10,6 +10,8 @@ import { nextDocNumber } from './doc-numbers.js';
 
 const TOKEN_RE = /^[a-f0-9]{36}$/;
 const ONLINE_ID_RE = /^\d{15,22}$/;
+// certificates issued by the course system itself (no handwritten signature, only the SAMS stamp)
+const AUTO_ISSUER = 'system:courses';
 
 export function createCertificates(h) {
   const esc = h.escapeHtml;
@@ -41,7 +43,7 @@ export function createCertificates(h) {
       id: row.id, number: row.number, courseId: row.course_id, courseName: row.course_name, courseDescription: row.course_description || '',
       departmentId: row.department_id || '', holderName: row.holder_name, holderOnlineId: row.holder_online_id || '',
       completedOn: row.completed_on, validTo: row.valid_to || null, note: row.note || '',
-      issuedByName: row.issued_by_name, issuedByRole: row.issued_by_role || '', createdAt: row.created_at,
+      issuedByName: row.issued_by_name, issuedByRole: row.issued_by_role || '', issuedById: row.issued_by_id || '', createdAt: row.created_at,
       revokedAt: row.revoked_at || null, revokedBy: row.revoked_by_name || '', revokeReason: row.revoke_reason || '',
       state: stateOf(row), publicUrl: publicUrl(env, row.public_token, request),
     };
@@ -82,8 +84,8 @@ export function createCertificates(h) {
           <span><small>Platnost</small><b>${c.validTo ? `do ${esc(h.czDateLong(c.validTo))}` : 'bez omezení'}</b></span>
         </div>
         <div class="ct-cert-sign">
-          <div class="ct-line"><span class="ct-sig">${esc(surname)}</span>${h.SAMS_STAMP_SVG}</div>
-          <div class="ct-who"><b>${esc(c.issuedByName || '')}</b><span>${esc(c.issuedByRole || '')}${c.issuedByRole ? '<br>' : ''}vystavil/a za SAMS dne ${esc(h.czDateLong(h.pragueDate(new Date(c.createdAt || Date.now()))))}</span></div>
+          <div class="ct-line">${c.issuedById === AUTO_ISSUER ? '' : `<span class="ct-sig">${esc(surname)}</span>`}${h.SAMS_STAMP_SVG}</div>
+          <div class="ct-who"><b>${esc(c.issuedByName || '')}</b><span>${esc(c.issuedByRole || '')}${c.issuedByRole ? '<br>' : ''}${c.issuedById === AUTO_ISSUER ? 'dne' : 'vystavil/a za SAMS dne'} ${esc(h.czDateLong(h.pragueDate(new Date(c.createdAt || Date.now()))))}</span></div>
         </div>
         <div class="ct-foot"><span>Certifikát č. ${esc(c.number || '')}</span><span>Pravost ověříte na odkazu certifikátu v systému San Andreas Medical Services</span></div>
       </div>
@@ -221,6 +223,32 @@ export function createCertificates(h) {
     return h.json({ ok: false, error: 'Neznámý požadavek.' }, 404);
   }
 
+  // a passed final test in the intranet courses: one certificate per person and course
+  // (a revoked one can be replaced by passing again)
+  async function issueForCourse(env, { courseId, holderOnlineId, holderName, completedOn }) {
+    const course = await env.DB.prepare('SELECT * FROM certificate_courses WHERE id = ?1 AND active = 1').bind(courseId).first();
+    if (!course) return null;
+    const existing = await env.DB.prepare('SELECT number, public_token FROM certificates WHERE course_id = ?1 AND holder_online_id = ?2 AND revoked_at IS NULL').bind(course.id, String(holderOnlineId)).first();
+    if (existing) return { number: existing.number, publicUrl: publicUrl(env, existing.public_token), existing: true };
+    const months = Number(course.validity_months) || 0;
+    const year = h.pragueDate().slice(0, 4);
+    const id = crypto.randomUUID();
+    const token = Array.from(crypto.getRandomValues(new Uint8Array(18)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const number = await nextDocNumber(env, 'certificates', `SAMS-CRT-${year}-`);
+      try {
+        await env.DB.prepare(`INSERT INTO certificates (id, number, course_id, course_name, course_description, department_id, holder_name, holder_online_id, completed_on, valid_to, note,
+            issued_by_id, issued_by_name, issued_by_role, created_at, public_token) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13, ?14, ?15)`)
+          .bind(id, number, course.id, course.name, course.description || null, course.department_id || null, line(holderName, 80), String(holderOnlineId), completedOn,
+            months ? addMonthsYmd(completedOn, months) : null, AUTO_ISSUER, 'San Andreas Medical Services', 'Vystaveno po složení závěrečného testu kurzu', nowIso(), token).run();
+        return { number, publicUrl: publicUrl(env, token) };
+      } catch (error) {
+        if (!/UNIQUE/i.test(String(error?.message || error))) throw error;
+      }
+    }
+    return null;
+  }
+
   async function canSee(env, session, row) {
     if (h.isAdmin(session)) return true;
     return Boolean(row.department_id) && h.canEditDepartment(env, session, row.department_id);
@@ -265,5 +293,5 @@ export function createCertificates(h) {
     return (results || []).map((row) => ({ number: row.number, courseName: row.course_name, completedOn: row.completed_on, validTo: row.valid_to || null, state: stateOf(row), path: `/certifikat/${row.public_token}` }));
   }
 
-  return { route, publicPage, visitorCertificates, departmentHasCourses };
+  return { route, publicPage, visitorCertificates, departmentHasCourses, issueForCourse };
 }

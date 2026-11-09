@@ -7,7 +7,9 @@
 //     se odemyká postupně: další kurz až po složení předchozího ve stejné řadě,
 //   • lekce = „Jednoduše“ + výklad + shrnutí (tabulky, postupy, křivky) + otázky,
 //   • závěrečný test kurzu: náhodné otázky z jeho lekcí, hodnotí server
-//     (sada otázek je podepsaná, aby se nedala podstrčit lehčí), hranice 85 %.
+//     (sada otázek je podepsaná, aby se nedala podstrčit lehčí), hranice 85 %,
+//   • po složení: titul za jménem (BLS, ACLS, PALS + PHTLS, MD, FACEP, FACS) a certifikát
+//     „course-<id>“ s popisem, co absolvent umí – obojí automaticky.
 import { ALS_MODULES } from './als-content/index.js';
 import { ALS_GLOSSARY } from './als-content/glossary.js';
 import { ALS_INTRO } from './als-content/intro.js';
@@ -22,12 +24,12 @@ const PASS_RATIO = 0.85;
 const EXAM_TTL_MS = 3 * 3600 * 1000;
 
 const COURSES = [
-  { id: 'bls', short: 'BLS', title: 'BLS – základní neodkladná péče', audience: 'EMT a Advanced EMT', summary: 'Vše, co potřebuje nový člen posádky: bezpečnost, vyšetření XABCDE, resuscitace a AED, krvácení a úrazy, nejčastější akutní stavy, vybavení a práce v intranetu.', modules: BLS_MODULES, examSize: 25, accessKey: 'course_access_bls', track: 'field' },
-  { id: 'als', short: 'ALS', title: 'ALS – rozšířená péče', audience: 'Paramedic a výš', summary: 'Základy pro paramedika: monitor a výboj, poznat nebezpečné rytmy, 12svod a infarkt, resuscitace podle AHA, žilní a kostní vstup, i-gel, léky paramedika, šok, porod a děti.', modules: ALS_BASIC_MODULES, examSize: 30, accessKey: 'course_access_als', track: 'field' },
-  { id: 'alsplus', short: 'ALS+', title: 'ALS+ – pokročilá péče', audience: 'Nejvyšší výjezdová kvalifikace', summary: 'Všechno do hloubky: EKG a 12svod, kapnografie, RSI a koniotomie, ventilátor, kardioverze a stimulace, ultrazvuk, toxikologie a antidota, PALS a další.', modules: ALS_MODULES, examSize: 40, accessKey: 'als_access', legacy: true, track: 'field' },
-  { id: 'nem1', short: 'Nemocnice I', title: 'Nemocnice I – příjem, vyšetření a malé výkony', audience: 'Intern Doctor a výš', summary: 'Příjem a vyšetření pacienta, varovné skóre, laboratoř, EKG a RTG hrudníku, bezpečné předepisování, dokumentace a souhlas. Na sále sterilita, nástroje, místní znecitlivění, šití ran, malé výkony a péče po operaci.', modules: NEM1_MODULES, examSize: 30, accessKey: 'course_access_nem1', track: 'hospital' },
-  { id: 'nem2', short: 'Nemocnice II', title: 'Nemocnice II – akutní interna a běžné operace', audience: 'Resident a výš', summary: 'Akutní koronární syndrom, srdeční selhání, arytmie, embolie, zápal plic, sepse, ledviny a ionty, cukrovka, krvácení do trávicího traktu, mrtvice, krev a krevní plyny. Na sále příprava k operaci, místní znecitlivění, náhlé příhody břišní, slepé střevo, žlučník, neprůchodnost a kýla, poranění končetin, zlomeniny, hrudní drén, obličej a oko, komplikace.', modules: NEM2_MODULES, examSize: 35, accessKey: 'course_access_nem2', track: 'hospital' },
-  { id: 'nem3', short: 'Nemocnice III', title: 'Nemocnice III – intenzivní péče a úrazová chirurgie', audience: 'Attending a výš', summary: 'Šoky a vazopresory, selhání dýchání, ultrazvuk u lůžka, zástava v nemocnici, protijedy, etika a hromadná neštěstí. Damage control, masivní transfuze, laparotomie, poranění sleziny, jater, střeva, ledvin, hrudníku, srdce, velkých cév, mozku a krku. Vedení týmu a kazuistiky.', modules: NEM3_MODULES, examSize: 35, accessKey: 'course_access_nem3', track: 'hospital' },
+  { id: 'bls', short: 'BLS', title: 'BLS – základní neodkladná péče', audience: 'EMT a Advanced EMT', summary: 'Vše, co potřebuje nový člen posádky: bezpečnost, vyšetření XABCDE, resuscitace a AED, krvácení a úrazy, nejčastější akutní stavy, vybavení a práce v intranetu.', modules: BLS_MODULES, examSize: 25, accessKey: 'course_access_bls', track: 'field', credentials: ['BLS'] },
+  { id: 'als', short: 'ALS', title: 'ALS – rozšířená péče', audience: 'Paramedic a výš', summary: 'Základy pro paramedika: monitor a výboj, poznat nebezpečné rytmy, 12svod a infarkt, resuscitace podle AHA, žilní a kostní vstup, i-gel, léky paramedika, šok, porod a děti.', modules: ALS_BASIC_MODULES, examSize: 30, accessKey: 'course_access_als', track: 'field', credentials: ['ACLS'] },
+  { id: 'alsplus', short: 'ALS+', title: 'ALS+ – pokročilá péče', audience: 'Nejvyšší výjezdová kvalifikace', summary: 'Všechno do hloubky: EKG a 12svod, kapnografie, RSI a koniotomie, ventilátor, kardioverze a stimulace, ultrazvuk, toxikologie a antidota, PALS a další.', modules: ALS_MODULES, examSize: 40, accessKey: 'als_access', legacy: true, track: 'field', credentials: ['PALS', 'PHTLS'] },
+  { id: 'nem1', short: 'Nemocnice I', title: 'Nemocnice I – příjem, vyšetření a malé výkony', audience: 'Intern Doctor a výš', summary: 'Příjem a vyšetření pacienta, varovné skóre, laboratoř, EKG a RTG hrudníku, bezpečné předepisování, dokumentace a souhlas. Na sále sterilita, nástroje, místní znecitlivění, šití ran, malé výkony a péče po operaci.', modules: NEM1_MODULES, examSize: 30, accessKey: 'course_access_nem1', track: 'hospital', credentials: ['MD'] },
+  { id: 'nem2', short: 'Nemocnice II', title: 'Nemocnice II – akutní interna a běžné operace', audience: 'Resident a výš', summary: 'Akutní koronární syndrom, srdeční selhání, arytmie, embolie, zápal plic, sepse, ledviny a ionty, cukrovka, krvácení do trávicího traktu, mrtvice, krev a krevní plyny. Na sále příprava k operaci, místní znecitlivění, náhlé příhody břišní, slepé střevo, žlučník, neprůchodnost a kýla, poranění končetin, zlomeniny, hrudní drén, obličej a oko, komplikace.', modules: NEM2_MODULES, examSize: 35, accessKey: 'course_access_nem2', track: 'hospital', credentials: ['FACEP'] },
+  { id: 'nem3', short: 'Nemocnice III', title: 'Nemocnice III – intenzivní péče a úrazová chirurgie', audience: 'Attending a výš', summary: 'Šoky a vazopresory, selhání dýchání, ultrazvuk u lůžka, zástava v nemocnici, protijedy, etika a hromadná neštěstí. Damage control, masivní transfuze, laparotomie, poranění sleziny, jater, střeva, ledvin, hrudníku, srdce, velkých cév, mozku a krku. Vedení týmu a kazuistiky.', modules: NEM3_MODULES, examSize: 35, accessKey: 'course_access_nem3', track: 'hospital', credentials: ['FACS'] },
 ];
 // řady kurzů: v každé se odemyká postupně (další kurz až po složení předchozího)
 const TRACKS = [{ id: 'field', title: 'Výjezdy' }, { id: 'hospital', title: 'Nemocnice' }];
@@ -118,6 +120,20 @@ export function createAls(h) {
     ];
   }
 
+  // a passed course: its credential(s) after the name and a certificate saying what the person can do.
+  // Both are best effort – a failure here never fails the exam itself.
+  async function award(env, session, course, holderName) {
+    const out = { credentials: [], certificate: null };
+    try { out.credentials = await h.addCredentials(env, session.sub, course.credentials || [], 'Kurzy (automaticky)'); } catch (error) { console.warn('course credentials', error); }
+    try {
+      out.certificate = await h.issueCourseCertificate(env, { courseId: `course-${course.id}`, holderOnlineId: session.sub, holderName, completedOn: h.pragueDate() });
+    } catch (error) { console.warn('course certificate', error); }
+    if (out.credentials.length || (out.certificate && !out.certificate.existing)) {
+      await h.logActivity(env, session, 'als.awarded', `Kurz ${course.short}: ${[out.credentials.join(', '), out.certificate?.number].filter(Boolean).join(' · ')}`, null);
+    }
+    return out;
+  }
+
   async function route(request, env, session, url) {
     const path = url.pathname;
     if (!path.startsWith('/api/als')) return null;
@@ -186,7 +202,7 @@ export function createAls(h) {
         courses: states.filter((s) => s.eligible).map((s, i) => ({
           id: s.course.id, short: s.course.short, title: s.course.title, audience: s.course.audience, summary: s.course.summary,
           lessonsTotal: s.course.lessons.length, done: s.course.lessons.filter((l) => doneIds.has(l.id)).length, track: s.course.track,
-          visible: s.visible, passed: s.passed, requires: previousInTrack(s.course)?.short || null,
+          visible: s.visible, passed: s.passed, requires: previousInTrack(s.course)?.short || null, credentials: s.course.credentials || [],
         })),
         tracks: TRACKS, glossary: ALS_GLOSSARY.map(([term, patterns, text]) => ({ term, patterns, text })),
       });
@@ -253,8 +269,12 @@ export function createAls(h) {
       const member = await env.DB.prepare('SELECT full_name FROM roster_members WHERE discord_id = ?1').bind(session.sub).first();
       await env.DB.prepare('INSERT INTO als_exam_attempts (id, discord_id, member_name, score, total, passed, created_at, course_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)')
         .bind(crypto.randomUUID(), session.sub, member?.full_name || session.displayName || null, score, ids.length, passed ? 1 : 0, nowIso(), course.id).run();
-      if (passed) await h.logActivity(env, session, 'als.exam_passed', `Závěrečný test kurzu ${course.short}: ${score}/${ids.length}`, null);
-      return h.json({ ok: true, score, total: ids.length, passed, results });
+      let awarded = null;
+      if (passed) {
+        await h.logActivity(env, session, 'als.exam_passed', `Závěrečný test kurzu ${course.short}: ${score}/${ids.length}`, null);
+        awarded = await award(env, session, course, member?.full_name || session.displayName || '');
+      }
+      return h.json({ ok: true, score, total: ids.length, passed, results, awarded });
     }
     return h.json({ ok: false, error: 'Neznámá akce.' }, 404);
   }

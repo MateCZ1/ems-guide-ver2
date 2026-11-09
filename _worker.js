@@ -54,7 +54,9 @@ const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ 
 const callReports = () => (callReportsInstance ||= createCallReports({ agencyTreatments: () => agencyTreatments(), canMeds: (env, session) => fieldMeds().allowed(env, session), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const deptRecords = () => (deptRecordsInstance ||= createDeptRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, pragueDate, pragueHour, addDaysYmd, notify, botNotify, siteLink, departmentLeaders, czDateLong, czDateTime, issuerName, signatureSurname, publicSite, foldText, canViewDepartment, canDepartment, rankScope, rankAllows, dutyActivity: (env, id) => duty().activity(env, id), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 let alsInstance = null;
-const als = () => (alsInstance ||= createAls({ json, isSuperAdmin, loadRosterPositions, logActivity }));
+const als = () => (alsInstance ||= createAls({ json, isSuperAdmin, loadRosterPositions, logActivity, pragueDate,
+  addCredentials: (env, discordId, codes, byName) => publicSite().addCredentials(env, discordId, codes, byName),
+  issueCourseCertificate: (env, args) => certificates().issueForCourse(env, args) }));
 const fieldMeds = () => (fieldMedsInstance ||= createFieldMeds({ json, isAdmin, loadRosterPositions }));
 const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, isSuperAdmin, discordErrorText, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
 const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));

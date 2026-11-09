@@ -2944,7 +2944,7 @@
         return `<section class="pw-card als-course-card${c.visible ? '' : ' locked'}">
           <header><span class="als-course-badge">${escapeHtml(c.short)}</span>${status}</header>
           <h2>${escapeHtml(c.title)}</h2>
-          <p class="als-course-for">Pro: ${escapeHtml(c.audience || '')}</p>
+          <p class="als-course-for">Pro: ${escapeHtml(c.audience || '')}${(c.credentials || []).length ? ` · po složení titul ${escapeHtml(c.credentials.join(' + '))} a certifikát` : ''}</p>
           <p>${escapeHtml(c.summary || '')}</p>
           ${c.visible ? `<div class="als-progress"><div><span>${c.done} z ${c.lessonsTotal} lekcí</span><span>${pct} %</span></div><div class="als-bar"><i style="width:${pct}%"></i></div></div>
             <a class="btn${c.passed ? '' : ' primary'}" href="${alsHref(c.id)}">${c.passed ? 'Otevřít' : c.done ? 'Pokračovat' : 'Začít kurz'}</a>`
@@ -3065,7 +3065,7 @@
         }
         const sameTrack = alsCourse.courses.filter((c) => (c.track || 'field') === (course.track || 'field'));
         const nextCourse = sameTrack[sameTrack.findIndex((c) => c.id === course.id) + 1];
-        $('.als-exam-foot', box).innerHTML = `<b class="${result.passed ? 'als-ok' : 'als-bad'}">${result.passed ? '✅ Složeno' : '❌ Nesloženo'} — ${result.score} z ${result.total} (${Math.round((result.score / result.total) * 100)} %)</b>${result.passed && nextCourse ? `<span class="als-hint">Pokud k němu máš přístup, odemkl se ti kurz ${escapeHtml(nextCourse.short)}.</span>` : ''}<a class="btn" href="#kurz">Zpět na kurzy</a>`;
+        $('.als-exam-foot', box).innerHTML = `<b class="${result.passed ? 'als-ok' : 'als-bad'}">${result.passed ? '✅ Složeno' : '❌ Nesloženo'} — ${result.score} z ${result.total} (${Math.round((result.score / result.total) * 100)} %)</b>${result.awarded?.credentials?.length ? `<span class="als-hint">Za jméno ti přibyl titul ${escapeHtml(result.awarded.credentials.join(', '))}.</span>` : ''}${result.awarded?.certificate?.publicUrl ? `<a class="btn" href="${escapeHtml(result.awarded.certificate.publicUrl)}" target="_blank" rel="noopener">🎓 Certifikát ${escapeHtml(result.awarded.certificate.number || '')}</a>` : ''}${result.passed && nextCourse ? `<span class="als-hint">Pokud k němu máš přístup, odemkl se ti kurz ${escapeHtml(nextCourse.short)}.</span>` : ''}<a class="btn" href="#kurz">Zpět na kurzy</a>`;
         box.scrollIntoView({ behavior: 'smooth' });
       };
     };
