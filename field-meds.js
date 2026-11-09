@@ -49,7 +49,7 @@ export const FIELD_MEDS = [
   { name: 'Naloxon', group: 'mind', route: 'i.v. / i.m. / do nosu', dose: '0,4 mg i.v./i.m. (nebo 2 mg do nosu)',
     repeat: 'Opakuj po 2–3 minutách, dokud se neobnoví dýchání (obvykle celkem do 2 mg).', caution: ['Účinkuje kratší dobu než opioid — pacient se může znovu utlumit.', 'Může vyvolat abstinenční příznaky a agresi.'] },
 
-  { name: 'Kyselina acetylsalicylová', group: 'heart', route: 'p.o. (rozkousat)', dose: '500 mg p.o.',
+  { name: 'Kyselina acetylsalicylová', group: 'heart', route: 'p.o. (rozkousat)', dose: '162–325 mg p.o. – rozkousat (obvykle 324 mg = 4 tablety po 81 mg), podle AHA',
     contra: ['alergie na aspirin', 'aktivní krvácení nebo vřed', 'úraz hlavy'] },
   { name: 'Nitroglycerin', group: 'heart', route: 's.l. (pod jazyk)', dose: '0,4 mg s.l.',
     repeat: 'Lze opakovat po 5 minutách, nejvýš 3×.', contra: ['TK sys. pod 90 mmHg', 'tep pod 50/min', 'léky na erekci v posledních 48 hodinách'] },

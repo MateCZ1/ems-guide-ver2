@@ -1277,7 +1277,7 @@
       results: sentences(stemi ? `EKG s elevacemi ST – STEMI ${wall}.` : 'EKG s depresemi ST, troponin pozitivní – NSTEMI.', arr ? 'Komorová tachykardie, kardiovertována.' : '', `Koronarografie: uzávěr ${p.wall === 'inferior' ? 'pravé koronární tepny' : 'ramus interventricularis anterior'}.`, shock ? 'ECHO: těžká porucha stažlivosti levé komory.' : ''),
       mainDx: c.dx(code), otherDx: [shock ? 'R57.0' : '', arr ? 'I47.2' : '', p.risk === 'yes' ? 'I10' : ''].filter(Boolean).map((x) => c.dx(x)),
       procedures: sentences('Monitorace EKG, dva žilní vstupy.', arr ? 'Elektrická kardioverze (synchronizovaný výboj) v analgosedaci.' : '', `${stemi ? 'Primární' : 'Akutní'} koronarografie s PCI – zprůchodnění tepny a implantace stentu.`, shock ? 'Podpora oběhu noradrenalinem a dobutaminem.' : ''),
-      meds: [{ name: 'Kyselina acetylsalicylová', dose: '500 mg', route: 'IV' }, { name: 'Heparin', dose: '5000 IU', route: 'IV' }, { name: 'Tikagrelor', dose: '180 mg', route: 'PO' }, { name: 'Morfin', dose: '5 mg', route: 'IV' },
+      meds: [{ name: 'Kyselina acetylsalicylová', dose: '324 mg (rozkousat)', route: 'PO' }, { name: 'Heparin', dose: '5000 IU', route: 'IV' }, { name: 'Tikagrelor', dose: '180 mg', route: 'PO' }, { name: 'Morfin', dose: '5 mg', route: 'IV' },
         ...(shock ? [{ name: 'Noradrenalin', dose: '0,1 µg/kg/min', route: 'IV' }] : [{ name: 'Nitroglycerin', dose: '0,4 mg', route: 'SL' }]), ...(arr ? [{ name: 'Amiodaron', dose: '300 mg', route: 'IV' }] : [])],
       anesthesia: arr ? 'Analgosedace' : 'Lokální', course: 'Po zprůchodnění tepny ústup bolesti na hrudi.',
       plan: 'Monitorace na koronární jednotce, kontrola troponinu, duální protidestičková léčba 12 měsíců, statin, betablokátor, kardiorehabilitace.',

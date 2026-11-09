@@ -204,7 +204,7 @@
     ['Kyslík', '15 l/min', 'maskou'], ['Fentanyl', '100 µg', 'i.v.'], ['Morfin', '5 mg', 'i.v.'], ['Ketamin', '25 mg', 'i.v.'], ['Paracetamol', '1 g', 'i.v.'],
     ['Kyselina tranexamová', '1 g', 'i.v.'], ['Ringerův roztok', '500 ml', 'i.v.'], ['Fyziologický roztok', '500 ml', 'i.v.'],
     ['Adrenalin', '1 mg', 'i.v.'], ['Amiodaron', '300 mg', 'i.v.'], ['Naloxon', '0,4 mg', 'i.v.'], ['Glukóza 40 %', '40 ml', 'i.v.'],
-    ['Midazolam', '5 mg', 'i.m.'], ['Ondansetron', '4 mg', 'i.v.'], ['Kyselina acetylsalicylová', '500 mg', 'p.o.'], ['Nitroglycerin', '0,4 mg', 's.l.'],
+    ['Midazolam', '5 mg', 'i.m.'], ['Ondansetron', '4 mg', 'i.v.'], ['Kyselina acetylsalicylová', '324 mg', 'p.o. (rozkousat)'], ['Nitroglycerin', '0,4 mg', 's.l.'],
     ['Salbutamol', '2,5 mg', 'inhalačně'], ['Aktivní uhlí', '50 g', 'p.o.'],
   ];
 
