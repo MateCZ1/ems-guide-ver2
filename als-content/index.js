@@ -19,5 +19,6 @@ import deti from './m17-deti.js';
 import analgezie from './m18-analgezie.js';
 import vedeni from './m19-vedeni.js';
 import leky from './m20-leky.js';
+import ultrazvuk from './m21-ultrazvuk.js';
 
-export const ALS_MODULES = [lifepak, ekg_cteni, rytmy, dvanact, kapnografie, zastava, arytmie, kardio, dychaci_cesty, dychani, sok, trauma, neuro, toxikologie, metabolicke, porod, deti, analgezie, vedeni, leky];
+export const ALS_MODULES = [lifepak, ekg_cteni, rytmy, dvanact, kapnografie, zastava, arytmie, kardio, dychaci_cesty, dychani, sok, trauma, ultrazvuk, neuro, toxikologie, metabolicke, porod, deti, analgezie, vedeni, leky];
