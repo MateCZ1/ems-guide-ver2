@@ -4303,11 +4303,12 @@ details.cost-person > summary span { margin-left: auto; }
 .als-text p { margin: 0 0 10px; }
 /* Kurzy – výběr BLS / ALS / ALS+ */
 .als-course-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-.als-course-card { display: grid; gap: 10px; align-content: start; }
+.als-course-card { display: flex; flex-direction: column; gap: 10px; }
+.als-course-card .als-progress, .als-course-card > .als-hint:last-child { margin-top: auto; padding-top: 6px; }
 .als-course-card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .als-course-card h2 { margin: 0; font-size: 17px; }
 .als-course-card p { margin: 0; font-size: 14px; }
-.als-course-card .btn { justify-self: start; }
+.als-course-card .btn { align-self: flex-start; }
 .als-course-card.locked { opacity: .7; }
 .als-course-badge { font-weight: 800; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .als-course-for { color: var(--muted); font-size: 13px; }
