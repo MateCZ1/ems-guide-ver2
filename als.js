@@ -8,7 +8,8 @@
 //   • lekce = „Jednoduše“ + výklad + shrnutí (tabulky, postupy, křivky) + otázky,
 //   • závěrečný test kurzu: náhodné otázky z jeho lekcí, hodnotí server
 //     (sada otázek je podepsaná, aby se nedala podstrčit lehčí), hranice 85 %,
-//   • po složení: titul za jménem (BLS, ACLS, PALS + PHTLS, MD, FACEP, FACS) a certifikát
+//   • po složení: titul za jménem (BLS, ACLS, PHTLS, MD, FACEP, FACS) – vyšší kurz
+//     v řadě nahradí titul nižšího – a certifikát
 //     „course-<id>“ s popisem, co absolvent umí – obojí automaticky.
 import { ALS_MODULES } from './als-content/index.js';
 import { ALS_GLOSSARY } from './als-content/glossary.js';
@@ -26,7 +27,7 @@ const EXAM_TTL_MS = 3 * 3600 * 1000;
 const COURSES = [
   { id: 'bls', short: 'BLS', title: 'BLS – základní neodkladná péče', audience: 'EMT a Advanced EMT', summary: 'Vše, co potřebuje nový člen posádky: bezpečnost, vyšetření XABCDE, resuscitace a AED, krvácení a úrazy, nejčastější akutní stavy, vybavení a práce v intranetu.', modules: BLS_MODULES, examSize: 25, accessKey: 'course_access_bls', track: 'field', credentials: ['BLS'] },
   { id: 'als', short: 'ALS', title: 'ALS – rozšířená péče', audience: 'Paramedic a výš', summary: 'Základy pro paramedika: monitor a výboj, poznat nebezpečné rytmy, 12svod a infarkt, resuscitace podle AHA, žilní a kostní vstup, i-gel, léky paramedika, šok, porod a děti.', modules: ALS_BASIC_MODULES, examSize: 30, accessKey: 'course_access_als', track: 'field', credentials: ['ACLS'] },
-  { id: 'alsplus', short: 'ALS+', title: 'ALS+ – pokročilá péče', audience: 'Nejvyšší výjezdová kvalifikace', summary: 'Všechno do hloubky: EKG a 12svod, kapnografie, RSI a koniotomie, ventilátor, kardioverze a stimulace, ultrazvuk, toxikologie a antidota, PALS a další.', modules: ALS_MODULES, examSize: 40, accessKey: 'als_access', legacy: true, track: 'field', credentials: ['PALS', 'PHTLS'] },
+  { id: 'alsplus', short: 'ALS+', title: 'ALS+ – pokročilá péče', audience: 'Nejvyšší výjezdová kvalifikace', summary: 'Všechno do hloubky: EKG a 12svod, kapnografie, RSI a koniotomie, ventilátor, kardioverze a stimulace, ultrazvuk, toxikologie a antidota, PALS a další.', modules: ALS_MODULES, examSize: 40, accessKey: 'als_access', legacy: true, track: 'field', credentials: ['PHTLS'] },
   { id: 'nem1', short: 'Nemocnice I', title: 'Nemocnice I – příjem, vyšetření a malé výkony', audience: 'Intern Doctor a výš', summary: 'Příjem a vyšetření pacienta, varovné skóre, laboratoř, EKG a RTG hrudníku, bezpečné předepisování, dokumentace a souhlas. Na sále sterilita, nástroje, místní znecitlivění, šití ran, malé výkony a péče po operaci.', modules: NEM1_MODULES, examSize: 30, accessKey: 'course_access_nem1', track: 'hospital', credentials: ['MD'] },
   { id: 'nem2', short: 'Nemocnice II', title: 'Nemocnice II – akutní interna a běžné operace', audience: 'Resident a výš', summary: 'Akutní koronární syndrom, srdeční selhání, arytmie, embolie, zápal plic, sepse, ledviny a ionty, cukrovka, krvácení do trávicího traktu, mrtvice, krev a krevní plyny. Na sále příprava k operaci, místní znecitlivění, náhlé příhody břišní, slepé střevo, žlučník, neprůchodnost a kýla, poranění končetin, zlomeniny, hrudní drén, obličej a oko, komplikace.', modules: NEM2_MODULES, examSize: 35, accessKey: 'course_access_nem2', track: 'hospital', credentials: ['FACEP'] },
   { id: 'nem3', short: 'Nemocnice III', title: 'Nemocnice III – intenzivní péče a úrazová chirurgie', audience: 'Attending a výš', summary: 'Šoky a vazopresory, selhání dýchání, ultrazvuk u lůžka, zástava v nemocnici, protijedy, etika a hromadná neštěstí. Damage control, masivní transfuze, laparotomie, poranění sleziny, jater, střeva, ledvin, hrudníku, srdce, velkých cév, mozku a krku. Vedení týmu a kazuistiky.', modules: NEM3_MODULES, examSize: 35, accessKey: 'course_access_nem3', track: 'hospital', credentials: ['FACS'] },
@@ -123,8 +124,17 @@ export function createAls(h) {
   // a passed course: its credential(s) after the name and a certificate saying what the person can do.
   // Both are best effort – a failure here never fails the exam itself.
   async function award(env, session, course, holderName) {
-    const out = { credentials: [], certificate: null };
-    try { out.credentials = await h.addCredentials(env, session.sub, course.credentials || [], 'Kurzy (automaticky)'); } catch (error) { console.warn('course credentials', error); }
+    const out = { credentials: [], replaced: [], certificate: null };
+    // in each track the higher course's credential replaces the lower ones (BLS → ACLS → PHTLS, MD → FACEP → FACS)
+    const track = COURSES.filter((c) => c.track === course.track);
+    const at = track.indexOf(course);
+    const remove = track.slice(0, at).flatMap((c) => c.credentials || []);
+    const unlessAny = track.slice(at + 1).flatMap((c) => c.credentials || []);
+    try {
+      const result = await h.addCredentials(env, session.sub, course.credentials || [], 'Kurzy (automaticky)', { remove, unlessAny });
+      out.credentials = result.added;
+      out.replaced = result.removed;
+    } catch (error) { console.warn('course credentials', error); }
     try {
       out.certificate = await h.issueCourseCertificate(env, { courseId: `course-${course.id}`, holderOnlineId: session.sub, holderName, completedOn: h.pragueDate() });
     } catch (error) { console.warn('course certificate', error); }

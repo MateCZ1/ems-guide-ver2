@@ -1598,17 +1598,27 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const rank = (code) => { const i = CREDENTIAL_ORDER.indexOf(code); return i < 0 ? CREDENTIAL_ORDER.length : i; };
     return out.map((code, i) => [code, i]).sort((a, b) => (rank(a[0]) - rank(b[0])) || (a[1] - b[1])).map(([code]) => code).join(', ');
   }
-  // a passed course in the intranet adds its credential(s) after the name (kept in US order, never twice)
-  async function addCredentials(env, discordId, codes, byName) {
+  // a passed course in the intranet: its credential(s) after the name replace those of the lower
+  // courses in the same track (`remove`); nothing is added when the person already holds a higher
+  // one (`unlessAny`). Kept in US order, never twice. Returns { added, removed }.
+  async function addCredentials(env, discordId, codes, byName, { remove = [], unlessAny = [] } = {}) {
     const row = await env.DB.prepare('SELECT title_before, title_after FROM person_titles WHERE discord_id = ?1').bind(String(discordId)).first();
     const before = row?.title_before || '';
     const current = row?.title_after || '';
-    const after = orderCredentials([current, ...codes].filter(Boolean).join(', ')).slice(0, TITLE_MAX);
-    if (after === current) return [];
-    const had = new Set(current.split(',').map((c) => c.trim().toLowerCase()).filter(Boolean));
-    await env.DB.prepare('INSERT INTO person_titles (discord_id, title_before, title_after, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(discord_id) DO UPDATE SET title_after = ?3, updated_at = ?4, updated_by_name = ?5')
+    const lower = (list) => new Set(list.map((c) => String(c).trim().toLowerCase()).filter(Boolean));
+    const had = lower(current.split(','));
+    if ([...lower(unlessAny)].some((code) => had.has(code))) return { added: [], removed: [] };
+    const drop = lower(remove);
+    const kept = current.split(',').map((c) => c.trim()).filter((c) => c && !drop.has(c.toLowerCase()));
+    const after = orderCredentials([...kept, ...codes].join(', ')).slice(0, TITLE_MAX);
+    if (after === current) return { added: [], removed: [] };
+    if (!before && !after) await env.DB.prepare('DELETE FROM person_titles WHERE discord_id = ?1').bind(String(discordId)).run();
+    else await env.DB.prepare('INSERT INTO person_titles (discord_id, title_before, title_after, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(discord_id) DO UPDATE SET title_after = ?3, updated_at = ?4, updated_by_name = ?5')
       .bind(String(discordId), before, after, new Date().toISOString(), byName || null).run();
-    return codes.filter((code) => !had.has(code.toLowerCase()));
+    return {
+      added: codes.filter((code) => !had.has(code.toLowerCase())),
+      removed: current.split(',').map((c) => c.trim()).filter((c) => c && drop.has(c.toLowerCase()) && !codes.some((x) => x.toLowerCase() === c.toLowerCase())),
+    };
   }
   async function titlesApi(request, env, session, method) {
     if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Tituly upravuje jen super admin.' }, 403);

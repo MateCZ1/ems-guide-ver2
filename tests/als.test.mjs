@@ -141,13 +141,15 @@ test('kurzy se odemykají postupně: ALS až po BLS, ALS+ až po ALS', async () 
   assert.deepEqual(await states(), { bls: true, als: true, alsplus: false, nem1: true, nem2: false, nem3: false });
   const alsResult = await pass('als', ALS_BASIC_MODULES);
   assert.deepEqual(alsResult.awarded.credentials, ['ACLS']);
-  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'ACLS, BLS', 'US pořadí');
+  assert.deepEqual(alsResult.awarded.replaced, ['BLS']);
+  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'ACLS', 'vyšší kurz nahradí titul nižšího');
   assert.deepEqual(await states(), { bls: true, als: true, alsplus: true, nem1: true, nem2: false, nem3: false });
   await pass('nem1', NEM1_MODULES);
-  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'MD, ACLS, BLS');
+  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'MD, ACLS', 'nemocniční řada nesahá na výjezdové tituly');
   assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM certificates WHERE holder_online_id = '2'").get().n, 3);
   assert.deepEqual(await states(), { bls: true, als: true, alsplus: true, nem1: true, nem2: true, nem3: false });
   await pass('nem2', NEM2_MODULES);
+  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'FACEP, ACLS');
   assert.equal((await states()).nem3, true);
 });
 
