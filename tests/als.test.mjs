@@ -149,8 +149,10 @@ test('kurzy se odemykají postupně: ALS až po BLS, ALS+ až po ALS', async () 
   assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM certificates WHERE holder_online_id = '2'").get().n, 3);
   assert.deepEqual(await states(), { bls: true, als: true, alsplus: true, nem1: true, nem2: true, nem3: false });
   await pass('nem2', NEM2_MODULES);
-  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'FACEP, ACLS');
+  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'MD, FACEP, ACLS', 'MD zůstává, atestace se nahrazují');
   assert.equal((await states()).nem3, true);
+  await pass('nem3', NEM3_MODULES);
+  assert.equal(ctx.db.prepare("SELECT title_after FROM person_titles WHERE discord_id = '2'").get().title_after, 'MD, FACS, ACLS', 'FACS nahradí FACEP, MD zůstane');
 });
 
 test('slovníček a úvody: každá lekce má „Jednoduše“, hesla jsou unikátní a vzory platné, server je posílá', async () => {
