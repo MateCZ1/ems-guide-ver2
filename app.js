@@ -2956,8 +2956,8 @@
           <div class="als-options">${q.options.map((o, oi) => `<button type="button" class="als-option" data-option="${oi}">${escapeHtml(o)}</button>`).join('')}</div><div class="als-explain" hidden></div></div>`).join('')}
         <div class="als-quiz-result" id="alsQuizResult" hidden></div></section>` : ''}
       <nav class="als-nav">${prev ? `<a class="btn ghost" href="#kurz/${encodeURIComponent(prev.id)}">← ${escapeHtml(prev.title)}</a>` : '<span></span>'}<a class="btn ghost" href="#kurz">Přehled kurzu</a>${next ? `<a class="btn" href="#kurz/${encodeURIComponent(next.id)}">${escapeHtml(next.title)} →</a>` : '<a class="btn" href="#kurz/test">Závěrečný test →</a>'}</nav>`;
+    // vysvětlivky jen ve výkladu – v otázkách by často prozradily odpověď
     const used = alsLinkTerms($('.als-lesson', view));
-    alsLinkTerms($('#alsQuiz', view), used);
     const termsHtml = alsTermsListHtml(used);
     const introBox = $('.als-lesson .als-box.simple', view);
     if (termsHtml) (introBox || $('.als-lesson', view)).insertAdjacentHTML(introBox ? 'afterend' : 'afterbegin', termsHtml);
@@ -2998,7 +2998,6 @@
       box.innerHTML = `${exam.questions.map((q, qi) => `<div class="als-q" data-id="${escapeHtml(q.id)}"><p class="als-qtext"><b>${qi + 1}.</b> ${escapeHtml(q.q)}</p>${q.ecg || q.twelve || q.capno ? `<figure class="als-wave">${alsWave(q)}</figure>` : ''}
         <div class="als-options">${q.options.map((o, oi) => `<button type="button" class="als-option" data-option="${oi}">${escapeHtml(o)}</button>`).join('')}</div><div class="als-explain" hidden></div></div>`).join('')}
         <div class="als-exam-foot"><span id="alsExamCount">0 / ${exam.questions.length}</span><button type="button" class="btn primary" id="alsExamSubmit">Odeslat test</button></div>`;
-      alsLinkTerms(box);
       $$('.als-q', box).forEach((qBox) => $$('.als-option', qBox).forEach((button) => button.onclick = () => {
         picks[qBox.dataset.id] = Number(button.dataset.option);
         $$('.als-option', qBox).forEach((other) => other.classList.toggle('picked', other === button));
