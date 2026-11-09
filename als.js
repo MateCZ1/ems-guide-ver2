@@ -3,7 +3,8 @@
 // závěrečných testů.
 //   • přístup ke každému kurzu: super admin vždy; ostatní podle nastavení super
 //     admina (konkrétní lidé, oddělení, nebo hodnost od zvolené výš),
-//   • odemykání postupně: ALS se ukáže až po složení BLS, ALS+ až po složení ALS,
+//   • dvě řady (Výjezdy: BLS → ALS → ALS+, Nemocnice: Nemocnice I → …), v každé
+//     se odemyká postupně: další kurz až po složení předchozího ve stejné řadě,
 //   • lekce = „Jednoduše“ + výklad + shrnutí (tabulky, postupy, křivky) + otázky,
 //   • závěrečný test kurzu: náhodné otázky z jeho lekcí, hodnotí server
 //     (sada otázek je podepsaná, aby se nedala podstrčit lehčí), hranice 85 %.
@@ -13,15 +14,20 @@ import { ALS_INTRO } from './als-content/intro.js';
 import { ALS_VYKLAD } from './als-content/vyklad/index.js';
 import { BLS_MODULES } from './courses/bls/index.js';
 import { ALS_BASIC_MODULES } from './courses/als/index.js';
+import { NEM1_MODULES } from './courses/nem1/index.js';
 
 const PASS_RATIO = 0.85;
 const EXAM_TTL_MS = 3 * 3600 * 1000;
 
 const COURSES = [
-  { id: 'bls', short: 'BLS', title: 'BLS – základní neodkladná péče', audience: 'EMT a Advanced EMT', summary: 'Vše, co potřebuje nový člen posádky: bezpečnost, vyšetření XABCDE, resuscitace a AED, krvácení a úrazy, nejčastější akutní stavy, vybavení a práce v intranetu.', modules: BLS_MODULES, examSize: 25, accessKey: 'course_access_bls' },
-  { id: 'als', short: 'ALS', title: 'ALS – rozšířená péče', audience: 'Paramedic a výš', summary: 'Základy pro paramedika: monitor a výboj, poznat nebezpečné rytmy, 12svod a infarkt, resuscitace podle AHA, žilní a kostní vstup, i-gel, léky paramedika, šok, porod a děti.', modules: ALS_BASIC_MODULES, examSize: 30, accessKey: 'course_access_als' },
-  { id: 'alsplus', short: 'ALS+', title: 'ALS+ – pokročilá péče', audience: 'Nejvyšší výjezdová kvalifikace', summary: 'Všechno do hloubky: EKG a 12svod, kapnografie, RSI a koniotomie, ventilátor, kardioverze a stimulace, ultrazvuk, toxikologie a antidota, PALS a další.', modules: ALS_MODULES, examSize: 40, accessKey: 'als_access', legacy: true },
+  { id: 'bls', short: 'BLS', title: 'BLS – základní neodkladná péče', audience: 'EMT a Advanced EMT', summary: 'Vše, co potřebuje nový člen posádky: bezpečnost, vyšetření XABCDE, resuscitace a AED, krvácení a úrazy, nejčastější akutní stavy, vybavení a práce v intranetu.', modules: BLS_MODULES, examSize: 25, accessKey: 'course_access_bls', track: 'field' },
+  { id: 'als', short: 'ALS', title: 'ALS – rozšířená péče', audience: 'Paramedic a výš', summary: 'Základy pro paramedika: monitor a výboj, poznat nebezpečné rytmy, 12svod a infarkt, resuscitace podle AHA, žilní a kostní vstup, i-gel, léky paramedika, šok, porod a děti.', modules: ALS_BASIC_MODULES, examSize: 30, accessKey: 'course_access_als', track: 'field' },
+  { id: 'alsplus', short: 'ALS+', title: 'ALS+ – pokročilá péče', audience: 'Nejvyšší výjezdová kvalifikace', summary: 'Všechno do hloubky: EKG a 12svod, kapnografie, RSI a koniotomie, ventilátor, kardioverze a stimulace, ultrazvuk, toxikologie a antidota, PALS a další.', modules: ALS_MODULES, examSize: 40, accessKey: 'als_access', legacy: true, track: 'field' },
+  { id: 'nem1', short: 'Nemocnice I', title: 'Nemocnice I – příjem, vyšetření a malé výkony', audience: 'Intern Doctor a výš', summary: 'Příjem a vyšetření pacienta, varovné skóre, laboratoř, EKG a RTG hrudníku, bezpečné předepisování, dokumentace a souhlas. Na sále sterilita, nástroje, místní znecitlivění, šití ran, malé výkony a péče po operaci.', modules: NEM1_MODULES, examSize: 30, accessKey: 'course_access_nem1', track: 'hospital' },
 ];
+// řady kurzů: v každé se odemyká postupně (další kurz až po složení předchozího)
+const TRACKS = [{ id: 'field', title: 'Výjezdy' }, { id: 'hospital', title: 'Nemocnice' }];
+const previousInTrack = (course) => { const list = COURSES.filter((c) => c.track === course.track); return list[list.indexOf(course) - 1] || null; };
 
 export function createAls(h) {
   const nowIso = () => new Date().toISOString();
@@ -71,7 +77,8 @@ export function createAls(h) {
     ]);
     return COURSES.map((course, i) => {
       const eligible = superAdmin || ruleMatches(rules[i], session.sub, member, positions);
-      const unlocked = superAdmin || i === 0 || passed.has(COURSES[i - 1].id);
+      const prev = previousInTrack(course);
+      const unlocked = superAdmin || !prev || passed.has(prev.id);
       return { course, eligible, unlocked, visible: eligible && unlocked, passed: passed.has(course.id) };
     });
   }
@@ -141,7 +148,7 @@ export function createAls(h) {
           const exam = examBy.get(m.discord_id);
           learners.push({ id: m.discord_id, label: `${m.tag}-${m.number} ${m.full_name}`, access, done: doneBy.get(m.discord_id) || 0, examBest: exam ? Math.round(exam.best / 10) : null, passed: Boolean(exam?.passed) });
         }
-        return { id: course.id, short: course.short, title: course.title, rule: rules[i], lessonsTotal: course.lessons.length, learners };
+        return { id: course.id, short: course.short, title: course.title, track: course.track, rule: rules[i], lessonsTotal: course.lessons.length, learners };
       });
       return h.json({
         ok: true, courses, positions: positions.map((p) => ({ id: p.id, name: p.name })), departments: departments || [],
@@ -174,10 +181,10 @@ export function createAls(h) {
         ok: true, canManage: superAdmin, passPercent: Math.round(PASS_RATIO * 100),
         courses: states.filter((s) => s.eligible).map((s, i) => ({
           id: s.course.id, short: s.course.short, title: s.course.title, audience: s.course.audience, summary: s.course.summary,
-          lessonsTotal: s.course.lessons.length, done: s.course.lessons.filter((l) => doneIds.has(l.id)).length,
-          visible: s.visible, passed: s.passed, requires: COURSES[COURSES.indexOf(s.course) - 1]?.short || null,
+          lessonsTotal: s.course.lessons.length, done: s.course.lessons.filter((l) => doneIds.has(l.id)).length, track: s.course.track,
+          visible: s.visible, passed: s.passed, requires: previousInTrack(s.course)?.short || null,
         })),
-        glossary: ALS_GLOSSARY.map(([term, patterns, text]) => ({ term, patterns, text })),
+        tracks: TRACKS, glossary: ALS_GLOSSARY.map(([term, patterns, text]) => ({ term, patterns, text })),
       });
     }
     if (path === '/api/als/course' && method === 'GET') {
@@ -189,7 +196,7 @@ export function createAls(h) {
         env.DB.prepare('SELECT score, total, passed, created_at FROM als_exam_attempts WHERE discord_id = ?1 AND course_id = ?2 ORDER BY created_at DESC LIMIT 5').bind(session.sub, course.id).all(),
       ]);
       return h.json({
-        ok: true, id: course.id, short: course.short, title: course.title, audience: course.audience, summary: course.summary,
+        ok: true, id: course.id, short: course.short, title: course.title, audience: course.audience, summary: course.summary, track: course.track,
         examSize: Math.min(course.examSize, course.questions.length), passPercent: Math.round(PASS_RATIO * 100), canManage: superAdmin,
         modules: course.modules.map((module) => ({ id: module.id, title: module.title, summary: module.summary, lessons: module.lessons.map((l) => ({ id: l.id, title: l.title, minutes: l.minutes || 10, summary: l.summary || '' })) })),
         progress, attempts: (attempts || []).map((a) => ({ score: a.score, total: a.total, passed: Boolean(a.passed), at: a.created_at })),

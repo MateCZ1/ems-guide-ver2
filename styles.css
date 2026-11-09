@@ -4314,3 +4314,5 @@ details.cost-person > summary span { margin-left: auto; }
 .als-course-for { color: var(--muted); font-size: 13px; }
 .als-course-links { margin-top: 14px; }
 .als-table-wrap { overflow-x: auto; }
+.als-track-title { margin: 22px 0 10px; font-size: 18px; }
+.als-track-title:first-of-type { margin-top: 4px; }

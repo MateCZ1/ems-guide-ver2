@@ -10,8 +10,9 @@ import { ALS_INTRO } from '../als-content/intro.js';
 import { ALS_VYKLAD } from '../als-content/vyklad/index.js';
 import { BLS_MODULES } from '../courses/bls/index.js';
 import { ALS_BASIC_MODULES } from '../courses/als/index.js';
+import { NEM1_MODULES } from '../courses/nem1/index.js';
 
-const ALL_MODULES = [...BLS_MODULES, ...ALS_BASIC_MODULES, ...ALS_MODULES];
+const ALL_MODULES = [...BLS_MODULES, ...ALS_BASIC_MODULES, ...ALS_MODULES, ...NEM1_MODULES];
 const bankOf = (modules) => new Map(modules.flatMap((m) => m.lessons.flatMap((l) => l.quiz.map((q, i) => [`${l.id}#${i}`, q.answer]))));
 import { READER, SUPER, makeEnv, login, call } from './support/real-worker.mjs';
 
@@ -48,7 +49,7 @@ test('obsah kurzu: jedinečná ID, platné odpovědi, existující křivky a typ
   }
   assert.deepEqual(problems, []);
   assert.ok(ids.size >= 100, `lekcí: ${ids.size}`);
-  for (const l of [...BLS_MODULES, ...ALS_BASIC_MODULES].flatMap((m) => m.lessons)) {
+  for (const l of [...BLS_MODULES, ...ALS_BASIC_MODULES, ...NEM1_MODULES].flatMap((m) => m.lessons)) {
     assert.ok(l.intro, `úvod chybí: ${l.id}`);
     assert.ok(l.vyklad && l.vyklad.split(/\s+/).length >= 150, `krátký výklad: ${l.id}`);
   }
@@ -68,7 +69,7 @@ test('kurzy: přístup, postup a závěrečný test hodnocený serverem', async 
   assert.equal((await call(ctx, diego, 'GET', '/api/session')).body.alsAccess, false);
   const overview = await call(ctx, boss, 'GET', '/api/als');
   assert.equal(overview.status, 200);
-  assert.deepEqual(overview.body.courses.map((c) => c.id), ['bls', 'als', 'alsplus']);
+  assert.deepEqual(overview.body.courses.map((c) => c.id), ['bls', 'als', 'alsplus', 'nem1']);
   assert.ok(overview.body.courses.every((c) => c.visible), 'super admin vidí vše');
   const bls = (await call(ctx, boss, 'GET', '/api/als/course?id=bls')).body;
   const lessonId = bls.modules[0].lessons[0].id;
@@ -110,9 +111,9 @@ test('kurzy se odemykají postupně: ALS až po BLS, ALS+ až po ALS', async () 
   const ctx = makeEnv();
   const boss = await login(ctx, '101', SUPER);
   const diego = await login(ctx, '2', READER);
-  for (const course of ['bls', 'als', 'alsplus']) assert.equal((await call(ctx, boss, 'POST', '/api/als/access', { course, people: ['2'] })).status, 200);
+  for (const course of ['bls', 'als', 'alsplus', 'nem1']) assert.equal((await call(ctx, boss, 'POST', '/api/als/access', { course, people: ['2'] })).status, 200);
   const states = async () => Object.fromEntries((await call(ctx, diego, 'GET', '/api/als')).body.courses.map((c) => [c.id, c.visible]));
-  assert.deepEqual(await states(), { bls: true, als: false, alsplus: false });
+  assert.deepEqual(await states(), { bls: true, als: false, alsplus: false, nem1: true }, 'nemocniční řada nezávisí na výjezdové');
   assert.equal((await call(ctx, diego, 'GET', '/api/als/course?id=als')).status, 403);
   const alsLesson = ALS_BASIC_MODULES[0].lessons[0].id;
   assert.equal((await call(ctx, diego, 'GET', `/api/als/lesson?id=${alsLesson}`)).status, 403);
@@ -127,9 +128,9 @@ test('kurzy se odemykají postupně: ALS až po BLS, ALS+ až po ALS', async () 
     assert.equal(res.body.passed, true);
   };
   await pass('bls', BLS_MODULES);
-  assert.deepEqual(await states(), { bls: true, als: true, alsplus: false });
+  assert.deepEqual(await states(), { bls: true, als: true, alsplus: false, nem1: true });
   await pass('als', ALS_BASIC_MODULES);
-  assert.deepEqual(await states(), { bls: true, als: true, alsplus: true });
+  assert.deepEqual(await states(), { bls: true, als: true, alsplus: true, nem1: true });
 });
 
 test('slovníček a úvody: každá lekce má „Jednoduše“, hesla jsou unikátní a vzory platné, server je posílá', async () => {

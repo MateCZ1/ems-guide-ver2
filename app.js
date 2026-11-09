@@ -2936,8 +2936,9 @@
   function renderAlsCourses(view) {
     view.innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>Výcvik</div><h1>Kurzy</h1>
-        <p>Tři navazující kurzy podle doporučení American Heart Association. Každý končí závěrečným testem a další kurz se odemkne až po jeho složení.</p></header>
-      <div class="als-course-grid">${alsCourse.courses.map((c) => {
+        <p>Navazující kurzy pro výjezdy a pro nemocnici. Každý končí závěrečným testem a další kurz ve stejné řadě se odemkne až po jeho složení.</p></header>
+      ${(alsCourse.tracks || [{ id: 'field', title: 'Kurzy' }]).map((track) => { const list = alsCourse.courses.filter((c) => (c.track || 'field') === track.id); return list.length ? `<h2 class="als-track-title">${escapeHtml(track.title)}</h2>
+      <div class="als-course-grid">${list.map((c) => {
         const pct = Math.round((c.done / Math.max(1, c.lessonsTotal)) * 100);
         const status = c.passed ? '<span class="chip acc">✓ Složeno</span>' : c.visible ? '' : '<span class="chip">🔒 Zamčeno</span>';
         return `<section class="pw-card als-course-card${c.visible ? '' : ' locked'}">
@@ -2949,7 +2950,7 @@
             <a class="btn${c.passed ? '' : ' primary'}" href="${alsHref(c.id)}">${c.passed ? 'Otevřít' : c.done ? 'Pokračovat' : 'Začít kurz'}</a>`
           : `<p class="als-hint">Odemkne se po složení kurzu ${escapeHtml(c.requires || '')}.</p>`}
         </section>`;
-      }).join('')}</div>
+      }).join('')}</div>` : ''; }).join('')}
       <div class="als-overview-actions als-course-links"><a class="btn ghost" href="#kurz/slovnik">📖 Slovníček</a>${alsCourse.canManage ? '<a class="btn ghost" href="#kurz/admin">Přístup a výsledky</a>' : ''}</div>`;
   }
 
@@ -2965,7 +2966,7 @@
     view.innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurzy</a></div><h1>${escapeHtml(course.title)}</h1>
         <p>${escapeHtml(course.summary || '')}</p>
-        <p class="special-note">Pro: ${escapeHtml(course.audience || '')}. Dávky jsou pro dospělé podle AHA, není-li uvedeno jinak.</p></header>
+        <p class="special-note">Pro: ${escapeHtml(course.audience || '')}. Dávky jsou pro dospělé${course.track === 'hospital' ? '' : ' podle AHA'}, není-li uvedeno jinak.</p></header>
       <section class="pw-card als-overview">
         <div class="als-progress"><div><b>${done} z ${all.length} lekcí</b><span>${pct} %</span></div><div class="als-bar"><i style="width:${pct}%"></i></div></div>
         <div class="als-overview-actions">
@@ -3062,7 +3063,8 @@
           $$('.als-option', qBox).forEach((b) => { b.disabled = true; if (Number(b.dataset.option) === r.answer) b.classList.add('right'); else if (Number(b.dataset.option) === r.given) b.classList.add('wrong'); });
           if (!r.correct && r.explain) { const ex = $('.als-explain', qBox); ex.hidden = false; ex.innerHTML = markdownToHtml(r.explain, 'als'); }
         }
-        const nextCourse = alsCourse.courses[alsCourse.courses.findIndex((c) => c.id === course.id) + 1];
+        const sameTrack = alsCourse.courses.filter((c) => (c.track || 'field') === (course.track || 'field'));
+        const nextCourse = sameTrack[sameTrack.findIndex((c) => c.id === course.id) + 1];
         $('.als-exam-foot', box).innerHTML = `<b class="${result.passed ? 'als-ok' : 'als-bad'}">${result.passed ? '✅ Složeno' : '❌ Nesloženo'} — ${result.score} z ${result.total} (${Math.round((result.score / result.total) * 100)} %)</b>${result.passed && nextCourse ? `<span class="als-hint">Pokud k němu máš přístup, odemkl se ti kurz ${escapeHtml(nextCourse.short)}.</span>` : ''}<a class="btn" href="#kurz">Zpět na kurzy</a>`;
         box.scrollIntoView({ behavior: 'smooth' });
       };
@@ -3073,7 +3075,7 @@
     document.title = 'Přístup ke kurzům';
     let data;
     try { data = await fetchJson('/api/als/admin'); } catch (error) { alsFail(view, error); return; }
-    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurzy</a></div><h1>Přístup a výsledky</h1><p>Super admin vidí všechny kurzy vždy. Ostatní podle nastavení u každého kurzu — stačí splnit jedno z pravidel. Kurzy se odemykají postupně: i s přístupem uvidí člen ALS až po složení BLS a ALS+ až po složení ALS. Kdo kurz složí, tomu můžeš vystavit certifikát ve Správa → Certifikáty.</p></header>
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurzy</a></div><h1>Přístup a výsledky</h1><p>Super admin vidí všechny kurzy vždy. Ostatní podle nastavení u každého kurzu — stačí splnit jedno z pravidel. Kurzy se odemykají postupně v každé řadě: i s přístupem uvidí člen ALS až po složení BLS, ALS+ až po složení ALS a další stupeň Nemocnice až po složení předchozího. Kdo kurz složí, tomu můžeš vystavit certifikát ve Správa → Certifikáty.</p></header>
       ${data.courses.map((c) => { const rule = c.rule; const k = escapeHtml(c.id); return `<section class="pw-card als-access" data-als-course="${k}">
         <h2>${escapeHtml(c.title)}</h2>
         <label>Hodnost od <select data-als-minpos><option value="">— nikdo podle hodnosti —</option>${data.positions.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === rule.minPositionId ? ' selected' : ''}>${escapeHtml(p.name)} a výš</option>`).join('')}</select></label>
