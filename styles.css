@@ -4278,3 +4278,22 @@ details.cost-person > summary span { margin-left: auto; }
 .als-access { display: grid; gap: 12px; }
 .als-access select { margin-left: 6px; }
 .als-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; max-height: 260px; overflow-y: auto; }
+
+/* Kurz ALS – slovníček, vysvětlivky, „Jednoduše“ */
+.als-term { text-decoration: underline dotted color-mix(in srgb, var(--accent) 70%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: help; border-radius: 3px; }
+.als-term:hover, .als-term:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: none; }
+.als-tip { position: fixed; z-index: 9999; display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-solid, var(--bg, #fff)); color: var(--text); box-shadow: 0 12px 32px rgba(0, 0, 0, .22); font-size: 13.5px; line-height: 1.5; pointer-events: auto; }
+.als-tip b { font-size: 13px; color: var(--accent); }
+.als-tip[hidden] { display: none; }
+.als-box.simple { border-left-color: #2f9e66; background: color-mix(in srgb, #2f9e66 9%, transparent); }
+.als-terms { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+.als-terms summary { cursor: pointer; font-weight: 600; }
+.als-terms dl, .als-glossary dl { margin: 10px 0 0; display: grid; grid-template-columns: minmax(110px, 220px) 1fr; gap: 6px 14px; font-size: 13.5px; }
+.als-terms dt, .als-glossary dt { font-weight: 700; }
+.als-terms dd, .als-glossary dd { margin: 0; color: var(--text); line-height: 1.5; }
+.als-glossary { display: grid; gap: 12px; }
+.als-glossary input { width: 100%; }
+@media (max-width: 640px) {
+  .als-terms dl, .als-glossary dl { grid-template-columns: 1fr; }
+  .als-terms dd, .als-glossary dd { margin-bottom: 8px; }
+}

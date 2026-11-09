@@ -6,6 +6,8 @@
 //   • závěrečný test: náhodné otázky ze všech lekcí, hodnotí server
 //     (sada otázek je podepsaná, aby se nedala podstrčit lehčí), hranice 85 %.
 import { ALS_MODULES } from './als-content/index.js';
+import { ALS_GLOSSARY } from './als-content/glossary.js';
+import { ALS_INTRO } from './als-content/intro.js';
 
 const ACCESS_KEY = 'als_access';
 const EXAM_SIZE = 40;
@@ -117,6 +119,7 @@ export function createAls(h) {
       return h.json({
         ok: true, canManage: superAdmin, examSize: EXAM_SIZE, passPercent: Math.round(PASS_RATIO * 100),
         modules: ALS_MODULES.map((module) => ({ id: module.id, title: module.title, summary: module.summary, lessons: module.lessons.map((l) => ({ id: l.id, title: l.title, minutes: l.minutes || 10, summary: l.summary || '' })) })),
+        glossary: ALS_GLOSSARY.map(([term, patterns, text]) => ({ term, patterns, text })),
         progress, attempts: (attempts || []).map((a) => ({ score: a.score, total: a.total, passed: Boolean(a.passed), at: a.created_at })),
       });
     }
@@ -124,7 +127,8 @@ export function createAls(h) {
       const lesson = lessonById.get(String(url.searchParams.get('id') || ''));
       if (!lesson) return h.json({ ok: false, error: 'Lekce nenalezena.' }, 404);
       const index = lessons.indexOf(lesson);
-      return h.json({ ok: true, lesson, prev: lessons[index - 1] ? { id: lessons[index - 1].id, title: lessons[index - 1].title } : null, next: lessons[index + 1] ? { id: lessons[index + 1].id, title: lessons[index + 1].title } : null });
+      const intro = ALS_INTRO[lesson.id];
+      return h.json({ ok: true, lesson: intro ? { ...lesson, blocks: [{ t: 'box', tone: 'simple', title: 'Jednoduše', md: intro }, ...lesson.blocks] } : lesson, prev: lessons[index - 1] ? { id: lessons[index - 1].id, title: lessons[index - 1].title } : null, next: lessons[index + 1] ? { id: lessons[index + 1].id, title: lessons[index + 1].title } : null });
     }
     if (path === '/api/als/progress' && method === 'POST') {
       const lesson = lessonById.get(String(input.lessonId || ''));

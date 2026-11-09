@@ -57,6 +57,7 @@ export default {
         ['Methemoglobinemie (dusičnany, některá anestetika)', 'Drží se kolem 85 % bez ohledu na O₂', 'Změř **SpMet**, antidotum methylenová modř'],
         ['Lak na nehtech, pohyb, světlo', 'Nestabilní hodnota', 'Přemístit čidlo'],
       ]),
+      P('**Jak se SpCO a SpMet měří:** stejným kolíčkem na prst jako saturace, jen musí jít o rozšířené čidlo (u LIFEPAKu 15 technologie *Masimo Rainbow*, poznáš ho podle označení na čidle a kabelu). Obyčejné čidlo svítí dvěma barvami světla a rozliší jen okysličenou a neokysličenou krev; rozšířené svítí víc vlnovými délkami a pozná i hemoglobin obsazený oxidem uhelnatým (**SpCO**) a nefunkční methemoglobin (**SpMet**). Na monitoru se pak zobrazí jako další čísla v procentech vedle SpO₂. Normál: SpCO pod 3 % (kuřák do ~10 %), SpMet pod 2 %.'),
       P('**Cíle podle AHA:** obecně SpO₂ **94–98 %** (po ROSC 92–98 %). U CHOPN s chronickou retencí CO₂ **88–92 %**. U infarktu nebo CMP kyslík **jen při SpO₂ pod 90 %** – nadbytek kyslíku škodí.'),
       B('danger', 'Normální saturace ≠ dobré dýchání', 'Pacient na kyslíku může mít SpO₂ 98 % a přitom se dusit CO₂ (hypoventilace po opioidech). Na **ventilaci** se dívej kapnografií, na **oxygenaci** oxymetrem.'),
     ], [

@@ -2794,6 +2794,8 @@
     if (block.t === 'capno' || block.capno) return E.capno(block.k || block.capno);
     return '';
   };
+  // table cells: plain text with **bold** and *italic*
+  const alsInline = (text) => escapeHtml(text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*]+)\*/g, '$1<i>$2</i>');
   function alsBlockHtml(block) {
     switch (block.t) {
       case 'p': return `<div class="als-text">${markdownToHtml(block.md, 'als')}</div>`;
@@ -2801,13 +2803,106 @@
         return `<figure class="als-wave">${alsWave(block)}${block.cap ? `<figcaption>${markdownToHtml(block.cap, 'als')}</figcaption>` : ''}</figure>`;
       case 'table': case 'drugs': {
         const head = block.t === 'drugs' ? ['Lék', 'Dávka (dospělý)', 'Kdy / poznámka'] : block.head;
-        return `<div class="als-table-wrap">${block.title ? `<div class="als-table-title">${escapeHtml(block.title)}</div>` : ''}<table class="als-table"><thead><tr>${head.map((x) => `<th>${escapeHtml(x)}</th>`).join('')}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+        return `<div class="als-table-wrap">${block.title ? `<div class="als-table-title">${escapeHtml(block.title)}</div>` : ''}<table class="als-table"><thead><tr>${head.map((x) => `<th>${escapeHtml(x)}</th>`).join('')}</tr></thead><tbody>${block.rows.map((row) => `<tr>${row.map((cell) => `<td>${alsInline(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
       }
       case 'steps': return `<div class="als-steps">${block.title ? `<div class="als-steps-title">${escapeHtml(block.title)}</div>` : ''}<ol>${block.items.map((item) => `<li>${markdownToHtml(item, 'als').replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ol></div>`;
-      case 'box': return `<aside class="als-box ${escapeHtml(block.tone || 'tip')}"><b>${escapeHtml(block.title || ({ danger: 'Pozor', tip: 'Tip', rp: 'V RP', aha: 'AHA' })[block.tone] || '')}</b>${markdownToHtml(block.md, 'als')}</aside>`;
+      case 'box': return `<aside class="als-box ${escapeHtml(block.tone || 'tip')}"><b class="als-box-head">${escapeHtml(block.title || ({ danger: 'Pozor', tip: 'Tip', rp: 'V RP', aha: 'AHA' })[block.tone] || '')}</b>${markdownToHtml(block.md, 'als')}</aside>`;
       default: return '';
     }
   }
+  // ---------- Kurz ALS: slovníček – pojmy v textu se podtrhnou a vysvětlí ----------
+  let alsMatchers = null;
+  function alsTermMatchers() {
+    if (alsMatchers) return alsMatchers;
+    const out = [];
+    (alsCourse?.glossary || []).forEach((entry, index) => {
+      for (const raw of String(entry.patterns).split('|').map((x) => x.trim()).filter(Boolean)) {
+        const literal = raw.replace(/\*/g, '');
+        // zkratky (víc velkých písmen, číslice, indexy) přesně, běžná slova bez ohledu na velikost
+        const exact = (literal.match(/[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ]/g) || []).length >= 2 || /[\d₂⁺²]/.test(literal) || literal.length <= 2;
+        // „*“ kdekoli = zbytek slova (skloňování), mezery = libovolné mezery
+        const body = raw.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('[\\p{L}\\d]*');
+        try {
+          out.push({ index, length: literal.length, re: new RegExp(`(?<![\\p{L}\\d])${body}(?![\\p{L}\\d])`, exact ? 'u' : 'iu') });
+        } catch { /* skip a broken pattern */ }
+      }
+    });
+    out.sort((a, b) => b.length - a.length);
+    alsMatchers = out;
+    return out;
+  }
+  // wraps the first occurrence of every term inside each block of `root`; returns the terms used
+  const ALS_TERM_BLOCKS = '.als-text, .als-table-wrap, .als-steps, .als-box, figcaption, .als-qtext, .als-explain';
+  function alsLinkTerms(root, used = new Set()) {
+    if (!root || !alsCourse?.glossary) return used;
+    const matchers = alsTermMatchers();
+    const blocks = root.matches?.(ALS_TERM_BLOCKS) ? [root] : $$(ALS_TERM_BLOCKS, root);
+    for (const block of blocks) {
+      const done = new Set();
+      for (const m of matchers) {
+        if (done.has(m.index)) continue;
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, { acceptNode: (node) => (node.parentElement.closest('.als-term, button, svg, a, .als-box-head') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+        let node;
+        while ((node = walker.nextNode())) {
+          const hit = m.re.exec(node.nodeValue);
+          if (!hit) continue;
+          const target = node.splitText(hit.index);
+          target.splitText(hit[0].length);
+          const span = document.createElement('span');
+          span.className = 'als-term';
+          span.tabIndex = 0;
+          span.dataset.term = String(m.index);
+          span.textContent = target.nodeValue;
+          target.replaceWith(span);
+          done.add(m.index);
+          used.add(m.index);
+          break;
+        }
+      }
+    }
+    return used;
+  }
+  function alsTermsListHtml(used) {
+    const items = [...used].map((i) => alsCourse.glossary[i]).filter(Boolean).sort((a, b) => a.term.localeCompare(b.term, 'cs'));
+    if (!items.length) return '';
+    return `<details class="als-terms"><summary>📖 Pojmy a zkratky v této lekci (${items.length})</summary><dl>${items.map((e) => `<dt>${escapeHtml(e.term)}</dt><dd>${escapeHtml(e.text)}</dd>`).join('')}</dl></details>`;
+  }
+  // one floating bubble for all terms (hover / focus / tap)
+  function alsTip(target) {
+    let tip = $('#alsTip');
+    if (!tip) { tip = document.createElement('div'); tip.id = 'alsTip'; tip.className = 'als-tip'; tip.setAttribute('role', 'tooltip'); document.body.append(tip); }
+    if (!target) { tip.hidden = true; return; }
+    const entry = alsCourse?.glossary?.[Number(target.dataset.term)];
+    if (!entry) return;
+    tip.innerHTML = `<b>${escapeHtml(entry.term)}</b><span>${escapeHtml(entry.text)}</span>`;
+    tip.hidden = false;
+    const r = target.getBoundingClientRect();
+    const w = Math.min(360, innerWidth - 24);
+    tip.style.width = `${w}px`;
+    tip.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2))}px`;
+    const below = r.bottom + 8 + tip.offsetHeight < innerHeight;
+    tip.style.top = `${below ? r.bottom + 8 : Math.max(8, r.top - tip.offsetHeight - 8)}px`;
+  }
+  document.addEventListener('mouseover', (event) => { const t = event.target.closest?.('.als-term'); if (t) alsTip(t); else if (!event.target.closest?.('#alsTip')) alsTip(null); });
+  document.addEventListener('focusin', (event) => { const t = event.target.closest?.('.als-term'); if (t) alsTip(t); });
+  document.addEventListener('click', (event) => { const t = event.target.closest?.('.als-term'); if (t) { event.preventDefault(); alsTip(t); } else if (!event.target.closest?.('#alsTip')) alsTip(null); });
+  addEventListener('scroll', () => alsTip(null), { passive: true });
+
+  function renderAlsGlossary(view) {
+    document.title = 'Slovníček · Kurz ALS';
+    const all = [...alsCourse.glossary].sort((a, b) => a.term.localeCompare(b.term, 'cs'));
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span><a href="#kurz">Kurz ALS</a></div><h1>Slovníček</h1><p>Všechny zkratky a odborné pojmy z kurzu vysvětlené běžnou řečí. V lekcích jsou podtržené – stačí na ně najet nebo ťuknout.</p></header>
+      <section class="pw-card als-glossary"><input type="search" id="alsGlossSearch" placeholder="Hledat pojem nebo zkratku…" aria-label="Hledat ve slovníčku"><dl id="alsGlossList"></dl></section>`;
+    const fold = (text) => String(text).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const draw = () => {
+      const q = fold($('#alsGlossSearch').value.trim());
+      const hits = all.filter((e) => !q || fold(`${e.term} ${e.text}`).includes(q));
+      $('#alsGlossList').innerHTML = hits.map((e) => `<dt>${escapeHtml(e.term)}</dt><dd>${escapeHtml(e.text)}</dd>`).join('') || '<p class="als-hint">Nic nenalezeno.</p>';
+    };
+    $('#alsGlossSearch').oninput = draw;
+    draw();
+  }
+
   async function renderAlsCourse(arg) {
     const view = $('#specialView');
     document.title = 'Kurz ALS · EMS Internal System';
@@ -2816,6 +2911,7 @@
     try { alsCourse = await fetchJson('/api/als'); } catch (error) { view.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
     if (arg === 'admin') return renderAlsAdmin(view);
     if (arg === 'test') return renderAlsExam(view);
+    if (arg === 'slovnik') return renderAlsGlossary(view);
     if (arg) return renderAlsLesson(view, arg);
     const all = alsCourse.modules.flatMap((m) => m.lessons);
     const done = all.filter((l) => alsCourse.progress[l.id]).length;
@@ -2831,6 +2927,7 @@
         <div class="als-overview-actions">
           ${nextLesson ? `<a class="btn primary" href="#kurz/${encodeURIComponent(nextLesson.id)}">${done ? 'Pokračovat' : 'Začít kurz'}: ${escapeHtml(nextLesson.title)}</a>` : ''}
           <a class="btn${done === all.length && !passed ? ' primary' : ''}" href="#kurz/test">Závěrečný test${passed ? ' ✓' : ''}</a>
+          <a class="btn ghost" href="#kurz/slovnik">📖 Slovníček</a>
           ${alsCourse.canManage ? '<a class="btn ghost" href="#kurz/admin">Přístup a výsledky</a>' : ''}
         </div>
         ${passed ? `<p class="als-passed">✅ Závěrečný test složen (${passed.score}/${passed.total}).</p>` : `<p class="als-hint">Závěrečný test (${alsCourse.examSize} otázek, hranice ${alsCourse.passPercent} %) se otevře po dokončení všech lekcí.</p>`}
@@ -2859,6 +2956,11 @@
           <div class="als-options">${q.options.map((o, oi) => `<button type="button" class="als-option" data-option="${oi}">${escapeHtml(o)}</button>`).join('')}</div><div class="als-explain" hidden></div></div>`).join('')}
         <div class="als-quiz-result" id="alsQuizResult" hidden></div></section>` : ''}
       <nav class="als-nav">${prev ? `<a class="btn ghost" href="#kurz/${encodeURIComponent(prev.id)}">← ${escapeHtml(prev.title)}</a>` : '<span></span>'}<a class="btn ghost" href="#kurz">Přehled kurzu</a>${next ? `<a class="btn" href="#kurz/${encodeURIComponent(next.id)}">${escapeHtml(next.title)} →</a>` : '<a class="btn" href="#kurz/test">Závěrečný test →</a>'}</nav>`;
+    const used = alsLinkTerms($('.als-lesson', view));
+    alsLinkTerms($('#alsQuiz', view), used);
+    const termsHtml = alsTermsListHtml(used);
+    const introBox = $('.als-lesson .als-box.simple', view);
+    if (termsHtml) (introBox || $('.als-lesson', view)).insertAdjacentHTML(introBox ? 'afterend' : 'afterbegin', termsHtml);
     const answered = new Map();
     $$('.als-q', view).forEach((box) => {
       const q = quiz[Number(box.dataset.q)];
@@ -2871,6 +2973,7 @@
         const explain = $('.als-explain', box);
         explain.hidden = false;
         explain.innerHTML = `${pick === q.answer ? '✅ Správně.' : '❌ Špatně.'} ${q.explain ? markdownToHtml(q.explain, 'als') : ''}`;
+        alsLinkTerms(explain);
         if (answered.size === quiz.length) {
           const score = [...answered.values()].filter(Boolean).length;
           const out = $('#alsQuizResult');
@@ -2895,6 +2998,7 @@
       box.innerHTML = `${exam.questions.map((q, qi) => `<div class="als-q" data-id="${escapeHtml(q.id)}"><p class="als-qtext"><b>${qi + 1}.</b> ${escapeHtml(q.q)}</p>${q.ecg || q.twelve || q.capno ? `<figure class="als-wave">${alsWave(q)}</figure>` : ''}
         <div class="als-options">${q.options.map((o, oi) => `<button type="button" class="als-option" data-option="${oi}">${escapeHtml(o)}</button>`).join('')}</div><div class="als-explain" hidden></div></div>`).join('')}
         <div class="als-exam-foot"><span id="alsExamCount">0 / ${exam.questions.length}</span><button type="button" class="btn primary" id="alsExamSubmit">Odeslat test</button></div>`;
+      alsLinkTerms(box);
       $$('.als-q', box).forEach((qBox) => $$('.als-option', qBox).forEach((button) => button.onclick = () => {
         picks[qBox.dataset.id] = Number(button.dataset.option);
         $$('.als-option', qBox).forEach((other) => other.classList.toggle('picked', other === button));

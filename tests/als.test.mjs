@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { ALS_MODULES } from '../als-content/index.js';
+import { ALS_GLOSSARY } from '../als-content/glossary.js';
+import { ALS_INTRO } from '../als-content/intro.js';
 import { READER, SUPER, makeEnv, login, call } from './support/real-worker.mjs';
 
 const sandbox = { window: {} };
@@ -82,4 +84,21 @@ test('kurz ALS: přístup, postup a závěrečný test hodnocený serverem', asy
   const admin = (await call(ctx, boss, 'GET', '/api/als/admin')).body;
   assert.ok(admin.learners.some((l) => l.id === '101' && l.passed));
   assert.ok(admin.learners.some((l) => l.id === '2' && l.done === 1));
+});
+
+test('slovníček a úvody: každá lekce má „Jednoduše“, hesla jsou unikátní a vzory platné, server je posílá', async () => {
+  for (const m of ALS_MODULES) for (const l of m.lessons) assert.ok(ALS_INTRO[l.id], `úvod chybí: ${l.id}`);
+  const terms = ALS_GLOSSARY.map(([term]) => term);
+  assert.equal(new Set(terms).size, terms.length, 'duplicitní heslo');
+  for (const [term, patterns, text] of ALS_GLOSSARY) {
+    assert.ok(text.length > 20, `krátké vysvětlení: ${term}`);
+    for (const raw of patterns.split('|')) assert.doesNotThrow(() => new RegExp(`(?<![\\p{L}\\d])${raw.replace(/\*$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u'), term);
+  }
+  const ctx = makeEnv();
+  const boss = await login(ctx, '101', SUPER);
+  const overview = (await call(ctx, boss, 'GET', '/api/als')).body;
+  assert.equal(overview.glossary.length, ALS_GLOSSARY.length);
+  const lesson = (await call(ctx, boss, 'GET', '/api/als/lesson?id=lp-spo2')).body.lesson;
+  assert.equal(lesson.blocks[0].title, 'Jednoduše');
+  assert.ok(lesson.blocks.some((b) => /Masimo Rainbow/.test(b.md || '')), 'vysvětlení, jak se měří SpCO a SpMet');
 });
