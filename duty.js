@@ -627,7 +627,7 @@ export function createDuty(h) {
         prev: h.addDaysYmd(period.start, -1), next: h.addDaysYmd(period.end, 1),
         pendingShifts: (pending || []).map(shiftJson), live: (live || []).map(shiftJson),
         shifts: (shifts || []).filter((row) => { const day = pragueDay(row.started_at); return day >= period.start && day <= period.end; }).map(shiftJson),
-        settings: { ...settings }, canConfigure: h.isSuperAdmin(session), ranks: (tags || []).map((row) => row.tag),
+        settings: { ...settings }, canConfigure: h.isSuperAdmin(session), canClose: h.isAdmin(session), ranks: (tags || []).map((row) => row.tag),
       });
     }
     // ----- Kontrola zápisů: records that pay a bonus, with what looks off -----
@@ -733,7 +733,7 @@ export function createDuty(h) {
     }
     // turn a finished period's hours into bonuses (once per period)
     if (path === '/api/admin/duty/bonuses' && method === 'POST') {
-      if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Prémie ze služeb vytváří super admin.' }, 403);
+      // admins (the whole /api/admin/duty is admin-only) close a period and claim it from the government
       const input = await readJson(request);
       if (!h.isYmd(input.period)) return h.json({ ok: false, error: 'Chybí období.' }, 400);
       const period = periodOf(settings, input.period);
@@ -756,7 +756,6 @@ export function createDuty(h) {
     }
     // bonuses created without it can still be claimed from the government later
     if (path === '/api/admin/duty/bonuses/government' && method === 'POST') {
-      if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Prémie vládě vykazuje super admin.' }, 403);
       const input = await readJson(request);
       if (!h.isYmd(input.period)) return h.json({ ok: false, error: 'Chybí období.' }, 400);
       const result = await claimFromGovernment(env, session, periodOf(settings, input.period), { records: input.includeRecords !== false });

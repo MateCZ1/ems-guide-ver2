@@ -11231,12 +11231,12 @@
         <div class="duty-apply">
           ${data.applied ? `<p class="gf-meeting-state ok">✅ Prémie za tohle období už jsou vytvořené (${escapeHtml(data.applied.by)}, ${escapeHtml(formatEditDate(data.applied.at))}) — najdeš je v Administraci → Prémie.</p>
               ${data.applied.government ? `<p class="gf-meeting-state ok">📤 Vykázáno vládě k proplacení — ${escapeHtml(DUTY_GOV_STATE[data.applied.government] || 've vyúčtování')}.</p>`
-                : data.canConfigure && data.applied.total ? `${recordsToggle(data.applied.total - data.applied.dutyTotal)}<button type="button" class="btn ghost" id="dutyGov">Vykázat vládě k proplacení (<span data-gov-amount>${formatDollars(data.applied.total)}</span>)</button><small>Přidá se jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu.</small>` : ''}`
+                : data.canClose && data.applied.total ? `${recordsToggle(data.applied.total - data.applied.dutyTotal)}<button type="button" class="btn ghost" id="dutyGov">Vykázat vládě k proplacení (<span data-gov-amount>${formatDollars(data.applied.total)}</span>)</button><small>Přidá se jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu.</small>` : ''}`
             : !finished ? '<p class="edit-note">Prémie půjde vytvořit, až období skončí.</p>'
-              : data.canConfigure ? `<label class="pw-check duty-gov-check"><input type="checkbox" id="dutyApplyGov"> Vykázat i vládě k proplacení <small>— částka se přidá jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu</small></label>
+              : data.canClose ? `<label class="pw-check duty-gov-check"><input type="checkbox" id="dutyApplyGov"> Vykázat i vládě k proplacení <small>— částka se přidá jako náklad „Prémie zaměstnancům“ do dalšího vyúčtování pro vládu</small></label>
                 ${recordsToggle(data.total - dutyTotal, true)}
                 <button type="button" class="btn primary" id="dutyApply"${data.total ? '' : ' disabled'}>Vytvořit prémie (${formatDollars(data.total)})</button><small>Zapíšou se do Prémií k datu konce období; vyplacení pak označíš jako obvykle.</small>`
-                : '<p class="edit-note">Prémie za období vytváří super admin.</p>'}
+                : '<p class="edit-note">Prémie za období vytváří vedení.</p>'}
         </div>`;
       bindPeriod();
       const includeRecords = () => $('#dutyGovRecords')?.checked !== false;
