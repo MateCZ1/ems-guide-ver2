@@ -163,7 +163,8 @@ export function createGovSettlements(h) {
     // who recorded it; for a cost leadership recorded on someone's behalf, also who paid
     const who = (item) => (item.hospital ? `${esc(item.recordedBy)}<small>z kasy nemocnice</small>`
       : !item.recordedBy || item.paidBy.includes(item.recordedBy) ? esc(item.paidBy || item.recordedBy) : `${esc(item.recordedBy)}<small>zaplatil/a ${esc(item.paidBy)}</small>`);
-    const row = (cells, cls = '') => `<div class="vy-row${cls}${cls ? ' ct-keep' : ''}">${cells.map((cell) => `<span>${cell}</span>`).join('')}</div>`;
+    // cls rows (headers, group rows) are kept with what follows; keep = false for ordinary rows that only need a class
+    const row = (cells, cls = '', keep = Boolean(cls)) => `<div class="vy-row${cls}${keep ? ' ct-keep' : ''}">${cells.map((cell) => `<span>${cell}</span>`).join('')}</div>`;
     const vehicles = costs.filter((item) => item.group === 'vehicles');
     const licences = costs.filter((item) => item.group === 'licences');
     const others = costs.filter((item) => item.group === 'other');
@@ -201,7 +202,7 @@ export function createGovSettlements(h) {
         <p>Prémie, které SAMS vyplácí zaměstnancům za odsloužené hodiny, vystavené lékařské zprávy a výjezdy podle schválených sazeb. Pod každým obdobím je rozpis, kolik dostane který zaměstnanec a za co.</p>
         ${bonuses.map((item) => `${row(['Konec období', 'Položka', 'Vykázal/a', 'Částka'], ' vy-head')}
           ${row([day(item.date), what(item), esc(item.recordedBy), money(item.amount)], ' vy-bonus')}
-          ${(item.people || []).length ? `${item.people.map((person) => row(['', `${esc(person.name)}${person.detail ? `<small>${esc(person.detail)}</small>` : ''}`, '', money(person.amount)], ' vy-person')).join('')}` : ''}`).join('')}
+          ${(item.people || []).length ? `${item.people.map((person) => row(['', `${esc(person.name)}${person.detail ? `<small>${esc(person.detail)}</small>` : ''}`, '', money(person.amount)], ' vy-person', false)).join('')}` : ''}`).join('')}
         <div class="vy-sub vy-cat"><span>Celkem prémie zaměstnancům</span><b>${money(totals.bonuses)}</b></div></section>`);
     }
     if (licences.length) {

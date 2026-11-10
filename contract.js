@@ -127,7 +127,8 @@
       // keep an article heading together with what follows it
       // (and anything marked .ct-keep, e.g. a table's group and column header)
       var carry = [];
-      for (var i = onPage.length - 1; i > 0 && (onPage[i].kind === 'heading' || onPage[i].el.classList.contains('ct-keep')); i--) carry.unshift(onPage[i]);
+      // (at most a few blocks: a long run of kept blocks would otherwise move again and again, leaving empty pages)
+      for (var i = onPage.length - 1; i > 0 && carry.length < 4 && (onPage[i].kind === 'heading' || onPage[i].el.classList.contains('ct-keep')); i--) carry.unshift(onPage[i]);
       carry.forEach(removeBlock);
       newPage();
       carry.concat([block]).forEach(function (item) { containerFor(item).appendChild(item.el); item.page = page; });
