@@ -286,6 +286,12 @@ test('prémie vládě: přepínač při vytvoření → náklad „Prémie zamě
   assert.equal(detail.totals.total, 600);
   assert.match(detail.html, /Prémie zaměstnancům/);
   assert.equal((await call(ctx, superAdmin, 'GET', '/api/admin/duty?period=2026-09-23')).body.applied.government, 'claimed');
+  // and who gets how much under each period
+  const periods = detail.snapshot.costs.filter((item) => item.group === 'bonuses').sort((a, b) => a.date.localeCompare(b.date));
+  assert.deepEqual(periods[0].people.map((p) => p.amount).sort((a, b) => a - b), [100, 200]);
+  assert.deepEqual(periods[1].people.map((p) => p.amount), [300]);
+  assert.match(periods[0].people.find((p) => p.amount === 200).detail, /^služba 2 h/);
+  assert.match(detail.html, /vy-person/);
 });
 
 test('prémie vládě: jde vykázat i bez prémií za zápisy — jen za službu (i u starších období bez uložené části za službu)', async () => {
@@ -314,4 +320,11 @@ test('prémie vládě: jde vykázat i bez prémií za zápisy — jen za službu
   ctx.db.prepare("UPDATE duty_bonus_runs SET duty_total = NULL WHERE period_start = '2026-10-05'").run();
   assert.equal((await call(ctx, superAdmin, 'POST', '/api/admin/duty/bonuses/government', { period: '2026-10-05', includeRecords: false })).status, 200);
   assert.equal(ctx.db.prepare("SELECT amount FROM staff_expenses WHERE kind = 'bonus' AND spent_on = '2026-10-18'").get().amount, 100);
+  // in the settlement each person's part is only the one for service (no one only with calls)
+  await call(ctx, superAdmin, 'POST', '/api/admin/gov-settlements/settings', { responsible: [{ name: 'Hana Vládní', onlineId: '700000000000000001' }], intervalDays: 7, startsOn: '2026-01-05', reminderDays: 3 });
+  const settlement = await call(ctx, superAdmin, 'POST', '/api/admin/gov-settlements', { from: '2026-09-21', to: '2026-10-18' });
+  const shown = (await call(ctx, superAdmin, 'GET', `/api/admin/gov-settlements/${settlement.body.id}`)).body;
+  const first = shown.snapshot.costs.find((item) => item.date === '2026-10-04');
+  assert.deepEqual(first.people.map((p) => p.amount), [200]);
+  assert.doesNotMatch(first.people[0].detail, /výjezd/);
 });

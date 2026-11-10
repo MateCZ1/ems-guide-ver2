@@ -76,17 +76,42 @@ export function createGovSettlements(h) {
   // 'logged' = only recorded (e.g. a repair at a contracted workshop): listed for checking, never charged
   const costGroup = (row) => (row.billable === 0 ? 'logged' : row.kind === 'bonus' ? 'bonuses' : row.vehicle_label ? 'vehicles' : row.kind === 'license' ? 'licences' : 'other');
 
+  // "Prémie zaměstnancům" is one cost per bonus period (duty.js claimFromGovernment); who gets how much
+  // comes from that period's bonuses (same run = same created_at). When only the bonuses for service
+  // were claimed, each person's part for service is read from the bonus reason ("služba … ($X)").
+  async function bonusPeople(env, items) {
+    const claims = items.filter((item) => item.group === 'bonuses' && !Array.isArray(item.people));
+    if (!claims.length) return;
+    const { results: runs } = await env.DB.prepare(`SELECT period_start, period_end, total, created_at, gov_expense_id FROM duty_bonus_runs
+      WHERE gov_expense_id IN (${claims.map((_, i) => `?${i + 1}`).join(', ')})`).bind(...claims.map((item) => item.id)).all();
+    for (const run of runs || []) {
+      const item = claims.find((claim) => claim.id === run.gov_expense_id);
+      const { results: rows } = await env.DB.prepare('SELECT member_name, amount, reason FROM bonuses WHERE awarded_on = ?1 AND created_at = ?2 ORDER BY member_name COLLATE NOCASE')
+        .bind(run.period_end, run.created_at).all();
+      const onlyService = item.amount < run.total;
+      item.people = (rows || []).map((row) => {
+        const parts = String(row.reason || '').replace(/^Období [^:]*:\s*/, '').split(' + ');
+        if (!onlyService) return { name: row.member_name, detail: parts.join(' + '), amount: row.amount };
+        const service = parts.find((part) => part.startsWith('služba')) || '';
+        const amount = Number((service.match(/\(\$(\d+)\)\s*$/) || [])[1]) || 0;
+        return { name: row.member_name, detail: service, amount };
+      }).filter((person) => person.amount > 0);
+    }
+  }
+
   async function liveItems(env, settlementId) {
     const [{ results: costs }, { results: treatments }, labels] = await Promise.all([
       env.DB.prepare('SELECT * FROM staff_expenses WHERE settlement_id = ?1 ORDER BY spent_on, created_at').bind(settlementId).all(),
       env.DB.prepare('SELECT * FROM agency_treatments WHERE settlement_id = ?1 ORDER BY treated_on, created_at').bind(settlementId).all(),
       kindLabels(env),
     ]);
+    const costItems = (costs || []).map((row) => ({
+      id: row.id, group: costGroup(row), date: row.spent_on, kind: row.kind, kindLabel: labels.get(row.kind) || row.kind, vehicle: row.vehicle_label || '',
+      note: row.note || '', amount: row.amount, paidBy: row.member_name || '', hospital: !row.discord_id, recordedBy: row.created_by_name || '', workshop: row.workshop || '',
+    }));
+    await bonusPeople(env, costItems);
     return {
-      costs: (costs || []).map((row) => ({
-        id: row.id, group: costGroup(row), date: row.spent_on, kind: row.kind, kindLabel: labels.get(row.kind) || row.kind, vehicle: row.vehicle_label || '',
-        note: row.note || '', amount: row.amount, paidBy: row.member_name || '', hospital: !row.discord_id, recordedBy: row.created_by_name || '', workshop: row.workshop || '',
-      })),
+      costs: costItems,
       treatments: (treatments || []).map((row) => {
         let items = [];
         try { items = JSON.parse(row.items || '[]'); } catch { items = []; }
@@ -173,9 +198,10 @@ export function createGovSettlements(h) {
     }
     if (bonuses.length) {
       sections.push(`<section class="ct-art"><h2>${roman[numeral++]}. ${CATEGORY_LABELS.bonuses}</h2>
-        <p>Prémie, které SAMS vyplácí zaměstnancům za odsloužené hodiny, vystavené lékařské zprávy a výjezdy podle schválených sazeb.</p>
-        ${row(['Konec období', 'Položka', 'Vykázal/a', 'Částka'], ' vy-head')}
-        ${bonuses.map((item) => row([day(item.date), what(item), esc(item.recordedBy), money(item.amount)])).join('')}
+        <p>Prémie, které SAMS vyplácí zaměstnancům za odsloužené hodiny, vystavené lékařské zprávy a výjezdy podle schválených sazeb. Pod každým obdobím je rozpis, kolik dostane který zaměstnanec a za co.</p>
+        ${bonuses.map((item) => `${row(['Konec období', 'Položka', 'Vykázal/a', 'Částka'], ' vy-head')}
+          ${row([day(item.date), what(item), esc(item.recordedBy), money(item.amount)], ' vy-bonus')}
+          ${(item.people || []).length ? `${item.people.map((person) => row(['', `${esc(person.name)}${person.detail ? `<small>${esc(person.detail)}</small>` : ''}`, '', money(person.amount)], ' vy-person')).join('')}` : ''}`).join('')}
         <div class="vy-sub vy-cat"><span>Celkem prémie zaměstnancům</span><b>${money(totals.bonuses)}</b></div></section>`);
     }
     if (licences.length) {
@@ -407,6 +433,7 @@ export function createGovSettlements(h) {
       const current = versions[0] || null;
       // a draft / returned one shows what would be issued now; otherwise the issued version
       const snapshot = editable || !current ? await liveItems(env, s.id) : current.snapshot;
+      if (!editable && current) await bonusPeople(env, snapshot.costs || []);
       const totals = totalsOf(snapshot);
       const issuer = editable || !current ? { name: await h.issuerName(env, session), role: await h.issuerRole(env, session), on: h.pragueDate() }
         : { name: current.issuedBy, role: current.issuedByRole, on: h.pragueDate(new Date(current.issuedAt)) };
@@ -493,6 +520,7 @@ export function createGovSettlements(h) {
     const s = settlementView(row);
     const versions = await versionsOf(env, s.id);
     const shown = versions.find((item) => item.version === wanted) || versions[0];
+    await bonusPeople(env, shown.snapshot.costs || []);
     const superseded = shown.version !== s.version;
     const totals = totalsOf(shown.snapshot);
     const sheet = sheetHtml({ settlement: s, snapshot: shown.snapshot, totals, version: shown.version, superseded, issuedByName: shown.issuedBy, issuedByRole: shown.issuedByRole, issuedOn: h.pragueDate(new Date(shown.issuedAt)) });
