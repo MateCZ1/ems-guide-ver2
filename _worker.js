@@ -10,6 +10,7 @@ import { createEmergency } from './emergency.js';
 import { createFieldMeds } from './field-meds.js';
 import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
+import { createPayouts } from './payouts.js';
 import { createAgencyTreatments } from './agency-treatments.js';
 import { createGovSettlements } from './gov-settlements.js';
 import { createDiscordLogging } from './discord-logging.js';
@@ -41,6 +42,7 @@ let emergencyInstance = null;
 let fieldMedsInstance = null;
 let staffPhotosInstance = null;
 let staffExpensesInstance = null;
+let payoutsInstance = null;
 let agencyTreatmentsInstance = null;
 let discordLoggingInstance = null;
 let govSettlementsInstance = null;
@@ -48,6 +50,7 @@ const govSettlements = () => (govSettlementsInstance ||= createGovSettlements({ 
 const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ json, isSuperAdmin, logActivity, botNotify, pragueDate, botToken, discordErrorText, agencyTreatments: () => agencyTreatments(), staffExpenses: () => staffExpenses() }));
 const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd, periodSettings: (env) => govSettlements().loadSettings(env) }));
+const payouts = () => (payoutsInstance ||= createPayouts({ json, isAdmin, isSuperAdmin, logActivity, notify, sendDiscordDm, pragueDate, staffExpenses: () => staffExpenses() }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
@@ -450,6 +453,9 @@ async function route(request, env) {
   // náklady zaměstnanců (opravy, tankování, průkazy)
   const staffExpenseResponse = await staffExpenses().route(request, env, session, url);
   if (staffExpenseResponse) return staffExpenseResponse;
+  // výplaty zaměstnancům: prémie + proplacené náklady na jednom místě
+  const payoutResponse = await payouts().route(request, env, session, url);
+  if (payoutResponse) return payoutResponse;
   // ošetření složek (PD, GOV…) — materiál k proplacení vládou
   const agencyResponse = await agencyTreatments().route(request, env, session, url);
   if (agencyResponse) return agencyResponse;

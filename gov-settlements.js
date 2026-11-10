@@ -633,7 +633,7 @@ export function createGovSettlements(h) {
       await h.notify(env, row.discord_id, 'staff_expense', `💵 Vláda proplatila tvoje náklady ${money(row.total)} — vedení ti je brzy vyplatí.`, 'costs');
     }
     const owed = (employees || []).reduce((sum, row) => sum + row.total, 0);
-    await leadershipNotice(env, s, `✅ Vláda potvrdila proplacení vyúčtování ${s.number}: ${money(totals.total)} (${s.paidName}). Příjem je zapsaný ve Financích${owed ? `; zaměstnancům je k vyplacení ${money(owed)} (Náklady zaměstnanců → K vyplacení)` : ''}.`);
+    await leadershipNotice(env, s, `✅ Vláda potvrdila proplacení vyúčtování ${s.number}: ${money(totals.total)} (${s.paidName}). Příjem je zapsaný ve Financích${owed ? `; zaměstnancům je k vyplacení ${money(owed)} (Správa → Výplaty)` : ''}.`);
     await sendMails(env, s, 'paid', s.version, totals);
   }
 

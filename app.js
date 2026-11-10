@@ -239,6 +239,7 @@
   ICON_PATHS.shirt ='<path d="M9 4 4.5 6.5 6 11l2-.8V20h8v-9.8l2 .8 1.5-4.5L15 4c-.4 1.4-1.6 2.3-3 2.3S9.4 5.4 9 4z"/>';
   ICON_PATHS.calendar = '<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>';
   ICON_PATHS.car = '<path d="M4 16.5V12l2-5h12l2 5v4.5"/><path d="M3.5 16.5h17"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/><path d="M6 12h12"/>';
+  ICON_PATHS.wallet = '<path d="M17.5 7.5v-2a2 2 0 0 0-2-2h-10a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-13"/><path d="M16 14h2"/>';
   ICON_PATHS.receipt = '<path d="M6 3.5h12v17l-2.5-1.5-2 1.5-1.5-1.5-1.5 1.5-2-1.5L6 20.5z"/><path d="M9 8h6M9 11.5h6M9 15h3.5"/>';
   ICON_PATHS.shield = '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/>';
   ICON_PATHS.checklist = '<path d="M10.5 7H20M10.5 12H20M10.5 17H20"/><path d="m3.5 7 1.5 1.5L7.5 6M3.5 12l1.5 1.5 2.5-2.5M3.5 17l1.5 1.5 2.5-2.5"/>';
@@ -5853,6 +5854,87 @@
   // Administrace → Náklady zaměstnanců
   // filters of Náklady zaměstnanců → Všechny, kept while the page reloads after a change
   const staffCostFilter = { person: '', period: '', paid: false, open: new Set() };
+  // Výplaty: prémie + proplacené náklady každého zaměstnance na jednom místě (payouts.js).
+  // Zaškrtnuté položky jdou do jedné výplaty; zapíše se do Prémií, Nákladů i Financí.
+  async function renderPayoutsAdmin(section) {
+    const list = $('#adminList');
+    const tab = adminSubTab(section);
+    let data;
+    try { data = await fetchJson('/api/admin/payouts'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const reload = () => renderPayoutsAdmin(section);
+
+    if (tab === 'history') {
+      list.innerHTML = data.history.length ? `<div class="duty-table-wrap"><table class="duty-table pay-history"><thead><tr><th>Vyplaceno</th><th>Zaměstnanec</th><th>Prémie</th><th>Náklady</th><th>Celkem</th><th>Vyplatil/a</th><th>Zpráva</th>${data.canRevert ? '<th></th>' : ''}</tr></thead><tbody>
+        ${data.history.map((item) => `<tr${item.revertedAt ? ' class="pay-reverted"' : ''}><td>${escapeHtml(czDay(item.paidOn))}</td><td>${escapeHtml(item.name)}</td>
+          <td>${item.bonusTotal ? `${costMoney(item.bonusTotal)} <small>(${item.bonusCount})</small>` : '—'}</td><td>${item.costTotal ? `${costMoney(item.costTotal)} <small>(${item.costCount})</small>` : '—'}</td>
+          <td><b>${costMoney(item.total)}</b>${item.revertedAt ? `<small>vráceno (${escapeHtml(item.revertedBy)})</small>` : ''}</td><td>${escapeHtml(item.paidBy)}</td>
+          <td>${item.dmOk === null ? '—' : item.dmOk ? '✓ doručena' : '<span title="Zaměstnanec má zavřené zprávy nebo není na serveru – dostal jen upozornění na webu">✗ nedošla</span>'}</td>
+          ${data.canRevert ? `<td>${item.revertedAt ? '' : `<button type="button" class="btn ghost small danger" data-pay-revert="${escapeHtml(item.id)}" data-label="${escapeHtml(`${item.name} ${costMoney(item.total)}`)}">Vrátit</button>`}</td>` : ''}</tr>`).join('')}
+        </tbody></table></div>` : '<div class="empty-card">Zatím nikdo nic nedostal.</div>';
+      $$('[data-pay-revert]', list).forEach((button) => button.onclick = async () => {
+        if (!confirm(`Vrátit výplatu ${button.dataset.label}? Smažou se její řádky ve Financích a prémie i náklady budou znovu k vyplacení.`)) return;
+        button.disabled = true;
+        try { await postJson('/api/admin/payouts/revert', { id: button.dataset.payRevert }); showToast('Výplata vrácena.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+      });
+      return;
+    }
+
+    const filter = (state.payoutFilter ||= { query: '', waiting: false });
+    const itemRow = (item, check) => `<label class="cost-row pay-row${check ? '' : ' pay-wait'}">
+      ${check ? `<input type="checkbox" class="cost-check" data-pay-item="${escapeHtml(item.type)}:${escapeHtml(item.id)}" data-amount="${item.amount}" checked aria-label="Vyplatit">` : '<span class="pay-gap" aria-hidden="true"></span>'}
+      <span class="cost-main"><b>${item.type === 'bonus' ? `Prémie${item.period ? ` ${escapeHtml(item.period)}` : ''}` : escapeHtml(item.label)}</b><small>${escapeHtml(czDay(item.date))}${item.detail ? ` · ${escapeHtml(item.detail)}` : ''}</small></span>
+      <b class="cost-amount">${costMoney(item.amount)}</b>
+      <span class="promo-status ${item.ready ? 'approved' : 'pending'}">${escapeHtml(item.state)}</span>
+    </label>`;
+    const draw = () => {
+      const query = filter.query.trim().toLowerCase();
+      const people = data.people.filter((person) => (!query || person.name.toLowerCase().includes(query)) && (person.readyTotal > 0 || filter.waiting));
+      list.innerHTML = `
+        <div class="pay-summary">
+          <span><small>K vyplacení</small><b>${costMoney(data.totals.ready)}</b><small>${czechCount(data.totals.readyPeople, 'zaměstnanec', 'zaměstnanci', 'zaměstnanců')}</small></span>
+          <span><small>Čeká na proplacení vládou</small><b>${costMoney(data.totals.waiting)}</b><small>vyplatí se až po potvrzení vyúčtování</small></span>
+        </div>
+        <div class="pay-tools">
+          <input type="search" id="payQuery" placeholder="Hledat zaměstnance" value="${escapeHtml(filter.query)}" aria-label="Hledat zaměstnance">
+          <label class="pw-check"><input type="checkbox" id="payWaiting"${filter.waiting ? ' checked' : ''}> Ukázat i ty, kteří mají jen položky čekající na vládu</label>
+        </div>
+        <p class="exp-muted">Prémie, které nejsou vykázané vládě, jsou k vyplacení hned. Prémie z vykázaného období a náklady zaměstnanců až poté, co vláda potvrdí proplacení vyúčtování. Odškrtnutím položky ji z výplaty vynecháš.</p>
+        ${people.length ? `<div class="cost-people">${people.map((person) => `<section class="cost-person" data-person="${escapeHtml(person.discordId)}">
+          <div class="cost-person-head"><b>${escapeHtml(person.name)}</b>
+            <span>${person.readyBonus ? `prémie ${costMoney(person.readyBonus)}` : ''}${person.readyBonus && person.readyCosts ? ' · ' : ''}${person.readyCosts ? `náklady ${costMoney(person.readyCosts)}` : ''}${person.waitingTotal ? `${person.readyTotal ? ' · ' : ''}<span class="exp-muted">čeká ${costMoney(person.waitingTotal)}</span>` : ''}</span>
+            ${person.ready.length ? `<button type="button" class="btn primary small" data-pay="${escapeHtml(person.discordId)}" data-name="${escapeHtml(person.name)}">Vyplaceno ${costMoney(person.readyTotal)}</button>` : ''}</div>
+          ${person.ready.map((item) => itemRow(item, true)).join('')}
+          ${person.waiting.length ? `<details class="pay-waiting"><summary>Čeká na proplacení vládou (${costMoney(person.waitingTotal)})</summary>${person.waiting.map((item) => itemRow(item, false)).join('')}</details>` : ''}
+        </section>`).join('')}</div>` : `<div class="empty-card">${query ? 'Nikdo takový tu není.' : 'Nikomu teď nic nedlužíme.'}</div>`}`;
+      $('#payQuery', list).oninput = (event) => { filter.query = event.target.value; const pos = event.target.selectionStart; draw(); const input = $('#payQuery', list); input.focus(); input.setSelectionRange(pos, pos); };
+      $('#payWaiting', list).onchange = (event) => { filter.waiting = event.target.checked; draw(); };
+      $$('[data-person]', list).forEach((card) => {
+        const button = $('[data-pay]', card);
+        if (!button) return;
+        const sync = () => {
+          const picked = $$('[data-pay-item]:checked', card);
+          const total = picked.reduce((sum, input) => sum + Number(input.dataset.amount), 0);
+          button.textContent = `Vyplaceno ${costMoney(total)}`;
+          button.disabled = !picked.length;
+        };
+        $$('[data-pay-item]', card).forEach((input) => input.onchange = sync);
+        button.onclick = async () => {
+          const picked = $$('[data-pay-item]:checked', card).map((input) => input.dataset.payItem.split(':'));
+          const total = $$('[data-pay-item]:checked', card).reduce((sum, input) => sum + Number(input.dataset.amount), 0);
+          if (!picked.length) return;
+          if (!confirm(`Vyplatit ${button.dataset.name} ${costMoney(total)}? Prémie se označí jako vyplacené, náklady jako vyplacené a výplata se zapíše do Financí. Zaměstnanec dostane zprávu na Discord.`)) return;
+          button.disabled = true;
+          try {
+            const result = await postJson('/api/admin/payouts', { discordId: button.dataset.pay, bonusIds: picked.filter(([type]) => type === 'bonus').map(([, id]) => id), costIds: picked.filter(([type]) => type === 'cost').map(([, id]) => id) });
+            showToast(result.dmOk ? 'Vyplaceno – zapsáno do Financí, zaměstnanec dostal zprávu.' : 'Vyplaceno a zapsáno do Financí. Zpráva na Discord nedošla – zaměstnanec má upozornění jen na webu.');
+            reload();
+          } catch (error) { alert(error.message); button.disabled = false; }
+        };
+      });
+    };
+    draw();
+  }
+
   async function renderStaffExpensesAdmin(section) {
     const list = $('#adminList');
     const tab = adminSubTab(section);
@@ -5989,6 +6071,7 @@
       const waiting = data.items.filter((item) => item.billable !== false && (item.status === 'approved' || item.status === 'claimed'));
       list.innerHTML = `
         <h2 class="cost-heading">K vyplacení zaměstnancům (proplaceno vládou)</h2>
+        <p class="exp-muted">Prémie a náklady každého zaměstnance najdeš pohromadě ve <a href="#admin/payouts">Výplatách</a>.</p>
         ${toPay.length ? `<div class="cost-people">${toPay.map((group) => `<section class="cost-person">
           <div class="cost-person-head"><b>${escapeHtml(group.name)}</b><span>${czechCount(group.items.length, 'položka', 'položky', 'položek')} · <b>${costMoney(sum(group.items))}</b></span>
             <button type="button" class="btn primary small" data-cost-payout="${escapeHtml(group.key)}" data-total="${sum(group.items)}" data-name="${escapeHtml(group.name)}">Vyplaceno</button></div>
@@ -11890,6 +11973,7 @@
     { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období a automaticky ukončené služby ke schválení. Prémie za službu se počítají v sekci Prémie.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co, výpočet prémií za období (za odsloužený čas i za lékařské zprávy) a sazby. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.', tabs: [['list', 'Seznam prémií'], ['calc', 'Výpočet za období'], ['check', 'Kontrola zápisů'], ['rates', 'Sazby', 'super']] },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
+    { key: 'payouts', label: 'Výplaty', desc: 'Co dlužíme zaměstnancům – prémie i proplacené náklady každého na jednom místě. Odkliknutím se výplata zapíše do Prémií, Nákladů zaměstnanců i Financí a zaměstnanec dostane zprávu.', tabs: [['open', 'K vyplacení'], ['history', 'Vyplaceno']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['workshops', 'Autoservisy'], ['kinds', 'Kategorie', 'super']] },
     { key: 'agencytreatments', label: 'Ošetření složek', desc: 'Ošetření policie, vlády a dalších složek zapsaná z kalkulačky v Ceníku. Složka neplatí nic, vláda proplácí materiál (procento z ceny).', tabs: [['list', 'Přehled'], ['settings', 'Složky a procento']] },
     { key: 'govsettlements', label: 'Vyúčtování pro vládu', desc: 'Jednou za období vykážeš vládě materiál z ošetření složek a schválené náklady. Vláda vyúčtování otevře na odkazu, ověří se online ID a potvrdí proplacení (příjem se zapíše do Financí), nebo ho vrátí s připomínkami.', tabs: [['list', 'Vyúčtování'], ['settings', 'Nastavení']] },
@@ -12007,7 +12091,7 @@
     ['', [['admin', 'overview', 'gauge'], ['admin', 'approvals', 'checklist'], ['link', 'monitor', 'layers', 'Monitor']]],
     ['Lidé', [['admin', 'staffdash', 'gauge'], ['admin', 'leaves', 'clock'], ['admin', 'activitycheck', 'users'], ['admin', 'departments', 'folder'], ['admin', 'staffphotos', 'user']]],
     ['Služba', [['admin', 'duty', 'clock'], ['admin', 'msu', 'gauge'], ['admin', 'bonuses', 'star']]],
-    ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
+    ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'payouts', 'wallet'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
     ['Dokumenty a web', [['admin', 'contracts', 'note'], ['admin', 'certificates', 'award'], ['admin', 'web', 'globe']]],
     ['Výuka', [['admin', 'tests', 'clipboard'], ['admin', 'questions', 'help'], ['admin', 'scenarios', 'compass'], ['admin', 'reports', 'bell'], ['admin', 'stats', 'gauge']]],
     ['Nastavení', [['settings', 'provoz', 'sliders'], ['settings', 'pricing', 'receipt'], ['settings', 'notifications', 'megaphone'], ['settings', 'security', 'lock'], ['settings', 'backups', 'layers'], ['settings', 'guide', 'book']]],
@@ -12711,6 +12795,7 @@
     else if (state.adminTab === 'certificates') await renderCertificatesAdmin(section);
     else if (state.adminTab === 'staffphotos') await renderStaffPhotosAdmin();
     else if (state.adminTab === 'staffexpenses') await renderStaffExpensesAdmin(section);
+    else if (state.adminTab === 'payouts') await renderPayoutsAdmin(section);
     else if (state.adminTab === 'agencytreatments') await renderAgencyTreatmentsAdmin(section);
     else if (state.adminTab === 'govsettlements') await renderGovSettlementsAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();

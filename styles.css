@@ -4316,3 +4316,20 @@ details.cost-person > summary span { margin-left: auto; }
 .als-table-wrap { overflow-x: auto; }
 .als-track-title { margin: 22px 0 10px; font-size: 18px; }
 .als-track-title:first-of-type { margin-top: 4px; }
+
+/* Výplaty zaměstnancům */
+.pay-summary { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+.pay-summary > span { display: grid; gap: 2px; min-width: 200px; flex: 1 1 200px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.pay-summary b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.pay-summary small { color: var(--muted); }
+.pay-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 8px; }
+.pay-tools input[type="search"] { flex: 1 1 220px; max-width: 320px; }
+.pay-row { cursor: pointer; }
+.pay-wait { cursor: default; opacity: .75; }
+.pay-gap { width: 16px; }
+.pay-waiting { margin-top: 4px; }
+.pay-waiting > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 2px; }
+.pay-waiting .cost-row { margin-top: 6px; }
+.pay-history small { display: block; color: var(--muted); font-size: 11px; }
+.pay-reverted td { opacity: .55; text-decoration: line-through; }
+.pay-reverted td:nth-child(5) small { text-decoration: none; }
