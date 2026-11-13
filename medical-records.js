@@ -597,11 +597,13 @@ export function createMedicalRecords(h) {
       const draft = await readDraft(env, session, input, { strict: false });
       if (draft.error) return h.json({ ok: false, error: draft.error }, 400);
       const existing = input.id ? await load(input.id) : null;
-      return h.json({ ok: true, html: sheetHtml({
+      const shown = {
         ...draft, number: existing?.number || '', code: existing?.code || '',
         issuedByName: existing?.issued_by_name || await h.issuerName(env, session), issuedByRole: draft.issuedByRole || existing?.issued_by_role || await h.issuerRole(env, session),
         createdAt: existing?.created_at || nowIso(),
-      }, env, request) });
+      };
+      // text = "Kopírovat jako text" straight from the form, without issuing the record
+      return h.json({ ok: true, html: sheetHtml(shown, env, request), text: sheetText(shown) });
     }
     if (path === '/api/medical-records' && method === 'POST') {
       if (!(await canIssue(env, session))) return h.json({ ok: false, error: 'Lékařské záznamy vystavují lékaři (od nastavené hodnosti výš) a vedení.' }, 403);

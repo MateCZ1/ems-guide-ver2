@@ -213,6 +213,12 @@ test('zápis výjezdu i lékařská zpráva: celý záznam jako prostý text (be
   const text = (await call(ctx, admin, 'GET', `/api/call-reports/detail?id=${saved.body.id}`)).body.text;
   for (const part of ['ZÁZNAM O VÝJEZDU', 'Místo zásahu: Legion Square', 'Pacient: John Smith (muž)', 'PRIMÁRNÍ VYŠETŘENÍ (XABCDE)', 'VITÁLNÍ FUNKCE', '- Fentanyl 50 µg', 'PŘEDÁNÍ PACIENTA']) assert.ok(text.includes(part), `chybí „${part}“\n${text}`);
   assert.doesNotMatch(text, /<|\||SAMS-VJ/, 'žádné HTML, tabulky ani naše číslo');
+  // straight from the form, without saving
+  const before = ctx.db.prepare('SELECT COUNT(*) AS n FROM call_reports').get().n;
+  const draftText = (await call(ctx, admin, 'POST', '/api/call-reports/preview', report({ patientName: 'Jane Doe' }))).body.text;
+  assert.match(draftText, /Pacient: Jane Doe/);
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM call_reports').get().n, before, 'nic se neuložilo');
+  assert.match((await call(ctx, admin, 'POST', '/api/medical-records/preview', { kind: 'report', patientName: 'Jane Doe', fields: { allergy: 'Latex' } })).body.text, /Alergologická anamnéza: Latex/);
 
   const record = await call(ctx, admin, 'POST', '/api/medical-records', {
     kind: 'report', patientName: 'John Smith', patientBirth: '1990-04-02',

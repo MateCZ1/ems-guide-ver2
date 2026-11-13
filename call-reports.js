@@ -290,7 +290,9 @@ export function createCallReports(h) {
       const draft = await readDraft(env, session, input, { strict: false });
       if (draft.error) return h.json({ ok: false, error: draft.error }, 400);
       const existing = input.id ? await load(input.id) : null;
-      return h.json({ ok: true, html: sheetHtml({ ...draft, number: existing?.number || '', authorName: existing?.author_name || author.name, authorCallsign: existing ? existing.author_callsign : author.callsign, createdAt: existing?.created_at || nowIso() }, env, request) });
+      const shown = { ...draft, number: existing?.number || '', authorName: existing?.author_name || author.name, authorCallsign: existing ? existing.author_callsign : author.callsign, createdAt: existing?.created_at || nowIso() };
+      // text = "Kopírovat jako text" straight from the form, without saving the call
+      return h.json({ ok: true, html: sheetHtml(shown, env, request), text: sheetText(shown) });
     }
     if (path === '/api/call-reports' && method === 'POST') {
       const author = await authorOf(env, session);

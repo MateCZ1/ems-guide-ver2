@@ -8056,6 +8056,15 @@
   }
   const mrIcdSearchHtml = (placeholder) => `<div class="mr-icd-search"><input type="search" class="mr-icd-q" placeholder="${placeholder}" autocomplete="off" aria-label="Hledat v MKN-10"><div class="mr-icd-hits" hidden></div></div>`;
 
+  // "Kopírovat jako text" straight from a form: the preview endpoint writes the text, nothing is saved
+  async function copyDraftText(button, path, draft) {
+    button.disabled = true;
+    try {
+      const result = await postJson(path, draft);
+      try { await navigator.clipboard.writeText(result.text); showToast('Zkopírováno jako text – záznam se u nás neuložil.'); } catch { prompt('Zkopíruj text:', result.text); }
+    } catch (error) { alert(error.message); } finally { button.disabled = false; }
+  }
+
   function mrFieldInput(field, value, data) {
     const hint = field.hint ? ` <span class="optional">(${escapeHtml(field.hint)})</span>` : field.required ? ' <span class="mr-req">*</span>' : '';
     const label = field.label ? `<span class="mr-flabel">${escapeHtml(field.label)}${hint}</span>` : (field.hint ? `<span class="mr-flabel">${hint}</span>` : '');
@@ -8149,7 +8158,7 @@
           <div id="mrFields"></div>
           <fieldset id="mrPriceSet" hidden><legend>Cena ošetření <span class="mr-req">*</span></legend><div id="mrPrice"></div></fieldset>
           <p class="content-editor-error" id="mrError" role="alert" hidden></p>
-          <div class="ct-actions"><button type="button" class="btn primary" id="mrSave">${existing ? 'Uložit opravu' : 'Vystavit záznam'}</button></div>
+          <div class="ct-actions"><button type="button" class="btn primary" id="mrSave">${existing ? 'Uložit opravu' : 'Vystavit záznam'}</button><button type="button" class="btn ghost" id="mrCopyText" title="Zkopíruje záznam jako prostý text – bez uložení u nás (např. k vložení do jiného systému)">Kopírovat jako text</button></div>
         </form>
         <div class="ct-sheet-wrap ct-preview" id="mrPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
       </div>`;
@@ -8424,6 +8433,7 @@
     });
     $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); generated = {}; drawFields(draft.kind); drawPreset(draft.kind); drawPrice(); preview(); };
     preview();
+    $('#mrCopyText').onclick = (event) => copyDraftText(event.currentTarget, '/api/medical-records/preview', read());
     $('#mrSave').onclick = async (event) => {
       const button = event.currentTarget;
       const error = $('#mrError');
@@ -8647,7 +8657,7 @@
           <fieldset id="crPriceSet" hidden><legend>7 · Cena ošetření <span class="mr-req">*</span> <small>(pacient převezený do nemocnice se účtuje až tam)</small></legend><div id="crPrice"></div></fieldset>
           <div class="cr-dup" id="crDup" hidden></div>
           <p class="content-editor-error" id="crError" role="alert" hidden></p>
-          <div class="ct-actions"><button type="button" class="btn primary" id="crSave">${existing ? 'Uložit opravu' : 'Uložit výjezd'}</button></div>
+          <div class="ct-actions"><button type="button" class="btn primary" id="crSave">${existing ? 'Uložit opravu' : 'Uložit výjezd'}</button><button type="button" class="btn ghost" id="crCopyText" title="Zkopíruje záznam jako prostý text – bez uložení u nás (např. k vložení do jiného systému)">Kopírovat jako text</button></div>
         </form>
         <div class="ct-sheet-wrap ct-preview cr-preview" id="crPreview"><div class="empty-card">${skeletonHtml(3)}</div></div>
       </div>`;
@@ -8830,6 +8840,7 @@
     $('#crDesc').addEventListener('input', () => { descTouched = true; $('#crRegen').hidden = false; preview(); });
     $('#crRegen').onclick = () => { descTouched = false; changed(); };
 
+    $('#crCopyText').onclick = (event) => copyDraftText(event.currentTarget, '/api/call-reports/preview', read());
     const save = async (force = false) => {
       const error = $('#crError');
       error.hidden = true;
