@@ -8664,15 +8664,22 @@
     const reload = () => renderSalesAdmin(section);
 
     if (tab === 'blocks') {
-      list.innerHTML = `<p class="exp-muted">Komu se neprodává (např. kvůli zneužívání). Při zápisu prodeje se prodávajícímu ukáže upozornění a prodej nepůjde uložit. Bez data narození platí pro všechny se stejným jménem.</p>
-        <form class="exp-form-grid" id="blockForm" onsubmit="return false">
-          <label>Jméno a příjmení<input id="blockName" maxlength="80"></label>
-          <label>Datum narození <small>(nepovinné)</small><input type="date" id="blockBirth"></label>
-          <label class="wide">Důvod<input id="blockReason" maxlength="300" placeholder="uvidí ho prodávající"></label>
-          <div class="exp-form-actions"><button type="button" class="btn primary small" id="blockAdd">Zakázat prodej</button></div>
-        </form>
-        ${data.blocks.length ? `<div class="cost-list">${data.blocks.map((b) => `<div class="cost-row"><span class="cost-main"><b>${escapeHtml(b.buyerName)}${b.buyerBirth ? ` <small>nar. ${escapeHtml(salesDay(b.buyerBirth))}</small>` : ''}</b><small>${escapeHtml(b.reason || 'bez důvodu')} · ${escapeHtml(b.createdBy)} ${escapeHtml(salesDay(b.createdAt))}</small></span><span></span><button type="button" class="btn ghost small" data-unblock="${escapeHtml(b.id)}">Zrušit zákaz</button></div>`).join('')}</div>` : '<div class="empty-card">Nikdo nemá zakázaný nákup.</div>'}`;
-      $('#blockAdd', list).onclick = async () => {
+      list.innerHTML = `<div class="sales-admin">
+        <section class="exp-card sales-block-card">
+          <h3>Zakázat prodej</h3>
+          <p class="exp-muted">Prodávajícímu se při zápisu ukáže upozornění s důvodem a prodej nepůjde uložit. Bez data narození platí zákaz pro každého se stejným jménem.</p>
+          <form class="sales-block-form" id="blockForm">
+            <label><span>Jméno a příjmení</span><input id="blockName" maxlength="80" required placeholder="např. John Smith" autocomplete="off"></label>
+            <label><span>Datum narození <span class="optional">(nepovinné)</span></span><input type="date" id="blockBirth" value=""></label>
+            <label class="sales-block-reason"><span>Důvod <span class="optional">(uvidí ho prodávající)</span></span><input id="blockReason" maxlength="300" placeholder="např. opakovaně skupuje léky"></label>
+            <button type="submit" class="btn primary small" id="blockAdd">Zakázat prodej</button>
+          </form>
+        </section>
+        <h2 class="cost-heading">Platné zákazy <small>(${data.blocks.length})</small></h2>
+        ${data.blocks.length ? `<div class="cost-list">${data.blocks.map((b) => `<div class="cost-row"><span class="cost-main"><b>${escapeHtml(b.buyerName)}${b.buyerBirth ? ` <small>nar. ${escapeHtml(salesDay(b.buyerBirth))}</small>` : ' <small>všichni s tímto jménem</small>'}</b><small>${escapeHtml(b.reason || 'bez důvodu')} · zadal/a ${escapeHtml(b.createdBy)} ${escapeHtml(salesDay(b.createdAt))}</small></span><span></span><button type="button" class="btn ghost small" data-unblock="${escapeHtml(b.id)}">Zrušit zákaz</button></div>`).join('')}</div>` : '<div class="empty-card">Zatím nikdo nemá zakázaný nákup.</div>'}
+      </div>`;
+      $('#blockForm', list).onsubmit = async (event) => {
+        event.preventDefault();
         try { await postJson('/api/admin/sales/blocks', { buyerName: $('#blockName').value, buyerBirth: $('#blockBirth').value, reason: $('#blockReason').value }); showToast('Zákaz uložen.'); reload(); } catch (err) { alert(err.message); }
       };
       $$('[data-unblock]', list).forEach((button) => button.onclick = async () => {
@@ -8688,11 +8695,13 @@
       const draw = () => {
         list.innerHTML = `<section class="settings-card"><h2>Produkty</h2>
           <p class="exp-muted">Cena za kus a kolik kusů smí jeden člověk koupit za den (0 = bez limitu). Produkt, který se neprodává, se v prodeji nenabízí; starší prodeje zůstávají.</p>
-          <div class="sales-set">${products.map((p, i) => `<div class="sales-set-row" data-i="${i}">
-            <input data-k="name" value="${escapeHtml(p.name)}" maxlength="60" aria-label="Název">
-            <label>Cena ($)<input type="number" data-k="price" min="0" step="1" value="${p.price}"></label>
-            <label>Max ks / den<input type="number" data-k="limit" min="0" step="1" value="${p.limit}"></label>
-            <label class="pw-check"><input type="checkbox" data-k="active"${p.active ? ' checked' : ''}> Prodává se</label>
+          <div class="sales-set">
+            <div class="sales-set-row sales-set-head" aria-hidden="true"><span>Produkt</span><span>Cena za kus</span><span>Max kusů na osobu a den</span><span>V prodeji</span></div>
+            ${products.map((p, i) => `<div class="sales-set-row" data-i="${i}">
+            <input data-k="name" value="${escapeHtml(p.name)}" maxlength="60" aria-label="Název produktu" placeholder="Název produktu">
+            <span class="sales-set-num"><span>$</span><input type="number" data-k="price" min="0" step="1" value="${p.price}" aria-label="Cena za kus ($)"></span>
+            <span class="sales-set-num"><input type="number" data-k="limit" min="0" step="1" value="${p.limit}" aria-label="Max kusů na osobu a den (0 = bez limitu)"><span>ks</span></span>
+            <label class="sales-set-toggle"><input type="checkbox" data-k="active"${p.active ? ' checked' : ''}> Prodává se</label>
           </div>`).join('')}</div>
           <div class="ct-actions"><button type="button" class="btn ghost small" id="prodAdd">+ Přidat produkt</button></div></section>
           <section class="settings-card"><h2>Kdo smí prodávat</h2>
