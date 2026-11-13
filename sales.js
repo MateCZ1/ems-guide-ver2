@@ -123,12 +123,27 @@ export function createSales(h) {
       if (!(await canSell(env, session, settings)) && !admin) return h.json({ ok: false, error: 'Prodávat smí jen určení zaměstnanci.' }, 403);
       const name = line(url.searchParams.get('name'), 80);
       const birth = String(url.searchParams.get('birth') || '');
-      // suggestions: earlier buyers by name (distinct name + birth date)
+      // suggestions: earlier buyers first (distinct name + birth date), then patients from medical
+      // reports — so the name is there even before the person's first purchase
       let buyers = [];
       if (name.length >= 2) {
-        const { results } = await env.DB.prepare(`SELECT buyer_name, buyer_birth, MAX(created_at) AS last_at, COUNT(*) AS n FROM sales WHERE cancelled_at IS NULL AND buyer_key LIKE ?1
-          GROUP BY buyer_key ORDER BY last_at DESC LIMIT 8`).bind(`%${nameKey(name)}%`).all();
-        buyers = (results || []).map((row) => ({ name: row.buyer_name, birth: row.buyer_birth, lastAt: row.last_at, count: row.n }));
+        const [sold, treated] = await Promise.all([
+          env.DB.prepare(`SELECT buyer_name, buyer_birth, MAX(created_at) AS last_at, COUNT(*) AS n FROM sales WHERE cancelled_at IS NULL AND buyer_key LIKE ?1
+            GROUP BY buyer_key ORDER BY last_at DESC LIMIT 8`).bind(`%${nameKey(name)}%`).all(),
+          env.DB.prepare(`SELECT patient_name, patient_birth, MAX(created_at) AS last_at FROM medical_records WHERE cancelled_at IS NULL AND patient_name LIKE ?1
+            GROUP BY lower(trim(patient_name)), patient_birth ORDER BY last_at DESC LIMIT 20`).bind(`%${name}%`).all().catch(() => ({ results: [] })),
+        ]);
+        buyers = (sold.results || []).map((row) => ({ name: row.buyer_name, birth: row.buyer_birth, lastAt: row.last_at, count: row.n, source: 'sale' }));
+        const seen = new Set(buyers.map((b) => `${nameKey(b.name)}|${b.birth}`));
+        for (const row of treated.results || []) {
+          const birth = h.isYmd(row.patient_birth) ? row.patient_birth : '';
+          const key = `${nameKey(row.patient_name)}|${birth}`;
+          // a patient without a birth date adds nothing when the same name is already offered
+          if (seen.has(key) || (!birth && buyers.some((b) => nameKey(b.name) === nameKey(row.patient_name)))) continue;
+          seen.add(key);
+          buyers.push({ name: String(row.patient_name).trim(), birth, lastAt: row.last_at, count: 0, source: 'patient' });
+        }
+        buyers = buyers.slice(0, 8);
       }
       const status = name.length >= 2 && h.isYmd(birth) ? await buyerToday(env, name, birth, today) : null;
       return h.json({ ok: true, buyers, today: status ? { bought: status.bought, blocked: status.blocked } : null });

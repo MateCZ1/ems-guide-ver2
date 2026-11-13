@@ -39,6 +39,14 @@ test('prodej: cena a limit od super admina, limit napříč prodávajícími a z
   const lookup = (await call(ctx, emt, 'GET', '/api/sales/buyer?name=John%20Smith&birth=1990-04-02')).body;
   assert.deepEqual(lookup.today.bought, { painkillers: 3, bandages: 1 });
   assert.equal(lookup.buyers.length, 2, 'dva různí John Smithové');
+  // patients from medical reports are suggested too (after earlier buyers, the same person only once)
+  const addPatient = (n, name, birth) => ctx.db.prepare(`INSERT INTO medical_records (id, number, code, public_token, kind, patient_name, patient_birth, fields_json, issued_by_id, issued_by_name, created_at, updated_at)
+    VALUES (?1, ?1, ?1, ?1, 'report', ?2, ?3, '{}', '3', 'Doktor', '2026-01-01T10:00:00.000Z', '2026-01-01T10:00:00.000Z')`).run(`mr-${n}`, name, birth);
+  addPatient(1, 'Mary Jones', '1980-05-05');
+  addPatient(2, 'John Smith', '1990-04-02');
+  const patients = (await call(ctx, emt, 'GET', '/api/sales/buyer?name=mary&birth=')).body.buyers;
+  assert.deepEqual(patients.map((b) => [b.name, b.birth, b.source]), [['Mary Jones', '1980-05-05', 'patient']]);
+  assert.equal((await call(ctx, emt, 'GET', '/api/sales/buyer?name=John%20Smith&birth=')).body.buyers.length, 2, 'pacient, který už nakoupil, se neopakuje');
   // Finance: one income row for the day, re-counted
   const day = ctx.db.prepare("SELECT amount, category, direction FROM expenses WHERE record_id LIKE 'sales:%'").all().map((row) => ({ ...row }));
   assert.deepEqual(day, [{ amount: 120 + 50 + 150, category: 'sales', direction: 'in' }]);

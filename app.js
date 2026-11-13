@@ -8612,15 +8612,21 @@
       const typed = nameInput.value.trim().toLowerCase();
       const shown = buyers.filter((b) => !(b.name.toLowerCase() === typed && b.birth === birthInput.value));
       hits.hidden = !shown.length;
-      hits.innerHTML = shown.map((b) => `<button type="button" role="option" data-buyer-name="${escapeHtml(b.name)}" data-buyer-birth="${escapeHtml(b.birth)}"><b>${escapeHtml(b.name)}</b><small>nar. ${escapeHtml(salesDay(b.birth))} · ${czechCount(b.count, 'nákup', 'nákupy', 'nákupů')}, naposledy ${escapeHtml(salesDay(b.lastAt))}</small></button>`).join('');
+      hits.innerHTML = shown.map((b) => {
+        const born = b.birth ? `nar. ${salesDay(b.birth)}` : 'bez data narození';
+        const where = b.source === 'patient' ? `pacient, naposledy ošetřen/a ${salesDay(b.lastAt)}` : `${czechCount(b.count, 'nákup', 'nákupy', 'nákupů')}, naposledy ${salesDay(b.lastAt)}`;
+        return `<button type="button" role="option" data-buyer-name="${escapeHtml(b.name)}" data-buyer-birth="${escapeHtml(b.birth)}"><b>${escapeHtml(b.name)}</b><small>${escapeHtml(born)} · ${escapeHtml(where)}</small></button>`;
+      }).join('');
     };
     hits.addEventListener('mousedown', (event) => event.preventDefault());
     hits.addEventListener('click', (event) => {
       const hit = event.target.closest('[data-buyer-name]');
       if (!hit) return;
       nameInput.value = hit.dataset.buyerName;
-      birthInput.value = hit.dataset.buyerBirth;
+      // a patient without a birth date fills just the name — the seller asks for the date
+      if (hit.dataset.buyerBirth) birthInput.value = hit.dataset.buyerBirth;
       hits.hidden = true;
+      if (!birthInput.value) birthInput.focus();
       lookup();
     });
     nameInput.addEventListener('input', lookup);
