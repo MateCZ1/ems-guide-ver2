@@ -5,7 +5,7 @@
 //   • komu vedení zakázalo prodej (sales_blocks), tomu se neprodá,
 //   • storno: prodávající do 15 minut, vedení kdykoli; zrušený prodej se do limitu nepočítá,
 //   • tržba za den = jeden řádek ve Financích (příjem „Prodej léků a bandáží“, record_id sales:<den>),
-//   • produkty (cena, limit) a kdo smí prodávat nastavuje super admin (bot_config sales_settings).
+//   • produkty (cena, limit) a kdo smí prodávat nastavuje vedení (admin a super admin) (bot_config sales_settings).
 
 const SETTINGS_KEY = 'sales_settings';
 const CANCEL_MINUTES = 15;
@@ -134,7 +134,7 @@ export function createSales(h) {
       return h.json({ ok: true, buyers, today: status ? { bought: status.bought, blocked: status.blocked } : null });
     }
     if (path === '/api/sales' && method === 'POST') {
-      if (!(await canSell(env, session, settings))) return h.json({ ok: false, error: 'Prodávat smí jen určení zaměstnanci (nastavuje super admin).' }, 403);
+      if (!(await canSell(env, session, settings))) return h.json({ ok: false, error: 'Prodávat smí jen určení zaměstnanci (nastavuje vedení).' }, 403);
       const buyerName = line(input.buyerName, 80);
       const buyerBirth = String(input.buyerBirth || '');
       if (nameKey(buyerName).length < 3) return h.json({ ok: false, error: 'Napiš jméno a příjmení kupujícího.' }, 400);
@@ -144,7 +144,7 @@ export function createSales(h) {
       if (items.some((item) => !item.product)) return h.json({ ok: false, error: 'Tenhle produkt se teď neprodává.' }, 400);
       if (new Set(items.map((item) => item.product.id)).size !== items.length) return h.json({ ok: false, error: 'Každý produkt jen jednou – uprav počet.' }, 400);
       const unpriced = items.find((item) => !item.product.price);
-      if (unpriced) return h.json({ ok: false, error: `„${unpriced.product.name}“ zatím nemá nastavenou cenu – nastaví ji super admin ve Správě → Prodeje.` }, 400);
+      if (unpriced) return h.json({ ok: false, error: `„${unpriced.product.name}“ zatím nemá nastavenou cenu – nastaví ji vedení ve Správě → Prodeje.` }, 400);
       const status = await buyerToday(env, buyerName, buyerBirth, today);
       if (status.blocked) return h.json({ ok: false, error: `Tomuhle člověku se neprodává${status.blocked.reason ? ` (${status.blocked.reason})` : ''}. Rozhodlo vedení.` }, 403);
       for (const { product, qty } of items) {
@@ -195,7 +195,7 @@ export function createSales(h) {
         return map.set(key, entry);
       }, new Map()).values()].sort((a, b) => b.total - a.total);
       return h.json({
-        ok: true, from, to, canConfigure: h.isSuperAdmin(session), settings,
+        ok: true, from, to, canConfigure: h.isAdmin(session), settings,
         totals: { total: valid.reduce((s, r) => s + r.total, 0), qty: valid.reduce((s, r) => s + r.qty, 0), sales: valid.length, cancelled: (rows || []).length - valid.length },
         byDay: group((row) => row.sold_on, (row) => row.sold_on).sort((a, b) => a.key.localeCompare(b.key)),
         byProduct: group((row) => row.product_id, (row) => row.product_name),
@@ -225,7 +225,7 @@ export function createSales(h) {
       return h.json({ ok: true });
     }
     if (path === '/api/admin/sales/settings' && method === 'POST') {
-      if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Ceny, limity a kdo prodává nastavuje super admin.' }, 403);
+      if (!h.isAdmin(session)) return h.json({ ok: false, error: 'Ceny, limity a kdo prodává nastavuje vedení (admin).' }, 403);
       const products = (Array.isArray(input.products) ? input.products : []).slice(0, 20).map((p, i) => ({
         id: /^[a-z0-9-]{2,40}$/.test(String(p?.id || '')) ? String(p.id) : `product-${Date.now().toString(36)}-${i}`,
         name: line(p?.name, 60), price: Math.max(0, Math.round(Number(p?.price) || 0)), limit: Math.max(0, Math.round(Number(p?.limit) || 0)), active: p?.active !== false,

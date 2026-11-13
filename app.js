@@ -8537,7 +8537,7 @@
     const body = $('#salesBody');
     let data;
     try { data = await fetchJson('/api/sales'); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
-    if (!data.canSell) { body.innerHTML = '<div class="empty-card">Prodávat smí jen určení zaměstnanci – nastavuje super admin ve Správě → Prodeje.</div>'; return; }
+    if (!data.canSell) { body.innerHTML = '<div class="empty-card">Prodávat smí jen určení zaměstnanci – nastavuje vedení ve Správě → Prodeje.</div>'; return; }
     const reload = () => renderSales();
     let status = null; // what the buyer bought today
     let buyers = [];
@@ -8689,7 +8689,7 @@
     }
 
     if (tab === 'settings') {
-      if (!data.canConfigure) { list.innerHTML = '<div class="empty-card">Ceny, limity a kdo smí prodávat nastavuje super admin.</div>'; return; }
+      if (!data.canConfigure) { list.innerHTML = '<div class="empty-card">Ceny, limity a kdo smí prodávat nastavuje vedení (admin).</div>'; return; }
       const s = data.settings;
       let products = s.products.map((p) => ({ ...p }));
       const draw = () => {
@@ -12420,7 +12420,7 @@
     { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období a automaticky ukončené služby ke schválení. Prémie za službu se počítají v sekci Prémie.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co, výpočet prémií za období (za odsloužený čas i za lékařské zprávy) a sazby. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.', tabs: [['list', 'Seznam prémií'], ['calc', 'Výpočet za období'], ['check', 'Kontrola zápisů'], ['rates', 'Sazby', 'super']] },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
-    { key: 'sales', label: 'Prodeje', desc: 'Prodej léků na bolest a bandáží: tržby, kdo co prodal a kdo nejvíc kupuje, komu se neprodává, a nastavení cen, denních limitů a toho, kdo smí prodávat.', tabs: [['overview', 'Přehled'], ['blocks', 'Zákazy prodeje'], ['settings', 'Nastavení', 'super']] },
+    { key: 'sales', label: 'Prodeje', desc: 'Prodej léků na bolest a bandáží: tržby, kdo co prodal a kdo nejvíc kupuje, komu se neprodává, a nastavení cen, denních limitů a toho, kdo smí prodávat.', tabs: [['overview', 'Přehled'], ['blocks', 'Zákazy prodeje'], ['settings', 'Nastavení']] },
     { key: 'payouts', label: 'Výplaty', desc: 'Co dlužíme zaměstnancům – prémie i proplacené náklady každého na jednom místě. Odkliknutím se výplata zapíše do Prémií, Nákladů zaměstnanců i Financí a zaměstnanec dostane zprávu.', tabs: [['open', 'K vyplacení'], ['history', 'Vyplaceno']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['workshops', 'Autoservisy'], ['kinds', 'Kategorie', 'super']] },
     { key: 'agencytreatments', label: 'Ošetření složek', desc: 'Ošetření policie, vlády a dalších složek zapsaná z kalkulačky v Ceníku. Složka neplatí nic, vláda proplácí materiál (procento z ceny).', tabs: [['list', 'Přehled'], ['settings', 'Složky a procento']] },

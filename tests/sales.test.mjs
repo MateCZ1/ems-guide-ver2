@@ -20,7 +20,8 @@ test('prodej: cena a limit od super admina, limit napříč prodávajícími a z
   const unpriced = await call(ctx, emt, 'POST', '/api/sales', { buyerName: 'John Smith', buyerBirth: '1990-04-02', items: [{ productId: 'painkillers', qty: 1 }] });
   assert.equal(unpriced.status, 400);
   assert.match(unpriced.body.error, /nemá nastavenou cenu/);
-  assert.equal((await call(ctx, admin, 'POST', '/api/admin/sales/settings', settings())).status, 403, 'nastavení jen super admin');
+  assert.equal((await call(ctx, emt, 'POST', '/api/admin/sales/settings', settings())).status, 403, 'nastavení jen vedení');
+  assert.equal((await call(ctx, admin, 'POST', '/api/admin/sales/settings', settings())).status, 200, 'admin smí nastavit ceny');
   assert.equal((await call(ctx, boss, 'POST', '/api/admin/sales/settings', settings())).status, 200);
 
   assert.equal((await call(ctx, emt, 'POST', '/api/sales', { buyerName: 'John Smith', buyerBirth: '', items: [{ productId: 'painkillers', qty: 1 }] })).status, 400, 'datum narození je povinné');
