@@ -140,3 +140,21 @@ test('číslo záznamu: i po víc smazaných navazuje na nejvyšší', async () 
   const next = await call(ctx, admin, 'POST', '/api/medical-records', surgery());
   assert.match(next.body.number, /-010$/);
 });
+
+test('lékařská zpráva: opakovaný pacient – našeptávač vrátí dřívější pacienty s alergiemi a medikací z nejnovějšího záznamu', async () => {
+  const ctx = makeEnv();
+  ctx.db.prepare("DELETE FROM roster_positions WHERE id LIKE 'pos-%'").run();
+  const admin = await login(ctx, '100', ADMIN);
+  const reader = await login(ctx, '2', READER);
+  const older = surgery({ patientSex: 'žena', fields: { ...surgery().fields, allergy: 'Penicilin', chronicMeds: 'Metformin 500 mg', personal: 'Diabetes 2. typu' } });
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', older)).status, 200);
+  // a newer visit without the history filled in: the older values still come back
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', surgery({ patientName: 'john  smith', patientBirth: '' }))).status, 200);
+  assert.equal((await call(ctx, admin, 'POST', '/api/medical-records', surgery({ patientName: 'Jane Doe' }))).status, 200);
+  const found = (await call(ctx, admin, 'GET', '/api/medical-records/patients?q=smi')).body.patients;
+  assert.equal(found.length, 1, 'stejné jméno = jeden pacient');
+  assert.deepEqual({ count: found[0].count, birth: found[0].birth, sex: found[0].sex, allergy: found[0].allergy, meds: found[0].chronicMeds, personal: found[0].personal },
+    { count: 2, birth: '1990-04-02', sex: 'žena', allergy: 'Penicilin', meds: 'Metformin 500 mg', personal: 'Diabetes 2. typu' });
+  assert.deepEqual((await call(ctx, admin, 'GET', '/api/medical-records/patients?q=j')).body.patients, [], 'aspoň 2 znaky');
+  assert.equal((await call(ctx, reader, 'GET', '/api/medical-records/patients?q=smi')).status, 403, 'jen kdo vystavuje');
+});

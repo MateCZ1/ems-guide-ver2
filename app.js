@@ -8116,6 +8116,11 @@
       // a new medical report starts as treated without an operation
       const treatment = k.sections.flatMap((section) => section.fields).find((field) => field.key === 'treatment');
       if (treatment && !d.fields.treatment) { d.fields.treatment = treatment.options[0]; autoDefaults.treatment = treatment.options[0]; }
+      // …and the time of the examination is now (changed only when the record is written later)
+      if (!existing && k.header.some((field) => field.key === 'examAt') && !d.fields.examAt) {
+        const now = new Date();
+        d.fields.examAt = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      }
       const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
       $('#mrFields').innerHTML = `
         ${k.header.length ? `<fieldset><legend>${escapeHtml(k.label)} — hlavička</legend><div class="mr-field-grid">${k.header.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>` : ''}
@@ -8129,11 +8134,12 @@
           <fieldset><legend>Záznam a pacient</legend>
             <div class="mr-field-grid">
               <label class="mr-f wide"><span class="mr-flabel">Druh záznamu</span><select id="mrKindSel">${data.kinds.filter((k) => !k.legacy || k.key === d.kind).map((k) => `<option value="${k.key}"${k.key === d.kind ? ' selected' : ''}>${escapeHtml(k.label)}${k.legacy ? ' (starší druh)' : ''}</option>`).join('')}</select></label>
-              <label class="mr-f"><span class="mr-flabel">Jméno a příjmení pacienta <span class="mr-req">*</span></span><input id="mrPatient" value="${escapeHtml(d.patientName || '')}" maxlength="80" placeholder="např. John Smith"></label>
+              <label class="mr-f mr-patient"><span class="mr-flabel">Jméno a příjmení pacienta <span class="mr-req">*</span></span><input id="mrPatient" value="${escapeHtml(d.patientName || '')}" maxlength="80" placeholder="např. John Smith" autocomplete="off"><div class="mr-suggest" id="mrPatientHits" role="listbox" hidden></div></label>
               <label class="mr-f"><span class="mr-flabel">Datum narození</span><input type="date" id="mrBirth" value="${escapeHtml(d.patientBirth || '')}"></label>
               <label class="mr-f"><span class="mr-flabel">Pohlaví <span class="optional">(jen pro tvary slov v textu)</span></span><select id="mrSex"><option value="muž">muž</option><option value="žena"${(d.patientSex || d.fields._sex) === 'žena' ? ' selected' : ''}>žena</option></select></label>
               <label class="mr-f wide"><span class="mr-flabel">Oddělení</span><select id="mrDept"><option value="">Emergency Medicine (bez oddělení)</option>${data.departments.map((dep) => `<option value="${escapeHtml(dep.id)}"${dep.id === d.departmentId ? ' selected' : ''}>${escapeHtml(dep.name)}</option>`).join('')}</select></label>
             </div>
+            <p class="mr-patient-note" id="mrPatientNote" hidden></p>
           </fieldset>
           <fieldset><legend>Zúčastnění lékaři <small>(další lékaři u zákroku – nepovinné)</small></legend>
             <div class="mr-team" id="mrTeam"></div>
@@ -8327,6 +8333,61 @@
         } catch { /* keep the last preview */ }
       }, 350);
     };
+    // a returning patient: earlier patients by name; picking one fills what stays the same between
+    // visits (birth date, sex, allergies, chronic medication, personal history) — only empty fields
+    let patientHits = [];
+    const fullDay = (ymd) => { const [y, m, day] = String(ymd || '').slice(0, 10).split('-'); return y ? `${Number(day)}. ${Number(m)}. ${y}` : ''; };
+    let patientTimer = null;
+    const patientInput = $('#mrPatient');
+    const hitsBox = $('#mrPatientHits');
+    const hideHits = () => { hitsBox.hidden = true; };
+    const fillPatient = (person) => {
+      patientInput.value = person.name;
+      if (!$('#mrBirth').value && person.birth) $('#mrBirth').value = person.birth;
+      if (person.sex) $('#mrSex').value = person.sex;
+      const filled = [];
+      for (const [key, label] of [['allergy', 'alergie'], ['chronicMeds', 'chronická medikace'], ['personal', 'osobní anamnéza']]) {
+        if (!person[key]) continue;
+        const input = $(`#mrFields [data-mr-field="${key}"] input, #mrFields [data-mr-field="${key}"] textarea`);
+        if (input && !input.value.trim()) { input.value = person[key]; filled.push(label); }
+        if (!d.fields[key]) d.fields[key] = person[key];
+      }
+      const note = $('#mrPatientNote');
+      note.hidden = false;
+      note.innerHTML = `Pacient už má ${czechCount(person.count, 'záznam', 'záznamy', 'záznamů')}, poslední <a href="#records/${encodeURIComponent(person.lastId)}" target="_blank" rel="noopener">${escapeHtml(person.lastNumber)}</a> z ${escapeHtml(fullDay(person.lastAt))}.${filled.length ? ` Doplněno z předchozích záznamů: ${escapeHtml(filled.join(', '))} — zkontroluj, jestli se nic nezměnilo.` : ''}`;
+      hideHits();
+      preview();
+    };
+    const drawHits = () => {
+      hitsBox.hidden = !patientHits.length;
+      hitsBox.innerHTML = patientHits.map((person, i) => `<button type="button" role="option" data-patient-hit="${i}"><b>${escapeHtml(person.name)}</b><small>${person.birth ? `nar. ${escapeHtml(fullDay(person.birth))} · ` : ''}${czechCount(person.count, 'záznam', 'záznamy', 'záznamů')}, poslední ${escapeHtml(fullDay(person.lastAt))}${person.allergy ? ` · alergie: ${escapeHtml(person.allergy)}` : ''}</small></button>`).join('');
+    };
+    patientInput.addEventListener('input', () => {
+      clearTimeout(patientTimer);
+      $('#mrPatientNote').hidden = true;
+      const q = patientInput.value.trim();
+      if (q.length < 2 || existing) { patientHits = []; drawHits(); return; }
+      patientTimer = setTimeout(async () => {
+        try { patientHits = (await fetchJson(`/api/medical-records/patients?q=${encodeURIComponent(q)}`)).patients || []; } catch { patientHits = []; }
+        if (patientInput.value.trim() === q) drawHits();
+      }, 250);
+    });
+    patientInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') hideHits();
+      if (event.key === 'Enter' && !hitsBox.hidden && patientHits[0]) { event.preventDefault(); fillPatient(patientHits[0]); }
+      if (event.key === 'ArrowDown' && !hitsBox.hidden) { event.preventDefault(); $('[data-patient-hit]', hitsBox)?.focus(); }
+    });
+    hitsBox.addEventListener('mousedown', (event) => event.preventDefault()); // keep the input focused while picking
+    hitsBox.addEventListener('click', (event) => { const hit = event.target.closest('[data-patient-hit]'); if (hit) fillPatient(patientHits[Number(hit.dataset.patientHit)]); });
+    hitsBox.addEventListener('keydown', (event) => {
+      const hit = event.target.closest('[data-patient-hit]');
+      if (!hit) return;
+      if (event.key === 'ArrowDown') { event.preventDefault(); (hit.nextElementSibling || hit).focus(); }
+      if (event.key === 'ArrowUp') { event.preventDefault(); (hit.previousElementSibling || patientInput).focus(); }
+      if (event.key === 'Escape') { hideHits(); patientInput.focus(); }
+    });
+    patientInput.addEventListener('blur', () => setTimeout(() => { if (!hitsBox.contains(document.activeElement)) hideHits(); }, 150));
+
     // the dynamic bits: medication rows, MKN-10 search and manual diagnoses
     const form = $('#mrForm');
     form.addEventListener('click', (event) => {

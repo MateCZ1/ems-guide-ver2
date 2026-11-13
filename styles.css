@@ -4349,3 +4349,12 @@ details.cost-person > summary span { margin-left: auto; }
 .reset-card #resetGo { background: #e5484d; color: #fff; border-color: #e5484d; }
 .reset-card #resetGo:disabled { opacity: .5; }
 @media (max-width: 560px) { .reset-group, .reset-progress { grid-template-columns: 1fr; } .reset-progress small { text-align: left; } }
+
+/* Lékařská zpráva: opakovaný pacient */
+.mr-patient { position: relative; }
+.mr-suggest { position: absolute; left: 0; right: 0; top: 100%; z-index: 30; margin-top: 4px; display: grid; max-height: 280px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-solid, var(--bg, #fff)); box-shadow: 0 12px 30px rgba(0, 0, 0, .25); }
+.mr-suggest button { display: grid; gap: 2px; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.mr-suggest button:last-child { border-bottom: 0; }
+.mr-suggest button:hover, .mr-suggest button:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: none; }
+.mr-suggest small { color: var(--muted); font-size: 12px; }
+.mr-patient-note { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: 13px; }

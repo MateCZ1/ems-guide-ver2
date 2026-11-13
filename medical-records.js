@@ -507,6 +507,29 @@ export function createMedicalRecords(h) {
         rule: { minPositionId: rule.min?.id || '', minPositionName: rule.min?.name || '', positions: h.isSuperAdmin(session) ? rule.positions.map((p) => ({ id: p.id, name: p.name })) : [] },
       });
     }
+    // a returning patient: earlier patients matching the typed name, each with what stays the same
+    // between visits (birth date, sex, allergies, chronic medication, personal history) taken from
+    // the newest record that has it
+    if (path === '/api/medical-records/patients' && method === 'GET') {
+      if (!(await canIssue(env, session))) return h.json({ ok: false, error: 'Lékařské záznamy vystavují lékaři.' }, 403);
+      const q = line(url.searchParams.get('q'), 80);
+      if (q.length < 2) return h.json({ ok: true, patients: [] });
+      const { results } = await env.DB.prepare(`SELECT id, number, patient_name, patient_birth, fields_json, created_at FROM medical_records
+        WHERE cancelled_at IS NULL AND patient_name LIKE ?1 ORDER BY created_at DESC LIMIT 80`).bind(`%${q}%`).all();
+      const people = new Map();
+      for (const row of results || []) {
+        const key = row.patient_name.trim().toLowerCase().replace(/\s+/g, ' ');
+        let fields = {};
+        try { fields = JSON.parse(row.fields_json || '{}'); } catch { fields = {}; }
+        if (!people.has(key)) people.set(key, { name: row.patient_name.trim(), birth: '', sex: '', allergy: '', chronicMeds: '', personal: '', count: 0, lastAt: row.created_at, lastNumber: row.number, lastId: row.id });
+        const person = people.get(key);
+        person.count += 1;
+        if (!person.birth && row.patient_birth) person.birth = row.patient_birth;
+        if (!person.sex && fields._sex) person.sex = fields._sex;
+        for (const field of ['allergy', 'chronicMeds', 'personal']) if (!person[field] && typeof fields[field] === 'string' && fields[field].trim()) person[field] = fields[field].trim();
+      }
+      return h.json({ ok: true, patients: [...people.values()].slice(0, 8) });
+    }
     if (path === '/api/medical-records/settings' && method === 'POST') {
       if (!h.isSuperAdmin(session)) return h.json({ ok: false, error: 'Nastavuje jen super admin.' }, 403);
       const positions = await h.loadRosterPositions(env);
