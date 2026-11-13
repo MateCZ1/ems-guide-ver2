@@ -2425,6 +2425,7 @@
     else if (type === 'calls') renderCalls(arg);
     else if (type === 'records') renderMedicalRecords(arg);
     else if (type === 'runs') renderCallReports(arg);
+    else if (type === 'sales') renderSales();
     else if (type === 'patients') renderPatients(arg);
     else if (type === 'inbox') renderInbox(arg);
     else if (type === 'msu') renderMsu();
@@ -8523,6 +8524,238 @@
     return data;
   }
 
+  // ---------- Prodej léků na bolest a bandáží (sales.js) ----------
+  const salesMoney = (amount) => `${Number(amount || 0).toLocaleString('cs-CZ')} $`;
+  const salesDay = (ymd) => { const [y, m, day] = String(ymd || '').slice(0, 10).split('-'); return y ? `${Number(day)}. ${Number(m)}. ${y}` : ''; };
+  const salesTime = (iso) => new Date(iso).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+
+  async function renderSales() {
+    document.title = 'Prodej · EMS Internal System';
+    const view = $('#specialView');
+    view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Zápisy</div><h1>Prodej</h1><p>Zápis každého prodeje léků na bolest a bandáží. Kupující se zapisuje jménem a datem narození – web hlídá, kolik si smí za den koupit, a to u všech prodávajících dohromady.</p><p class="special-note">Limit se nuluje o půlnoci. Tržba se sama zapisuje do Financí.</p></header>
+      <div id="salesBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
+    const body = $('#salesBody');
+    let data;
+    try { data = await fetchJson('/api/sales'); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    if (!data.canSell) { body.innerHTML = '<div class="empty-card">Prodávat smí jen určení zaměstnanci – nastavuje super admin ve Správě → Prodeje.</div>'; return; }
+    const reload = () => renderSales();
+    let status = null; // what the buyer bought today
+    let buyers = [];
+    let timer = null;
+    body.innerHTML = `
+      <form class="ct-form sales-form" id="salesForm" onsubmit="return false">
+        <fieldset><legend>Kupující</legend>
+          <div class="mr-field-grid">
+            <label class="mr-f mr-patient"><span class="mr-flabel">Jméno a příjmení <span class="mr-req">*</span></span><input id="saleName" maxlength="80" autocomplete="off" placeholder="např. John Smith"><div class="mr-suggest" id="saleHits" role="listbox" hidden></div></label>
+            <label class="mr-f"><span class="mr-flabel">Datum narození <span class="mr-req">*</span></span><input type="date" id="saleBirth" max="${escapeHtml(data.today)}"></label>
+          </div>
+          <p class="sales-status" id="saleStatus" hidden></p>
+        </fieldset>
+        <fieldset><legend>Co kupuje</legend>
+          ${data.products.length ? `<div class="sales-products">${data.products.map((p) => `<div class="sales-product" data-product="${escapeHtml(p.id)}">
+            <div><b>${escapeHtml(p.name)}</b><small>${p.price ? salesMoney(p.price) : '<span class="cost-reject">cena není nastavená</span>'} za kus · ${p.limit ? `max ${p.limit} ks na osobu za den` : 'bez denního limitu'}</small><small class="sales-left" data-left></small></div>
+            <div class="sales-qty"><button type="button" class="btn ghost small" data-step="-1" aria-label="Méně">−</button><input type="number" min="0" step="1" value="0" inputmode="numeric" aria-label="Počet ${escapeHtml(p.name)}"><button type="button" class="btn ghost small" data-step="1" aria-label="Více">+</button></div>
+          </div>`).join('')}</div>` : '<p class="exp-muted">Nic se teď neprodává.</p>'}
+          <div class="sales-total"><span>Celkem</span><b id="saleTotal">0 $</b></div>
+        </fieldset>
+        <p class="content-editor-error" id="saleError" role="alert" hidden></p>
+        <div class="ct-actions"><button type="button" class="btn primary" id="saleSave">Zapsat prodej</button></div>
+      </form>
+      <section class="sales-mine"><h2>Moje dnešní prodeje</h2>
+        ${data.mine.length ? `<div class="cost-list">${data.mine.map((sale) => `<div class="cost-row${sale.cancelledAt ? ' sales-cancelled' : ''}">
+          <span class="cost-main"><b>${escapeHtml(sale.buyerName)} – ${sale.qty}× ${escapeHtml(sale.productName)}</b><small>${escapeHtml(salesTime(sale.createdAt))} · nar. ${escapeHtml(salesDay(sale.buyerBirth))}${sale.cancelledAt ? ` · zrušeno${sale.cancelReason ? `: ${escapeHtml(sale.cancelReason)}` : ''}` : ''}</small></span>
+          <b class="cost-amount">${salesMoney(sale.total)}</b>
+          ${sale.canCancel ? `<button type="button" class="btn ghost small" data-sale-cancel="${escapeHtml(sale.id)}">Storno</button>` : '<span></span>'}
+        </div>`).join('')}</div><p class="exp-muted">Storno jde do ${data.cancelMinutes} minut od prodeje, později jen vedení.</p>` : '<div class="empty-card">Dnes jsi zatím nic neprodal/a.</div>'}
+      </section>`;
+    const nameInput = $('#saleName');
+    const birthInput = $('#saleBirth');
+    const qtyOf = (card) => Math.max(0, Math.round(Number($('input', card).value) || 0));
+    const draw = () => {
+      let total = 0;
+      $$('[data-product]', body).forEach((card) => {
+        const product = data.products.find((p) => p.id === card.dataset.product);
+        const qty = qtyOf(card);
+        total += qty * (product.price || 0);
+        const left = card.querySelector('[data-left]');
+        const already = status?.bought?.[product.id] || 0;
+        if (status && product.limit) {
+          const remaining = Math.max(0, product.limit - already);
+          left.textContent = `Dnes už koupil/a ${already}, smí ještě ${remaining}.`;
+          left.classList.toggle('bad', qty > remaining);
+        } else left.textContent = status && already ? `Dnes už koupil/a ${already}.` : '';
+      });
+      $('#saleTotal').textContent = salesMoney(total);
+      const box = $('#saleStatus');
+      if (status?.blocked) { box.hidden = false; box.className = 'sales-status bad'; box.textContent = `⛔ Tomuhle člověku se neprodává${status.blocked.reason ? ` – ${status.blocked.reason}` : ''} (rozhodlo vedení).`; }
+      else if (status) { box.hidden = false; box.className = 'sales-status'; box.textContent = Object.values(status.bought || {}).some(Boolean) ? 'Kupující už dnes něco koupil – zbývající limit je u produktů.' : 'Kupující dnes ještě nic nekoupil.'; }
+      else box.hidden = true;
+      $('#saleSave').disabled = Boolean(status?.blocked);
+    };
+    const lookup = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const name = nameInput.value.trim();
+        const birth = birthInput.value;
+        if (name.length < 2) { buyers = []; status = null; drawHits(); draw(); return; }
+        try {
+          const result = await fetchJson(`/api/sales/buyer?name=${encodeURIComponent(name)}&birth=${encodeURIComponent(birth)}`);
+          buyers = result.buyers || [];
+          status = result.today;
+        } catch { buyers = []; status = null; }
+        if (document.activeElement === nameInput) drawHits();
+        draw();
+      }, 250);
+    };
+    const hits = $('#saleHits');
+    const drawHits = () => {
+      const typed = nameInput.value.trim().toLowerCase();
+      const shown = buyers.filter((b) => !(b.name.toLowerCase() === typed && b.birth === birthInput.value));
+      hits.hidden = !shown.length;
+      hits.innerHTML = shown.map((b) => `<button type="button" role="option" data-buyer-name="${escapeHtml(b.name)}" data-buyer-birth="${escapeHtml(b.birth)}"><b>${escapeHtml(b.name)}</b><small>nar. ${escapeHtml(salesDay(b.birth))} · ${czechCount(b.count, 'nákup', 'nákupy', 'nákupů')}, naposledy ${escapeHtml(salesDay(b.lastAt))}</small></button>`).join('');
+    };
+    hits.addEventListener('mousedown', (event) => event.preventDefault());
+    hits.addEventListener('click', (event) => {
+      const hit = event.target.closest('[data-buyer-name]');
+      if (!hit) return;
+      nameInput.value = hit.dataset.buyerName;
+      birthInput.value = hit.dataset.buyerBirth;
+      hits.hidden = true;
+      lookup();
+    });
+    nameInput.addEventListener('input', lookup);
+    nameInput.addEventListener('blur', () => setTimeout(() => { hits.hidden = true; }, 150));
+    nameInput.addEventListener('keydown', (event) => { if (event.key === 'Escape') hits.hidden = true; });
+    birthInput.addEventListener('change', lookup);
+    body.addEventListener('click', (event) => {
+      const step = event.target.closest('[data-step]');
+      if (step) { const input = $('input', step.closest('.sales-qty')); input.value = Math.max(0, (Number(input.value) || 0) + Number(step.dataset.step)); draw(); }
+    });
+    body.addEventListener('input', (event) => { if (event.target.closest('.sales-qty')) draw(); });
+    $('#saleSave').onclick = async (event) => {
+      const button = event.currentTarget;
+      const error = $('#saleError');
+      error.hidden = true;
+      const items = $$('[data-product]', body).map((card) => ({ productId: card.dataset.product, qty: qtyOf(card) })).filter((item) => item.qty > 0);
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/sales', { buyerName: nameInput.value, buyerBirth: birthInput.value, items });
+        showToast(`Prodej zapsán – ${salesMoney(result.total)}.`);
+        reload();
+      } catch (err) { error.textContent = err.message; error.hidden = false; button.disabled = false; }
+    };
+    $$('[data-sale-cancel]', body).forEach((button) => button.onclick = async () => {
+      const reason = prompt('Proč prodej rušíš? (např. překlep)');
+      if (reason === null) return;
+      try { await postJson('/api/sales/cancel', { id: button.dataset.saleCancel, reason }); showToast('Prodej zrušen.'); reload(); } catch (err) { alert(err.message); }
+    });
+    draw();
+  }
+
+  // Správa → Peníze → Prodeje: přehled, zákazy prodeje, nastavení (ceny, limity, kdo prodává)
+  const salesAdminRange = { from: '', to: '' };
+  async function renderSalesAdmin(section) {
+    const list = $('#adminList');
+    const tab = adminSubTab(section);
+    const query = salesAdminRange.from ? `?from=${encodeURIComponent(salesAdminRange.from)}&to=${encodeURIComponent(salesAdminRange.to)}` : '';
+    let data;
+    try { data = await fetchJson(`/api/admin/sales${query}`); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const reload = () => renderSalesAdmin(section);
+
+    if (tab === 'blocks') {
+      list.innerHTML = `<p class="exp-muted">Komu se neprodává (např. kvůli zneužívání). Při zápisu prodeje se prodávajícímu ukáže upozornění a prodej nepůjde uložit. Bez data narození platí pro všechny se stejným jménem.</p>
+        <form class="exp-form-grid" id="blockForm" onsubmit="return false">
+          <label>Jméno a příjmení<input id="blockName" maxlength="80"></label>
+          <label>Datum narození <small>(nepovinné)</small><input type="date" id="blockBirth"></label>
+          <label class="wide">Důvod<input id="blockReason" maxlength="300" placeholder="uvidí ho prodávající"></label>
+          <div class="exp-form-actions"><button type="button" class="btn primary small" id="blockAdd">Zakázat prodej</button></div>
+        </form>
+        ${data.blocks.length ? `<div class="cost-list">${data.blocks.map((b) => `<div class="cost-row"><span class="cost-main"><b>${escapeHtml(b.buyerName)}${b.buyerBirth ? ` <small>nar. ${escapeHtml(salesDay(b.buyerBirth))}</small>` : ''}</b><small>${escapeHtml(b.reason || 'bez důvodu')} · ${escapeHtml(b.createdBy)} ${escapeHtml(salesDay(b.createdAt))}</small></span><span></span><button type="button" class="btn ghost small" data-unblock="${escapeHtml(b.id)}">Zrušit zákaz</button></div>`).join('')}</div>` : '<div class="empty-card">Nikdo nemá zakázaný nákup.</div>'}`;
+      $('#blockAdd', list).onclick = async () => {
+        try { await postJson('/api/admin/sales/blocks', { buyerName: $('#blockName').value, buyerBirth: $('#blockBirth').value, reason: $('#blockReason').value }); showToast('Zákaz uložen.'); reload(); } catch (err) { alert(err.message); }
+      };
+      $$('[data-unblock]', list).forEach((button) => button.onclick = async () => {
+        try { await postJson('/api/admin/sales/blocks', { id: button.dataset.unblock }, 'DELETE'); showToast('Zákaz zrušen.'); reload(); } catch (err) { alert(err.message); }
+      });
+      return;
+    }
+
+    if (tab === 'settings') {
+      if (!data.canConfigure) { list.innerHTML = '<div class="empty-card">Ceny, limity a kdo smí prodávat nastavuje super admin.</div>'; return; }
+      const s = data.settings;
+      let products = s.products.map((p) => ({ ...p }));
+      const draw = () => {
+        list.innerHTML = `<section class="settings-card"><h2>Produkty</h2>
+          <p class="exp-muted">Cena za kus a kolik kusů smí jeden člověk koupit za den (0 = bez limitu). Produkt, který se neprodává, se v prodeji nenabízí; starší prodeje zůstávají.</p>
+          <div class="sales-set">${products.map((p, i) => `<div class="sales-set-row" data-i="${i}">
+            <input data-k="name" value="${escapeHtml(p.name)}" maxlength="60" aria-label="Název">
+            <label>Cena ($)<input type="number" data-k="price" min="0" step="1" value="${p.price}"></label>
+            <label>Max ks / den<input type="number" data-k="limit" min="0" step="1" value="${p.limit}"></label>
+            <label class="pw-check"><input type="checkbox" data-k="active"${p.active ? ' checked' : ''}> Prodává se</label>
+          </div>`).join('')}</div>
+          <div class="ct-actions"><button type="button" class="btn ghost small" id="prodAdd">+ Přidat produkt</button></div></section>
+          <section class="settings-card"><h2>Kdo smí prodávat</h2>
+            <label class="pw-check"><input type="checkbox" id="accEveryone"${s.access.everyone ? ' checked' : ''}> Všichni zaměstnanci</label>
+            <div id="accRules"${s.access.everyone ? ' hidden' : ''}>
+              <p class="exp-muted">Stačí splnit jedno z pravidel. Super admin smí vždy.</p>
+              <label>Hodnost od <select id="accMinPos"><option value="">— nikdo podle hodnosti —</option>${data.positions.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === s.access.minPositionId ? ' selected' : ''}>${escapeHtml(p.name)} a výš</option>`).join('')}</select></label>
+              <details><summary>Oddělení (${s.access.departments.length})</summary><div class="als-checks">${data.departments.map((d) => `<label class="pw-check"><input type="checkbox" value="${escapeHtml(d.id)}" data-acc-dept${s.access.departments.includes(d.id) ? ' checked' : ''}> ${escapeHtml(d.name)}</label>`).join('')}</div></details>
+              <details><summary>Konkrétní lidé (${s.access.people.length})</summary><div class="als-checks">${data.people.map((p) => `<label class="pw-check"><input type="checkbox" value="${escapeHtml(p.id)}" data-acc-person${s.access.people.includes(p.id) ? ' checked' : ''}> ${escapeHtml(p.label)}</label>`).join('')}</div></details>
+            </div>
+          </section>
+          <div class="ct-actions"><button type="button" class="btn primary" id="salesSave">Uložit nastavení</button></div>`;
+        $$('[data-i]', list).forEach((row) => $$('[data-k]', row).forEach((input) => input.oninput = input.onchange = () => {
+          const p = products[Number(row.dataset.i)];
+          p[input.dataset.k] = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
+        }));
+        $('#prodAdd', list).onclick = () => { products.push({ id: '', name: '', price: 0, limit: 0, active: true }); draw(); };
+        $('#accEveryone', list).onchange = (event) => { $('#accRules', list).hidden = event.target.checked; };
+        $('#salesSave', list).onclick = async () => {
+          try {
+            await postJson('/api/admin/sales/settings', { products, access: { everyone: $('#accEveryone').checked, minPositionId: $('#accMinPos').value, departments: $$('[data-acc-dept]:checked', list).map((x) => x.value), people: $$('[data-acc-person]:checked', list).map((x) => x.value) } });
+            showToast('Nastavení prodeje uloženo.');
+            reload();
+          } catch (err) { alert(err.message); }
+        };
+      };
+      draw();
+      return;
+    }
+
+    // přehled
+    const t = data.totals;
+    const table = (title, rows, head) => `<section class="exp-card"><h3>${title}</h3>${rows.length ? `<table class="duty-table"><thead><tr><th>${head}</th><th>Kusů</th><th>Prodejů</th><th>Tržba</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td>${r.qty}</td><td>${r.sales}</td><td>${salesMoney(r.total)}</td></tr>`).join('')}</tbody></table>` : '<p class="exp-muted">Nic.</p>'}</section>`;
+    list.innerHTML = `
+      <form class="exp-form-grid sales-range" id="salesRange" onsubmit="return false">
+        <label>Od<input type="date" id="salesFrom" value="${escapeHtml(data.from)}"></label>
+        <label>Do<input type="date" id="salesTo" value="${escapeHtml(data.to)}"></label>
+        <div class="exp-form-actions"><button type="submit" class="btn small">Zobrazit</button></div>
+      </form>
+      <div class="pay-summary">
+        <span><small>Tržba</small><b>${salesMoney(t.total)}</b><small>${salesDay(data.from)} – ${salesDay(data.to)}</small></span>
+        <span><small>Prodáno kusů</small><b>${t.qty}</b><small>${czechCount(t.sales, 'prodej', 'prodeje', 'prodejů')}${t.cancelled ? `, ${t.cancelled} zrušených` : ''}</small></span>
+      </div>
+      ${data.settings.products.some((p) => p.active && !p.price) ? '<p class="leave-banner warn">⚠ Některý produkt nemá nastavenou cenu – dokud ji super admin nenastaví (karta Nastavení), nejde ho prodat.</p>' : ''}
+      <div class="sales-grid">
+        ${table('Podle produktu', data.byProduct, 'Produkt')}
+        ${table('Podle dne', data.byDay.map((r) => ({ ...r, label: salesDay(r.key) })), 'Den')}
+        ${table('Podle prodávajícího', data.bySeller, 'Prodávající')}
+        ${table('Nejčastější kupující', data.topBuyers, 'Kupující')}
+      </div>
+      <h2 class="cost-heading">Všechny prodeje</h2>
+      ${data.sales.length ? `<div class="cost-list">${data.sales.map((sale) => `<div class="cost-row${sale.cancelledAt ? ' sales-cancelled' : ''}">
+        <span class="cost-main"><b>${escapeHtml(sale.buyerName)} – ${sale.qty}× ${escapeHtml(sale.productName)}</b><small>${escapeHtml(salesDay(sale.soldOn))} ${escapeHtml(salesTime(sale.createdAt))} · nar. ${escapeHtml(salesDay(sale.buyerBirth))} · prodal/a ${escapeHtml(sale.sellerName)}${sale.cancelledAt ? ` · zrušeno (${escapeHtml(sale.cancelledBy)}${sale.cancelReason ? `: ${escapeHtml(sale.cancelReason)}` : ''})` : ''}</small></span>
+        <b class="cost-amount">${salesMoney(sale.total)}</b>
+        ${sale.canCancel ? `<button type="button" class="btn ghost small" data-sale-cancel="${escapeHtml(sale.id)}">Storno</button>` : '<span></span>'}
+      </div>`).join('')}</div>` : '<div class="empty-card">V tomhle období se nic neprodalo.</div>'}`;
+    $('#salesRange', list).onsubmit = () => { salesAdminRange.from = $('#salesFrom').value; salesAdminRange.to = $('#salesTo').value; reload(); return false; };
+    $$('[data-sale-cancel]', list).forEach((button) => button.onclick = async () => {
+      const reason = prompt('Proč prodej rušíš?');
+      if (reason === null) return;
+      try { await postJson('/api/sales/cancel', { id: button.dataset.saleCancel, reason }); showToast('Prodej zrušen.'); reload(); } catch (err) { alert(err.message); }
+    });
+  }
+
   async function renderCallReports(arg) {
     document.title = 'Zápisy výjezdů · EMS Internal System';
     const view = $('#specialView');
@@ -12169,6 +12402,7 @@
     { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období a automaticky ukončené služby ke schválení. Prémie za službu se počítají v sekci Prémie.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co, výpočet prémií za období (za odsloužený čas i za lékařské zprávy) a sazby. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.', tabs: [['list', 'Seznam prémií'], ['calc', 'Výpočet za období'], ['check', 'Kontrola zápisů'], ['rates', 'Sazby', 'super']] },
     { key: 'finance', label: 'Finance nemocnice', desc: 'Příjmy (dotace, platby, dary) i výdaje (prémie, průkazy, faktury) mimo automatickou výplatu. Každou neděli se zapisuje stav kasy.', tabs: [['moves', 'Příjmy a výdaje'], ['cash', 'Kasa a týdenní report']] },
+    { key: 'sales', label: 'Prodeje', desc: 'Prodej léků na bolest a bandáží: tržby, kdo co prodal a kdo nejvíc kupuje, komu se neprodává, a nastavení cen, denních limitů a toho, kdo smí prodávat.', tabs: [['overview', 'Přehled'], ['blocks', 'Zákazy prodeje'], ['settings', 'Nastavení', 'super']] },
     { key: 'payouts', label: 'Výplaty', desc: 'Co dlužíme zaměstnancům – prémie i proplacené náklady každého na jednom místě. Odkliknutím se výplata zapíše do Prémií, Nákladů zaměstnanců i Financí a zaměstnanec dostane zprávu.', tabs: [['open', 'K vyplacení'], ['history', 'Vyplaceno']] },
     { key: 'staffexpenses', label: 'Náklady zaměstnanců', desc: 'Náklady, které zaměstnanci zaplatili ze svého (nebo nemocnice z kasy) a které proplácí vláda. Schválíš je, po proplacení vládou je vyplatíš a výplata se zapíše do Financí.', tabs: [['review', 'Ke schválení'], ['payout', 'K vyplacení'], ['all', 'Všechny'], ['new', 'Zapsat náklad'], ['workshops', 'Autoservisy'], ['kinds', 'Kategorie', 'super']] },
     { key: 'agencytreatments', label: 'Ošetření složek', desc: 'Ošetření policie, vlády a dalších složek zapsaná z kalkulačky v Ceníku. Složka neplatí nic, vláda proplácí materiál (procento z ceny).', tabs: [['list', 'Přehled'], ['settings', 'Složky a procento']] },
@@ -12266,6 +12500,7 @@
       ${link('runs', 'runs', 'clipboard', 'Zápisy výjezdů')}
       ${link('records', 'records', 'stethoscope', 'Lékařské záznamy')}
       ${link('patients', 'patients', 'users', 'Pacienti')}
+      ${state.canSell ? link('sales', 'sales', 'pill', 'Prodej') : ''}
       <div class="nav-heading">Tým</div>
       ${link('calendar', 'calendar', 'calendar', 'Kalendář')}
       ${link('staff', 'staff', 'users', 'Zaměstnanci')}
@@ -12287,7 +12522,7 @@
     ['', [['admin', 'overview', 'gauge'], ['admin', 'approvals', 'checklist'], ['link', 'monitor', 'layers', 'Monitor']]],
     ['Lidé', [['admin', 'staffdash', 'gauge'], ['admin', 'leaves', 'clock'], ['admin', 'activitycheck', 'users'], ['admin', 'departments', 'folder'], ['admin', 'staffphotos', 'user']]],
     ['Služba', [['admin', 'duty', 'clock'], ['admin', 'msu', 'gauge'], ['admin', 'bonuses', 'star']]],
-    ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'payouts', 'wallet'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
+    ['Peníze', [['admin', 'finance', 'dollar'], ['admin', 'payouts', 'wallet'], ['admin', 'sales', 'pill'], ['admin', 'staffexpenses', 'receipt'], ['admin', 'agencytreatments', 'pill'], ['admin', 'govsettlements', 'scale']]],
     ['Dokumenty a web', [['admin', 'contracts', 'note'], ['admin', 'certificates', 'award'], ['admin', 'web', 'globe']]],
     ['Výuka', [['admin', 'tests', 'clipboard'], ['admin', 'questions', 'help'], ['admin', 'scenarios', 'compass'], ['admin', 'reports', 'bell'], ['admin', 'stats', 'gauge']]],
     ['Nastavení', [['settings', 'provoz', 'sliders'], ['settings', 'pricing', 'receipt'], ['settings', 'notifications', 'megaphone'], ['settings', 'security', 'lock'], ['settings', 'backups', 'layers'], ['settings', 'guide', 'book']]],
@@ -12992,6 +13227,7 @@
     else if (state.adminTab === 'staffphotos') await renderStaffPhotosAdmin();
     else if (state.adminTab === 'staffexpenses') await renderStaffExpensesAdmin(section);
     else if (state.adminTab === 'payouts') await renderPayoutsAdmin(section);
+    else if (state.adminTab === 'sales') await renderSalesAdmin(section);
     else if (state.adminTab === 'agencytreatments') await renderAgencyTreatmentsAdmin(section);
     else if (state.adminTab === 'govsettlements') await renderGovSettlementsAdmin(section);
     else if (state.adminTab === 'pricing') await renderPricingAdmin();
@@ -18627,6 +18863,7 @@
         tile('records', 'Zápisy tento týden', dashCount(records[last]), `minulý týden ${dashCount(records[last - 1])}${recordKindsText ? ` · ${recordKindsText}` : ''}`, '', dashSpark(records)),
         tile('admin/finance', 'Příjmy tento týden', dashMoney(income[last]), `${dashTrend(income[last], income[last - 1])} proti minulému týdnu · minule ${dashMoney(income[last - 1])}`, '', dashSpark(income)),
         tile('admin/finance', 'Ošetření tento týden', dashMoney(treatWeek(last)), treatments.length ? `${treatments.map((t) => `${escapeHtml(t.name)} ${dashMoney(t.values[last])}`).filter((_, j) => treatments[j].values[last] > 0).join(' · ') || 'zatím nic'} · minule ${dashMoney(treatWeek(last - 1))}` : 'zatím žádné zapsané ceny', '', dashSpark(d.weeks.map((_, i) => treatWeek(i)))),
+        tile('admin/sales', 'Prodeje tento týden', dashMoney((d.finance.sales || [])[last] || 0), `léky na bolest a bandáže · minule ${dashMoney((d.finance.sales || [])[last - 1] || 0)}`, '', dashSpark(d.finance.sales || [])),
         tile('admin/govsettlements', 'Vláda dluží', dashMoney(d.finance.govOwed), `${d.finance.govOwed ? 'vydaná, nezaplacená vyúčtování' : 'nic nevyřízeného'}${d.finance.govWaiting ? ` · dalších ${dashMoney(d.finance.govWaiting)} čeká na příští vyúčtování` : ''}`),
       ];
       const alerts = (d.approvals.alerts || []).map((a) => `<a class="leave-banner warn dash-alert" href="#${escapeHtml(a.link)}"><b>⚠ ${escapeHtml(a.title)}</b><span>${escapeHtml(a.linkLabel || 'Otevřít')} →</span></a>`).join('');
@@ -20999,6 +21236,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       if (hash === 'calls' || hash.startsWith('calls/')) return renderSpecial('calls', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'kurz' || hash.startsWith('kurz/')) return renderSpecial('kurz', decodeURIComponent(hash.slice(5)) || null);
       if (hash === 'records' || hash.startsWith('records/')) return renderSpecial('records', decodeURIComponent(hash.split('/')[1] || '') || null);
+      if (hash === 'sales') return renderSpecial('sales');
       if (hash === 'runs' || hash.startsWith('runs/')) return renderSpecial('runs', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'patients' || hash.startsWith('patients/')) return renderSpecial('patients', decodeURIComponent(hash.slice('patients/'.length)) || null);
       if (hash === 'inbox' || hash.startsWith('inbox/')) return renderSpecial('inbox', decodeURIComponent(hash.split('/')[1] || '') || null);
@@ -21339,6 +21577,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       state.canMeds = Boolean(session.canMeds);
       state.alsAccess = Boolean(session.alsAccess);
       state.owner = Boolean(session.owner);
+      state.canSell = Boolean(session.canSell);
       setupViewAs(session);
       $('#announceBtn').hidden = !state.isAdmin;
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];

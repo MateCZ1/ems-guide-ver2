@@ -29,7 +29,7 @@ export const WIPE_TABLES = [
   'gov_settlement_mails', 'leadership_threads', 'leadership_messages', 'leave_notices', 'medical_records', 'msu_requests', 'msu_attempts',
   'msu_certs', 'notifications', 'payouts', 'person_titles', 'promotion_requests', 'promotion_votes', 'public_applications',
   'public_complaints', 'public_form_responses', 'public_messages', 'public_news', 'public_leaders', 'reports', 'rules_acks',
-  'rules_revisions', 'staff_expenses', 'staff_photos', 'suspensions', 'tests', 'test_questions', 'vehicles', 'vehicle_assignments',
+  'rules_revisions', 'sales', 'sales_blocks', 'staff_expenses', 'staff_photos', 'suspensions', 'tests', 'test_questions', 'vehicles', 'vehicle_assignments',
   'vehicle_defects',
 ];
 // smaže se jen část: zaměstnanci kromě majitele, předpisy nemocnice (předpisy oddělení zůstávají)
@@ -54,7 +54,7 @@ const FILE_COLUMNS = {
 };
 // pro přehled na stránce
 const GROUPS = [
-  ['Služba a peníze', ['duty_shifts', 'duty_bonus_runs', 'bonuses', 'payouts', 'expenses', 'cash_balances', 'staff_expenses', 'agency_treatments', 'gov_settlements']],
+  ['Služba a peníze', ['duty_shifts', 'duty_bonus_runs', 'bonuses', 'payouts', 'expenses', 'cash_balances', 'staff_expenses', 'agency_treatments', 'gov_settlements', 'sales', 'sales_blocks']],
   ['Zápisy a dokumenty', ['call_reports', 'call_records', 'medical_records', 'coroner_cases', 'dept_records', 'contracts', 'certificates']],
   ['Lidé', ['roster_members', 'staff_photos', 'person_titles', 'discipline_records', 'commendation_requests', 'promotion_requests', 'leave_notices', 'suspensions', 'activity_checks', 'leadership_threads', 'msu_requests', 'msu_attempts', 'msu_certs', 'department_accreditation_requests', 'department_task_progress', 'als_progress', 'als_exam_attempts', 'tests']],
   ['Kalendář a oznámení', ['calendar_events', 'announcements', 'notifications', 'emergency_alerts']],

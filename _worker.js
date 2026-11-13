@@ -12,6 +12,7 @@ import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
 import { createPayouts } from './payouts.js';
 import { createServerReset } from './server-reset.js';
+import { createSales } from './sales.js';
 import { createAgencyTreatments } from './agency-treatments.js';
 import { createGovSettlements } from './gov-settlements.js';
 import { createDiscordLogging } from './discord-logging.js';
@@ -45,6 +46,7 @@ let staffPhotosInstance = null;
 let staffExpensesInstance = null;
 let payoutsInstance = null;
 let serverResetInstance = null;
+let salesInstance = null;
 let agencyTreatmentsInstance = null;
 let discordLoggingInstance = null;
 let govSettlementsInstance = null;
@@ -53,6 +55,7 @@ const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ 
 const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd, periodSettings: (env) => govSettlements().loadSettings(env) }));
 const payouts = () => (payoutsInstance ||= createPayouts({ json, isAdmin, isSuperAdmin, logActivity, notify, sendDiscordDm, pragueDate, staffExpenses: () => staffExpenses() }));
+const sales = () => (salesInstance ||= createSales({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, addDaysYmd, foldText, loadRosterPositions }));
 const serverReset = () => (serverResetInstance ||= createServerReset({ json, isSuperAdmin, logActivity, sendDiscordDm, pragueDate, offboardDiscord }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
@@ -305,7 +308,7 @@ async function route(request, env) {
       newsEditor: await publicSite().isNewsEditor(env, session),
       // drugs only from Paramedic up (EMT and Advanced EMT may not give them)
       canMeds: await fieldMeds().allowed(env, session),
-      alsAccess: await als().hasAccess(env, session), owner: serverReset().isOwner(env, session),
+      alsAccess: await als().hasAccess(env, session), owner: serverReset().isOwner(env, session), canSell: await sales().canSell(env, session).catch(() => false),
       viewAs: session.viewAs || null,
       canViewAs: isAdmin(realSession),
       viewAsDepartments: isAdmin(realSession) ? (await loadRosterDepartments(env)).map((department) => ({ id: department.id, name: department.name })) : [],
@@ -456,6 +459,9 @@ async function route(request, env) {
   // náklady zaměstnanců (opravy, tankování, průkazy)
   const staffExpenseResponse = await staffExpenses().route(request, env, session, url);
   if (staffExpenseResponse) return staffExpenseResponse;
+  // prodej léků na bolest a bandáží (denní limit na osobu)
+  const salesResponse = await sales().route(request, env, session, url);
+  if (salesResponse) return salesResponse;
   // nový herní server: smazání záznamů ze hry (jen majitel webu, OWNER_DISCORD_ID)
   const serverResetResponse = await serverReset().route(request, env, session, url);
   if (serverResetResponse) return serverResetResponse;
@@ -2413,6 +2419,12 @@ async function getAdminDashboard(env, session) {
     staff: { active: staff.reduce((sum, row) => sum + row.n, 0), absentToday: absent?.n || 0, ranks },
     finance: {
       income: series(income), expenses: series(spent), govOwed: owed?.n || 0, govWaiting: owed?.waiting || 0, incomeByCategory: byCategory('in'), expensesByCategory: byCategory('out'),
+      // what the counter sold per week (Prodej léků a bandáží — the day's takings are one Finance row)
+      sales: (() => {
+        const sold = bucket();
+        for (const row of money) if (row.direction === 'in' && row.category === 'sales') add(sold, row.spent_on, Number(row.amount) || 0);
+        return series(sold);
+      })(),
       // what treatments earned per week: ordinary citizens (their prices, in Finance) and each agency's
       // material the government reimburses (on the day of the treatment, paid or not yet)
       treatments: (() => {
@@ -2515,7 +2527,7 @@ async function getMonitor(env, session) {
   const dayStart = `${addDaysYmd(today, -1)}T00:00:00.000Z`;
   const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
   const all = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r?.results || []).catch(() => []);
-  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday, staffWeek, kinds, bonusToday, bonusWeek, accruedDays, citizenEarned, agencyEarned] = await Promise.all([
+  const [onDuty, calls, records, events, shiftsToday, dutyDepartments, spendToday, spendWeek, staffToday, staffWeek, kinds, bonusToday, bonusWeek, accruedDays, citizenEarned, agencyEarned, salesEarned] = await Promise.all([
     all('SELECT s.discord_id, s.started_at, m.tag, m.number, m.full_name FROM duty_shifts s LEFT JOIN roster_members m ON m.discord_id = s.discord_id WHERE s.ended_at IS NULL ORDER BY s.started_at ASC'),
     all('SELECT id, number, reason, outcome, occurred_at, answers_json, author_callsign, team_json, created_at FROM call_reports WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC', weekAgo),
     all("SELECT id, number, kind, fields_json, issued_by_name, created_at FROM medical_records WHERE cancelled_at IS NULL AND created_at >= ?1 ORDER BY created_at DESC", dayStart),
@@ -2543,6 +2555,8 @@ async function getMonitor(env, session) {
     // today and the 7 days before (for the average)
     all("SELECT spent_on AS day, SUM(amount) AS total, COUNT(*) AS n FROM expenses WHERE direction = 'in' AND category = 'treatment' AND spent_on >= ?1 AND spent_on <= ?2 GROUP BY spent_on", addDaysYmd(today, -7), today),
     all('SELECT treated_on AS day, agency_label AS label, SUM(material) AS total, COUNT(*) AS n FROM agency_treatments WHERE treated_on >= ?1 AND treated_on <= ?2 GROUP BY treated_on, agency_key', addDaysYmd(today, -7), today),
+    // + what the counter sold (Prodej léků a bandáží)
+    all('SELECT sold_on AS day, SUM(total) AS total, COUNT(*) AS n FROM sales WHERE cancelled_at IS NULL AND sold_on >= ?1 AND sold_on <= ?2 GROUP BY sold_on', addDaysYmd(today, -7), today).catch(() => []),
   ]);
   const accrued = accruedDays[today] || { duty: 0, records: 0, calls: 0, total: 0 };
   const accruedWeek = Object.entries(accruedDays).filter(([ymd]) => ymd < today).map(([, a]) => a.total);
@@ -2596,12 +2610,14 @@ async function getMonitor(env, session) {
       const todayRows = [
         ...citizenEarned.filter((row) => row.day === today).map((row) => ({ label: 'Běžní občané', value: Number(row.total) || 0, n: row.n })),
         ...agencyEarned.filter((row) => row.day === today).map((row) => ({ label: row.label, value: Number(row.total) || 0, n: row.n })),
+        ...(salesEarned || []).filter((row) => row.day === today).map((row) => ({ label: 'Prodej léků a bandáží', value: Number(row.total) || 0, n: row.n })),
       ].filter((row) => row.value > 0).sort((x, y) => y.value - x.value);
-      const before = [...citizenEarned, ...agencyEarned].filter((row) => row.day < today).reduce((sum, row) => sum + (Number(row.total) || 0), 0);
+      const before = [...citizenEarned, ...agencyEarned, ...(salesEarned || [])].filter((row) => row.day < today).reduce((sum, row) => sum + (Number(row.total) || 0), 0);
       return {
         total: todayRows.reduce((sum, row) => sum + row.value, 0),
         citizens: todayRows.find((row) => row.label === 'Běžní občané')?.value || 0,
-        agencies: todayRows.filter((row) => row.label !== 'Běžní občané').reduce((sum, row) => sum + row.value, 0),
+        agencies: todayRows.filter((row) => row.label !== 'Běžní občané' && row.label !== 'Prodej léků a bandáží').reduce((sum, row) => sum + row.value, 0),
+        sales: todayRows.find((row) => row.label === 'Prodej léků a bandáží')?.value || 0,
         items: todayRows.reduce((sum, row) => sum + row.n, 0),
         byCategory: todayRows.map(({ label, value }) => ({ label, value })),
         weekAverage: Math.round(before / 7),
@@ -13478,7 +13494,7 @@ async function deleteCoronerPhoto(request, env, session) {
 // 'finance_week_start', default Monday). Amounts are whole dollars.
 const EXPENSE_CATEGORIES = { bonus: 'Prémie', license: 'Proplacení leteckého průkazu', invoice: 'Faktura', reimbursement: 'Proplacení nákladů zaměstnanci', other: 'Jiné' };
 // money coming in — same ledger, direction 'in'
-const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', treatment: 'Ošetření občanů', dept_record: 'Příjmy oddělení', gov_settlement: 'Proplacení vládou (vyúčtování)', donation: 'Dar', income_other: 'Jiný příjem' };
+const INCOME_CATEGORIES = { subsidy: 'Dotace', payment: 'Platba za služby', treatment: 'Ošetření občanů', dept_record: 'Příjmy oddělení', gov_settlement: 'Proplacení vládou (vyúčtování)', sales: 'Prodej léků a bandáží', donation: 'Dar', income_other: 'Jiný příjem' };
 const FINANCE_LABELS = { ...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES };
 const financeDirection = (category) => (INCOME_CATEGORIES[category] ? 'in' : 'out');
 const EXPENSE_MAX = 10_000_000;
@@ -13630,6 +13646,7 @@ async function deleteExpense(request, env, session) {
   }
   const row = await env.DB.prepare('SELECT * FROM expenses WHERE id = ?1').bind(String(body?.id || '')).first();
   if (!row) return json({ ok: false, error: 'Výdaj nenalezen.' }, 404);
+  if (row.record_id?.startsWith('sales:')) return json({ ok: false, error: 'Tenhle příjem je denní tržba z Prodejů — počítá se sám; jednotlivý prodej zruš ve Správě → Prodeje.' }, 400);
   if (row.record_id) return json({ ok: false, error: 'Tenhle příjem vzniká z ceny v zápisu výjezdu / lékařské zprávě — odeber cenu tam (nebo záznam zruš).' }, 400);
   if (!isSuperAdmin(session) && await env.DB.prepare('SELECT 1 AS x FROM bonuses WHERE expense_id = ?1').bind(row.id).first()) {
     return json({ ok: false, error: 'Tenhle výdaj je vyplacená prémie — smazat ho (a zrušit vyplacení) může jen super admin.' }, 403);
