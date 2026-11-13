@@ -8652,6 +8652,7 @@
     draw();
   }
 
+  function addDaysYmdClient(ymd, days) { const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); }
   // Správa → Peníze → Prodeje: přehled, zákazy prodeje, nastavení (ceny, limity, kdo prodává)
   const salesAdminRange = { from: '', to: '' };
   async function renderSalesAdmin(section) {
@@ -8724,31 +8725,39 @@
 
     // přehled
     const t = data.totals;
-    const table = (title, rows, head) => `<section class="exp-card"><h3>${title}</h3>${rows.length ? `<table class="duty-table"><thead><tr><th>${head}</th><th>Kusů</th><th>Prodejů</th><th>Tržba</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td>${r.qty}</td><td>${r.sales}</td><td>${salesMoney(r.total)}</td></tr>`).join('')}</tbody></table>` : '<p class="exp-muted">Nic.</p>'}</section>`;
-    list.innerHTML = `
-      <form class="exp-form-grid sales-range" id="salesRange" onsubmit="return false">
+    const days = Math.max(1, Math.round((Date.parse(data.to) - Date.parse(data.from)) / 864e5) + 1);
+    // the label + a second line (a buyer's birth date) instead of brackets that make the column wrap
+    const labelCell = (label) => { const m = /^(.*) \((nar\. .*)\)$/.exec(label); return m ? `${escapeHtml(m[1])}<small>${escapeHtml(m[2])}</small>` : escapeHtml(label); };
+    const table = (title, rows, head) => `<section class="exp-card sales-card"><h3>${title}</h3>${rows.length ? `<table class="sales-table"><thead><tr><th>${head}</th><th>Kusů</th><th>Prodejů</th><th>Tržba</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${labelCell(r.label)}</td><td>${r.qty}</td><td>${r.sales}</td><td>${salesMoney(r.total)}</td></tr>`).join('')}</tbody></table>` : '<p class="exp-muted">V tomhle období nic.</p>'}</section>`;
+    const quick = (label, from) => `<button type="button" class="btn ghost small${data.from === from && data.to === todayYmd() ? ' active' : ''}" data-range="${from}">${label}</button>`;
+    list.innerHTML = `<div class="sales-admin">
+      <form class="sales-range" id="salesRange" onsubmit="return false">
+        <div class="sales-range-quick">${quick('Dnes', todayYmd())}${quick('7 dní', addDaysYmdClient(todayYmd(), -6))}${quick('30 dní', addDaysYmdClient(todayYmd(), -29))}</div>
         <label>Od<input type="date" id="salesFrom" value="${escapeHtml(data.from)}"></label>
         <label>Do<input type="date" id="salesTo" value="${escapeHtml(data.to)}"></label>
-        <div class="exp-form-actions"><button type="submit" class="btn small">Zobrazit</button></div>
+        <button type="submit" class="btn small">Zobrazit</button>
       </form>
-      <div class="pay-summary">
-        <span><small>Tržba</small><b>${salesMoney(t.total)}</b><small>${salesDay(data.from)} – ${salesDay(data.to)}</small></span>
-        <span><small>Prodáno kusů</small><b>${t.qty}</b><small>${czechCount(t.sales, 'prodej', 'prodeje', 'prodejů')}${t.cancelled ? `, ${t.cancelled} zrušených` : ''}</small></span>
+      <div class="sales-kpis">
+        <div><small>Tržba</small><b>${salesMoney(t.total)}</b><span>${salesDay(data.from)} – ${salesDay(data.to)}</span></div>
+        <div><small>Prodáno kusů</small><b>${t.qty}</b><span>${data.byProduct.map((p) => `${escapeHtml(p.label)} ${p.qty}`).join(' · ') || 'nic'}</span></div>
+        <div><small>Prodejů</small><b>${t.sales}</b><span>${t.cancelled ? `${czechCount(t.cancelled, 'zrušený', 'zrušené', 'zrušených')} · ` : ''}průměr ${salesMoney(Math.round(t.total / days))} za den</span></div>
       </div>
       ${data.settings.products.some((p) => p.active && !p.price) ? '<p class="leave-banner warn">⚠ Některý produkt nemá nastavenou cenu – dokud ji super admin nenastaví (karta Nastavení), nejde ho prodat.</p>' : ''}
       <div class="sales-grid">
         ${table('Podle produktu', data.byProduct, 'Produkt')}
-        ${table('Podle dne', data.byDay.map((r) => ({ ...r, label: salesDay(r.key) })), 'Den')}
+        ${table('Podle dne', [...data.byDay].reverse().map((r) => ({ ...r, label: salesDay(r.key) })), 'Den')}
         ${table('Podle prodávajícího', data.bySeller, 'Prodávající')}
         ${table('Nejčastější kupující', data.topBuyers, 'Kupující')}
       </div>
-      <h2 class="cost-heading">Všechny prodeje</h2>
+      <h2 class="cost-heading">Všechny prodeje <small>(${czechCount(data.sales.length, 'záznam', 'záznamy', 'záznamů')})</small></h2>
       ${data.sales.length ? `<div class="cost-list">${data.sales.map((sale) => `<div class="cost-row${sale.cancelledAt ? ' sales-cancelled' : ''}">
         <span class="cost-main"><b>${escapeHtml(sale.buyerName)} – ${sale.qty}× ${escapeHtml(sale.productName)}</b><small>${escapeHtml(salesDay(sale.soldOn))} ${escapeHtml(salesTime(sale.createdAt))} · nar. ${escapeHtml(salesDay(sale.buyerBirth))} · prodal/a ${escapeHtml(sale.sellerName)}${sale.cancelledAt ? ` · zrušeno (${escapeHtml(sale.cancelledBy)}${sale.cancelReason ? `: ${escapeHtml(sale.cancelReason)}` : ''})` : ''}</small></span>
         <b class="cost-amount">${salesMoney(sale.total)}</b>
         ${sale.canCancel ? `<button type="button" class="btn ghost small" data-sale-cancel="${escapeHtml(sale.id)}">Storno</button>` : '<span></span>'}
-      </div>`).join('')}</div>` : '<div class="empty-card">V tomhle období se nic neprodalo.</div>'}`;
+      </div>`).join('')}</div>` : '<div class="empty-card">V tomhle období se nic neprodalo.</div>'}
+      </div>`;
     $('#salesRange', list).onsubmit = () => { salesAdminRange.from = $('#salesFrom').value; salesAdminRange.to = $('#salesTo').value; reload(); return false; };
+    $$('[data-range]', list).forEach((button) => button.onclick = () => { salesAdminRange.from = button.dataset.range; salesAdminRange.to = todayYmd(); reload(); });
     $$('[data-sale-cancel]', list).forEach((button) => button.onclick = async () => {
       const reason = prompt('Proč prodej rušíš?');
       if (reason === null) return;
