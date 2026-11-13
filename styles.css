@@ -4333,3 +4333,19 @@ details.cost-person > summary span { margin-left: auto; }
 .pay-history small { display: block; color: var(--muted); font-size: 11px; }
 .pay-reverted td { opacity: .55; text-decoration: line-through; }
 .pay-reverted td:nth-child(5) small { text-decoration: none; }
+
+/* Nový herní server (jen majitel) */
+.reset-card { border-color: color-mix(in srgb, #e5484d 45%, var(--line)); }
+.reset-card h2 { color: #e5484d; }
+.reset-what { margin: 6px 0 10px; }
+.reset-what > summary { cursor: pointer; font-weight: 600; }
+.reset-group { display: grid; grid-template-columns: minmax(140px, 200px) 1fr; gap: 4px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.reset-group span { color: var(--muted); }
+.reset-progress { display: grid; grid-template-columns: 150px 1fr 70px; align-items: center; gap: 10px; margin: 6px 0; font-size: 13px; }
+.reset-progress small { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.reset-countdown b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.reset-form .exp-form-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-start; }
+.reset-form .exp-form-actions .btn { white-space: nowrap; width: auto; height: auto; border-radius: 999px; padding: 8px 16px; }
+.reset-card #resetGo { background: #e5484d; color: #fff; border-color: #e5484d; }
+.reset-card #resetGo:disabled { opacity: .5; }
+@media (max-width: 560px) { .reset-group, .reset-progress { grid-template-columns: 1fr; } .reset-progress small { text-align: left; } }

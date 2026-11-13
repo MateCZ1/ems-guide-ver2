@@ -9449,6 +9449,124 @@
   // ---------- Nastavení → Provoz ----------
   // Settings that used to hide inside their pages: week start for bonuses and
   // finance, the MSU exam, and from when the Sunday cash count is required.
+  // Nový herní server (server-reset.js): jen majitel webu. Přehled → kód do DM + fráze →
+  // 10 s odpočet → běh po krocích (záloha, přístup, soubory, záznamy) → odhlášení všech.
+  async function renderServerResetCard() {
+    const card = $('#serverResetCard');
+    if (!card) return;
+    let data;
+    try { data = await fetchJson('/api/owner/reset'); } catch (error) { card.innerHTML = `<h2>Nový herní server</h2><p class="exp-muted">${escapeHtml(error.message)}</p>`; return; }
+    const progressHtml = (job) => {
+      const bar = (label, [done, total]) => `<div class="reset-progress"><span>${label}</span><div class="als-bar"><i style="width:${total ? Math.round((done / total) * 100) : 100}%"></i></div><small>${done} / ${total}</small></div>`;
+      return `${bar('Záloha tabulek', job.progress.backup)}${bar('Odebrání přístupu', job.progress.discord)}${bar('Mazání záznamů', job.progress.wipe)}`;
+    };
+    const runJob = async () => {
+      const box = $('#resetRun', card);
+      for (;;) {
+        let result;
+        try { result = await postJson('/api/owner/reset/step', {}); } catch (error) {
+          box.innerHTML = `<p class="content-editor-error">Krok se nepodařil: ${escapeHtml(error.message)}</p><button type="button" class="btn primary small" id="resetResume">Pokračovat</button>`;
+          $('#resetResume', card).onclick = () => { box.innerHTML = ''; runJob(); };
+          return;
+        }
+        const job = result.job;
+        box.innerHTML = `<p><b>${escapeHtml(job.phaseLabel)}…</b> Nezavírej stránku, dokud reset nedoběhne. Když ji zavřeš, pokračuj tady.</p>${progressHtml(job)}`;
+        if (job.phase === 'done') {
+          try { await postJson('/api/admin/sessions/logout-all', {}); } catch { /* the reset itself is done */ }
+          renderServerResetCard();
+          return;
+        }
+      }
+    };
+
+    const job = data.job;
+    if (job && job.phase !== 'done') {
+      card.innerHTML = `<h2>Nový herní server – rozběhnutý reset</h2>
+        <p class="exp-muted">Reset${job.label ? ` „${escapeHtml(job.label)}“` : ''} začal ${escapeHtml(formatEditDate(job.startedAt))} a ještě nedoběhl. Teď: ${escapeHtml(job.phaseLabel)}.</p>
+        ${progressHtml(job)}
+        <div id="resetRun"><button type="button" class="btn primary small" id="resetContinue">Pokračovat v resetu</button></div>`;
+      $('#resetContinue', card).onclick = () => { $('#resetRun', card).innerHTML = ''; runJob(); };
+      return;
+    }
+    const last = job && job.phase === 'done' ? `<p class="gf-meeting-state ok">✅ Poslední reset${job.label ? ` „${escapeHtml(job.label)}“` : ''} proběhl ${escapeHtml(formatEditDate(job.finishedAt))}: přístup odebrán ${job.discordOk} lidem${job.discordFailed.length ? ` (u ${job.discordFailed.length} se to nepovedlo – odeber ručně: ${escapeHtml(job.discordFailed.join('; '))})` : ''}, smazáno ${job.files ?? 0} souborů. Záloha z doby před resetem: <code>${escapeHtml(job.backupPrefix)}</code></p>` : '';
+    card.innerHTML = `<h2>Nový herní server</h2>
+      ${last}
+      <p class="exp-muted">Když přejdete na jiný herní server: smaže všechny záznamy ze hry a web začne „nový“. <b>Všem kromě tebe se odebere přístup na web</b> (stejně jako „Ukončit u EMS“) – kdo přejde s vámi, tomu ho dáš znovu. Tuhle část vidíš jen ty.</p>
+      ${data.unclassified.length ? `<p class="content-editor-error">V databázi jsou tabulky bez zařazení (${escapeHtml(data.unclassified.join(', '))}) – reset teď nepůjde spustit, je potřeba upravit kód.</p>` : ''}
+      <details class="reset-what"><summary>Co se smaže (${czechCount(data.people, 'zaměstnanec', 'zaměstnanci', 'zaměstnanců')} + záznamy)</summary>
+        ${data.groups.map((group) => `<div class="reset-group"><b>${escapeHtml(group.label)}</b><span>${group.items.map((item) => `${escapeHtml(RESET_TABLE_LABELS[item.table] || item.table)} ${item.count}`).join(' · ')}</span></div>`).join('')}
+        <p class="exp-muted">Smažou se i fotky zaměstnanců, vozidel a aktualit v úložišti a předpisy nemocnice (předpisy oddělení zůstávají).</p>
+      </details>
+      <p class="exp-muted"><b>Zůstává:</b> materiály a úpravy textů, otázky, procvičování, modelové situace, kurzy (obsah), ceník, předlohy smluv a certifikátů, druhy záznamů oddělení, oddělení a jejich stránky, hodnosti, oblečení, nastavení, přihlašovací účty a historie aktivit.</p>
+      <p class="exp-muted">Před smazáním se udělá úplná záloha databáze (zůstane v úložišti pod <code>reset-backups/</code>), takže web jde v nouzi vrátit.</p>
+      <form class="exp-form-grid reset-form" id="resetForm" onsubmit="return false">
+        <label class="wide">Název nového serveru (nepovinné, do záznamu)<input type="text" id="resetLabel" maxlength="80" placeholder="např. FiveRP 2"></label>
+        <label>Napiš „${escapeHtml(data.phrase)}“<input type="text" id="resetPhrase" autocomplete="off" spellcheck="false"></label>
+        <label>Kód z Discord DM<input type="text" id="resetCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+        <div class="exp-form-actions">
+          <button type="button" class="btn ghost small" id="resetSendCode">Poslat kód do Discordu</button>
+          <button type="button" class="btn small danger" id="resetGo"${data.unclassified.length ? ' disabled' : ''}>Smazat záznamy a začít nový server</button>
+        </div>
+      </form>
+      <p class="content-editor-error" id="resetError" role="alert" hidden></p>
+      <div id="resetRun"></div>`;
+    const error = (text) => { const el = $('#resetError', card); el.textContent = text || ''; el.hidden = !text; };
+    $('#resetSendCode', card).onclick = async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      error('');
+      try { await postJson('/api/owner/reset/code', {}); showToast('Kód odešel do tvých Discord zpráv. Platí 10 minut.'); } catch (err) { error(err.message); }
+      setTimeout(() => { button.disabled = false; }, 60000);
+    };
+    $('#resetGo', card).onclick = async (event) => {
+      const button = event.currentTarget;
+      error('');
+      const phrase = $('#resetPhrase', card).value.trim();
+      const code = $('#resetCode', card).value.trim();
+      if (phrase.toUpperCase() !== data.phrase) { error(`Napiš přesně „${data.phrase}“.`); return; }
+      if (!/^\d{6}$/.test(code)) { error('Opiš 6místný kód z Discord DM (tlačítko „Poslat kód do Discordu“).'); return; }
+      if (!confirm('Opravdu smazat všechny záznamy ze hry a odebrat přístup všem kromě tebe? Tohle nejde vzít zpět jinak než obnovou ze zálohy.')) return;
+      // 10 s to change your mind
+      let left = 10;
+      let cancelled = false;
+      const form = $('#resetForm', card);
+      $$('input, button', form).forEach((el) => { el.disabled = true; });
+      const run = $('#resetRun', card);
+      run.innerHTML = `<p class="reset-countdown">Reset začne za <b id="resetLeft">${left}</b> s.</p><button type="button" class="btn primary small" id="resetCancel">Zrušit</button>`;
+      $('#resetCancel', card).onclick = () => { cancelled = true; };
+      while (left > 0 && !cancelled) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        left -= 1;
+        const el = $('#resetLeft', card);
+        if (el) el.textContent = String(left);
+      }
+      if (cancelled) { showToast('Reset zrušen, nic se nesmazalo.'); renderServerResetCard(); return; }
+      run.innerHTML = '<p><b>Spouštím…</b></p>';
+      try {
+        await postJson('/api/owner/reset/start', { phrase, code, label: $('#resetLabel', card).value });
+      } catch (err) {
+        run.innerHTML = '';
+        $$('input, button', form).forEach((el) => { el.disabled = false; });
+        error(err.message);
+        return;
+      }
+      runJob();
+      button.blur();
+    };
+  }
+  const RESET_TABLE_LABELS = {
+    duty_shifts: 'služby', duty_bonus_runs: 'uzavřená období', bonuses: 'prémie', payouts: 'výplaty', expenses: 'pohyby ve Financích', cash_balances: 'stavy kasy',
+    staff_expenses: 'náklady', agency_treatments: 'ošetření složek', gov_settlements: 'vyúčtování pro vládu', call_reports: 'zápisy výjezdů', call_records: 'výjezdy z XABCDE',
+    medical_records: 'lékařské záznamy', coroner_cases: 'záznamy o úmrtí', dept_records: 'záznamy oddělení', contracts: 'smlouvy', certificates: 'certifikáty',
+    roster_members: 'zaměstnanci', staff_photos: 'fotky', person_titles: 'tituly', discipline_records: 'kázeňské záznamy', commendation_requests: 'pochvaly',
+    promotion_requests: 'povýšení', leave_notices: 'omluvenky', suspensions: 'suspendace', activity_checks: 'kontroly aktivity', leadership_threads: 'zprávy vedení',
+    msu_requests: 'žádosti MSU', msu_attempts: 'pokusy MSU', msu_certs: 'certifikace MSU', department_accreditation_requests: 'žádosti o akreditaci',
+    department_task_progress: 'postup v odděleních', als_progress: 'lekce kurzů', als_exam_attempts: 'testy kurzů', tests: 'zadané testy',
+    calendar_events: 'události', announcements: 'oznámení', notifications: 'upozornění', emergency_alerts: 'SOS poplachy',
+    vehicles: 'vozidla', vehicle_defects: 'závady', internal_rules: 'předpisy nemocnice',
+    public_applications: 'přihlášky', public_messages: 'zprávy z webu', public_complaints: 'stížnosti', public_form_responses: 'odpovědi z formulářů', public_news: 'aktuality', public_leaders: 'vedení na webu',
+  };
+
   async function renderOperationsSettings() {
     const list = $('#adminList');
     const get = (path) => fetch(path, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
@@ -9484,7 +9602,9 @@
           <div class="exp-form-actions"><button type="submit" class="btn primary small">Uložit</button></div>
         </form>
         <p class="exp-muted">Starší neděle se jako chybějící nehlásí (žádný úkol, tečka ani připomínka na Discordu). Prázdné = vyžaduje se vždy.${cash.updatedBy ? ` Naposledy změnil/a ${escapeHtml(cash.updatedBy)}.` : ''}</p>
-      </section>`;
+      </section>
+      ${state.owner ? '<section class="settings-card reset-card" id="serverResetCard"><h2>Nový herní server</h2><p class="exp-muted">Načítám…</p></section>' : ''}`;
+    if (state.owner) renderServerResetCard();
     $('#seasonXmas')?.addEventListener('change', async (event) => {
       const box = event.currentTarget;
       box.disabled = true;
@@ -21142,6 +21262,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       state.isNewsEditor = Boolean(session.newsEditor);
       state.canMeds = Boolean(session.canMeds);
       state.alsAccess = Boolean(session.alsAccess);
+      state.owner = Boolean(session.owner);
       setupViewAs(session);
       $('#announceBtn').hidden = !state.isAdmin;
       state.myDepartments = Array.isArray(session.myDepartments) ? session.myDepartments : [];

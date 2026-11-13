@@ -37,3 +37,7 @@ als.js
 als-content/
 courses/
 payouts.js
+server-reset.js
+graphify-out/
+CLAUDE.md
+.claude/

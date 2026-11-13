@@ -11,6 +11,7 @@ import { createFieldMeds } from './field-meds.js';
 import { createStaffPhotos } from './staff-photos.js';
 import { createStaffExpenses } from './staff-expenses.js';
 import { createPayouts } from './payouts.js';
+import { createServerReset } from './server-reset.js';
 import { createAgencyTreatments } from './agency-treatments.js';
 import { createGovSettlements } from './gov-settlements.js';
 import { createDiscordLogging } from './discord-logging.js';
@@ -43,6 +44,7 @@ let fieldMedsInstance = null;
 let staffPhotosInstance = null;
 let staffExpensesInstance = null;
 let payoutsInstance = null;
+let serverResetInstance = null;
 let agencyTreatmentsInstance = null;
 let discordLoggingInstance = null;
 let govSettlementsInstance = null;
@@ -51,6 +53,7 @@ const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ 
 const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd, periodSettings: (env) => govSettlements().loadSettings(env) }));
 const payouts = () => (payoutsInstance ||= createPayouts({ json, isAdmin, isSuperAdmin, logActivity, notify, sendDiscordDm, pragueDate, staffExpenses: () => staffExpenses() }));
+const serverReset = () => (serverResetInstance ||= createServerReset({ json, isSuperAdmin, logActivity, sendDiscordDm, pragueDate, offboardDiscord }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
 const certificates = () => (certificatesInstance ||= createCertificates({ json, escapeHtml, isAdmin, isSuperAdmin, canEditDepartment, logActivity, sendDiscordDm, pragueDate, isYmd, czDateLong, issuerName, issuerRole, signatureSurname, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
 const medicalRecords = () => (medicalRecordsInstance ||= createMedicalRecords({ agencyTreatments: () => agencyTreatments(), json, escapeHtml, isAdmin, isSuperAdmin, logActivity, rateLimited, pragueDate, isYmd, czDateLong, czDateTime, issuerName, issuerRole, signatureSurname, loadRosterPositions, publicSite, get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
@@ -302,7 +305,7 @@ async function route(request, env) {
       newsEditor: await publicSite().isNewsEditor(env, session),
       // drugs only from Paramedic up (EMT and Advanced EMT may not give them)
       canMeds: await fieldMeds().allowed(env, session),
-      alsAccess: await als().hasAccess(env, session),
+      alsAccess: await als().hasAccess(env, session), owner: serverReset().isOwner(env, session),
       viewAs: session.viewAs || null,
       canViewAs: isAdmin(realSession),
       viewAsDepartments: isAdmin(realSession) ? (await loadRosterDepartments(env)).map((department) => ({ id: department.id, name: department.name })) : [],
@@ -453,6 +456,9 @@ async function route(request, env) {
   // náklady zaměstnanců (opravy, tankování, průkazy)
   const staffExpenseResponse = await staffExpenses().route(request, env, session, url);
   if (staffExpenseResponse) return staffExpenseResponse;
+  // nový herní server: smazání záznamů ze hry (jen majitel webu, OWNER_DISCORD_ID)
+  const serverResetResponse = await serverReset().route(request, env, session, url);
+  if (serverResetResponse) return serverResetResponse;
   // výplaty zaměstnancům: prémie + proplacené náklady na jednom místě
   const payoutResponse = await payouts().route(request, env, session, url);
   if (payoutResponse) return payoutResponse;
@@ -4701,35 +4707,13 @@ async function removeRosterDepartment(request, env, session) {
   return json({ ok: true });
 }
 
-// ---------- "Ukončit u EMS": one click when someone leaves ----------
-// Takes away the web-access role on the access server (granting it stays
-// manual), every role the web manages on the notification server plus the
-// callsign nickname there, and clears them out of departments, vehicles,
-// upcoming events and open requests. History (records, leaves, tests) stays.
-async function offboardRosterMember(request, env, session) {
-  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
-  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
-  }
-  const discordId = String(body?.discordId || '').trim();
-  const reason = String(body?.reason || '').slice(0, 500).trim();
-  if (!discordId) return json({ ok: false, error: 'Chybí Discord ID.' }, 400);
-  if (discordId === session.sub) return json({ ok: false, error: 'Sám sebe ukončit nemůžeš.' }, 400);
-  const member = await env.DB.prepare('SELECT tag, number, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(discordId).first();
-  if (!member) return json({ ok: false, error: 'Tenhle člověk už mezi zaměstnanci není.' }, 404);
-
-  // An admin can't remove another admin — that's for a super admin.
+// The Discord part of "Ukončit u EMS": the web-access role on the access server, every role the
+// web manages on the notification server and our callsign nickname there. Also used by the
+// server reset (server-reset.js), for everyone at once.
+async function offboardDiscord(env, discordId, member) {
+  const discord = { access: null, notify: null };
   const live = await fetchLiveGuildMember(env, discordId);
   const liveRoles = live.status === 'ok' ? (live.member.roles || []).map(String) : [];
-  if (!isSuperAdmin(session) && (liveRoles.includes(ALL_ACCESS_ROLE) || liveRoles.includes(SUPER_ADMIN_ROLE))) {
-    return json({ ok: false, error: 'Správce nebo super admina může ukončit jen super admin.' }, 403);
-  }
-
-  const discord = { access: null, notify: null };
   const token = botToken(env);
   // 1) access server: the web-access role
   const requiredRole = String(env.DISCORD_REQUIRED_ROLE_ID || '').trim();
@@ -4772,6 +4756,39 @@ async function offboardRosterMember(request, env, session) {
       discord.notify = { ok: false, error: 'Discord teď neodpovídá.' };
     }
   }
+
+  return discord;
+}
+
+// ---------- "Ukončit u EMS": one click when someone leaves ----------
+// Takes away the web-access role on the access server (granting it stays
+// manual), every role the web manages on the notification server plus the
+// callsign nickname there, and clears them out of departments, vehicles,
+// upcoming events and open requests. History (records, leaves, tests) stays.
+async function offboardRosterMember(request, env, session) {
+  if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Neplatný požadavek.' }, 400);
+  }
+  const discordId = String(body?.discordId || '').trim();
+  const reason = String(body?.reason || '').slice(0, 500).trim();
+  if (!discordId) return json({ ok: false, error: 'Chybí Discord ID.' }, 400);
+  if (discordId === session.sub) return json({ ok: false, error: 'Sám sebe ukončit nemůžeš.' }, 400);
+  const member = await env.DB.prepare('SELECT tag, number, full_name FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(discordId).first();
+  if (!member) return json({ ok: false, error: 'Tenhle člověk už mezi zaměstnanci není.' }, 404);
+
+  // An admin can't remove another admin — that's for a super admin.
+  const live = await fetchLiveGuildMember(env, discordId);
+  const liveRoles = live.status === 'ok' ? (live.member.roles || []).map(String) : [];
+  if (!isSuperAdmin(session) && (liveRoles.includes(ALL_ACCESS_ROLE) || liveRoles.includes(SUPER_ADMIN_ROLE))) {
+    return json({ ok: false, error: 'Správce nebo super admina může ukončit jen super admin.' }, 403);
+  }
+
+  const discord = await offboardDiscord(env, discordId, member);
 
   // 3) the web
   const nowIso = new Date().toISOString();
