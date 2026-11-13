@@ -188,6 +188,50 @@ export function createCallReports(h) {
   </article>`;
   }
 
+  // the same record as plain text, to paste into another system (no tables, no numbers or
+  // signatures of ours — what the crew would write by hand). Empty parts are left out.
+  function sheetText(r) {
+    const a = r.answers || {};
+    const sv = a.survey || {};
+    const reason = pick(B.REASONS, a.reason);
+    const lines = ['ZÁZNAM O VÝJEZDU', ''];
+    const add = (label, value) => { if (String(value || '').trim()) lines.push(`${label}: ${String(value).trim()}`); };
+    const when = DATETIME_RE.test(String(r.occurredAt || '')) ? r.occurredAt : '';
+    add('Datum', when ? day(when.slice(0, 10)) : '');
+    add('Časy', [when ? `výzva ${when.slice(11, 16)}` : '', a.times?.arrived ? `na místě ${a.times.arrived}` : '', a.times?.handed ? `${a.outcome === 'deceased' ? 'konstatování smrti' : 'předání / ukončení'} ${a.times.handed}` : ''].filter(Boolean).join(', '));
+    add('Místo zásahu', r.location);
+    add('Pacient', `${r.patientName || 'neznámá osoba'}${r.sex ? ` (${r.sex})` : ''}`);
+    add('Důvod výjezdu', a.reason === 'other' && a.reasonOther ? a.reasonOther : reason?.label || '');
+    add('Naléhavost', B.TRIAGE[B.triage({ ...a, sex: r.sex })]);
+    add('Posádka', [{ name: r.authorName, callsign: r.authorCallsign }, ...(r.team || [])].map((m) => `${m.callsign ? `${m.callsign} ` : ''}${m.name || ''}`.trim()).filter(Boolean).join(', '));
+    const finding = (key) => { const q = B.SURVEY.find((x) => x.key === key); const o = q && pick(q.options, sv[key]); return o ? o[2].replace(/\{ý\}/g, r.sex === 'žena' ? 'á' : 'ý') : ''; };
+    const injuries = (a.injuries || []).filter((i) => B.allowed(i.type, i.part)).map((i) => B.injuryFull(i));
+    const survey = [
+      ['X – Masivní krvácení', finding('x')], ['A – Dýchací cesty', finding('a')], ['B – Dýchání', finding('b')],
+      ['C – Oběh', [finding('c'), finding('skin')].filter(Boolean).join(', ')], ['D – Vědomí', finding('d')],
+      ['E – Vyšetření celého těla', [injuries.length ? `zjištěno: ${injuries.join(', ')}` : '', finding('pain')].filter(Boolean).join('; ')],
+    ].filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`);
+    if (survey.length) lines.push('', 'PRIMÁRNÍ VYŠETŘENÍ (XABCDE)', ...survey);
+    const vitals = B.VITALS.filter(([key]) => a.vitals?.[key]).map(([key, label, unit]) => `${label} ${a.vitals[key]} ${unit}`.replace(' /', '/'));
+    if (vitals.length) lines.push('', 'VITÁLNÍ FUNKCE', vitals.join(', '));
+    const dx = B.diagnoses({ ...a, sex: r.sex });
+    if (dx.length) lines.push('', 'PRACOVNÍ DIAGNÓZA', ...dx.map((d) => `- ${d.name} (${d.code})${d.note ? ` – ${d.note}` : ''}`));
+    const care = B.CARE.map((group) => {
+      const done = group.items.filter(([key]) => (a.care || []).includes(key)).map(([, label]) => label);
+      return done.length ? `${group.group.replace(/^[A-Z] · /, '')}: ${done.join(', ')}` : '';
+    }).filter(Boolean);
+    const meds = [...(a.meds || []).map((m) => `- ${m.name}${m.dose ? ` ${m.dose}` : ''}${m.route ? ` ${m.route}` : ''}`), ...String(a.medsOther || '').split(',').map((x) => x.trim()).filter(Boolean).map((name) => `- ${name}`)];
+    if (care.length || meds.length) lines.push('', 'OŠETŘENÍ NA MÍSTĚ', ...care, ...(meds.length ? ['Léky:', ...meds] : []));
+    if (r.description || r.note) lines.push('', 'PRŮBĚH VÝJEZDU', ...(r.description ? [String(r.description).trim()] : []), ...(r.note ? [`Poznámka: ${String(r.note).trim()}`] : []));
+    const outcome = pick(B.OUTCOMES, a.outcome);
+    const priority = pick(B.PRIORITY, a.priority);
+    const handover = pick(B.HANDOVER, a.handover);
+    const end = [outcome ? `Výsledek výjezdu: ${outcome[1]}` : '', a.outcome === 'transport' && priority ? `Transport: ${priority[1]}` : '', a.outcome !== 'deceased' && handover ? `Stav při předání: ${handover[1]}` : ''].filter(Boolean);
+    if (end.length) lines.push('', 'PŘEDÁNÍ PACIENTA', ...end);
+    lines.push('', `Zapsal/a: ${r.authorName || ''}${r.authorCallsign ? `, ${r.authorCallsign}` : ''}`);
+    return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
   function view(row, env, request) {
     return {
       id: row.id, number: row.number, publicToken: row.public_token || '', publicUrl: publicUrl(env, row.public_token, request),
@@ -238,7 +282,7 @@ export function createCallReports(h) {
       if (!row) return h.json({ ok: false, error: 'Záznam nenalezen.' }, 404);
       const record = view(row, env, request);
       const { results: reports } = await env.DB.prepare('SELECT id, number, kind, cancelled_at FROM medical_records WHERE call_report_id = ?1 ORDER BY created_at ASC').bind(row.id).all().catch(() => ({ results: [] }));
-      return h.json({ ok: true, record, medicalRecords: (reports || []).map((r) => ({ id: r.id, number: r.number, cancelled: Boolean(r.cancelled_at) })), bonusExcluded: Boolean(row.bonus_excluded), html: sheetHtml(record, env, request), canEdit: mayChange(row) && !row.cancelled_at, canCancel: mayChange(row) && !row.cancelled_at, canDelete: h.isSuperAdmin(session), canPublish: admin && !row.cancelled_at });
+      return h.json({ ok: true, record, medicalRecords: (reports || []).map((r) => ({ id: r.id, number: r.number, cancelled: Boolean(r.cancelled_at) })), bonusExcluded: Boolean(row.bonus_excluded), html: sheetHtml(record, env, request), text: sheetText(record), canEdit: mayChange(row) && !row.cancelled_at, canCancel: mayChange(row) && !row.cancelled_at, canDelete: h.isSuperAdmin(session), canPublish: admin && !row.cancelled_at });
     }
     if (path === '/api/call-reports/preview' && method === 'POST') {
       const author = await authorOf(env, session);

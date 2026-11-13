@@ -369,6 +369,51 @@ export function createMedicalRecords(h) {
   </article>`;
   }
 
+  // the same record as plain text, to paste into another system (no tables, no numbers or
+  // signatures of ours — only what a doctor would write by hand). Empty fields are left out.
+  function sheetText(r) {
+    const kind = MEDICAL_RECORD_KINDS[r.kind] || MEDICAL_RECORD_KINDS.report;
+    const f = r.fields || {};
+    const age = ageOn(r.patientBirth, recordDay(r));
+    const lines = [kind.label.toLocaleUpperCase('cs'), ''];
+    const add = (label, value) => { if (String(value || '').trim()) lines.push(label ? `${label}: ${String(value).trim()}` : String(value).trim()); };
+    add('Pacient', r.patientName);
+    if (h.isYmd(r.patientBirth)) add('Datum narození', `${day(r.patientBirth)}${age != null && age >= 0 ? ` (${age} let)` : ''}`);
+    for (const field of kind.header) add(field.label, textValue(field, f[field.key]));
+    add(r.kind === 'surgery' ? 'Operatér' : 'Ošetřující lékař', `${r.issuedByName || ''}${r.issuedByRole ? `, ${r.issuedByRole}` : ''}`);
+    if (r.departmentName) add('Oddělení', r.departmentName);
+    const team = Array.isArray(f._team) ? f._team : [];
+    if (team.length) add('Zúčastnění lékaři', team.map((m) => m.name).join(', '));
+    if (r.kind === 'sickleave') lines.push('', `Pacient/ka ${r.patientName || ''} je od ${day(f.from) || '…'} ${f.to ? `předpokládaně do ${day(f.to)}` : 'do odvolání'} v dočasné pracovní neschopnosti.`);
+    for (const section of kind.sections.filter((s) => sectionShown(s, f))) {
+      const body = [];
+      for (const field of section.fields) {
+        const value = textValue(field, f[field.key]);
+        if (!value) continue;
+        if (field.type === 'text' || value.includes('\n')) body.push(field.label ? `${field.label}:\n${value}` : value);
+        else body.push(field.label ? `${field.label}: ${value}` : value);
+      }
+      if (body.length) lines.push('', section.title.toLocaleUpperCase('cs'), ...body);
+    }
+    lines.push('', `${r.kind === 'surgery' ? 'Operatér' : 'Ošetřující lékař'}: ${r.issuedByName || ''}`);
+    return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function textValue(field, value) {
+    switch (field.type) {
+      case 'date': return day(value);
+      case 'datetime': return dateTime(value);
+      case 'checks': return (Array.isArray(value) ? value : []).join(', ');
+      case 'icd': return value && (value.code || value.name) ? `${value.name || ''}${value.code ? ` (MKN-10: ${value.code})` : ''}`.trim() : '';
+      case 'icdList': return (Array.isArray(value) ? value : []).filter((row) => row && (row.code || row.name)).map((row) => `- ${row.name || ''}${row.code ? ` (${row.code})` : ''}`).join('\n');
+      case 'vitals': {
+        const v = value && typeof value === 'object' ? value : {};
+        return VITALS.filter(([key]) => v[key]).map(([key, name, unit]) => `${name.replace(/ \(.*\)$/, '')} ${v[key]} ${unit}`.replace(' /', '/')).join(', ');
+      }
+      case 'meds': return (Array.isArray(value) ? value : []).filter((row) => row && row.name).map((row) => `- ${row.name}${row.dose ? ` ${row.dose}` : ''}${row.route ? ` ${row.route}` : ''}`).join('\n');
+      default: return typeof value === 'string' ? value.replace(/\r/g, '').trim() : '';
+    }
+  }
+
   // the main diagnosis for lists ("S06.0 Otřes mozku")
   const mainDiagnosis = (kind, fields) => {
     const dx = fields.mainDx || fields.preDx;
@@ -545,7 +590,7 @@ export function createMedicalRecords(h) {
       if (!row) return h.json({ ok: false, error: 'Záznam nenalezen.' }, 404);
       const record = view(row, env, request);
       const call = row.call_report_id ? await env.DB.prepare('SELECT id, number FROM call_reports WHERE id = ?1').bind(row.call_report_id).first().catch(() => null) : null;
-      return h.json({ ok: true, record, callReport: call ? { id: call.id, number: call.number } : null, bonusExcluded: Boolean(row.bonus_excluded), html: sheetHtml(record, env, request), canEdit: mayChange(row) && !row.cancelled_at && await canIssue(env, session), canCancel: mayChange(row) && !row.cancelled_at, canDelete: h.isSuperAdmin(session) });
+      return h.json({ ok: true, record, callReport: call ? { id: call.id, number: call.number } : null, bonusExcluded: Boolean(row.bonus_excluded), html: sheetHtml(record, env, request), text: sheetText(record), canEdit: mayChange(row) && !row.cancelled_at && await canIssue(env, session), canCancel: mayChange(row) && !row.cancelled_at, canDelete: h.isSuperAdmin(session) });
     }
     if (path === '/api/medical-records/preview' && method === 'POST') {
       if (!(await canIssue(env, session))) return h.json({ ok: false, error: 'Lékařské záznamy vystavují lékaři.' }, 403);

@@ -203,3 +203,23 @@ test('číslo výjezdu: i po víc smazaných navazuje na nejvyšší', async () 
   assert.equal(next.status, 200, JSON.stringify(next.body));
   assert.match(next.body.number, /-010$/);
 });
+
+test('zápis výjezdu i lékařská zpráva: celý záznam jako prostý text (bez tabulek a našich čísel)', async () => {
+  const ctx = makeEnv();
+  ctx.db.prepare("DELETE FROM roster_positions WHERE id LIKE 'pos-%'").run();
+  const admin = await login(ctx, '100', ADMIN);
+  const saved = await call(ctx, admin, 'POST', '/api/call-reports', report());
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const text = (await call(ctx, admin, 'GET', `/api/call-reports/detail?id=${saved.body.id}`)).body.text;
+  for (const part of ['ZÁZNAM O VÝJEZDU', 'Místo zásahu: Legion Square', 'Pacient: John Smith (muž)', 'PRIMÁRNÍ VYŠETŘENÍ (XABCDE)', 'VITÁLNÍ FUNKCE', '- Fentanyl 50 µg', 'PŘEDÁNÍ PACIENTA']) assert.ok(text.includes(part), `chybí „${part}“\n${text}`);
+  assert.doesNotMatch(text, /<|\||SAMS-VJ/, 'žádné HTML, tabulky ani naše číslo');
+
+  const record = await call(ctx, admin, 'POST', '/api/medical-records', {
+    kind: 'report', patientName: 'John Smith', patientBirth: '1990-04-02',
+    fields: { examAt: '2026-10-20T13:10', allergy: 'Penicilin', mainDx: { code: 'S72.0', name: 'Zlomenina krčku stehenní kosti' }, treatment: 'Ambulantně (bez nutnosti operace)', vitals: { bp: '120/80', hr: '88' }, meds: [{ name: 'Morfin', dose: '5 mg', route: 'IV' }], summary: 'Stav stabilizován.\nPředán na lůžko.' },
+  });
+  assert.equal(record.status, 200, JSON.stringify(record.body));
+  const mrText = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${record.body.id}`)).body.text;
+  for (const part of ['LÉKAŘSKÁ ZPRÁVA', 'Pacient: John Smith', 'Datum a čas vyšetření: 20.10.2026 – 13:10', 'Alergologická anamnéza: Penicilin', 'Zlomenina krčku stehenní kosti (MKN-10: S72.0)', 'TK 120/80 mmHg', '- Morfin 5 mg IV', 'Stav stabilizován.\nPředán na lůžko.']) assert.ok(mrText.includes(part), `chybí „${part}“\n${mrText}`);
+  assert.doesNotMatch(mrText, /<|\||SAMS-LZ|Neuvedeno/, 'žádné HTML, tabulky, naše číslo ani prázdná pole');
+});

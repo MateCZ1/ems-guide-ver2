@@ -8474,6 +8474,7 @@
       <div class="ct-actions ct-detail-actions">
         ${detail.canEdit ? `<a class="btn ghost small" href="#records/edit-${encodeURIComponent(r.id)}">Opravit</a>` : ''}
         <a class="btn ghost small" href="#patients/${encodeURIComponent(r.patientName)}">Historie pacienta</a>
+        <button type="button" class="btn ghost small" data-mr-copy-text title="Celý záznam jako prostý text – k vložení do jiného systému">Kopírovat jako text</button>
         ${detail.canCancel ? '<button type="button" class="btn ghost small" data-mr-cancel>Zrušit záznam</button>' : ''}
         ${detail.canDelete ? '<button type="button" class="btn ghost small danger" data-mr-delete>Smazat</button>' : ''}
       </div>
@@ -8482,6 +8483,7 @@
     const copy = async (value, done) => { try { await navigator.clipboard.writeText(value); showToast(done); } catch { prompt('Zkopíruj:', value); } };
     $('[data-mr-copy]', body).onclick = () => copy(r.publicUrl, 'Odkaz zkopírován.');
     $('[data-mr-copy-code]', body).onclick = () => copy(r.code, 'ID zkopírováno.');
+    $('[data-mr-copy-text]', body).onclick = () => copy(detail.text, 'Záznam zkopírován jako text – můžeš ho vložit kamkoli.');
     $('[data-mr-cancel]', body)?.addEventListener('click', async () => {
       const reason = prompt('Důvod zrušení (uvidí ho i pacient):', '');
       if (reason === null) return;
@@ -8918,7 +8920,8 @@
         ${detail.canEdit ? `<a class="btn ghost small" href="#runs/edit-${encodeURIComponent(r.id)}">Opravit</a>` : ''}
         ${detail.canPublish && !r.publicUrl ? '<button type="button" class="btn ghost small" data-cr-publish>Zveřejnit odkazem</button>' : ''}
         ${r.patientName ? `<a class="btn ghost small" href="#patients/${encodeURIComponent(r.patientName)}">Historie pacienta</a>` : ''}
-        <button type="button" class="btn ghost small" data-cr-copy-text>Kopírovat popis</button>
+        <button type="button" class="btn ghost small" data-cr-copy-all title="Celý záznam jako prostý text – k vložení do jiného systému">Kopírovat jako text</button>
+        <button type="button" class="btn ghost small" data-cr-copy-text>Kopírovat jen popis</button>
         ${detail.canCancel ? '<button type="button" class="btn ghost small" data-cr-cancel>Zrušit zápis</button>' : ''}
         ${detail.canDelete ? '<button type="button" class="btn ghost small danger" data-cr-delete>Smazat</button>' : ''}
       </div>
@@ -8927,6 +8930,7 @@
     const copy = async (value, done) => { try { await navigator.clipboard.writeText(value); showToast(done); } catch { prompt('Zkopíruj:', value); } };
     $('[data-cr-copy]', body)?.addEventListener('click', () => copy(r.publicUrl, 'Odkaz zkopírován.'));
     $('[data-cr-copy-text]', body).onclick = () => copy(r.description, 'Popis zkopírován.');
+    $('[data-cr-copy-all]', body).onclick = () => copy(detail.text, 'Záznam zkopírován jako text – můžeš ho vložit kamkoli.');
     $('#crToRecord')?.addEventListener('click', () => {
       const reasonLabel = r.answers.reason === 'other' && r.answers.reasonOther ? r.answers.reasonOther : r.reasonLabel;
       // what the crew found carries over: vitals, the working diagnoses, what they gave
