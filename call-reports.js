@@ -113,17 +113,23 @@ export function createCallReports(h) {
   const empty = (label) => `<span class="mr-empty">${esc(label)}</span>`;
   const row = (label, value) => `<div class="mr-item mr-row"><span class="mr-label">${esc(label)}:</span> <span class="mr-value">${value}</span></div>`;
 
+  const narrativeOf = (r) => {
+    const base = { ...(r.answers || {}), sex: r.sex, location: r.location, occurredAt: r.occurredAt };
+    const stored = String(r.description || '').trim();
+    return !stored || stored === B.describeLegacy(base).trim() ? B.describe(base) : stored;
+  };
+
   function sheetHtml(r, env, request) {
     const a = r.answers || {};
     const sv = a.survey || {};
     const reason = pick(B.REASONS, a.reason);
     const crew = [{ name: r.authorName, callsign: r.authorCallsign }, ...(r.team || [])];
     const triage = B.triage({ ...a, sex: r.sex });
-    const times = [['Výzva', DATETIME_RE.test(String(r.occurredAt || '')) ? r.occurredAt.slice(11, 16) : ''], ['Na místě', a.times?.arrived || ''], ['Předání / ukončení', a.times?.handed || '']];
+    const times = [['Výzva', DATETIME_RE.test(String(r.occurredAt || '')) ? r.occurredAt.slice(11, 16) : ''], ['Na místě', a.times?.arrived || ''], [a.outcome === 'deceased' ? 'Konstatování smrti' : a.outcome === 'transport' ? 'Předání' : 'Ukončení', a.times?.handed || '']];
     const headerRows = [
       ['Číslo záznamu', esc(r.number || 'přidělí se při uložení')],
       ['Datum výjezdu', esc(DATETIME_RE.test(String(r.occurredAt || '')) ? day(r.occurredAt.slice(0, 10)) : '') || empty('Neuvedeno')],
-      ['Časy', times.map(([label, value]) => `${esc(label)} <b>${esc(value) || '—'}</b>`).join(' · ')],
+      ['Časy', times.filter(([, value]) => value).map(([label, value]) => `${esc(label)} <b>${esc(value)}</b>`).join(' · ') || empty('Neuvedeny')],
       ['Místo zásahu', esc(r.location || '') || empty('Neuvedeno')],
       ['Pacient', r.patientName ? `<b>${esc(r.patientName)}</b>` : empty('Neznámá osoba')],
       ['Pohlaví', esc(r.sex || '') || empty('Nezjištěno')],
@@ -142,12 +148,13 @@ export function createCallReports(h) {
       ['E', 'Vyšetření celého těla', [injuries.length ? `zjištěno: ${injuries.join(', ')}` : '', finding('pain')].filter(Boolean).join('; ')],
     ];
     const survey = `<div class="mr-item mr-block"><table class="mr-table cr-survey"><tbody>${surveyRows.map(([letter, label, value]) => `<tr><th>${letter}</th><td>${esc(label)}</td><td>${value ? esc(value) : '<span class="mr-empty">Nehodnoceno</span>'}</td></tr>`).join('')}</tbody></table></div>`;
-    const vitals = `<div class="mr-item mr-block"><ul class="mr-vitals">${B.VITALS.map(([key, label, unit]) => `<li><span>${esc(label)}</span><b>${a.vitals?.[key] ? `${esc(a.vitals[key])} ${esc(unit)}` : '—'}</b></li>`).join('')}</ul></div>`;
+    const measured = B.VITALS.filter(([key]) => String(a.vitals?.[key] || '').trim());
+    const vitals = measured.length
+      ? `<div class="mr-item mr-block"><ul class="mr-vitals">${measured.map(([key, label, unit]) => `<li><span>${esc(label)}</span><b>${esc(a.vitals[key])} ${esc(unit)}</b></li>`).join('')}</ul></div>`
+      : `<p>${empty('Nezaznamenány')}</p>`;
     const dx = B.diagnoses({ ...a, sex: r.sex });
-    const care = B.CARE.map((group) => {
-      const done = group.items.filter(([key]) => (a.care || []).includes(key)).map(([, label]) => label);
-      return done.length ? row(group.group.replace(/^[A-Z] · /, ''), esc(done.join(', '))) : '';
-    }).join('');
+    const careLines = B.careLines(a);
+    const care = careLines.length ? `<div class="mr-item mr-block"><ul class="mr-dx cr-care-list">${careLines.map((line) => `<li>${esc(line.charAt(0).toUpperCase() + line.slice(1))}</li>`).join('')}</ul></div>` : '';
     const meds = [...(a.meds || []).map((m) => [m.name, m.dose, m.route]), ...String(a.medsOther || '').split(',').map((x) => x.trim()).filter(Boolean).map((name) => [name, '', ''])];
     const outcome = pick(B.OUTCOMES, a.outcome);
     const priority = pick(B.PRIORITY, a.priority);
@@ -156,9 +163,9 @@ export function createCallReports(h) {
       ['Primární vyšetření', 'Primary Survey – XABCDE', survey],
       ['Vitální funkce', 'Vital Signs', vitals],
       ['Pracovní diagnóza', 'Working Diagnosis', dx.length ? `<div class="mr-item mr-block"><ul class="mr-dx">${dx.map((d) => `<li><b>${esc(d.code)}</b> ${esc(d.name)}${d.note ? ` <span class="cr-dx-note">(${esc(d.note)})</span>` : ''}</li>`).join('')}</ul></div>` : `<p>${empty('Neurčena')}</p>`],
-      ['Ošetření na místě', 'Interventions', `${care || `<p>${empty('Bez výkonů')}</p>`}<div class="mr-item mr-block"><span class="mr-label">Farmakoterapie:</span>${meds.length ? `<table class="mr-table"><thead><tr><th>Léčivý přípravek</th><th>Dávka</th><th>Způsob podání</th></tr></thead><tbody>${meds.map(([name, dose, route]) => `<tr><td>${esc(name)}</td><td>${esc(dose || '—')}</td><td>${esc(route || '—')}</td></tr>`).join('')}</tbody></table>` : `<p>${empty('Bez farmakoterapie')}</p>`}</div>`],
-      ['Průběh výjezdu', 'Narrative', `<div class="mr-item mr-block">${r.description ? paragraphs(r.description) : `<p>${empty('Neuvedeno')}</p>`}</div>${r.note ? `<div class="mr-item mr-block"><span class="mr-label">Poznámka:</span>${paragraphs(r.note)}</div>` : ''}`],
-      ['Předání pacienta', 'Disposition', `${row('Výsledek výjezdu', outcome ? esc(outcome[1]) : empty('Neuvedeno'))}${a.outcome === 'transport' ? `${row('Cílové zařízení', 'Pillbox Medical Centre – urgentní příjem')}${row('Transport', priority ? esc(priority[1]) : empty('Neuvedeno'))}` : ''}${a.outcome !== 'deceased' ? row('Stav při předání', handover ? esc(handover[1]) : empty('Neuvedeno')) : ''}${row(a.outcome === 'deceased' ? 'Čas konstatování smrti' : 'Čas předání / ukončení', esc(a.times?.handed || '') || empty('Neuvedeno'))}`],
+      ['Ošetření na místě', 'Interventions', `${care || `<p>${empty('Bez výkonů')}</p>`}<div class="mr-item mr-block"><span class="mr-label">Farmakoterapie:</span>${meds.length ? `<table class="mr-table"><thead><tr><th>Léčivý přípravek</th><th>Dávka</th><th>Způsob podání</th></tr></thead><tbody>${meds.map(([name, dose, route]) => `<tr><td>${esc(name)}</td><td>${esc(dose || '—')}</td><td>${esc(route || '—')}</td></tr>`).join('')}</tbody></table>` : ` ${empty('Nepodána')}`}</div>`],
+      ['Průběh výjezdu', 'Narrative', `<div class="mr-item mr-block">${narrativeOf(r) ? paragraphs(narrativeOf(r)) : `<p>${empty('Neuvedeno')}</p>`}</div>${r.note ? `<div class="mr-item mr-block"><span class="mr-label">Poznámka:</span>${paragraphs(r.note)}</div>` : ''}`],
+      ['Předání pacienta', 'Disposition', `${row('Výsledek výjezdu', outcome ? esc(outcome[1]) : empty('Neuvedeno'))}${a.outcome === 'transport' ? `${row('Cílové zařízení', 'Pillbox Medical Centre – urgentní příjem')}${row('Transport', priority ? esc(priority[1]) : empty('Neuvedeno'))}` : ''}${a.outcome !== 'deceased' ? row('Stav při předání', handover ? esc(handover[1]) : empty('Neuvedeno')) : ''}${row(a.outcome === 'deceased' ? 'Čas konstatování smrti' : ['transport', 'police', 'fire'].includes(a.outcome) ? 'Čas předání' : 'Čas ukončení', esc(a.times?.handed || '') || empty('Neuvedeno'))}`],
       ...(a.price ? [['Účtované položky', 'Charges', h.agencyTreatments().priceSheetHtml(a.price)]] : []),
     ].map(([title, en, html], i) => `<section class="ct-art"><h2>${['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][i]}. ${esc(title.toLocaleUpperCase('cs'))} <span>(${esc(en.toUpperCase())})</span></h2>${html}</section>`).join('');
     const cancelled = r.cancelledAt ? `Záznam zrušen dne ${day(h.pragueDate(new Date(r.cancelledAt)))}` : '';
@@ -216,13 +223,10 @@ export function createCallReports(h) {
     if (vitals.length) lines.push('', 'VITÁLNÍ FUNKCE', vitals.join(', '));
     const dx = B.diagnoses({ ...a, sex: r.sex });
     if (dx.length) lines.push('', 'PRACOVNÍ DIAGNÓZA', ...dx.map((d) => `- ${d.name} (${d.code})${d.note ? ` – ${d.note}` : ''}`));
-    const care = B.CARE.map((group) => {
-      const done = group.items.filter(([key]) => (a.care || []).includes(key)).map(([, label]) => label);
-      return done.length ? `${group.group.replace(/^[A-Z] · /, '')}: ${done.join(', ')}` : '';
-    }).filter(Boolean);
+    const care = B.careLines(a).map((line) => `- ${line.charAt(0).toUpperCase()}${line.slice(1)}`);
     const meds = [...(a.meds || []).map((m) => `- ${m.name}${m.dose ? ` ${m.dose}` : ''}${m.route ? ` ${m.route}` : ''}`), ...String(a.medsOther || '').split(',').map((x) => x.trim()).filter(Boolean).map((name) => `- ${name}`)];
     if (care.length || meds.length) lines.push('', 'OŠETŘENÍ NA MÍSTĚ', ...care, ...(meds.length ? ['Léky:', ...meds] : []));
-    if (r.description || r.note) lines.push('', 'PRŮBĚH VÝJEZDU', ...(r.description ? [String(r.description).trim()] : []), ...(r.note ? [`Poznámka: ${String(r.note).trim()}`] : []));
+    if (narrativeOf(r) || r.note) lines.push('', 'PRŮBĚH VÝJEZDU', ...(narrativeOf(r) ? [narrativeOf(r)] : []), ...(r.note ? [`Poznámka: ${String(r.note).trim()}`] : []));
     const outcome = pick(B.OUTCOMES, a.outcome);
     const priority = pick(B.PRIORITY, a.priority);
     const handover = pick(B.HANDOVER, a.handover);

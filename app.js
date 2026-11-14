@@ -8853,7 +8853,7 @@
     const medDefaults = Object.fromEntries(Bld.MEDS.map(([name, dose, route]) => [name, { dose, route }]));
     const forDescribe = () => ({ ...a, sex: d.patientSex, location: $('#crLocation')?.value.trim() || d.location, occurredAt: $('#crWhen')?.value || d.occurredAt });
     // the description follows the clicks until the author rewrites it by hand
-    let descTouched = restored ? Boolean(restored.descTouched) : Boolean(existing && existing.description && existing.description !== Bld.describe(forDescribe()));
+    let descTouched = restored ? Boolean(restored.descTouched) : Boolean(existing && existing.description && existing.description !== Bld.describe(forDescribe()) && existing.description !== Bld.describeLegacy(forDescribe()));
     const reason = () => Bld.REASONS.find((r) => r.key === a.reason) || null;
     const seg = (name, options, value) => `<div class="cr-seg" role="group" data-cr-seg="${name}">${options.map(([key, label]) => `<button type="button" class="cr-opt" data-value="${escapeHtml(key)}" aria-pressed="${key === value}">${escapeHtml(label)}</button>`).join('')}</div>`;
     const staffName = (id) => { const p = data.staff.find((s) => s.discordId === id); return p ? `${p.callsign ? `${p.callsign} ` : ''}${p.name}` : id; };

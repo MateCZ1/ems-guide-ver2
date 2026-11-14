@@ -35,9 +35,9 @@ test('zápis výjezdu: zapíše člen EMS, popis se napíše sám, neznámé odp
   assert.deepEqual({ ...answers.times }, { arrived: '14:11' });
   assert.deepEqual([...answers.care], ['tourniquet']);
   assert.deepEqual([...answers.meds].map((m) => ({ ...m })), [{ name: 'Fentanyl', dose: '50 µg', route: 'i.v.' }]);
-  assert.match(detail.record.description, /^Výjezd ke střelnému poranění, místo zásahu Legion Square; výzva v \d{2}:\d{2}, na místě v 14:11\./);
-  assert.match(detail.record.description, /E – zjištěno: střelné poranění levého stehna se silným krvácením a suspektní otevřená zlomenina pravého bérce\./);
-  assert.match(detail.record.description, /Farmakoterapie: Fentanyl 50 µg i\.v\. Pacient transportován/);
+  assert.match(detail.record.description, /^Posádka vyslána v \d{2}:\d{2} ke střelnému poranění, místo zásahu Legion Square\. Na místě v 14:11 nalezen muž/);
+  assert.match(detail.record.description, /Vyšetřením celého těla zjištěno: střelné poranění levého stehna se silným krvácením a suspektní otevřená zlomenina pravého bérce\./);
+  assert.match(detail.record.description, /Na místě provedeno: aplikace turniketu v oblasti levého stehna\. Podáno: fentanyl 50 µg i\.v\.\n\nPacient transportován/);
   assert.match(detail.html, /Záznam o výjezdu/);
   assert.match(detail.html, /S71\.1<\/b> Otevřená rána stehna/);
   assert.match(detail.html, /cr-triage t-yellow/);
