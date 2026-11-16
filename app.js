@@ -9199,13 +9199,22 @@
     $('[data-cr-copy]', body)?.addEventListener('click', () => copy(r.publicUrl, 'Odkaz zkopírován.'));
     $('[data-cr-copy-text]', body).onclick = () => copy(r.description, 'Popis zkopírován.');
     $('[data-cr-copy-all]', body).onclick = () => copy(detail.text, 'Záznam zkopírován jako text – můžeš ho vložit kamkoli.');
+    // the history for the medical report: written from the hospital's side; a description the crew
+    // rewrote by hand goes over as their words
+    const hpiFromCall = (call) => {
+      const B = window.EMS_CALL_BUILDER;
+      const base = { ...call.answers, sex: call.sex, location: call.location, occurredAt: call.occurredAt };
+      const own = String(call.description || '').trim();
+      if (!B || !own || own === B.describe(base).trim() || own === B.describeLegacy(base).trim()) return B ? B.hospitalHistory(base) : own;
+      return `Dle záznamu posádky EMS: ${own}`;
+    };
     $('#crToRecord')?.addEventListener('click', () => {
       const reasonLabel = r.answers.reason === 'other' && r.answers.reasonOther ? r.answers.reasonOther : r.reasonLabel;
       // what the crew found carries over: vitals, the working diagnoses, what they gave
       const dx = window.EMS_CALL_BUILDER?.diagnoses(r.answers) || [];
       const vitals = Object.fromEntries(['bp', 'hr', 'rr', 'spo2', 'temp', 'gcs'].filter((key) => r.answers.vitals?.[key]).map((key) => [key, r.answers.vitals[key]]));
       mrDraft = { kind: 'report', callReportId: r.id, patientName: r.patientName, patientSex: r.sex || 'muž', fields: {
-        examAt: crNow(), admission: 'EMS', chief: `${reasonLabel} — přivezen${r.sex === 'žena' ? 'a' : ''} posádkou EMS (výjezd ${r.number}).`, hpi: r.description,
+        examAt: crNow(), admission: 'EMS', chief: `${reasonLabel} — přivezen${r.sex === 'žena' ? 'a' : ''} posádkou EMS (výjezd ${r.number}).`, hpi: hpiFromCall(r),
         ...(Object.keys(vitals).length ? { vitals } : {}),
         ...(dx.length ? { mainDx: { code: dx[0].code, name: dx[0].name }, otherDx: dx.slice(1).map((x) => ({ code: x.code, name: x.name })) } : {}),
       } };

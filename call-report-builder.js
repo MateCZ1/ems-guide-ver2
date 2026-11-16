@@ -459,7 +459,7 @@
     ...String(a.medsOther || '').split(',').map((x) => x.trim()).filter(Boolean),
   ];
 
-  function describe(a = {}) {
+  function narrativeParts(a = {}) {
     const woman = a.sex === 'žena';
     const g = (text) => text.replace(/\{ý\}/g, woman ? 'á' : 'ý');
     const P = woman ? 'Pacientka' : 'Pacient';
@@ -469,16 +469,12 @@
     const said = (key) => { const q = find(SURVEY, key); const o = q && find(q.options, s[key]); return o ? g(o[2]) : ''; };
     const reason = find(REASONS, a.reason);
     const conscious = ['alert', 'confused'].includes(s.d);
-    const paras = [];
 
     // 1) the call and what the crew found
     const why = a.reason === 'other' && a.reasonOther ? `k události (${a.reasonOther})` : reason ? reason.text : '';
     const callAt = /T(\d{2}:\d{2})/.exec(a.occurredAt || '')?.[1];
-    const first = [];
-    if (why || callAt || a.location) first.push(`Posádka vyslána${callAt ? ` v ${callAt}` : ''}${why ? ` ${why}` : ''}${a.location ? `, místo zásahu ${a.location}` : ''}.`);
-    if (s.d) first.push(`Na místě${a.times?.arrived ? ` v ${a.times.arrived}` : ''} ${end('nalezen')} ${woman ? 'žena' : 'muž'}, ${said('d').replace(/ \(AVPU: (\w)\)/, ', AVPU $1')}.`);
-    else if (a.times?.arrived) first.push(`Na místě v ${a.times.arrived}.`);
-    if (first.length) paras.push(first.join(' '));
+    const dispatch = why || callAt || a.location ? `Posádka vyslána${callAt ? ` v ${callAt}` : ''}${why ? ` ${why}` : ''}${a.location ? `, místo zásahu ${a.location}` : ''}.` : '';
+    const found = s.d ? `Na místě${a.times?.arrived ? ` v ${a.times.arrived}` : ''} ${end('nalezen')} ${woman ? 'žena' : 'muž'}, ${said('d').replace(/ \(AVPU: (\w)\)/, ', AVPU $1')}.` : a.times?.arrived ? `Na místě v ${a.times.arrived}.` : '';
 
     // 2) the examination: airway, breathing, circulation as one sentence, bleeding, then the injuries
     const exam = [];
@@ -494,15 +490,12 @@
     if (pain) exam.push(`${cap(pain)}.`);
     const vitals = VITALS.filter(([key]) => String(v[key] || '').trim()).map(([key, label, unit]) => `${label} ${String(v[key]).trim()}${key === 'gcs' ? '' : unit.startsWith('/') ? unit : ` ${unit}`}`);
     if (vitals.length) exam.push(`Vitální funkce: ${vitals.join(', ')}.`);
-    if (exam.length) paras.push(exam.join(' '));
+
 
     // 3) what was done
     const care = careLines(a);
     const meds = medLines(a);
-    const done = [];
-    if (care.length) done.push(`Na místě provedeno: ${list(care)}.`);
-    if (meds.length) done.push(`Podáno: ${meds.map((m) => m.charAt(0).toLowerCase() + m.slice(1)).join(', ')}.`);
-    if (done.length) paras.push(done.join(' '));
+    const medText = meds.map((m) => m.charAt(0).toLowerCase() + m.slice(1)).join(', ');
 
     // 4) how it ended
     const at = a.times?.handed ? ` v ${a.times.handed}` : '';
@@ -519,9 +512,32 @@
       case 'deceased': last = (a.care || []).includes('cpr') ? `Přes zahájenou resuscitaci se nepodařilo obnovit známky života, smrt konstatována${at}.` : `Na místě konstatována smrt${at}.`; break;
       default: break;
     }
-    if (last) paras.push(last);
-    return paras.join('\n\n').replace(/\.\./g, '.'); // a dose like "i.v." ends a sentence on its own
+    return { woman, P, end, dispatch, found, exam: exam.join(' '), care, medText, last, at, inState, priority };
+  }
+  const tidy = (paras) => paras.filter(Boolean).join('\n\n').replace(/\.\./g, '.'); // a dose like "i.v." ends a sentence on its own
+
+  function describe(a = {}) {
+    const n = narrativeParts(a);
+    return tidy([
+      [n.dispatch, n.found].filter(Boolean).join(' '),
+      n.exam,
+      [n.care.length && `Na místě provedeno: ${list(n.care)}.`, n.medText && `Podáno: ${n.medText}.`].filter(Boolean).join(' '),
+      n.last,
+    ]);
   }
 
-  root.EMS_CALL_BUILDER = { injuryFull, REASONS, SURVEY, VITALS, INJURY_TYPES, BODY_PARTS, CARE, MEDS, OUTCOMES, PRIORITY, HANDOVER, TRIAGE, DX_NAMES, allowed, recommend, diagnoses, triage, describe, describeLegacy, careLines, medLines };
+  // the same call as the history in the hospital's medical report: told from the receiving doctor's side
+  function hospitalHistory(a = {}) {
+    const n = narrativeParts(a);
+    const urgent = a.outcome === 'transport' ? n.priority?.[2] || '' : '';
+    const found = n.found ? `Dle záznamu posádky ${n.found.charAt(0).toLowerCase()}${n.found.slice(1)}` : '';
+    return tidy([
+      [`${n.P} ${n.end('přivezen')} posádkou EMS${urgent}${a.location ? `, místo zásahu ${a.location}` : ''}.`, found].filter(Boolean).join(' '),
+      n.exam,
+      [n.care.length && `Přednemocniční ošetření: ${list(n.care)}.`, n.medText && `Přednemocničně podáno: ${n.medText}.`].filter(Boolean).join(' '),
+      a.outcome === 'transport' ? `Na urgentním příjmu ${n.end('předán')}${n.at}${n.inState}.` : '',
+    ]);
+  }
+
+  root.EMS_CALL_BUILDER = { injuryFull, REASONS, SURVEY, VITALS, INJURY_TYPES, BODY_PARTS, CARE, MEDS, OUTCOMES, PRIORITY, HANDOVER, TRIAGE, DX_NAMES, allowed, recommend, diagnoses, triage, describe, describeLegacy, hospitalHistory, careLines, medLines };
 })(typeof window !== 'undefined' ? window : globalThis); // the worker imports it too, for the sheet
