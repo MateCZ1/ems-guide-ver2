@@ -31,6 +31,21 @@ const DISPOSITION = [
   'Překlad na jiné oddělení (Internal Transfer)', 'Propuštění na negativní reverz (Against Medical Advice)', 'Předání jinému zdravotnickému zařízení (Transfer of Care)',
 ];
 const TREATMENT = ['Ambulantně (bez nutnosti operace)', 'Operativně'];
+const STAY_CONDITION = ['Zlepšený', 'Stabilní', 'Nezměněný', 'Zhoršený'];
+const STAY_END = ['Do domácí péče', 'Na negativní reverz', 'Do jiného zdravotnického zařízení'];
+// Poučení pacienta: [key, heading, what the patient reads] — the form pre-ticks them from the diagnoses,
+// procedures and drugs, the doctor changes what doesn't fit
+export const INSTRUCTION_BLOCKS = [
+  ['wound', 'Péče o ránu', 'Ránu udržovat v suchu a čistotě, převaz 1× denně. Extrakce stehů za 7–10 dní.'],
+  ['fracture', 'Zlomenina a fixace', 'Končetinu nezatěžovat a udržovat ve zvýšené poloze, fixaci nesundávat. Sledovat prokrvení, hybnost a citlivost prstů.'],
+  ['head', 'Poranění hlavy', 'Následujících 24 hodin pod dohledem další osoby, klidový režim, neřídit motorové vozidlo.'],
+  ['burn', 'Popáleniny', 'Popálená místa nevystavovat slunci, puchýře nepropichovat, převazy dle doporučení.'],
+  ['surgery', 'Po operaci', 'Klidový režim, bez fyzické zátěže a zvedání břemen po dobu 14 dní.'],
+  ['sedation', 'Po podání analgetik či sedace', 'Do druhého dne neřídit motorové vozidlo a neobsluhovat stroje.'],
+  ['antibiotics', 'Antibiotika', 'Předepsaná antibiotika užívat celou dobu léčby, i když potíže ustoupí.'],
+  ['warning', 'Varovné příznaky', 'Při zhoršení bolesti, horečce, krvácení, zarudnutí nebo otoku rány, poruše citlivosti či prokrvení se neprodleně dostavte na urgentní příjem nebo volejte 911.'],
+];
+export const FOLLOWUPS = [['2d', 'Kontrola za 2 dny'], ['7d', 'Kontrola za 7 dní'], ['14d', 'Kontrola za 14 dní'], ['need', 'Kontrola dle potřeby'], ['gp', 'Kontrola u praktického lékaře']];
 export const MED_ROUTES = ['IV', 'IM', 'PO', 'SC', 'IO', 'SL', 'IN', 'inhalačně', 'rektálně', 'lokálně'];
 const VITALS = [['bp', 'TK (BP)', 'mmHg', '120/80'], ['hr', 'SF (HR)', '/min', '80'], ['rr', 'DF (RR)', '/min', '16'], ['spo2', 'SpO₂', '%', '98'], ['temp', 'Tělesná teplota', '°C', '36,8'], ['gcs', 'GCS', '/15', '15']];
 
@@ -105,6 +120,18 @@ export const MEDICAL_RECORD_KINDS = {
         { key: 'outcome', label: 'Výsledek ošetření', type: 'line' },
         { key: 'disposition', label: 'Způsob ukončení péče', type: 'choice', options: DISPOSITION },
         { key: 'advice', label: 'Doporučení pacientovi', type: 'text', placeholder: 'Režim, kontroly, medikace a varovné příznaky vyžadující neodkladnou pomoc.' },
+      ] },
+      // a short stay on the ICU / a ward — here minutes, not days; written on the sheet as one sentence
+      { key: 'stay', title: 'Průběh hospitalizace', en: 'Hospital Stay', when: { key: 'disposition', values: [DISPOSITION[1], DISPOSITION[2], DISPOSITION[3]] }, fields: [
+        { key: 'stayFrom', label: 'Přijetí na oddělení', type: 'datetime' },
+        { key: 'stayTo', label: 'Propuštění', type: 'datetime' },
+        { key: 'stayCourse', label: 'Průběh pobytu', type: 'line', placeholder: 'např. bez komplikací, oběhově stabilní' },
+        { key: 'stayCondition', label: 'Stav při propuštění', type: 'select', options: STAY_CONDITION },
+        { key: 'stayEnd', label: 'Propuštěn/a', type: 'select', options: STAY_END },
+      ] },
+      // only on records written since it exists (older ones stay as they were)
+      { key: 'instructions', title: 'Poučení pacienta', en: 'Patient Instructions', newOnly: true, fields: [
+        { key: 'instructions', label: '', type: 'instructions', blocks: INSTRUCTION_BLOCKS, followups: FOLLOWUPS },
       ] },
     ],
   },
@@ -224,7 +251,8 @@ export const MEDICAL_RECORD_KINDS = {
   },
 };
 // a section with `when` (e.g. Operační výkon) counts only when that answer was given
-const sectionShown = (section, fields) => !section.when || fields[section.when.key] === section.when.value;
+const sectionShown = (section, fields) => (!section.when || (section.when.values || [section.when.value]).includes(fields[section.when.key]))
+  && (!section.newOnly || Boolean(fields[section.key] && typeof fields[section.key] === 'object'));
 const kindFields = (kind, raw = null) => [...kind.header, ...kind.sections.filter((section) => !raw || sectionShown(section, raw)).flatMap((section) => section.fields)];
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
@@ -304,6 +332,40 @@ export function createMedicalRecords(h) {
     if (!no.length) return `plně ${o} (${words(yes)})`;
     return `${o} ${words(yes)}, ne${o} ${words(no)}`;
   }
+  // he / she / unknown in a phrase: přijat → přijata / přijat/a
+  const sexed = (f) => {
+    const woman = f._sex === 'žena'; const man = f._sex === 'muž';
+    return { P: woman ? 'Pacientka' : man ? 'Pacient' : 'Pacient/ka', a: (base) => `${base}${woman ? 'a' : man ? '' : '/a'}` };
+  };
+  const clock = (value, sameDayAs) => (DATETIME_RE.test(String(value || ''))
+    ? (String(sameDayAs || '').slice(0, 10) === value.slice(0, 10) ? `v ${value.slice(11, 16)}` : `dne ${day(value.slice(0, 10))} v ${value.slice(11, 16)}`) : '');
+  const STATE_LOC = { Zlepšený: 'zlepšeném', Stabilní: 'stabilním', Nezměněný: 'nezměněném', Zhoršený: 'zhoršeném' };
+  // "Pacient přijat na JIP v 22:40. Bez komplikací. Propuštěn v 22:58 do domácí péče ve stavu zlepšeném."
+  function stayText(f) {
+    const { P, a } = sexed(f);
+    const unit = f.disposition === DISPOSITION[2] ? 'na JIP' : f.disposition === DISPOSITION[3] ? 'na jiné oddělení' : 'k hospitalizaci';
+    const from = clock(f.stayFrom, f.examAt);
+    const to = clock(f.stayTo, f.stayFrom || f.examAt);
+    const where = { [STAY_END[0]]: 'do domácí péče', [STAY_END[1]]: 'na negativní reverz', [STAY_END[2]]: 'do jiného zdravotnického zařízení' }[f.stayEnd] || '';
+    const course = String(f.stayCourse || '').trim().replace(/[.\s]+$/, '');
+    return [
+      `${P} ${a('přijat')} ${unit}${from ? ` ${from}` : ''}.`,
+      course && `${course.charAt(0).toLocaleUpperCase('cs')}${course.slice(1)}.`,
+      (to || where || f.stayCondition) && `${a('Propuštěn')}${to ? ` ${to}` : ''}${where ? ` ${where}` : ''}${STATE_LOC[f.stayCondition] ? ` ve stavu ${STATE_LOC[f.stayCondition]}` : ''}.`,
+    ].filter(Boolean).join(' ');
+  }
+  // the instructions: the ticked blocks, the follow-up, and that the patient understood
+  function instructionsOf(f) {
+    const ins = f.instructions || {};
+    const { P, a } = sexed(f);
+    const blocks = INSTRUCTION_BLOCKS.filter(([key]) => (ins.items || []).includes(key));
+    const follow = (FOLLOWUPS.find(([key]) => key === ins.followup)?.[1] || '').replace(/^Kontrola /, ''); // under the heading "Kontrola:"
+    const followText = [follow, ins.followupNote].filter(Boolean).join(' – ');
+    const ack = f.disposition === DISPOSITION[4]
+      ? `${P} ${a('byl')} ${a('poučen')} o možných rizicích předčasného ukončení péče včetně ohrožení zdraví a života, poučení ${a('porozuměl')} a další péči ${a('odmítl')}.`
+      : `${P} ${a('byl')} o dalším postupu ${a('poučen')}, poučení ${a('porozuměl')}.`;
+    return { blocks, followText, ack };
+  }
   const displayName = (name) => String(name || '').trim().split(/(\s+|-)/).map((part) => (part && /\p{Ll}/u.test(part[0]) ? part[0].toLocaleUpperCase('cs') + part.slice(1) : part)).join('');
   // a field left empty (used to fold a section where nothing was written)
   function isEmptyValue(field, value) {
@@ -382,6 +444,11 @@ export function createMedicalRecords(h) {
     const shownValue = (field) => (field.key === 'orientation' && field.type === 'checks' ? orientationText(f) : f[field.key]);
     // a section where nothing was written reads as one line, not a column of "Neuvedeno"
     const sectionBody = (section) => {
+      if (section.key === 'stay') return `<div class="mr-item mr-block"><p>${esc(stayText(f))}</p></div>`;
+      if (section.key === 'instructions') {
+        const ins = instructionsOf(f);
+        return `${ins.blocks.length ? `<div class="mr-item mr-block"><ul class="mr-instr">${ins.blocks.map(([, title, said]) => `<li><b>${esc(title)}:</b> ${esc(said)}</li>`).join('')}</ul></div>` : ''}${ins.followText ? `<div class="mr-item mr-row"><span class="mr-label">Kontrola:</span> <span class="mr-value">${esc(ins.followText)}</span></div>` : ''}<p class="mr-ack">${esc(ins.ack)}</p>`;
+      }
       if (section.fields.every((field) => isEmptyValue(field, shownValue(field)))) {
         const first = section.fields[0];
         return first.empty ? fieldHtml(first, '') : `<p>${emptyHtml({ empty: 'Neuvedeno' })}</p>`;
@@ -438,6 +505,12 @@ export function createMedicalRecords(h) {
     if (team.length) add('Zúčastnění lékaři', team.map((m) => m.name).join(', '));
     if (r.kind === 'sickleave') lines.push('', `${f._sex === 'žena' ? 'Pacientka' : f._sex === 'muž' ? 'Pacient' : 'Pacient/ka'} ${r.patientName || ''} je od ${day(f.from) || '…'} ${f.to ? `předpokládaně do ${day(f.to)}` : 'do odvolání'} v dočasné pracovní neschopnosti.`);
     for (const section of kind.sections.filter((s) => sectionShown(s, f))) {
+      if (section.key === 'stay') { lines.push('', section.title.toLocaleUpperCase('cs'), stayText(f)); continue; }
+      if (section.key === 'instructions') {
+        const ins = instructionsOf(f);
+        lines.push('', section.title.toLocaleUpperCase('cs'), ...ins.blocks.map(([, title, said]) => `- ${title}: ${said}`), ...(ins.followText ? [`Kontrola: ${ins.followText}`] : []), ins.ack);
+        continue;
+      }
       const body = [];
       for (const field of section.fields) {
         const value = field.key === 'orientation' && field.type === 'checks' ? orientationText(f) : textValue(field, f[field.key]);
@@ -509,6 +582,12 @@ export function createMedicalRecords(h) {
       case 'meds': {
         const rows = (Array.isArray(raw) ? raw : []).slice(0, 20).map((row) => ({ name: line(row?.name, 80), dose: line(row?.dose, 40), route: line(row?.route, 20) })).filter((row) => row.name);
         return rows.length ? rows : undefined;
+      }
+      case 'instructions': {
+        if (!raw || typeof raw !== 'object') return undefined;
+        const keys = field.blocks.map(([key]) => key);
+        const pick = (list) => keys.filter((key) => (Array.isArray(list) ? list : []).includes(key));
+        return { items: pick(raw.items), touched: pick(raw.touched), followup: field.followups.some(([key]) => key === raw.followup) ? raw.followup : '', followupNote: line(raw.followupNote, 160), followupTouched: raw.followupTouched === true };
       }
       case 'icd': return icd(raw) || undefined;
       case 'icdList': {

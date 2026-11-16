@@ -158,3 +158,28 @@ test('lékařská zpráva: opakovaný pacient – našeptávač vrátí dřívě
   assert.deepEqual((await call(ctx, admin, 'GET', '/api/medical-records/patients?q=j')).body.patients, [], 'aspoň 2 znaky');
   assert.equal((await call(ctx, reader, 'GET', '/api/medical-records/patients?q=smi')).status, 403, 'jen kdo vystavuje');
 });
+
+test('lékařská zpráva: krátký pobyt na JIP jako věta, poučení pacienta jen u nových zpráv', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const base = { kind: 'report', patientName: 'mary jones', patientSex: 'žena', fields: { examAt: '2026-11-16T10:20', treatment: 'Ambulantně (bez nutnosti operace)', mainDx: { code: 'S61.0', name: 'Otevřená rána prstu ruky' } } };
+  const saved = await call(ctx, admin, 'POST', '/api/medical-records', { ...base, fields: { ...base.fields,
+    disposition: 'Překlad na ICU (Intensive Care Unit)', stayFrom: '2026-11-16T10:40', stayTo: '2026-11-16T10:58', stayCourse: 'bez komplikací', stayCondition: 'Zlepšený', stayEnd: 'Do domácí péče',
+    instructions: { items: ['wound', 'warning', 'nesmysl'], touched: [], followup: '7d', followupNote: 'na chirurgické ambulanci' } } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const detail = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${saved.body.id}`)).body;
+  assert.match(detail.html, /Pacientka přijata na JIP v 10:40\. Bez komplikací\. Propuštěna v 10:58 do domácí péče ve stavu zlepšeném\./);
+  assert.match(detail.html, /POUČENÍ PACIENTA[\s\S]*Péče o ránu:[\s\S]*Varovné příznaky:/);
+  assert.match(detail.html, /Kontrola:<\/span> <span class="mr-value">za 7 dní – na chirurgické ambulanci/);
+  assert.match(detail.html, /Pacientka byla o dalším postupu poučena, poučení porozuměla\./);
+  assert.match(detail.html, /<b>Mary Jones<\/b>/, 'jméno s velkými písmeny');
+  assert.deepEqual([...detail.record.fields.instructions.items], ['wound', 'warning'], 'neznámé bloky se zahodí');
+  assert.match(detail.text, /POUČENÍ PACIENTA\n- Péče o ránu: [\s\S]*Pacientka byla o dalším postupu poučena/);
+  // a record written before (no instructions saved) shows no such part; no stay part without ICU / admission
+  const old = await call(ctx, admin, 'POST', '/api/medical-records', base);
+  const oldHtml = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${old.body.id}`)).body.html;
+  assert.doesNotMatch(oldHtml, /POUČENÍ PACIENTA|PRŮBĚH HOSPITALIZACE|poučení porozuměl/);
+  // against medical advice: the instruction is about the risks
+  const ama = await call(ctx, admin, 'POST', '/api/medical-records', { ...base, fields: { ...base.fields, disposition: 'Propuštění na negativní reverz (Against Medical Advice)', instructions: { items: ['warning'] } } });
+  assert.match((await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${ama.body.id}`)).body.html, /poučena o možných rizicích předčasného ukončení péče/);
+});

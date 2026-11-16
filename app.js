@@ -8082,8 +8082,37 @@
       case 'meds': return `<div class="mr-f wide" ${attrs}>${label}<div class="mr-meds">${(value?.length ? value : []).map((row) => mrMedRow(row, data)).join('')}</div><button type="button" class="btn ghost small" data-mr-med-add>+ Přidat lék</button></div>`;
       case 'icd': return `<div class="mr-f wide" ${attrs}>${label}${mrIcdSearchHtml('Hledat v MKN-10 — kód nebo název, např. „otřes“ nebo „S06“')}${mrIcdRow(value || {})}</div>`;
       case 'icdList': return `<div class="mr-f wide" ${attrs}>${label}<div class="mr-icd-list">${(value || []).map((row) => mrIcdRow(row, true)).join('')}</div>${mrIcdSearchHtml('Přidat diagnózu z MKN-10…')}<button type="button" class="btn ghost small" data-mr-icd-add>+ Zadat ručně</button></div>`;
+      case 'instructions': {
+        const v = value || {};
+        return `<div class="mr-f wide mr-instr-in" ${attrs} data-touched="${escapeHtml(JSON.stringify(v.touched || []))}" data-follow-touched="${v.followupTouched ? '1' : ''}">
+          <span class="mr-flabel">Co se pacientovi vypíše <span class="optional">(předvybráno podle diagnózy, výkonů a léků — uprav podle potřeby)</span></span>
+          <div class="mr-checks column">${field.blocks.map(([key, title, said]) => `<label class="pw-check mr-instr-item"><input type="checkbox" value="${escapeHtml(key)}"${(v.items || []).includes(key) ? ' checked' : ''}> <span><b>${escapeHtml(title)}</b><small>${escapeHtml(said)}</small></span></label>`).join('')}</div>
+          <div class="mr-field-grid">
+            <label class="mr-f"><span class="mr-flabel">Kontrola</span><select data-instr-follow><option value="">— bez kontroly —</option>${field.followups.map(([key, text]) => `<option value="${escapeHtml(key)}"${key === v.followup ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></label>
+            <label class="mr-f"><span class="mr-flabel">Kde / upřesnění <span class="optional">(nepovinné)</span></span><input data-instr-note maxlength="160" placeholder="např. na chirurgické ambulanci" value="${escapeHtml(v.followupNote || '')}"></label>
+          </div>
+          <p class="mr-preset-hint">Na konec se samo doplní: „Pacient byl o dalším postupu poučen, poučení porozuměl.“ (u negativního reverzu poučení o rizicích)</p>
+        </div>`;
+      }
       default: return `<label class="mr-f" ${attrs}>${label}<input maxlength="200" value="${escapeHtml(value || '')}" placeholder="${ph}"></label>`;
     }
+  }
+  // which instruction blocks fit this record — ticked in advance, the doctor changes what doesn't fit
+  function mrSuggestInstructions(f) {
+    const dx = [f.mainDx, ...(Array.isArray(f.otherDx) ? f.otherDx : [])].map((x) => String(x?.code || '').toUpperCase()).filter(Boolean);
+    const said = [f.procedures, f.opTechnique, f.opProcedure, f.local, f.plan].filter((x) => typeof x === 'string').join(' ').toLowerCase();
+    const meds = (Array.isArray(f.meds) ? f.meds : []).map((m) => String(m?.name || '').toLowerCase()).join(' ');
+    const has = (re) => dx.some((code) => re.test(code));
+    const on = new Set(['warning']);
+    if (has(/^S\d1/) || /sutur|šit|sešit|steh/.test(said)) on.add('wound');
+    if (has(/^S\d2/) || /dlah|sádr|fixac|ortéz/.test(said)) on.add('fracture');
+    if (has(/^S0\d/)) on.add('head');
+    if (has(/^T(2\d|3[0-2])/) || /popál/.test(said)) on.add('burn');
+    if (f.treatment === 'Operativně') on.add('surgery');
+    if (/fentanyl|morfin|ketamin|midazolam|propofol|piritramid|tramadol|oxykodon|sufentanil/.test(meds) || ['Celková', 'Analgosedace'].includes(f.anesthesia)) on.add('sedation');
+    if (/amoxi|cef|metronid|klindam|clindam|azitro|azithro|ciproflox|doxycykl|penicil|augmentin|gentam/.test(meds)) on.add('antibiotics');
+    const followup = on.has('surgery') ? '2d' : on.has('wound') || on.has('fracture') ? '7d' : 'need';
+    return { on, followup };
   }
   function mrMedRow(row = {}, data) {
     return `<div class="mr-med"><input class="mr-med-name" maxlength="80" placeholder="Léčivý přípravek" value="${escapeHtml(row.name || '')}" aria-label="Léčivý přípravek"><input class="mr-med-dose" maxlength="40" placeholder="Dávka (mg/µg)" value="${escapeHtml(row.dose || '')}" aria-label="Dávka"><select class="mr-med-route" aria-label="Způsob podání"><option value="">podání</option>${data.routes.map((r) => `<option${r === row.route ? ' selected' : ''}>${escapeHtml(r)}</option>`).join('')}</select><button type="button" class="btn ghost small" data-mr-med-remove aria-label="Odebrat lék">×</button></div>`;
@@ -8098,6 +8127,11 @@
       case 'meds': return $$('.mr-med', box).map((row) => ({ name: $('.mr-med-name', row).value.trim(), dose: $('.mr-med-dose', row).value.trim(), route: $('.mr-med-route', row).value }));
       case 'icd': return icdOf($('.mr-icd-row', box));
       case 'icdList': return $$('.mr-icd-list .mr-icd-row', box).map(icdOf);
+      case 'instructions': {
+        let touched = [];
+        try { touched = JSON.parse(box.dataset.touched || '[]'); } catch { touched = []; }
+        return { items: $$('.mr-instr-item input:checked', box).map((input) => input.value), touched, followup: $('[data-instr-follow]', box).value, followupNote: $('[data-instr-note]', box).value.trim(), followupTouched: box.dataset.followTouched === '1' };
+      }
       default: return $('input, textarea, select', box).value;
     }
   }
@@ -8134,7 +8168,7 @@
       const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
       $('#mrFields').innerHTML = `
         ${k.header.length ? `<fieldset><legend>${escapeHtml(k.label)} — hlavička</legend><div class="mr-field-grid">${k.header.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>` : ''}
-        ${k.sections.filter((section) => !section.when || d.fields[section.when.key] === section.when.value).map((section, i) => `<fieldset${section.when ? ' class="mr-op-section"' : ''}><legend>${roman[i]}. ${escapeHtml(section.title)} <small>(${escapeHtml(section.en)})</small></legend><div class="mr-field-grid">${section.fields.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>`).join('')}`;
+        ${k.sections.filter((section) => !section.when || (section.when.values || [section.when.value]).includes(d.fields[section.when.key])).map((section, i) => `<fieldset${section.when ? ' class="mr-op-section"' : ''}><legend>${roman[i]}. ${escapeHtml(section.title)} <small>(${escapeHtml(section.en)})</small></legend><div class="mr-field-grid">${section.fields.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>`).join('')}`;
     };
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${existing ? `#records/${encodeURIComponent(existing.id)}` : '#records'}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>
@@ -8322,9 +8356,20 @@
       } else if (event.target.closest('[data-price-clear]')) { mrPrice = null; drawPrice(); preview(); }
     });
     drawPrice();
+    const syncInstructions = (fields) => {
+      const box = $('#mrFields [data-mr-field="instructions"]', body);
+      if (!box) return;
+      let touched = [];
+      try { touched = JSON.parse(box.dataset.touched || '[]'); } catch { touched = []; }
+      const { on, followup } = mrSuggestInstructions(fields);
+      $$('.mr-instr-item input', box).forEach((input) => { if (!touched.includes(input.value)) input.checked = on.has(input.value); });
+      if (box.dataset.followTouched !== '1') $('[data-instr-follow]', box).value = followup;
+    };
     const read = () => {
       const fields = {};
-      $$('#mrFields [data-mr-field]', body).forEach((box) => { fields[box.dataset.mrField] = mrReadField(box); });
+      $$('#mrFields [data-mr-field]', body).forEach((box) => { if (box.dataset.type !== 'instructions') fields[box.dataset.mrField] = mrReadField(box); });
+      syncInstructions(fields);
+      $$('#mrFields [data-mr-field="instructions"]', body).forEach((box) => { fields.instructions = mrReadField(box); });
       const team = $$('#mrTeam .mr-team-row', body).map((row) => ({ discordId: $('.mr-team-who', row).value })).filter((member) => member.discordId);
       const draft = { id: existing?.id || '', team, kind: $('#mrKindSel').value, patientName: $('#mrPatient').value, patientBirth: $('#mrBirth').value, patientSex: $('#mrSex').value, departmentId: $('#mrDept').value, issuedByRole: $('#mrRole').value, fields, callReportId: d.callReportId || '', price: priced($('#mrKindSel').value) ? mrPrice : null };
       if (!existing) mrDraft = draft;
@@ -8429,7 +8474,15 @@
         : '<p class="mr-icd-none">V MKN-10 nic nenalezeno — zkus jiné slovo (např. „zlomenina předloktí“, „střelná rána stehna“), nebo zadej kód ručně.</p>';
     });
     form.addEventListener('change', (event) => {
-      if (event.target.closest('[data-mr-field="treatment"]')) { const draft = read(); Object.assign(d.fields, draft.fields); drawFields(draft.kind); }
+      const instrBox = event.target.closest('[data-mr-field="instructions"]');
+      if (instrBox && event.target.closest('.mr-instr-item')) {
+        let touched = [];
+        try { touched = JSON.parse(instrBox.dataset.touched || '[]'); } catch { touched = []; }
+        if (!touched.includes(event.target.value)) touched.push(event.target.value);
+        instrBox.dataset.touched = JSON.stringify(touched);
+      }
+      if (instrBox && event.target.matches('[data-instr-follow]')) instrBox.dataset.followTouched = '1';
+      if (event.target.closest('[data-mr-field="treatment"], [data-mr-field="disposition"]')) { const draft = read(); Object.assign(d.fields, draft.fields); drawFields(draft.kind); }
       if (!event.target.closest('.mr-icd-q')) preview();
     });
     $('#mrKindSel').onchange = () => { const draft = read(); Object.assign(d.fields, draft.fields); generated = {}; drawFields(draft.kind); drawPreset(draft.kind); drawPrice(); preview(); };
