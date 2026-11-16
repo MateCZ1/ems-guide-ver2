@@ -213,7 +213,7 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .mr-paper .ct-art h2 span { display: inline; color: #5a6275; font-size: 8.5pt; font-weight: 400; letter-spacing: .03em; text-transform: none; }
 .mr-paper .ct-body p { margin: 0 0 1.6mm; text-align: left; }
 .mr-item { margin: 0 0 2mm; break-inside: avoid; }
-.mr-row { display: flex; flex-wrap: wrap; gap: 0 1.5mm; }
+.mr-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1.5mm; }
 .mr-label { font: 700 9.3pt Arial, sans-serif; color: #222; }
 .mr-block .mr-label { display: block; margin-bottom: .6mm; }
 .mr-empty { color: #666; font-style: italic; }
