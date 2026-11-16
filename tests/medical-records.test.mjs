@@ -94,7 +94,7 @@ test('lékařský záznam: kód MKN-10 musí mít správný tvar, vitální funk
   const html = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${saved.body.id}`)).body.html;
   assert.match(html, /<span>TK \(BP\)<\/span><b>130\/85 mmHg<\/b>/);
   assert.match(html, /orientován\/a osobou i časem, neorientován\/a místem i situací/);
-  assert.match(html, /<li class="on"><span class="mr-box" aria-hidden="true">✕<\/span>Hospitalizace/);
+  assert.match(html, /Způsob ukončení péče:<\/span> <span class="mr-value">Hospitalizace \(Hospital Admission\)/);
   assert.match(html, /<b>S01\.0<\/b> Otevřená rána/);
   assert.match(html, /I\. ANAMNÉZA <span>\(ANAMNESIS\)<\/span><\/h2><p><span class="mr-empty">Neuvedeno/, "prázdný oddíl jako jeden řádek");
   // searchable by the diagnosis code

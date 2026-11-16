@@ -68,7 +68,7 @@ test('lékařská zpráva: cena se zapíše (a u člena složky ošetření slo�
   const [t] = treatments(ctx);
   assert.deepEqual({ agency: t.agency_key, total: t.total, source: t.source, record: t.record_id }, { agency: 'gov', total: 700, source: 'medical', record: saved.body.id });
   const detail = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${saved.body.id}`)).body;
-  assert.match(detail.html, /ÚČTOVANÉ POLOŽKY[\s\S]*Sešití rány[\s\S]*Government/);
+  assert.match(detail.html, /Ošetřující lékař:[\s\S]*PŘÍLOHA – VYÚČTOVÁNÍ[\s\S]*Sešití rány[\s\S]*Government/);
   assert.equal(detail.record.fields._price.total, 700, 'formulář si cenu načte zpátky');
   await call(ctx, admin, 'POST', '/api/medical-records/cancel', { id: saved.body.id, reason: 'omyl' });
   assert.equal(treatments(ctx).length, 0);

@@ -304,6 +304,7 @@ export function createMedicalRecords(h) {
     if (!no.length) return `plně ${o} (${words(yes)})`;
     return `${o} ${words(yes)}, ne${o} ${words(no)}`;
   }
+  const displayName = (name) => String(name || '').trim().split(/(\s+|-)/).map((part) => (part && /\p{Ll}/u.test(part[0]) ? part[0].toLocaleUpperCase('cs') + part.slice(1) : part)).join('');
   // a field left empty (used to fold a section where nothing was written)
   function isEmptyValue(field, value) {
     if (value == null) return true;
@@ -345,7 +346,7 @@ export function createMedicalRecords(h) {
         : `<p>${emptyHtml({ empty: 'Bez farmakoterapie' })}</p>`}</div>`;
     }
     if (field.type === 'choice') {
-      return `<div class="mr-item mr-block">${label}<ul class="mr-choice">${field.options.map((option) => `<li class="${option === value ? 'on' : ''}"><span class="mr-box" aria-hidden="true">${option === value ? '✕' : ''}</span>${esc(option)}</li>`).join('')}</ul></div>`;
+      return `<div class="mr-item mr-row">${label} <span class="mr-value">${value ? esc(value) : emptyHtml(field)}</span></div>`;
     }
     if (field.type === 'icdList') {
       const rows = (Array.isArray(value) ? value : []).filter((row) => row && (row.code || row.name));
@@ -366,8 +367,9 @@ export function createMedicalRecords(h) {
     const team = Array.isArray(f._team) ? f._team : [];
     const headerRows = [
       ['Číslo zdravotnického záznamu', esc(r.number || 'přidělí se při vystavení')],
-      ['Jméno pacienta', `<b>${esc(r.patientName || '…')}</b>`],
+      ['Jméno pacienta', `<b>${esc(displayName(r.patientName) || '…')}</b>`],
       ['Datum narození / věk', h.isYmd(r.patientBirth) ? `${esc(day(r.patientBirth))}${age != null && age >= 0 ? ` / ${age} let` : ''}` : emptyHtml({ empty: 'Nezjištěno' })],
+      ...(['muž', 'žena'].includes(f._sex) ? [['Pohlaví', esc(f._sex)]] : []),
       ...kind.header.map((field) => [field.label, valueHtml(field, f[field.key]) || emptyHtml(field)]),
       [r.kind === 'surgery' ? 'Operatér' : 'Ošetřující lékař', esc(r.issuedByName || '')],
       ['Oddělení', esc(r.departmentName || 'Emergency Medicine')],
@@ -375,7 +377,7 @@ export function createMedicalRecords(h) {
     ];
     const woman = f._sex === 'žena'; const man = f._sex === 'muž';
     const lead = r.kind === 'sickleave'
-      ? `<p class="mr-lead">Potvrzuji, že ${woman ? 'pacientka' : man ? 'pacient' : 'pacient/ka'} <b>${esc(r.patientName || '…')}</b> je od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'} v dočasné pracovní neschopnosti a není ${woman ? 'schopna' : man ? 'schopen' : 'schopen/schopna'} vykonávat své zaměstnání.</p>` : '';
+      ? `<p class="mr-lead">Potvrzuji, že ${woman ? 'pacientka' : man ? 'pacient' : 'pacient/ka'} <b>${esc(displayName(r.patientName) || '…')}</b> je od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'} v dočasné pracovní neschopnosti a není ${woman ? 'schopna' : man ? 'schopen' : 'schopen/schopna'} vykonávat své zaměstnání.</p>` : '';
     const shownSections = kind.sections.filter((section) => sectionShown(section, f));
     const shownValue = (field) => (field.key === 'orientation' && field.type === 'checks' ? orientationText(f) : f[field.key]);
     // a section where nothing was written reads as one line, not a column of "Neuvedeno"
@@ -386,8 +388,8 @@ export function createMedicalRecords(h) {
       }
       return section.fields.map((field) => fieldHtml(field, shownValue(field))).join('');
     };
-    const sections = shownSections.map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${sectionBody(section)}</section>`).join('')
-      + (f._price ? `<section class="ct-art"><h2>${ROMAN[shownSections.length]}. ÚČTOVANÉ POLOŽKY <span>(CHARGES)</span></h2>${h.agencyTreatments().priceSheetHtml(f._price)}</section>` : '');
+    const sections = shownSections.map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${sectionBody(section)}</section>`).join('');
+    const charges = f._price ? `<section class="ct-art mr-annex"><h2>PŘÍLOHA – VYÚČTOVÁNÍ <span>(BILLING STATEMENT)</span></h2>${h.agencyTreatments().priceSheetHtml(f._price)}</section>` : '';
     const cancelled = r.cancelledAt ? `Záznam zrušen dne ${day(h.pragueDate(new Date(r.cancelledAt)))}` : '';
     const closedAt = new Date(r.createdAt || Date.now());
     const closed = `${day(h.pragueDate(closedAt))} – ${closedAt.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}`;
@@ -412,6 +414,7 @@ export function createMedicalRecords(h) {
         <div class="ct-line"><span class="ct-sig">${esc(h.signatureSurname(r.issuedByName))}</span>${h.SAMS_STAMP_SVG}</div>
         <div class="ct-who"><b>${esc(r.issuedByName || '')}</b><span>${esc(r.issuedByRole || '')}</span></div></div>
     </div>
+    ${charges}
     <div class="mr-confidential">Pillbox Medical Centre – Department of ${esc(dept)}<br>Confidential Medical Record – For Authorized Personnel Only</div>
     <div class="ct-foot"><span>Záznam č. ${esc(r.number || '')}${r.code ? ` · ID ${esc(r.code)}` : ''}</span><span>Pravost ověříte na ${esc(siteBase(env, request).replace(/^https?:\/\//, ''))}/zaznam</span></div>
   </article>`;
@@ -425,7 +428,8 @@ export function createMedicalRecords(h) {
     const age = ageOn(r.patientBirth, recordDay(r));
     const lines = [kind.label.toLocaleUpperCase('cs'), ''];
     const add = (label, value) => { if (String(value || '').trim()) lines.push(label ? `${label}: ${String(value).trim()}` : String(value).trim()); };
-    add('Pacient', r.patientName);
+    add('Pacient', displayName(r.patientName));
+    if (['muž', 'žena'].includes(f._sex)) add('Pohlaví', f._sex);
     if (h.isYmd(r.patientBirth)) add('Datum narození', `${day(r.patientBirth)}${age != null && age >= 0 ? ` (${age} let)` : ''}`);
     for (const field of kind.header) add(field.label, textValue(field, f[field.key]));
     add(r.kind === 'surgery' ? 'Operatér' : 'Ošetřující lékař', `${r.issuedByName || ''}${r.issuedByRole ? `, ${r.issuedByRole}` : ''}`);
