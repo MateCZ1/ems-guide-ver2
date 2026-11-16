@@ -226,6 +226,6 @@ test('zápis výjezdu i lékařská zpráva: celý záznam jako prostý text (be
   });
   assert.equal(record.status, 200, JSON.stringify(record.body));
   const mrText = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${record.body.id}`)).body.text;
-  for (const part of ['LÉKAŘSKÁ ZPRÁVA', 'Pacient: John Smith', 'Datum a čas vyšetření: 20.10.2026 – 13:10', 'Alergologická anamnéza: Penicilin', 'Zlomenina krčku stehenní kosti (MKN-10: S72.0)', 'TK 120/80 mmHg', '- Morfin 5 mg IV', 'Stav stabilizován.\nPředán na lůžko.']) assert.ok(mrText.includes(part), `chybí „${part}“\n${mrText}`);
+  for (const part of ['LÉKAŘSKÁ ZPRÁVA', 'Pacient: John Smith', 'Datum a čas vyšetření: 20.10.2026 – 13:10', 'Alergologická anamnéza: Penicilin', 'Zlomenina krčku stehenní kosti (MKN-10: S72.0)', 'TK 120/80 mmHg', '- Morfin 5 mg i.v.', 'Stav stabilizován.\nPředán na lůžko.']) assert.ok(mrText.includes(part), `chybí „${part}“\n${mrText}`);
   assert.doesNotMatch(mrText, /<|\||SAMS-LZ|Neuvedeno/, 'žádné HTML, tabulky, naše číslo ani prázdná pole');
 });

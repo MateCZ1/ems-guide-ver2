@@ -41,7 +41,7 @@ test('lékařský záznam: vystaví vedení, pacient ho otevře na odkazu i podl
   assert.match(page, /Laparoskopická apendektomie/);
   assert.match(page, /MKN-10: <b>K35\.8<\/b>/);
   assert.match(page, /20\.10\.2026 – 14:30/);
-  assert.match(page, /<td>Cefazolin<\/td><td>2 g<\/td><td>IV<\/td>/);
+  assert.match(page, /<td>Cefazolin<\/td><td>2 g<\/td><td>i\.v\.<\/td>/);
   assert.match(page, /VI\. OPERAČNÍ VÝKON/);
   const found = await publicGet(ctx, `/zaznam?kod=${issued.body.code.toLowerCase()}`);
   assert.equal(found.status, 303);
@@ -93,10 +93,10 @@ test('lékařský záznam: kód MKN-10 musí mít správný tvar, vitální funk
   assert.equal(saved.status, 200);
   const html = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${saved.body.id}`)).body.html;
   assert.match(html, /<span>TK \(BP\)<\/span><b>130\/85 mmHg<\/b>/);
-  assert.match(html, /Osobou, Časem/);
+  assert.match(html, /orientován\/a osobou i časem, neorientován\/a místem i situací/);
   assert.match(html, /<li class="on"><span class="mr-box" aria-hidden="true">✕<\/span>Hospitalizace/);
   assert.match(html, /<b>S01\.0<\/b> Otevřená rána/);
-  assert.match(html, /Alergologická anamnéza:<\/span> <span class="mr-value"><span class="mr-empty">Nezjištěna/);
+  assert.match(html, /I\. ANAMNÉZA <span>\(ANAMNESIS\)<\/span><\/h2><p><span class="mr-empty">Neuvedeno/, "prázdný oddíl jako jeden řádek");
   // searchable by the diagnosis code
   assert.equal((await call(ctx, admin, 'GET', '/api/medical-records?q=S06.0')).body.records.length, 1);
 });

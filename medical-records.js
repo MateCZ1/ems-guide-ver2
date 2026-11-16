@@ -278,12 +278,49 @@ export function createMedicalRecords(h) {
   };
   const departmentEn = (r) => (r.departmentNameEn || 'Emergency Medicine').replace(/^department of\s+/i, '');
 
+  // a measured value with its unit right after the number: "14 (UPV)" + "/min" → "14/min (UPV)"
+  const withUnit = (value, unit) => {
+    const v = String(value || '').trim();
+    const join = unit.startsWith('/') ? unit : ` ${unit}`;
+    const m = /^([\d.,/]+)\s*(.*)$/.exec(v);
+    if (!m) return `${v}${join}`;
+    let rest = m[2].trim();
+    if (rest.toLowerCase().startsWith(unit.toLowerCase())) rest = rest.slice(unit.length).trim(); // the unit typed by hand too
+    return `${m[1]}${join}${rest ? ` ${rest}` : ''}`;
+  };
+  // routes the way Czech records write them (the form offers IV, IM… as buttons)
+  const ROUTE_CZ = { IV: 'i.v.', IM: 'i.m.', PO: 'p.o.', SC: 's.c.', IO: 'i.o.', SL: 's.l.', IN: 'i.n.' };
+  const routeCz = (route) => ROUTE_CZ[String(route || '').trim().toUpperCase()] || String(route || '').trim();
+  // orientation in words: "plně orientován (osobou, místem, časem i situací)"; can't be judged without consciousness
+  const ORIENT_WORDS = { Osobou: 'osobou', Místem: 'místem', Časem: 'časem', Situací: 'situací' };
+  function orientationText(f) {
+    if (['Bezvědomí', 'Sopor'].includes(f.consciousness)) return 'nelze hodnotit (porucha vědomí)';
+    const picked = (Array.isArray(f.orientation) ? f.orientation : []).filter((x) => ORIENT_WORDS[x]);
+    if (!picked.length) return '';
+    const o = f._sex === 'žena' ? 'orientována' : f._sex === 'muž' ? 'orientován' : 'orientován/a';
+    const words = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} i ${list[list.length - 1]}`);
+    const yes = ORIENTATION.filter((x) => picked.includes(x)).map((x) => ORIENT_WORDS[x]);
+    const no = ORIENTATION.filter((x) => !picked.includes(x)).map((x) => ORIENT_WORDS[x]);
+    if (!no.length) return `plně ${o} (${words(yes)})`;
+    return `${o} ${words(yes)}, ne${o} ${words(no)}`;
+  }
+  // a field left empty (used to fold a section where nothing was written)
+  function isEmptyValue(field, value) {
+    if (value == null) return true;
+    if (field.type === 'vitals') return !Object.values(value || {}).some((v) => String(v || '').trim());
+    if (field.type === 'meds') return !(Array.isArray(value) && value.some((row) => row && row.name));
+    if (field.type === 'checks') return !(Array.isArray(value) && value.length);
+    if (field.type === 'icd') return !(value.code || value.name);
+    if (field.type === 'icdList') return !(Array.isArray(value) && value.some((row) => row && (row.code || row.name)));
+    return !String(value).trim();
+  }
+
   // a field's value as it reads on the sheet ('' when nothing was filled in)
   function valueHtml(field, value) {
     switch (field.type) {
       case 'date': return esc(day(value));
       case 'datetime': return esc(dateTime(value));
-      case 'checks': return esc((Array.isArray(value) ? value : []).join(', '));
+      case 'checks': return esc(Array.isArray(value) ? value.join(', ') : typeof value === 'string' ? value : '');
       case 'icd': return value && (value.code || value.name) ? `${esc(value.name || '')}${value.code ? ` <span class="mr-icd">MKN-10: <b>${esc(value.code)}</b></span>` : ''}` : '';
       default: return typeof value === 'string' ? esc(value) : '';
     }
@@ -298,12 +335,13 @@ export function createMedicalRecords(h) {
     }
     if (field.type === 'vitals') {
       const v = value && typeof value === 'object' ? value : {};
-      return `<div class="mr-item mr-block">${label}<ul class="mr-vitals">${VITALS.map(([key, name, unit]) => `<li><span>${esc(name)}</span><b>${v[key] ? `${esc(v[key])} ${esc(unit)}` : '—'}</b></li>`).join('')}</ul></div>`;
+      const measured = VITALS.filter(([key]) => String(v[key] || '').trim());
+      return `<div class="mr-item mr-block">${label}${measured.length ? `<ul class="mr-vitals">${measured.map(([key, name, unit]) => `<li><span>${esc(name)}</span><b>${esc(withUnit(v[key], unit))}</b></li>`).join('')}</ul>` : `<p>${emptyHtml({ empty: 'Nezaznamenány' })}</p>`}</div>`;
     }
     if (field.type === 'meds') {
       const rows = (Array.isArray(value) ? value : []).filter((row) => row && row.name);
       return `<div class="mr-item mr-block">${label}${rows.length
-        ? `<table class="mr-table"><thead><tr><th>Léčivý přípravek</th><th>Dávka</th><th>Způsob podání</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${esc(row.name)}</td><td>${esc(row.dose || '—')}</td><td>${esc(row.route || '—')}</td></tr>`).join('')}</tbody></table>`
+        ? `<table class="mr-table"><thead><tr><th>Léčivý přípravek</th><th>Dávka</th><th>Způsob podání</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${esc(row.name)}</td><td>${esc(row.dose || '—')}</td><td>${esc(routeCz(row.route) || '—')}</td></tr>`).join('')}</tbody></table>`
         : `<p>${emptyHtml({ empty: 'Bez farmakoterapie' })}</p>`}</div>`;
     }
     if (field.type === 'choice') {
@@ -335,10 +373,20 @@ export function createMedicalRecords(h) {
       ['Oddělení', esc(r.departmentName || 'Emergency Medicine')],
       ...(team.length ? [['Zúčastnění lékaři', team.map((m) => esc(m.name)).join('<br>')]] : []),
     ];
+    const woman = f._sex === 'žena'; const man = f._sex === 'muž';
     const lead = r.kind === 'sickleave'
-      ? `<p class="mr-lead">Potvrzuji, že pacient/ka <b>${esc(r.patientName || '…')}</b> je od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'} v dočasné pracovní neschopnosti a není schopen/schopna vykonávat své zaměstnání.</p>` : '';
+      ? `<p class="mr-lead">Potvrzuji, že ${woman ? 'pacientka' : man ? 'pacient' : 'pacient/ka'} <b>${esc(r.patientName || '…')}</b> je od <b>${esc(day(f.from) || '…')}</b> ${f.to ? `předpokládaně do <b>${esc(day(f.to))}</b>` : '<b>do odvolání</b>'} v dočasné pracovní neschopnosti a není ${woman ? 'schopna' : man ? 'schopen' : 'schopen/schopna'} vykonávat své zaměstnání.</p>` : '';
     const shownSections = kind.sections.filter((section) => sectionShown(section, f));
-    const sections = shownSections.map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${section.fields.map((field) => fieldHtml(field, f[field.key])).join('')}</section>`).join('')
+    const shownValue = (field) => (field.key === 'orientation' && field.type === 'checks' ? orientationText(f) : f[field.key]);
+    // a section where nothing was written reads as one line, not a column of "Neuvedeno"
+    const sectionBody = (section) => {
+      if (section.fields.every((field) => isEmptyValue(field, shownValue(field)))) {
+        const first = section.fields[0];
+        return first.empty ? fieldHtml(first, '') : `<p>${emptyHtml({ empty: 'Neuvedeno' })}</p>`;
+      }
+      return section.fields.map((field) => fieldHtml(field, shownValue(field))).join('');
+    };
+    const sections = shownSections.map((section, i) => `<section class="ct-art"><h2>${ROMAN[i]}. ${esc(section.title.toLocaleUpperCase('cs'))} <span>(${esc(section.en.toUpperCase())})</span></h2>${sectionBody(section)}</section>`).join('')
       + (f._price ? `<section class="ct-art"><h2>${ROMAN[shownSections.length]}. ÚČTOVANÉ POLOŽKY <span>(CHARGES)</span></h2>${h.agencyTreatments().priceSheetHtml(f._price)}</section>` : '');
     const cancelled = r.cancelledAt ? `Záznam zrušen dne ${day(h.pragueDate(new Date(r.cancelledAt)))}` : '';
     const closedAt = new Date(r.createdAt || Date.now());
@@ -384,11 +432,11 @@ export function createMedicalRecords(h) {
     if (r.departmentName) add('Oddělení', r.departmentName);
     const team = Array.isArray(f._team) ? f._team : [];
     if (team.length) add('Zúčastnění lékaři', team.map((m) => m.name).join(', '));
-    if (r.kind === 'sickleave') lines.push('', `Pacient/ka ${r.patientName || ''} je od ${day(f.from) || '…'} ${f.to ? `předpokládaně do ${day(f.to)}` : 'do odvolání'} v dočasné pracovní neschopnosti.`);
+    if (r.kind === 'sickleave') lines.push('', `${f._sex === 'žena' ? 'Pacientka' : f._sex === 'muž' ? 'Pacient' : 'Pacient/ka'} ${r.patientName || ''} je od ${day(f.from) || '…'} ${f.to ? `předpokládaně do ${day(f.to)}` : 'do odvolání'} v dočasné pracovní neschopnosti.`);
     for (const section of kind.sections.filter((s) => sectionShown(s, f))) {
       const body = [];
       for (const field of section.fields) {
-        const value = textValue(field, f[field.key]);
+        const value = field.key === 'orientation' && field.type === 'checks' ? orientationText(f) : textValue(field, f[field.key]);
         if (!value) continue;
         if (field.type === 'text' || value.includes('\n')) body.push(field.label ? `${field.label}:\n${value}` : value);
         else body.push(field.label ? `${field.label}: ${value}` : value);
@@ -407,9 +455,9 @@ export function createMedicalRecords(h) {
       case 'icdList': return (Array.isArray(value) ? value : []).filter((row) => row && (row.code || row.name)).map((row) => `- ${row.name || ''}${row.code ? ` (${row.code})` : ''}`).join('\n');
       case 'vitals': {
         const v = value && typeof value === 'object' ? value : {};
-        return VITALS.filter(([key]) => v[key]).map(([key, name, unit]) => `${name.replace(/ \(.*\)$/, '')} ${v[key]} ${unit}`.replace(' /', '/')).join(', ');
+        return VITALS.filter(([key]) => String(v[key] || '').trim()).map(([key, name, unit]) => `${name.replace(/ \(.*\)$/, '')} ${withUnit(v[key], unit)}`).join(', ');
       }
-      case 'meds': return (Array.isArray(value) ? value : []).filter((row) => row && row.name).map((row) => `- ${row.name}${row.dose ? ` ${row.dose}` : ''}${row.route ? ` ${row.route}` : ''}`).join('\n');
+      case 'meds': return (Array.isArray(value) ? value : []).filter((row) => row && row.name).map((row) => `- ${row.name}${row.dose ? ` ${row.dose}` : ''}${row.route ? ` ${routeCz(row.route)}` : ''}`).join('\n');
       default: return typeof value === 'string' ? value.replace(/\r/g, '').trim() : '';
     }
   }

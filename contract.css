@@ -33,7 +33,7 @@
 .ct-sig { position: absolute; left: 0; bottom: 2mm; color: #1b2a55; font: italic 19pt/1 "Segoe Script", "Brush Script MT", "Snell Roundhand", cursive; }
 .ct-unsigned { position: absolute; left: 0; bottom: 3mm; color: #999; font-style: italic; }
 .ct-stamp { position: absolute; right: -2mm; bottom: -6mm; width: 30mm; height: 30mm; opacity: .9; }
-.ct-who { display: grid; gap: 1px; }
+.ct-who { display: grid; gap: 1px; padding-right: 27mm; }
 .ct-who b { font-size: 10pt; }
 .ct-who span { color: #444; }
 .ct-who small { color: #1d7a4a; font-size: 8pt; }
