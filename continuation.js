@@ -198,8 +198,14 @@ export function createContinuation(h) {
   }
 
   async function listAll(env) {
-    const { results } = await env.DB.prepare('SELECT * FROM continuation_letters ORDER BY created_at DESC LIMIT 200').all();
-    return h.json({ ok: true, letters: (results || []).map((row) => letterJson(row, { withAdmin: true })) });
+    const [{ results }, { results: people }] = await Promise.all([
+      env.DB.prepare('SELECT * FROM continuation_letters ORDER BY created_at DESC LIMIT 200').all(),
+      env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY full_name').all(),
+    ]);
+    return h.json({
+      ok: true, letters: (results || []).map((row) => letterJson(row, { withAdmin: true })),
+      people: (people || []).map((m) => ({ discordId: String(m.discord_id), name: `${m.tag}-${m.number} ${m.full_name}` })),
+    });
   }
 
   // ---------- the employee: reading and answering ----------

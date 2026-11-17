@@ -2524,8 +2524,8 @@ async function getStaffDashboard(env, session) {
     conduct: { promotions: series(promoted), warnings: series(warned), commendations: series(praised) },
     leaveDays,
     checks: checks.map((c) => ({ id: c.id, createdAt: c.created_at, open: c.deadline > new Date().toISOString(), acked: ackedBy.get(c.id)?.size || 0, of: active.filter((m) => day(m.assigned_at) <= day(c.created_at)).length })).reverse(),
-    nonResponders: [...missed].filter(([, n]) => n >= 2).map(([id, n]) => ({ name: label(active.find((m) => String(m.discord_id) === id)), missed: n, of: Math.min(5, finished.length) })).sort((a, b) => b.missed - a.missed),
-    lowHours: period ? { period: period.period, rows: active.filter((m) => !onLeave(m.discord_id, today)).map((m) => ({ name: label(m), minutes: period.minutes.get(String(m.discord_id)) || 0 })).sort((a, b) => a.minutes - b.minutes).slice(0, 10) } : null,
+    nonResponders: [...missed].filter(([, n]) => n >= 2).map(([id, n]) => ({ discordId: id, name: label(active.find((m) => String(m.discord_id) === id)), missed: n, of: Math.min(5, finished.length) })).sort((a, b) => b.missed - a.missed),
+    lowHours: period ? { period: period.period, rows: active.filter((m) => !onLeave(m.discord_id, today)).map((m) => ({ discordId: String(m.discord_id), name: label(m), minutes: period.minutes.get(String(m.discord_id)) || 0 })).sort((a, b) => a.minutes - b.minutes).slice(0, 10) } : null,
     tenure: TENURE.map(([name, from, to]) => ({ label: name, value: active.filter((m) => months(m) >= from && months(m) < to).length })),
   });
 }
