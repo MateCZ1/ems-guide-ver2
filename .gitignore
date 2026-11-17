@@ -1,2 +1,6 @@
 .wrangler/
 node_modules/
+
+# graphify (lokální znalostní graf pro Claude Code)
+graphify-out/
+.claude/

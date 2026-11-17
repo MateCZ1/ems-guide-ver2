@@ -53,13 +53,13 @@ export function createContinuation(h) {
     const paragraphs = [
       esc(`vedení Emergency Medical Services eviduje Vaši delší neaktivitu ve službě – ${lastDuty}. Z tohoto důvodu Vás žádáme o vyjádření, zda máte zájem v pracovním poměru u EMS nadále pokračovat.`),
       ...note.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean).map((part) => esc(part).replace(/\n/g, '<br>')),
-      `Svou odpověď prosím potvrďte tlačítkem pod tímto dopisem nebo ve zprávě na Discordu, a to <b>nejpozději do ${esc(czWhen(row.deadline))}</b>. Pokud se v uvedené lhůtě nevyjádříte, bude to považováno za odpověď <b>NE</b> a Váš pracovní poměr u EMS bude ukončen.`,
+      `Svou odpověď prosím potvrďte tlačítkem pod tímto dopisem, a to <b>nejpozději do ${esc(czWhen(row.deadline))}</b>. Pokud se v uvedené lhůtě nevyjádříte, bude to považováno za odpověď <b>NE</b> a Váš pracovní poměr u EMS bude ukončen.`,
       'Děkujeme Vám za dosavadní práci a těšíme se na Vaši odpověď.',
     ];
     const reply = answer === 'yes'
-      ? `<b>${esc(a(row, 'Vyjádřil'))} se: POKRAČUJE</b> v pracovním poměru · ${esc(czWhen(row.answered_at))}${row.answered_via === 'discord' ? ' (přes Discord)' : ''}`
+      ? `<b>${esc(a(row, 'Vyjádřil'))} se: POKRAČUJE</b> v pracovním poměru · ${esc(czWhen(row.answered_at))}`
       : answer === 'no'
-        ? `<b>${esc(a(row, 'Vyjádřil'))} se: KONČÍ</b> pracovní poměr · ${esc(czWhen(row.answered_at))}${row.answered_via === 'discord' ? ' (přes Discord)' : ''}`
+        ? `<b>${esc(a(row, 'Vyjádřil'))} se: KONČÍ</b> pracovní poměr · ${esc(czWhen(row.answered_at))}`
         : answer === 'expired'
           ? `<b>V lhůtě se ${esc(a(row, 'nevyjádřil'))}</b> – bráno jako odpověď NE · lhůta uplynula ${esc(czWhen(row.deadline))}`
           : '';
