@@ -39,6 +39,7 @@ courses/
 payouts.js
 server-reset.js
 sales.js
+continuation.js
 graphify-out/
 CLAUDE.md
 .claude/

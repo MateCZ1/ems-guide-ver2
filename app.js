@@ -2428,6 +2428,7 @@
     else if (type === 'sales') renderSales();
     else if (type === 'patients') renderPatients(arg);
     else if (type === 'inbox') renderInbox(arg);
+    else if (type === 'letter') renderLetter(arg);
     else if (type === 'msu') renderMsu();
     else if (type === 'requests') renderRequests();
     else if (type === 'leave') renderLeave();
@@ -3583,6 +3584,83 @@
 
   const inboxStatus = (status) => ({ open: ['Čeká na vedení', 'waiting'], answered: ['Odpovězeno', 'answered'], closed: ['Uzavřeno', 'closed'] }[status] || ['', '']);
   const inboxWhen = (iso) => new Date(iso).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  // ---------- Dopis od vedení: dotaz na pokračování ----------
+  const letterWhen = (iso) => new Date(iso).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Prague' });
+  async function renderLetter(id) {
+    document.title = 'Dopis od vedení · EMS Internal System';
+    $('#specialView').innerHTML = `
+      <header class="special-head"><div class="eyebrow"><span></span>Moje</div><h1>Dopis od vedení</h1><p id="letterLead">Načítám dopis…</p></header>
+      <div id="letterBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let data;
+    try { data = await fetchJson(`/api/letters/${encodeURIComponent(id)}`); } catch (error) {
+      const body = $('#letterBody');
+      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      $('#letterLead').textContent = '';
+      return;
+    }
+    const body = $('#letterBody');
+    if (!body) return;
+    const l = data.letter;
+    const lead = data.canAnswer
+      ? `Vedení se tě ptá, jestli chceš u EMS pokračovat. Odpověz pod dopisem do <b>${escapeHtml(letterWhen(l.deadline))}</b> — bez odpovědi se to bere jako NE.`
+      : l.cancelledAt ? 'Vedení tenhle dopis stáhlo. Nemusíš na něj odpovídat.'
+        : l.answer === 'yes' ? 'Odpověděl/a jsi, že pokračuješ. Díky!'
+          : l.answer === 'no' ? 'Odpověděl/a jsi, že končíš. O ukončení rozhodne vedení.'
+            : l.answer === 'expired' ? 'Lhůta na odpověď uplynula — bere se jako NE. Kdyby šlo o omyl, napiš vedení.'
+              : `Dotaz pro ${escapeHtml(l.memberName)} — čeká na odpověď do ${escapeHtml(letterWhen(l.deadline))}.`;
+    $('#letterLead').innerHTML = lead;
+    const adminMeta = !data.mine && 'dmOk' in l ? `<p class="ct-signed-note">${escapeHtml(l.number)} · ${escapeHtml(l.callsign)} ${escapeHtml(l.memberName)} · odeslal/a ${escapeHtml(l.createdByName || 'vedení')} ${escapeHtml(letterWhen(l.createdAt))} · ${l.dmOk ? 'zpráva na Discord doručena' : `<b>zpráva na Discord nedošla</b>${l.dmError ? ` (${escapeHtml(l.dmError)})` : ''} — uvidí ho jen na webu`}</p>` : '';
+    body.innerHTML = `
+      ${adminMeta}
+      ${!data.mine && l.open ? '<div class="ct-actions ct-detail-actions"><button type="button" class="btn ghost small" data-letter-cancel>Stáhnout dopis</button></div>' : ''}
+      <div class="ct-sheet-wrap" id="ltSheet">${data.html}</div>
+      ${data.canAnswer ? `<section class="pw-card lt-answer" id="ltAnswer">
+        <h3>Tvoje odpověď</h3>
+        <div class="lt-answer-buttons">
+          <button type="button" class="btn primary" data-letter-pick="yes">Ano, chci pokračovat</button>
+          <button type="button" class="btn danger" data-letter-pick="no">Ne, končím</button>
+        </div>
+        <div class="lt-confirm" hidden>
+          <label for="ltNote" id="ltNoteLabel"></label>
+          <input id="ltNote" maxlength="300">
+          <div class="lt-confirm-actions"><button type="button" class="btn primary" data-letter-send></button><button type="button" class="btn ghost" data-letter-back>Zpět</button></div>
+        </div>
+      </section>` : ''}`;
+    fitContractPaper($('#ltSheet'));
+    $('[data-letter-cancel]', body)?.addEventListener('click', async (event) => {
+      if (!confirm(`Stáhnout dopis ${l.number}? ${l.memberName} dostane zprávu, že na něj nemusí odpovídat.`)) return;
+      event.currentTarget.disabled = true;
+      try { await postJson('/api/admin/letters/cancel', { id: l.id }); showToast('Dopis stažen.'); renderLetter(id); } catch (error) { alert(error.message); event.currentTarget.disabled = false; }
+    });
+    const box = $('#ltAnswer');
+    if (!box) return;
+    let picked = '';
+    const confirmBox = $('.lt-confirm', box);
+    $$('[data-letter-pick]', box).forEach((button) => button.onclick = () => {
+      picked = button.dataset.letterPick;
+      $$('[data-letter-pick]', box).forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
+      $('#ltNoteLabel').textContent = picked === 'yes' ? 'Chceš vedení něco vzkázat? (nepovinné)' : 'Proč končíš? (nepovinné)';
+      $('#ltNote').placeholder = picked === 'yes' ? 'např. byl jsem na dovolené, od příštího týdne zase jezdím' : 'např. nemám teď čas hrát';
+      const send = $('[data-letter-send]', box);
+      send.textContent = picked === 'yes' ? 'Potvrdit: pokračuji' : 'Potvrdit: končím u EMS';
+      send.className = `btn ${picked === 'yes' ? 'primary' : 'danger'}`;
+      confirmBox.hidden = false;
+      $('#ltNote').focus();
+    });
+    $('[data-letter-back]', box).onclick = () => { confirmBox.hidden = true; picked = ''; $$('[data-letter-pick]', box).forEach((other) => other.removeAttribute('aria-pressed')); };
+    $('[data-letter-send]', box).onclick = async (event) => {
+      if (!picked) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await postJson('/api/letters/answer', { id: l.id, answer: picked, note: $('#ltNote').value.trim() });
+        showToast(picked === 'yes' ? 'Odpověď odeslána — pokračuješ.' : 'Odpověď odeslána.');
+        loadPendingAcks();
+        renderLetter(id);
+      } catch (error) { alert(error.message); button.disabled = false; }
+    };
+  }
 
   async function renderInbox(threadId) {
     if (threadId) { renderInboxThread(threadId); return; }
@@ -12483,7 +12561,7 @@
     { key: 'leaves', label: 'Omluvenky', desc: 'Kdo je nepřítomný, omluvenky, které ještě nikdo nepřijal, a neomluvené absence na povinných akcích.' },
     { key: 'staffphotos', label: 'Fotky zaměstnanců', desc: 'Fotky, které si zaměstnanci nahráli v Moje. Ukážou se (v horní liště, v profilu a na veřejném webu) až po schválení tady.' },
     { key: 'departments', label: 'Přehled oddělení', desc: 'Všechna oddělení na jednom místě — chiefové, nevyřízené zprávy a žádosti, kontroly aktivity a postup členů.' },
-    { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní']] },
+    { key: 'activitycheck', label: 'Kontrola aktivity', desc: 'Vyhlaš kontrolu, kdo je v EMS aktivní, a podívej se, kdo se dlouho neukázal.', tabs: [['checks', 'Kontroly aktivity'], ['inactive', 'Neaktivní'], ['letters', 'Dotazy na pokračování']] },
     { key: 'msu', label: 'Zkoušky MSU', desc: 'Žádosti o zkoušku MSU, zápis časů z trati a kdo má certifikaci (oprávnění řídit QRV).' },
     { key: 'duty', label: 'Docházka a služby', desc: 'Kdo je ve službě, odsloužené hodiny za období a automaticky ukončené služby ke schválení. Prémie za službu se počítají v sekci Prémie.', tabs: [['overview', 'Přehled období'], ['review', 'Ke schválení'], ['settings', 'Nastavení', 'super']] },
     { key: 'bonuses', label: 'Prémie', desc: 'Kdo kdy dostal jakou prémii a za co, výpočet prémií za období (za odsloužený čas i za lékařské zprávy) a sazby. Zaškrtnutím „Vyplaceno“ se prémie sama zapíše do Financí nemocnice jako výdaj.', tabs: [['list', 'Seznam prémií'], ['calc', 'Výpočet za období'], ['check', 'Kontrola zápisů'], ['rates', 'Sazby', 'super']] },
@@ -13307,7 +13385,7 @@
     else if (state.adminTab === 'leaves') await renderLeavesAdmin();
     else if (state.adminTab === 'departments') await renderDepartmentsOverview();
     else if (state.adminTab === 'staffdash') await renderStaffDashboard();
-    else if (state.adminTab === 'activitycheck') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : renderActivityCheckAdmin());
+    else if (state.adminTab === 'activitycheck') await (adminSubTab(section) === 'inactive' ? loadInactiveUsers() : adminSubTab(section) === 'letters' ? renderLettersOverview() : renderActivityCheckAdmin());
     else if (state.adminTab === 'contracts') await renderContractsAdmin(section);
     else if (state.adminTab === 'certificates') await renderCertificatesAdmin(section);
     else if (state.adminTab === 'staffphotos') await renderStaffPhotosAdmin();
@@ -13721,12 +13799,105 @@
     $$('[data-roster-offboard]', groupsEl).forEach((button) => button.onclick = () => button.closest('.roster-row').classList.toggle('offboarding'));
     $$('[data-offboard-cancel]', groupsEl).forEach((button) => button.onclick = () => button.closest('.roster-row').classList.remove('offboarding'));
     $$('[data-offboard-confirm]', groupsEl).forEach((button) => button.onclick = () => offboardRosterMember(button));
+    $$('[data-roster-letter]', groupsEl).forEach((button) => button.onclick = () => {
+      const row = button.closest('.roster-row');
+      const open = !row.classList.contains('letter-open');
+      row.classList.toggle('letter-open', open);
+      if (open) loadLetterPanel(row);
+    });
     $$('[data-roster-discipline]', groupsEl).forEach((button) => button.onclick = () => {
       const row = button.closest('.roster-row');
       const open = !row.classList.contains('discipline-open');
       row.classList.toggle('discipline-open', open);
       if (open) loadDisciplinePanel(row);
     });
+  }
+
+  // Personál → Dotaz: the formal "do you want to stay?" letter for one person
+  const letterDaysAgo = (iso) => {
+    const days = Math.floor((Date.now() - new Date(iso)) / 86400e3);
+    return days < 1 ? 'dnes' : `před ${czechCount(days, 'dnem', 'dny', 'dny')}`;
+  };
+  const letterChip = (letter) => `<span class="chip ${letter.answer === 'yes' ? 'acc' : letter.answer ? 'bad' : letter.cancelledAt ? '' : 'warn'}">${escapeHtml(letter.answerLabel)}</span>`;
+  async function loadLetterPanel(row) {
+    const panel = $('.roster-letter-edit', row);
+    const discordId = row.dataset.discordId;
+    panel.innerHTML = `<div class="edit-note">${skeletonHtml(2)}</div>`;
+    let info;
+    try { info = await fetchJson(`/api/admin/letters?discordId=${encodeURIComponent(discordId)}`); } catch (error) { panel.innerHTML = `<p class="edit-note">${escapeHtml(error.message)}</p>`; return; }
+    const open = info.letters.find((letter) => letter.open);
+    const past = info.letters.filter((letter) => !letter.open);
+    const facts = [
+      info.lastDutyAt ? `Poslední služba: <b>${escapeHtml(new Date(info.lastDutyAt).toLocaleDateString('cs-CZ', { timeZone: 'Europe/Prague' }))}</b> (${escapeHtml(letterDaysAgo(info.lastDutyAt))})` : 'Poslední služba: <b>žádný záznam</b>',
+      info.onLeave ? '<span class="lt-warn">Má teď platnou omluvenku.</span>' : '',
+      info.suspended ? '<span class="lt-warn">Je suspendovaný/á — na web se nedostane, dopis uvidí jen na Discordu.</span>' : '',
+    ].filter(Boolean).join(' · ');
+    panel.innerHTML = `
+      <p class="offboard-title">Dotaz na pokračování — ${escapeHtml(info.member.callsign)} ${escapeHtml(info.member.name)}</p>
+      <p class="edit-note">${facts}</p>
+      ${open ? `<div class="lt-open">
+          <p><b>Otevřený dotaz ${escapeHtml(open.number)}</b> · odesláno ${escapeHtml(letterWhen(open.createdAt))} · odpověď do <b>${escapeHtml(letterWhen(open.deadline))}</b></p>
+          <p class="edit-note">${open.dmOk ? 'Zpráva na Discord doručena.' : `Zpráva na Discord nedošla${open.dmError ? ` (${escapeHtml(open.dmError)})` : ''} — dopis uvidí jen na webu.`}</p>
+          <div class="edit-actions"><a class="btn-save" href="#letter/${encodeURIComponent(open.id)}">Otevřít dopis</a><button type="button" class="btn-cancel" data-letter-withdraw="${escapeHtml(open.id)}">Stáhnout dopis</button></div>
+        </div>` : `
+        <p class="edit-note">Přijde mu formální dopis od vedení soukromou zprávou na Discord (tlačítka Ano / Ne) a na web. Má ${info.deadlineHours / 24} dny na odpověď, den před koncem mu přijde připomínka. Odpověď NE nebo žádná odpověď skončí ve frontě <a href="#admin/approvals">Ke schválení</a>, kde rozhodneš, jestli ho propustit.</p>
+        <div class="edit-fields">
+          <div class="edit-field"><label>Oslovení</label><select data-letter-salutation><option value="">— vyber —</option><option value="m">Vážený pane</option><option value="f">Vážená paní</option></select></div>
+        </div>
+        <div class="edit-fields"><div class="edit-field lt-note-field"><label>Vlastní odstavec do dopisu (nepovinné)</label><textarea data-letter-note maxlength="1200" rows="3" placeholder="např. Za poslední měsíc jste se nezúčastnil žádné povinné akce."></textarea></div></div>
+        <div class="edit-actions">
+          <button type="button" class="btn-save" data-letter-send>Odeslat dopis</button>
+          <button type="button" class="btn-cancel" data-letter-preview>Náhled</button>
+        </div>
+        <div class="ct-sheet-wrap ct-preview lt-preview" hidden></div>`}
+      ${past.length ? `<details class="suspension-history"><summary>Dřívější dotazy (${past.length})</summary><ul>${past.map((letter) => `<li><a href="#letter/${encodeURIComponent(letter.id)}">${escapeHtml(letter.number)}</a> · ${escapeHtml(letterWhen(letter.createdAt))} ${letterChip(letter)}${letter.resolution ? ` <small>${letter.resolution === 'offboarded' ? 'propuštěn/a' : 'ponechán/a'}</small>` : ''}${letter.answerNote ? ` <small>„${escapeHtml(letter.answerNote)}“</small>` : ''}</li>`).join('')}</ul></details>` : ''}`;
+    $('[data-letter-withdraw]', panel)?.addEventListener('click', async (event) => {
+      if (!confirm('Stáhnout dopis? Dostane zprávu, že na něj nemusí odpovídat.')) return;
+      event.currentTarget.disabled = true;
+      try { await postJson('/api/admin/letters/cancel', { id: event.currentTarget.dataset.letterWithdraw }); showToast('Dopis stažen.'); loadLetterPanel(row); } catch (error) { alert(error.message); event.currentTarget.disabled = false; }
+    });
+    const payload = () => ({ discordId, salutation: $('[data-letter-salutation]', panel).value, note: $('[data-letter-note]', panel).value });
+    const needSalutation = () => {
+      if ($('[data-letter-salutation]', panel).value) return false;
+      $('[data-letter-salutation]', panel).focus();
+      showToast('Vyber oslovení.');
+      return true;
+    };
+    $('[data-letter-preview]', panel)?.addEventListener('click', async () => {
+      if (needSalutation()) return;
+      const wrap = $('.lt-preview', panel);
+      wrap.hidden = false;
+      wrap.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
+      try { wrap.innerHTML = (await postJson('/api/admin/letters/preview', payload())).html; fitContractPaper(wrap); } catch (error) { wrap.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
+    });
+    $('[data-letter-send]', panel)?.addEventListener('click', async (event) => {
+      if (needSalutation()) return;
+      if (!confirm(`Poslat ${info.member.name} dotaz na pokračování? Na odpověď má ${info.deadlineHours / 24} dny, bez odpovědi se to bere jako NE.`)) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/admin/letters', payload());
+        if (result.dm.ok) showToast(`Dopis ${result.number} odeslán.`);
+        else alert(`Dopis ${result.number} je na webu, ale soukromá zpráva na Discord nedošla${result.dm.error ? ` (${result.dm.error})` : ''}. Uvidí ho, až se přihlásí na web — případně mu napiš jinak.`);
+        loadLetterPanel(row);
+      } catch (error) { alert(error.message); button.disabled = false; }
+    });
+  }
+
+  // Kontrola aktivity → Dotazy na pokračování: every letter and where it stands
+  async function renderLettersOverview() {
+    const container = $('#adminList');
+    container.innerHTML = `<p class="badge-section-hint">Formální dopisy vedení jednotlivcům: jestli chtějí u EMS pokračovat. Nový pošleš v <a href="#staff">Zaměstnancích</a> tlačítkem „Dotaz“ u člověka. Odpověď NE nebo žádná odpověď čeká v <a href="#admin/approvals">Ke schválení</a>.</p>
+      <div class="admin-list" id="lettersList"><div class="empty-card">${skeletonHtml()}</div></div>`;
+    let data;
+    try { data = await fetchJson('/api/admin/letters'); } catch (error) { $('#lettersList').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    const list = $('#lettersList');
+    if (!list) return;
+    list.innerHTML = data.letters.length ? data.letters.map((letter) => `<a class="admin-row lt-row" href="#letter/${encodeURIComponent(letter.id)}">
+        <div class="admin-row-info"><b>${escapeHtml(letter.callsign)} ${escapeHtml(letter.memberName)}</b>
+          <small>${escapeHtml(letter.number)} · odeslal/a ${escapeHtml(letter.createdByName || 'vedení')} ${escapeHtml(letterWhen(letter.createdAt))}${letter.open ? ` · odpověď do ${escapeHtml(letterWhen(letter.deadline))}` : ''}${letter.answerNote ? ` · „${escapeHtml(letter.answerNote)}“` : ''}${!letter.dmOk && !letter.cancelledAt ? ' · DM nedošla' : ''}</small></div>
+        <span class="lt-row-state">${letterChip(letter)}${letter.waitsForLeadership ? '<small>čeká na rozhodnutí</small>' : letter.resolution ? `<small>${letter.resolution === 'offboarded' ? 'propuštěn/a' : 'ponechán/a'}</small>` : ''}</span>
+      </a>`).join('') : '<div class="empty-card">Zatím žádné dotazy. Pošleš ho v Zaměstnancích tlačítkem „Dotaz“ u člověka.</div>';
   }
 
   async function offboardRosterMember(button) {
@@ -13789,10 +13960,11 @@
           ${state.isAdmin ? `<button type="button" class="edit-btn" data-roster-fix title="Ručně opravit volačku">${icon('sliders')}Volačka</button>` : ''}
           ${canManageDepts ? `<button type="button" class="edit-btn" data-roster-dept title="Přiřadit oddělení">${icon('book')}Oddělení</button>` : ''}
           ${state.isAdmin && !member.isYou ? (() => { const total = member.discipline ? member.discipline.note + member.discipline.reprimand + member.discipline.warning + (member.discipline.suspension || 0) : 0; return `<button type="button" class="edit-btn${member.discipline?.warning ? ' has-warning' : ''}" data-roster-discipline title="${escapeHtml([commendationSummary(member.discipline), disciplineSummary(member.discipline)].filter(Boolean).join(' · ') || 'Záznamy a pochvaly')}">${icon('shield')}Záznamy${member.discipline?.commendation ? `<span class="count-badge good">+${member.discipline.commendation}</span>` : ''}${total ? `<span class="count-badge">${total}</span>` : ''}</button>`; })() : ''}
+          ${state.isAdmin && !member.isYou ? `<button type="button" class="edit-btn" data-roster-letter title="Formální dopis: jestli chce u EMS pokračovat (lhůta 3 dny)">${icon('mail')}Dotaz</button>` : ''}
           ${state.isAdmin && !member.isYou ? `<button type="button" class="edit-btn danger" data-roster-offboard title="Odchod z EMS: odebrat přístup a role">${icon('logout')}Ukončit</button>` : ''}
         </div>
       </div>
-      ${state.isAdmin && !member.isYou ? '<div class="roster-edit roster-discipline-edit"></div>' : ''}
+      ${state.isAdmin && !member.isYou ? '<div class="roster-edit roster-discipline-edit"></div><div class="roster-edit roster-letter-edit"></div>' : ''}
       ${state.isAdmin && !member.isYou ? `
       <div class="roster-edit roster-offboard-edit">
         <p class="offboard-title">Ukončit ${escapeHtml(member.callsign)} ${escapeHtml(member.fullName)} u EMS</p>
@@ -18512,6 +18684,7 @@
   const APPROVAL_KINDS = {
     leave: ['Omluvenka', 'warn'], cost: ['Náklad', 'acc'], photo: ['Fotka', ''], accreditation: ['Akreditace', ''], msu: ['Zkouška MSU', 'warn'],
     shift: ['Služba', ''], promotion: ['Povýšení', 'acc'], news: ['Článek', ''], message: ['Zpráva vedení', ''], web: ['Veřejný web', ''], commendation: ['Pochvala', 'acc'],
+    letter: ['Pokračování', 'warn'],
   };
   let approvalsFilter = 'all';
 
@@ -18528,6 +18701,7 @@
       return days >= 1 ? `čeká ${czechCount(days, 'den', 'dny', 'dní')}` : 'dnes';
     };
     const actions = (item) => {
+      if (item.kind === 'letter') return `<a class="btn small ghost" href="#${escapeHtml(item.letter)}">Dopis</a><button type="button" class="btn small ghost" data-approval="keep" data-kind="letter" data-id="${escapeHtml(item.id)}">Ponechat</button><button type="button" class="btn small danger" data-approval="offboard" data-kind="letter" data-id="${escapeHtml(item.id)}">Propustit</button>`;
       if (item.link) return `<a class="btn small" href="#${escapeHtml(item.link)}">${escapeHtml(item.linkLabel || 'Otevřít')}</a>`;
       return item.actions.map((action) => action === 'reject'
         ? `<button type="button" class="btn small ghost" data-approval="reject" data-kind="${item.kind}" data-id="${escapeHtml(item.id)}">Zamítnout</button>`
@@ -18548,6 +18722,22 @@
     $$('[data-approval-filter]', list).forEach((button) => button.onclick = () => { approvalsFilter = button.dataset.approvalFilter; renderApprovals(); });
     $$('[data-approval]', list).forEach((button) => button.onclick = async () => {
       const { kind, id } = button.dataset;
+      if (kind === 'letter') {
+        const offboard = button.dataset.approval === 'offboard';
+        const who = button.closest('.approval-row')?.querySelector('.approval-what b')?.textContent.split(' · ')[0] || 'zaměstnance';
+        if (!confirm(offboard ? `Propustit ${who}? Přijde o přístup na web i o role na Discordu.` : `Ponechat ${who} v EMS? Dotaz se uzavře bez propuštění.`)) return;
+        button.disabled = true;
+        try {
+          const result = await postJson('/api/admin/letters/resolve', { id, resolution: offboard ? 'offboard' : 'keep' });
+          const problems = [result.discord?.access && !result.discord.access.ok ? `Roli pro přístup se nepodařilo odebrat: ${result.discord.access.error}` : '', result.discord?.notify && !result.discord.notify.ok ? `Na EMS Discordu se nepodařilo dokončit úklid: ${result.discord.notify.error}` : ''].filter(Boolean);
+          if (problems.length) alert(`${result.name} je ukončen/a na webu, ale:\n\n${problems.join('\n\n')}`);
+          else showToast(offboard ? `${result.name}: propuštěn/a.` : `${result.name}: ponechán/a.`);
+          button.closest('.approval-row')?.classList.add('done');
+          navBadgesCache = null;
+          setTimeout(() => { renderApprovals(); loadNavBadges(); }, 350);
+        } catch (error) { alert(error.message); button.disabled = false; }
+        return;
+      }
       const reject = button.dataset.approval === 'reject';
       let note = '';
       if (reject && kind !== 'accreditation') {
@@ -21326,6 +21516,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       if (hash === 'runs' || hash.startsWith('runs/')) return renderSpecial('runs', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'patients' || hash.startsWith('patients/')) return renderSpecial('patients', decodeURIComponent(hash.slice('patients/'.length)) || null);
       if (hash === 'inbox' || hash.startsWith('inbox/')) return renderSpecial('inbox', decodeURIComponent(hash.split('/')[1] || '') || null);
+      if (hash.startsWith('letter/')) return renderSpecial('letter', decodeURIComponent(hash.slice('letter/'.length)));
       if (hash === 'calendar' || hash.startsWith('calendar/')) return renderSpecial('calendar', decodeURIComponent(hash.split('/')[1] || '') || null);
       if (hash === 'admin' || hash.startsWith('admin/') || hash === 'settings' || hash.startsWith('settings/')) {
         // Pages that were merged or moved keep their old links working.
@@ -21711,6 +21902,11 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       renderDepartmentSidebar();
     }
     const items = [
+      ...(data.letters || []).map((entry) => `<div class="ack-item letter">
+        <span class="ack-icon" aria-hidden="true">📨</span>
+        <div class="ack-text"><b>Dopis od vedení</b><span>Odpověz do ${escapeHtml(letterWhen(entry.deadline))}, jestli chceš u EMS pokračovat. Bez odpovědi se to bere jako NE.</span></div>
+        <a class="btn primary small" href="#letter/${encodeURIComponent(entry.id)}">Přečíst a odpovědět</a>
+      </div>`),
       ...(data.activityCheck ? [`<div class="ack-item activity">
         <span class="ack-icon" aria-hidden="true">🟢</span>
         <div class="ack-text"><b>Kontrola aktivity</b><span>Potvrď do ${escapeHtml(new Date(data.activityCheck.deadline).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }))}, že jsi v EMS aktivní.${data.activityCheck.message ? ` ${escapeHtml(data.activityCheck.message)}` : ''}</span></div>

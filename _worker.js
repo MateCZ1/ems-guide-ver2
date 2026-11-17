@@ -13,6 +13,7 @@ import { createStaffExpenses } from './staff-expenses.js';
 import { createPayouts } from './payouts.js';
 import { createServerReset } from './server-reset.js';
 import { createSales } from './sales.js';
+import { createContinuation } from './continuation.js';
 import { createAgencyTreatments } from './agency-treatments.js';
 import { createGovSettlements } from './gov-settlements.js';
 import { createDiscordLogging } from './discord-logging.js';
@@ -47,6 +48,7 @@ let staffExpensesInstance = null;
 let payoutsInstance = null;
 let serverResetInstance = null;
 let salesInstance = null;
+let continuationInstance = null;
 let agencyTreatmentsInstance = null;
 let discordLoggingInstance = null;
 let govSettlementsInstance = null;
@@ -55,6 +57,13 @@ const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ 
 const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd, periodSettings: (env) => govSettlements().loadSettings(env) }));
 const payouts = () => (payoutsInstance ||= createPayouts({ json, isAdmin, isSuperAdmin, logActivity, notify, sendDiscordDm, pragueDate, staffExpenses: () => staffExpenses() }));
+// dotaz na pokračování: offboarding goes through the same endpoint as Personál → Ukončit
+async function offboardForLetter(env, session, discordId, reason) {
+  const response = await offboardRosterMember(new Request('https://internal/offboard', { method: 'POST', body: JSON.stringify({ discordId, reason }) }), env, session);
+  const body = await response.json().catch(() => ({}));
+  return { ...body, status: response.status };
+}
+const continuation = () => (continuationInstance ||= createContinuation({ json, isAdmin, logActivity, pragueDate, readBody, escapeHtml, signatureSurname, SAMS_STAMP_SVG, siteLink, sendDiscordDm, notify, botNotify, adminDiscordIds, membersOnLeave, activeSuspension, offboard: offboardForLetter }));
 const sales = () => (salesInstance ||= createSales({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, addDaysYmd, foldText, loadRosterPositions }));
 const serverReset = () => (serverResetInstance ||= createServerReset({ json, isSuperAdmin, logActivity, sendDiscordDm, pragueDate, offboardDiscord }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
@@ -459,6 +468,9 @@ async function route(request, env) {
   // náklady zaměstnanců (opravy, tankování, průkazy)
   const staffExpenseResponse = await staffExpenses().route(request, env, session, url);
   if (staffExpenseResponse) return staffExpenseResponse;
+  // dotaz vedení na pokračování (dopis jednomu zaměstnanci, Ano / Ne, lhůta 3 dny)
+  const letterResponse = await continuation().route(request, env, session, url);
+  if (letterResponse) return letterResponse;
   // prodej léků na bolest a bandáží (denní limit na osobu)
   const salesResponse = await sales().route(request, env, session, url);
   if (salesResponse) return salesResponse;
@@ -1475,7 +1487,7 @@ async function remindOneActivityCheck(env, check, now) {
 // everything a member still has to confirm, for the bar on top of the page
 async function getPendingAcks(env, session) {
   if (!env.DB) return json({ ok: true, announcements: [], activityCheck: null });
-  const [announcements, check, departmentRules, departmentChecks, polls] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env), pendingDepartmentRules(env, session), pendingDepartmentChecks(env, session), pendingPolls(env, session)]);
+  const [announcements, check, departmentRules, departmentChecks, polls, letters] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env), pendingDepartmentRules(env, session), pendingDepartmentChecks(env, session), pendingPolls(env, session), continuation().pendingFor(env, session)]);
   let activityCheck = null;
   if (check) {
     const [acked, member, onLeave] = await Promise.all([
@@ -1485,7 +1497,7 @@ async function getPendingAcks(env, session) {
     ]);
     if (!acked && member && !onLeave.has(session.sub)) activityCheck = { id: check.id, deadline: check.deadline, message: check.message || '' };
   }
-  return json({ ok: true, announcements, activityCheck, departmentRules, departmentChecks, polls });
+  return json({ ok: true, announcements, activityCheck, departmentRules, departmentChecks, polls, letters });
 }
 
 async function listNotifications(env, session) {
@@ -7417,6 +7429,7 @@ const BOT_EVENTS = [
   { key: 'msu_result', audience: 'person', label: 'Výsledek zkoušky MSU', who: 'Tomu, kdo jel zkoušku MSU (splněno / nesplněno).' },
   { key: 'leadership_reply', audience: 'person', label: 'Odpověď vedení na zprávu', who: 'Tomu, kdo vedení napsal, když mu někdo z vedení odpoví.' },
   { key: 'vehicle_fixed', audience: 'person', label: 'Závada vozidla opravena', who: 'Kdo za vozidlo odpovídá a kdo závadu nahlásil.' },
+  { key: 'continuation_answer', audience: 'person', label: 'Odpověď na dotaz na pokračování', who: 'Vedení (správcům): když zaměstnanec odpoví na dopis „Dotaz na pokračování“ nebo mu vyprší lhůta.' },
   { key: 'suspension', audience: 'person', label: 'Suspendace', who: 'Suspendovanému: když suspendaci dostane, když ji vedení zruší a když skončí.' },
   { key: 'vehicle_notice', audience: 'person', label: 'Oznámení k vozidlu', who: 'Všem přiřazeným k vozidlu, když jim odpovědná osoba ručně pošle zprávu. Nahlášené závady mají vlastní položku níž.' },
   { key: 'promotion_congrats', audience: 'channel', label: 'Gratulace k povýšení', who: 'Po provedení povýšení.' },
@@ -9441,6 +9454,7 @@ async function hourlyJobs(env, now = new Date()) {
   await run('department digest', () => sendDepartmentDigests(env, now));
   if (pragueHour(now) === 8) await run('morning leave', () => morningLeaveJobs(env, now));
   await run('suspensions', () => endExpiredSuspensions(env, now));
+  await run('continuation letters', () => continuation().hourly(env, now));
   await run('backup', () => backupSlot(env, now));
   if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));
   if (pragueHour(now) === 5) await run('log cleanup', () => pruneOldLogs(env, now));
@@ -11356,6 +11370,7 @@ async function handleDiscordInteraction(request, env) {
   }
   // treatments of agencies and employee costs, recorded straight from Discord
   if ((interaction.type === 3 || interaction.type === 5) && discordLogging().isLogInteraction(customId)) return reply(await discordLogging().interaction(env, interaction));
+  if ((interaction.type === 3 || interaction.type === 5) && continuation().isLetterInteraction(customId)) return reply(await continuation().interaction(env, interaction));
   if (interaction.type === 3 && customId.startsWith(ROLE_BUTTON_PREFIX)) return reply(await roleButtonClick(env, interaction));
   if (interaction.type === 3 && customId.startsWith(POLL_PREFIX)) {
     if (!env.DB) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
@@ -13903,6 +13918,7 @@ async function getApprovals(env, session) {
     govSettlements().dueStatus(env).catch(() => null),
     safe(env.DB.prepare("SELECT id, member_name, department_name, reason, proposed_by_name, created_at FROM commendation_requests WHERE status = 'pending' ORDER BY created_at ASC LIMIT 100").all()),
   ]);
+  const letters = await continuation().approvalItems(env).catch(() => []);
   const kindLabel = new Map((kinds || []).map((kind) => [kind.key, kind.label]));
   const items = [];
   const push = (item) => items.push(item);
@@ -13911,6 +13927,7 @@ async function getApprovals(env, session) {
   for (const row of photos) push({ kind: 'photo', id: row.discord_id, at: row.pending_at, title: `${row.tag ? `${row.tag}-${row.number} ` : ''}${row.full_name || 'Zaměstnanec'} · nová fotka`, sub: 'Ukáže se v horní liště, v profilu a na veřejném webu', image: `/api/staff-photos/pending?id=${encodeURIComponent(row.discord_id)}&v=${encodeURIComponent(row.pending_at || '')}`, actions: ['approve', 'reject'] });
   for (const row of accreditations) push({ kind: 'accreditation', id: row.id, at: row.created_at, title: `${row.applicant_name || 'Zaměstnanec'} → ${row.department || 'oddělení'}`, sub: row.message || 'Žádost o akreditaci z Nástěnky', actions: ['approve', 'reject'] });
   for (const row of commendations) push({ kind: 'commendation', id: row.id, at: row.created_at, title: `Pochvala pro ${row.member_name}`, sub: `${row.department_name || 'Oddělení'} · navrhuje ${row.proposed_by_name || 'chief'}: „${row.reason.slice(0, 160)}${row.reason.length > 160 ? '…' : ''}“`, actions: ['approve', 'reject'] });
+  for (const item of letters) push(item);
   for (const row of msu) push({ kind: 'msu', id: row.id, at: row.created_at, title: `${row.member_name || 'Zaměstnanec'} žádá o zkoušku MSU`, sub: row.note ? `„${row.note}“` : 'Bez poznámky', link: 'admin/msu', linkLabel: 'Zapsat jízdu' });
   for (const row of shifts) push({ kind: 'shift', id: row.id, at: row.started_at, title: `${row.member_name || 'Zaměstnanec'} · automaticky ukončená služba`, sub: `Začátek ${czDateTime(row.started_at)}`, link: 'admin/duty/review', linkLabel: 'Posoudit' });
   for (const row of promotions) push({ kind: 'promotion', id: row.id, at: row.decided_at, title: `Povýšení k provedení: ${row.applicant_name} → ${row.desired_position}`, sub: 'Schváleno hlasováním vedení', link: 'promotions', linkLabel: 'Provést' });

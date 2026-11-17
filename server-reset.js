@@ -22,7 +22,7 @@ export const WIPE_TABLES = [
   'activity_checks', 'activity_check_acks', 'activity_check_resolutions', 'agency_treatments', 'als_exam_attempts', 'als_progress',
   'announcements', 'announcement_reads', 'announcement_acks', 'announcement_votes', 'bonuses', 'bot_drafts',
   'calendar_events', 'calendar_signups', 'calendar_excuses', 'calendar_attendance', 'call_reports', 'call_records', 'cash_balances',
-  'certificates', 'commendation_requests', 'contracts', 'contract_payments', 'coroner_cases', 'coroner_case_history', 'coroner_case_photos',
+  'certificates', 'commendation_requests', 'continuation_letters', 'contracts', 'contract_payments', 'coroner_cases', 'coroner_case_history', 'coroner_case_photos',
   'department_accreditation_requests', 'department_deputies', 'department_form_entries', 'department_member_items',
   'department_permission_grants', 'department_postings', 'department_task_progress', 'dept_records', 'discipline_records',
   'duty_shifts', 'duty_bonus_runs', 'emergency_alerts', 'event_agenda_items', 'expenses', 'gov_settlements', 'gov_settlement_versions',
@@ -56,7 +56,7 @@ const FILE_COLUMNS = {
 const GROUPS = [
   ['Služba a peníze', ['duty_shifts', 'duty_bonus_runs', 'bonuses', 'payouts', 'expenses', 'cash_balances', 'staff_expenses', 'agency_treatments', 'gov_settlements', 'sales', 'sales_blocks']],
   ['Zápisy a dokumenty', ['call_reports', 'call_records', 'medical_records', 'coroner_cases', 'dept_records', 'contracts', 'certificates']],
-  ['Lidé', ['roster_members', 'staff_photos', 'person_titles', 'discipline_records', 'commendation_requests', 'promotion_requests', 'leave_notices', 'suspensions', 'activity_checks', 'leadership_threads', 'msu_requests', 'msu_attempts', 'msu_certs', 'department_accreditation_requests', 'department_task_progress', 'als_progress', 'als_exam_attempts', 'tests']],
+  ['Lidé', ['roster_members', 'staff_photos', 'person_titles', 'discipline_records', 'commendation_requests', 'promotion_requests', 'leave_notices', 'suspensions', 'continuation_letters', 'activity_checks', 'leadership_threads', 'msu_requests', 'msu_attempts', 'msu_certs', 'department_accreditation_requests', 'department_task_progress', 'als_progress', 'als_exam_attempts', 'tests']],
   ['Kalendář a oznámení', ['calendar_events', 'announcements', 'notifications', 'emergency_alerts']],
   ['Vozidla a předpisy', ['vehicles', 'vehicle_defects', 'internal_rules']],
   ['Veřejný web', ['public_applications', 'public_messages', 'public_complaints', 'public_form_responses', 'public_news', 'public_leaders']],
