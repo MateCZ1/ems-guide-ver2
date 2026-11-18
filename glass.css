@@ -1727,3 +1727,131 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 /* --- oznámení (toast): běžná hláška není „odznak“ (bez jantarového okraje a popisku) --- */
 :root[data-look] .badge-toast.info-toast { border: 0; }
 :root[data-look] .badge-toast.info-toast .badge-toast-label { color: var(--g-muted); }
+
+/* =====================================================================
+   Vlna 2 · stavební bloky stránek: okna, souhrnná čísla, řádky, filtry,
+   tabulky, hlavičky, popisky a nadpisy sekcí
+   ===================================================================== */
+
+/* --- skleněné okno místo alert / confirm / prompt (gAlert, gConfirm, gPrompt v app.js) --- */
+dialog.g-ask { width: min(440px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: var(--g-r-xl, 22px); color: var(--g-ink, var(--text)); background: var(--g-glass-strong, var(--panel-solid)); }
+.g-ask-form { display: grid; gap: 14px; padding: 22px 22px 18px; }
+.g-ask-text { margin: 0; color: var(--g-ink, var(--text)); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.g-ask-input { width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 12px; font: inherit; font-size: 15px; resize: vertical; }
+.g-ask-actions { display: flex; flex-direction: row-reverse; flex-wrap: wrap; gap: 8px; }
+.g-ask-actions .btn { min-width: 96px; justify-content: center; }
+dialog.g-ask[open] { animation: g-ask-in .28s var(--g-spring, ease) both; }
+@keyframes g-ask-in { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { dialog.g-ask[open] { animation: none; } }
+
+/* --- souhrnná čísla: všechny dlaždice vypadají jako dlaždice přehledů (popisek, číslo, poznámka) --- */
+/* do 4 dlaždic jedna řada; víc → řady po 3 (6, 9), 8 → po 4; žádná dlaždice nezůstane sama */
+:root[data-look] .dash-kpis { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+:root[data-look] .dash-kpis:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:root[data-look] .dash-kpis:has(> :nth-child(8):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 700px) { :root[data-look] .dash-kpis, :root[data-look] .dash-kpis:has(> :nth-child(5)) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+:root[data-look] :is(.exp-total, .sales-kpis > div, .pay-summary > span, .cost-totals > span, .duty-summary > section) {
+  display: grid; gap: 4px; align-content: start;
+  padding: 16px 18px; border: 1px solid transparent; border-radius: var(--g-r-lg);
+  background-color: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-low), var(--g-shadow);
+}
+/* popisek */
+:root[data-look] :is(.exp-total > span, .sales-kpis > div > small, .pay-summary > span > small:first-child, .cost-totals > span > small, .duty-summary > section > small) {
+  color: var(--g-muted); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none;
+}
+/* číslo */
+:root[data-look] :is(.exp-total > b, .sales-kpis > div > b, .pay-summary > span > b, .cost-totals > span > b, .duty-summary > section > b) {
+  color: var(--g-ink); font: 700 28px/1.1 var(--g-display); letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+}
+/* poznámka pod číslem */
+:root[data-look] :is(.exp-total > small, .sales-kpis > div > span, .pay-summary > span > small:last-child:not(:first-child), .duty-summary > section > span) { color: var(--g-ink-2); font-size: 12.5px; }
+:root[data-look] .cost-totals > span.hi, :root[data-look] .duty-now.on { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-accent) 45%, transparent), var(--g-shadow); background-color: color-mix(in srgb, var(--g-accent) 10%, var(--g-glass)); }
+:root[data-look] .exp-summary, :root[data-look] .cost-totals { gap: 12px; }
+:root[data-look] .cost-totals { max-width: none; }
+
+/* --- řádky: seznam uvnitř karty má jeden vzhled (jako fronta Ke schválení) --- */
+:root[data-look] :is(.exp-row, .bonus-row, .ct-row, .backup-row, .gov-row, .pay-row) {
+  border: 0; border-radius: var(--g-r);
+  transition: background-color .15s ease;
+}
+:root[data-look] :is(.exp-row, .bonus-row, .ct-row, .backup-row, .gov-row, .pay-row) + :is(.exp-row, .bonus-row, .ct-row, .backup-row, .gov-row, .pay-row) { box-shadow: 0 -1px 0 var(--g-hairline); }
+:root[data-look] :is(.exp-row, .bonus-row, .ct-row, .backup-row, .gov-row, .pay-row):hover { background-color: var(--g-hover); box-shadow: none; }
+
+/* --- panely nástrojů a filtry: stejné rozestupy a stejně vysoké ovládací prvky --- */
+:root[data-look] :is(.admin-toolbar, .roster-toolbar, .uniform-toolbar, .vehicle-toolbar, .ct-toolbar, .pw-toolbar, .pay-tools, .sales-range, .cost-filter, .exp-week, .duty-period) {
+  gap: 8px 10px; margin-bottom: 16px;
+}
+:root[data-look] main :is(.admin-search, .roster-filter-select, .admin-toolbar select, .calls-filters select, .cost-filter input, .cost-filter select, .sales-range input, .pay-tools input, .pw-search) {
+  min-height: 40px; border-radius: var(--g-r-sm); font-size: 14px;
+}
+:root[data-look] main .roster-search-box {
+  min-height: 40px; border: 1px solid var(--g-hairline); border-radius: var(--g-r-sm);
+  background-color: color-mix(in srgb, var(--g-ink) 5%, transparent);
+}
+:root[data-look] main .roster-search-box:focus-within { border-color: var(--g-accent); background-color: var(--g-glass-strong); box-shadow: 0 0 0 4px color-mix(in srgb, var(--g-accent) 18%, transparent); }
+:root[data-look] main .roster-search-box input { border: 0; background: transparent; box-shadow: none; font-size: 14px; }
+:root[data-look] main .roster-search-box input:focus { box-shadow: none; background: transparent; }
+:root[data-look] :is(.cost-filter, .sales-range) label { color: var(--g-muted); font-size: 12.5px; font-weight: 600; }
+:root[data-look] .sales-range .btn { min-height: 40px; padding: 0 16px; }
+:root[data-look] .sales-range-quick .btn.active { background: var(--g-accent-soft); color: var(--g-accent); box-shadow: none; }
+:root[data-look] .exp-week-label b { font-weight: 650; }
+:root[data-look] .duty-period em { color: var(--g-accent); }
+:root[data-look] .ct-toolbar .approval-filters { margin: 0; }
+
+/* --- tabulky: jeden vzhled pro všechny (popisky bez VELKÝCH PÍSMEN, jemné linky, zvýraznění řádku) --- */
+:root[data-look] :is(.sales-table, .reprice-table, .als-table) { border-collapse: collapse; }
+:root[data-look] :is(.sales-table, .reprice-table, .als-table) th {
+  color: var(--g-muted); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none;
+  border-bottom: 1px solid var(--g-hairline-strong); background: none;
+}
+:root[data-look] :is(.sales-table, .reprice-table, .als-table) td { border-bottom: 1px solid var(--g-hairline); }
+:root[data-look] :is(.sales-table, .reprice-table, .als-table, .duty-table) tbody tr:hover td { background: var(--g-hover); }
+:root[data-look] :is(.duty-table, .cash-table, .sales-table, .reprice-table, .als-table) td { font-variant-numeric: tabular-nums; }
+
+/* --- hlavičky stránek: oddělení a detaily mají stejný nadpis, úvod a odkaz zpět jako ostatní stránky --- */
+:root[data-look] .special-head h1, :root[data-look] .dh-hero h1, :root[data-look] .dept-node-head h1 {
+  color: var(--g-ink); font: 700 clamp(26px, 3vw, 32px)/1.12 var(--g-display); letter-spacing: -.025em; text-wrap: balance;
+}
+:root[data-look] .dh-hero { margin: 22px 0 20px; padding: 0; }
+:root[data-look] .dept-node-head { margin: 6px 0 12px; }
+:root[data-look] .dept-uniforms-intro { margin: 0 0 18px; max-width: 720px; color: var(--g-ink-2); font-size: 15px; line-height: 1.55; }
+:root[data-look] :is(.back-link, .ct-back, .dept-crumb, .special-crumb) {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: 18px 0 0; padding: 0; border: 0; background: none;
+  color: var(--g-muted); font: 600 13px/1.4 var(--g-font); letter-spacing: 0; text-transform: none; text-decoration: none; cursor: pointer;
+}
+:root[data-look] :is(.back-link, .ct-back, .dept-crumb a, .special-crumb a):hover { color: var(--g-accent); }
+:root[data-look] .dept-crumb a { color: inherit; text-decoration: none; }
+:root[data-look] .back-link + .special-head, :root[data-look] .dept-crumb + .dept-node-head { margin-top: 6px; }
+
+/* --- nadpisy sekcí na stránce: jedna velikost a jeden rozestup --- */
+:root[data-look] :is(.badge-section-title, .request-heading, .my-stats-title, .als-track-title, .dash-section, .cost-heading, .sp-heading, .df-subhead, .section-title) {
+  margin: 26px 0 12px; color: var(--g-ink); font: 650 17px/1.3 var(--g-display); letter-spacing: -.01em; text-transform: none;
+}
+/* nadpis karty */
+:root[data-look] :is(.settings-card, .exp-card, .pw-card, .cost-form, .do-card) > h2,
+:root[data-look] :is(.settings-card, .exp-card, .pw-card, .cost-form, .do-card) > h3,
+:root[data-look] :is(.settings-card, .exp-card, .pw-card, .cost-form, .do-card) > header h3 { margin: 0; color: var(--g-ink); font: 650 15px/1.35 var(--g-font); letter-spacing: 0; text-transform: none; }
+
+/* --- popisky formulářových polí: jeden styl (věta, ne VELKÁ PÍSMENA) --- */
+:root[data-look] :is(.promo-field label, .roster-edit .edit-field label, .invoice-field span, .cost-form label, .exp-form-grid label, .qa-field > span, .pw-form label, .sales-form-label, .mr-flabel, .ct-form label) {
+  color: var(--g-muted); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none;
+}
+/* malé popisky skupin, které ještě zbyly VELKÝMI PÍSMENY */
+:root[data-look] :is(.sales-section-label, .sales-card-label, .bot-dept-head small, .pw-body h4, .admin-group-title, .exp-total span, .status-pill, .duty-summary small, .badge-toast-label) {
+  letter-spacing: 0; text-transform: none;
+}
+
+/* --- nebezpečné zóny: jeden rámeček --- */
+:root[data-look] :is(.admin-danger-zone, .sessions-danger) {
+  border: 0; border-radius: var(--g-r-lg);
+  background-color: color-mix(in srgb, var(--g-bad) 8%, var(--g-glass));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-bad) 30%, transparent);
+}
+
+/* oddělení: stránky s nástroji (oznámení, formuláře, záznamy…) bez velkého obalu — hlavička na pozadí, obsah ve vlastních kartách jako jinde;
+   textové stránky oddělení si kartu nechávají kvůli čitelnosti */
+:root[data-look] .dept-node.dept-extra { padding: 0; border: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-look] .dept-node-layout { padding-top: 22px; }
+:root[data-look] .dept-node:not(.dept-extra) { border: 1px solid transparent; border-radius: var(--g-r-lg); background-color: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-low), var(--g-shadow); }

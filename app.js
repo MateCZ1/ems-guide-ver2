@@ -698,15 +698,16 @@
     $$('[data-rte]', wrapper).forEach((button) => {
       // Keep the text selection when clicking a toolbar button.
       button.addEventListener('mousedown', (event) => event.preventDefault());
-      button.addEventListener('click', () => {
+      button.addEventListener('click', async () => {
         const command = button.dataset.rte;
         restore();
         if (command === 'quote') {
           const quote = currentBlock()?.closest('blockquote');
           if (quote) setBlock('p'); else { document.execCommand('formatBlock', false, 'blockquote'); sync(); }
         } else if (command === 'link') {
-          const url = prompt('Adresa odkazu (začíná https://):', 'https://');
+          const url = await gPrompt('Adresa odkazu (začíná https://):', 'https://');
           if (!url || !/^https?:\/\/\S+$/i.test(url.trim())) return;
+          restore(); // the dialog took the focus — put the selection back in the editor
           const selection = getSelection();
           if (selection && !selection.isCollapsed) document.execCommand('createLink', false, url.trim());
           else document.execCommand('insertHTML', false, `<a href="${escapeHtml(url.trim())}">${escapeHtml(url.trim())}</a>`);
@@ -1879,7 +1880,7 @@
     };
 
     const revert = async () => {
-      if (!confirm('Vrátit původní text? Tvoje úprava zůstane v historii, takže se dá později obnovit.')) return;
+      if (!await gConfirm('Vrátit původní text? Tvoje úprava zůstane v historii, takže se dá později obnovit.')) return;
       showError('');
       setBusy(true);
       try {
@@ -1920,8 +1921,8 @@
     };
 
     $('[data-ce="save"]', editor).onclick = save;
-    $('[data-ce="cancel"]', editor).onclick = () => {
-      if (textarea.value !== initial && !confirm('Zahodit neuložené změny?')) return;
+    $('[data-ce="cancel"]', editor).onclick = async () => {
+      if (textarea.value !== initial && !await gConfirm('Zahodit neuložené změny?')) return;
       close();
     };
     $('[data-ce="history"]', editor).onclick = toggleHistory;
@@ -2559,7 +2560,7 @@
       $('#testStatusMsg').textContent = 'Vyplň prosím všechny otázky a dokonči všechny modelové situace.';
       return;
     }
-    if (!confirm('Opravdu odeslat test? Po odeslání se odpovědi už nedají změnit.')) return;
+    if (!await gConfirm('Opravdu odeslat test? Po odeslání se odpovědi už nedají změnit.')) return;
     $('#testStatusMsg').textContent = 'Odesílám…';
     try {
       const response = await fetch('/api/test/submit', {
@@ -2705,18 +2706,18 @@
         await navigator.clipboard.writeText(record.report);
         showToast('Záznam zkopírován.');
       } catch {
-        prompt('Zkopíruj záznam (Ctrl+C):', record.report);
+        await gPrompt('Zkopíruj záznam (Ctrl+C):', record.report);
       }
     };
     const remove = $('#callDelete');
     if (remove) remove.onclick = async () => {
-      if (!confirm(`Smazat záznam výjezdu „${record.patientName || 'Neznámá osoba'}“ (${callDateTime(record.createdAt)})? Nejde to vzít zpátky.`)) return;
+      if (!await gConfirm(`Smazat záznam výjezdu „${record.patientName || 'Neznámá osoba'}“ (${callDateTime(record.createdAt)})? Nejde to vzít zpátky.`)) return;
       try {
         await postJson('/api/call-records', { id: record.id }, 'DELETE');
         showToast('Záznam smazán.');
         location.hash = 'calls';
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     };
   }
@@ -3058,9 +3059,9 @@
       }));
       $('#alsExamSubmit').onclick = async () => {
         const missing = exam.questions.length - Object.keys(picks).length;
-        if (missing && !confirm(`Nemáš zodpovězeno ${missing} otázek. Odeslat i tak?`)) return;
+        if (missing && !await gConfirm(`Nemáš zodpovězeno ${missing} otázek. Odeslat i tak?`)) return;
         let result;
-        try { result = await postJson('/api/als/exam', { course: course.id, ids: exam.ids, issued: exam.issued, token: exam.token, answers: picks }); } catch (error) { alert(error.message); return; }
+        try { result = await postJson('/api/als/exam', { course: course.id, ids: exam.ids, issued: exam.issued, token: exam.token, answers: picks }); } catch (error) { gAlert(error.message); return; }
         for (const r of result.results) {
           const qBox = $(`.als-q[data-id="${CSS.escape(r.id)}"]`, box);
           $$('.als-option', qBox).forEach((b) => { b.disabled = true; if (Number(b.dataset.option) === r.answer) b.classList.add('right'); else if (Number(b.dataset.option) === r.given) b.classList.add('wrong'); });
@@ -3093,7 +3094,7 @@
           await postJson('/api/als/access', { course: section.dataset.alsCourse, minPositionId: $('[data-als-minpos]', section).value, departments: $$('[data-als-dept]:checked', section).map((x) => x.value), people: $$('[data-als-person]:checked', section).map((x) => x.value) });
           showToast('Přístup ke kurzu uložen.');
           renderAlsAdmin(view);
-        } catch (error) { alert(error.message); }
+        } catch (error) { gAlert(error.message); }
       };
     });
   }
@@ -3433,7 +3434,7 @@
 
   async function executePromotion(button) {
     const request = promotionsCache.awaitingExecution.find((item) => item.id === button.dataset.promoExecute);
-    if (!request || !confirm(`Provést povýšení: ${request.applicantName} → ${request.desiredPosition}?\n\nZmění se hodnost a volačka v tabulce zaměstnanců a bot přepíše prefix přezdívky na Discordu.`)) return;
+    if (!request || !await gConfirm(`Provést povýšení: ${request.applicantName} → ${request.desiredPosition}?\n\nZmění se hodnost a volačka v tabulce zaměstnanců a bot přepíše prefix přezdívky na Discordu.`)) return;
     const send = async (skipDiscord) => {
       const response = await fetch('/api/promotions/execute', {
         method: 'POST',
@@ -3447,17 +3448,17 @@
     try {
       let { response, result } = await send(false);
       if (!response.ok && result.discordFailed) {
-        const proceed = confirm(`Přezdívku na Discordu se nepodařilo změnit:\n${result.error}\n\nProvést povýšení i tak? Přezdívku pak musíš přepsat ručně, jinak ji noční synchronizace vrátí na původní hodnost.`);
+        const proceed = await gConfirm(`Přezdívku na Discordu se nepodařilo změnit:\n${result.error}\n\nProvést povýšení i tak? Přezdívku pak musíš přepsat ručně, jinak ji noční synchronizace vrátí na původní hodnost.`);
         if (!proceed) { button.disabled = false; return; }
         ({ response, result } = await send(true));
       }
       if (!response.ok || !result.ok) throw new Error(result.error || 'Povýšení se nepodařilo provést.');
-      alert(result.discordUpdated
+      gAlert(result.discordUpdated
         ? `Hotovo. Nová volačka: ${result.callsign}, přezdívka na Discordu: ${result.nick}`
         : `Hotovo. Nová volačka: ${result.callsign}. Nezapomeň přepsat přezdívku na Discordu.`);
       await renderPromotions();
     } catch (error) {
-      alert(error.message || 'Povýšení se nepodařilo provést.');
+      gAlert(error.message || 'Povýšení se nepodařilo provést.');
       button.disabled = false;
     }
   }
@@ -3467,7 +3468,7 @@
     const request = [...promotionsCache.pendingRequests, ...(promotionsCache.awaitingExecution || [])].find((item) => item.id === id);
     if (!request) return;
     const what = promotionsCache.pendingRequests.some((item) => item.id === id) ? 'Zrušit hlasování a smazat žádost' : 'Smazat schválenou, ale neprovedenou žádost';
-    if (!confirm(`${what}: ${request.applicantName || request.discordId} → ${request.desiredPosition}?\n\nSmažou se i všechny hlasy a nejde to vrátit. Žadatel dostane upozornění a může poslat novou žádost.`)) return;
+    if (!await gConfirm(`${what}: ${request.applicantName || request.discordId} → ${request.desiredPosition}?\n\nSmažou se i všechny hlasy a nejde to vrátit. Žadatel dostane upozornění a může poslat novou žádost.`)) return;
     button.disabled = true;
     try {
       const response = await fetch('/api/promotions/delete', {
@@ -3480,7 +3481,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Žádost se nepodařilo smazat.');
       await renderPromotions();
     } catch (error) {
-      alert(error.message || 'Žádost se nepodařilo smazat.');
+      gAlert(error.message || 'Žádost se nepodařilo smazat.');
       button.disabled = false;
     }
   }
@@ -3502,10 +3503,51 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Hlas se nepodařilo uložit.');
       await renderPromotions();
     } catch (error) {
-      alert(error.message || 'Hlas se nepodařilo uložit.');
+      gAlert(error.message || 'Hlas se nepodařilo uložit.');
       buttons.forEach((b) => { b.disabled = false; });
     }
   }
+
+  // ---------- skleněná okna místo alert / confirm / prompt prohlížeče ----------
+  // gAlert(text) — upozornění s tlačítkem OK (nečeká se na něj)
+  // await gConfirm(text) — true / false; nevratné akce (Smazat, Zrušit, Ukončit…) mají červené tlačítko
+  // await gPrompt(text, výchozí) — zadaný text, nebo null při zrušení
+  const G_DANGER_RE = /^(?:Opravdu|Smazat|Trvale|Zrušit|Ukončit|Propustit|Suspendovat|Odebrat|Odstranit|Vymazat|Zahodit|Stáhnout|Vyřadit|Archivovat|Odvolat)/i;
+  function gAsk({ message, input, okLabel = 'OK', cancelLabel = '', danger = false }) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'g-dialog g-ask';
+      const text = String(message ?? '');
+      const multiline = input !== undefined && (String(input).length > 60 || String(input).includes('\n'));
+      dialog.innerHTML = `<form method="dialog" class="g-ask-form">
+        <p class="g-ask-text">${escapeHtml(text).replace(/\n/g, '<br>')}</p>
+        ${input === undefined ? '' : multiline ? `<textarea class="g-ask-input" rows="4">${escapeHtml(input)}</textarea>` : `<input class="g-ask-input" value="${escapeHtml(input)}">`}
+        <div class="g-ask-actions"><button type="submit" value="ok" class="btn small primary${danger ? ' danger' : ''}">${escapeHtml(okLabel)}</button>${cancelLabel ? `<button type="submit" value="cancel" class="btn small ghost" formnovalidate>${escapeHtml(cancelLabel)}</button>` : ''}</div>
+      </form>`;
+      document.body.appendChild(dialog);
+      dialog.addEventListener('close', () => {
+        const ok = dialog.returnValue === 'ok';
+        const field = $('.g-ask-input', dialog);
+        dialog.remove();
+        resolve(input === undefined ? ok : ok ? field.value : null);
+      });
+      dialog.showModal();
+      const field = $('.g-ask-input', dialog);
+      if (field) { field.focus(); field.select?.(); } else $('.g-ask-actions .btn', dialog)?.focus();
+    });
+  }
+  function gAlert(message) { return gAsk({ message: message instanceof Error ? message.message : message, okLabel: 'OK' }); }
+  function gConfirm(message, options = {}) {
+    const text = String(message ?? '');
+    // the button names the action: "Smazat sekci…?" → Smazat; "Opravdu…?" → Ano; "Zrušit…?" → Ano, zrušit
+    const first = text.trim().split('\n')[0];
+    const verb = (first.match(/^(Smazat|Vystavit|Zveřejnit|Uzavřít|Zahodit|Vymazat|Odebrat|Archivovat|Provést|Ukončit|Propustit|Suspendovat|Stáhnout|Poslat|Odeslat|Zapsat|Nahradit|Přidat|Odvolat|Obnovit|Uložit|Vyplatit|Proplatit|Schválit|Zamítnout|Označit|Vyřadit|Přepsat|Odstranit|Spustit|Vytvořit|Ponechat|Odhlásit|Zrušit|Opravdu)\s/) || [])[1] || '';
+    const okLabel = options.ok || (/^opravdu$/i.test(verb) || /^Opravdu/i.test(first) ? 'Ano'
+      : /^zrušit$/i.test(verb) ? 'Ano, zrušit' : verb && first.includes('?') ? verb : 'Pokračovat');
+    return gAsk({ message: text, okLabel, cancelLabel: 'Zrušit', danger: options.danger ?? G_DANGER_RE.test(text.trim()) });
+  }
+  function gPrompt(message, value = '') { return gAsk({ message, input: value ?? '', okLabel: 'OK', cancelLabel: 'Zrušit' }); }
+  Object.assign(window, { gAlert, gConfirm, gPrompt });
 
   function showToast(message) {
     const stack = $('#badgeToastStack');
@@ -3629,9 +3671,9 @@
       </section>` : ''}`;
     fitContractPaper($('#ltSheet'));
     $('[data-letter-cancel]', body)?.addEventListener('click', async (event) => {
-      if (!confirm(`Stáhnout dopis ${l.number}? ${l.memberName} dostane zprávu, že na něj nemusí odpovídat.`)) return;
+      if (!await gConfirm(`Stáhnout dopis ${l.number}? ${l.memberName} dostane zprávu, že na něj nemusí odpovídat.`)) return;
       event.currentTarget.disabled = true;
-      try { await postJson('/api/admin/letters/cancel', { id: l.id }); showToast('Dopis stažen.'); renderLetter(id); } catch (error) { alert(error.message); event.currentTarget.disabled = false; }
+      try { await postJson('/api/admin/letters/cancel', { id: l.id }); showToast('Dopis stažen.'); renderLetter(id); } catch (error) { gAlert(error.message); event.currentTarget.disabled = false; }
     });
     const box = $('#ltAnswer');
     if (!box) return;
@@ -3658,7 +3700,7 @@
         showToast(picked === 'yes' ? 'Odpověď odeslána — pokračuješ.' : 'Odpověď odeslána.');
         loadPendingAcks();
         renderLetter(id);
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     };
   }
 
@@ -3730,7 +3772,7 @@
           navBadgesCache = null;
           location.hash = `inbox/${result.id}`;
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
           submit.disabled = false;
         }
       };
@@ -3797,7 +3839,7 @@
         showToast(data.isAuthor ? 'Doplněno.' : 'Odpověď odeslána.');
         renderInboxThread(thread.id, ctx);
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         submit.disabled = false;
       }
     };
@@ -3808,11 +3850,11 @@
         navBadgesCache = null;
         renderInboxThread(thread.id, ctx);
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     };
     const closeBtn = $('#inboxClose');
-    if (closeBtn) closeBtn.onclick = () => { if (confirm('Uzavřít konverzaci? Autor už do ní nebude moct psát.')) setStatus(true); };
+    if (closeBtn) closeBtn.onclick = async () => { if (await gConfirm('Uzavřít konverzaci? Autor už do ní nebude moct psát.')) setStatus(true); };
     const reopen = $('#inboxReopen');
     if (reopen) reopen.onclick = () => setStatus(false);
     $('#inboxReplyText')?.focus({ preventScroll: true });
@@ -3929,7 +3971,7 @@
     const leave = leaveCache?.myLeaves.find((item) => item.id === button.dataset.leaveEnd);
     if (!leave) return;
     const question = leave.state === 'upcoming' ? `Zrušit omluvenku ${leaveRangeText(leave)}?` : 'Ukončit omluvenku? Od dneška budeš veden/a jako přítomný/á.';
-    if (!confirm(question)) return;
+    if (!await gConfirm(question)) return;
     button.disabled = true;
     try {
       await postJson('/api/leave/end', { id: leave.id });
@@ -3937,7 +3979,7 @@
       if ($('#leaveBody')) renderLeaveBody();
       if ($('#dutyStrip')) loadDutyStrip();
     } catch (error) {
-      alert(error.message);
+      gAlert(error.message);
       button.disabled = false;
     }
   }
@@ -4089,7 +4131,7 @@
     const form = $('#activityCheckForm');
     if (form) form.onsubmit = async (event) => {
       event.preventDefault();
-      if (!confirm('Vyhlásit kontrolu aktivity pro všechny aktivní členy?')) return;
+      if (!await gConfirm('Vyhlásit kontrolu aktivity pro všechny aktivní členy?')) return;
       const submit = $('[type="submit"]', form);
       submit.disabled = true;
       try {
@@ -4098,7 +4140,7 @@
         renderActivityCheckAdmin();
         loadPendingAcks();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         submit.disabled = false;
       }
     };
@@ -4108,7 +4150,7 @@
         await resolve(button.dataset.check, button.dataset.acResolve, 'resolved');
         renderActivityCheckAdmin();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     });
     $$('[data-ac-discipline]', list).forEach((button) => button.onclick = async () => {
@@ -4118,11 +4160,11 @@
         await resolve(button.dataset.check, button.dataset.acDiscipline, 'discipline');
         renderActivityCheckAdmin();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     });
     $$('[data-ac-offboard]', list).forEach((button) => button.onclick = async () => {
-      if (!confirm(`Opravdu ukončit ${button.dataset.name} u EMS? Přijde o přístup na web i o role na Discordu.`)) return;
+      if (!await gConfirm(`Opravdu ukončit ${button.dataset.name} u EMS? Přijde o přístup na web i o role na Discordu.`)) return;
       button.disabled = true;
       try {
         const result = await postJson('/api/admin/roster/offboard', { discordId: button.dataset.acOffboard, reason: 'Nepotvrdil/a kontrolu aktivity.' });
@@ -4131,7 +4173,7 @@
         showToast(problems.length ? problems[0] : 'Člověk ukončen.');
         renderActivityCheckAdmin();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         button.disabled = false;
       }
     });
@@ -4162,7 +4204,7 @@
         await postJson('/api/leave/acknowledge', { id: button.dataset.leaveAck });
         await renderLeavesAdmin();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         button.disabled = false;
       }
     });
@@ -4365,12 +4407,12 @@
     $$('[data-cal-delete]', body).forEach((button) => button.onclick = () => deleteCalendarEvent(button));
     $$('[data-cal-excuse]', body).forEach((button) => button.onclick = () => openCalendarExcuse(button.dataset.calExcuse));
     $$('[data-cal-unexcuse]', body).forEach((button) => button.onclick = async () => {
-      if (!confirm('Zrušit omluvu? Budeš se pak počítat jako účastník.')) return;
+      if (!await gConfirm('Zrušit omluvu? Budeš se pak počítat jako účastník.')) return;
       try {
         await postJson('/api/calendar/excuse', { id: button.dataset.calUnexcuse, withdraw: true });
         loadCalendar();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     });
     $$('[data-cal-attendance]', body).forEach((button) => button.onclick = () => openCalendarAttendance(button.dataset.calAttendance));
@@ -4405,7 +4447,7 @@
         showToast(result.late ? 'Omluva uložena — ale pozdě (má být nejpozději den předem).' : 'Omluva uložena.');
         loadCalendar();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         pendingButton.disabled = false;
       }
     };
@@ -4465,43 +4507,43 @@
       const title = $('[data-ag-title]', panel).value.trim();
       if (!title) { $('[data-ag-title]', panel).focus(); return; }
       pendingButton.disabled = true;
-      try { await postJson('/api/calendar/agenda', { eventId, kind: $('[data-ag-kind]', panel).value, title, description: $('[data-ag-description]', panel).value }); again(); } catch (error) { alert(error.message); pendingButton.disabled = false; }
+      try { await postJson('/api/calendar/agenda', { eventId, kind: $('[data-ag-kind]', panel).value, title, description: $('[data-ag-description]', panel).value }); again(); } catch (error) { gAlert(error.message); pendingButton.disabled = false; }
     };
     $$('[data-ag-done]', panel).forEach((input) => input.onchange = async () => {
       const li = input.closest('[data-ag-id]');
-      try { await postJson('/api/calendar/agenda/done', { id: itemId(input), done: input.checked, outcome: $('[data-ag-outcome]', li).value }); again(); } catch (error) { alert(error.message); }
+      try { await postJson('/api/calendar/agenda/done', { id: itemId(input), done: input.checked, outcome: $('[data-ag-outcome]', li).value }); again(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-ag-outcome]', panel).forEach((area) => area.onchange = async () => {
       const li = area.closest('[data-ag-id]');
-      try { await postJson('/api/calendar/agenda/done', { id: itemId(area), done: $('[data-ag-done]', li).checked, outcome: area.value }); showToast('Výsledek uložen.'); } catch (error) { alert(error.message); }
+      try { await postJson('/api/calendar/agenda/done', { id: itemId(area), done: $('[data-ag-done]', li).checked, outcome: area.value }); showToast('Výsledek uložen.'); } catch (error) { gAlert(error.message); }
     });
     $$('[data-ag-move]', panel).forEach((button) => button.onclick = async () => {
       const ids = items.map((item) => item.id);
       const from = ids.indexOf(itemId(button));
       const to = from + Number(button.dataset.agMove);
       [ids[from], ids[to]] = [ids[to], ids[from]];
-      try { await postJson('/api/calendar/agenda/order', { eventId, ids }); again(); } catch (error) { alert(error.message); }
+      try { await postJson('/api/calendar/agenda/order', { eventId, ids }); again(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-ag-edit]', panel).forEach((button) => button.onclick = async () => {
       const item = items.find((entry) => entry.id === itemId(button));
-      const title = prompt('Bod agendy:', item.title);
+      const title = await gPrompt('Bod agendy:', item.title);
       if (title === null || !title.trim()) return;
-      const description = prompt('Podrobnosti (nepovinné):', item.description);
+      const description = await gPrompt('Podrobnosti (nepovinné):', item.description);
       if (description === null) return;
-      try { await postJson('/api/calendar/agenda', { id: item.id, kind: item.kind, title, description }); again(); } catch (error) { alert(error.message); }
+      try { await postJson('/api/calendar/agenda', { id: item.id, kind: item.kind, title, description }); again(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-ag-delete]', panel).forEach((button) => button.onclick = async () => {
-      if (!confirm('Smazat bod z agendy?')) return;
-      try { await postJson('/api/calendar/agenda', { id: itemId(button) }, 'DELETE'); again(); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Smazat bod z agendy?')) return;
+      try { await postJson('/api/calendar/agenda', { id: itemId(button) }, 'DELETE'); again(); } catch (error) { gAlert(error.message); }
     });
     $('[data-ag-move-open]', panel)?.addEventListener('click', async () => {
       const target = $('[data-ag-target]', panel);
-      if (!confirm(`Přesunout ${czechCount(open.length, 'neprobraný bod', 'neprobrané body', 'neprobraných bodů')} na „${target.selectedOptions[0].textContent}“?`)) return;
-      try { const result = await postJson('/api/calendar/agenda/move', { eventId, toEventId: target.value }); showToast(`Přesunuto: ${result.moved}.`); again(); } catch (error) { alert(error.message); }
+      if (!await gConfirm(`Přesunout ${czechCount(open.length, 'neprobraný bod', 'neprobrané body', 'neprobraných bodů')} na „${target.selectedOptions[0].textContent}“?`)) return;
+      try { const result = await postJson('/api/calendar/agenda/move', { eventId, toEventId: target.value }); showToast(`Přesunuto: ${result.moved}.`); again(); } catch (error) { gAlert(error.message); }
     });
     $('[data-ag-minutes]', panel)?.addEventListener('click', async () => {
       const text = minutes();
-      try { await navigator.clipboard.writeText(text); showToast('Zápis zkopírován — můžeš ho vložit do oznámení nebo na Discord.'); } catch { prompt('Zkopíruj zápis:', text); }
+      try { await navigator.clipboard.writeText(text); showToast('Zápis zkopírován — můžeš ho vložit do oznámení nebo na Discord.'); } catch { await gPrompt('Zkopíruj zápis:', text); }
     });
   }
 
@@ -4540,7 +4582,7 @@
         showToast(absent ? `Docházka uložena — ${czechCount(absent, 'neomluvená absence', 'neomluvené absence', 'neomluvených absencí')}.` : 'Docházka uložena.');
         loadCalendar();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         pendingButton.disabled = false;
       }
     });
@@ -4682,21 +4724,21 @@
       calendarFocusId = button.dataset.calSignup;
       await loadCalendar();
     } catch (error) {
-      alert(error.message);
+      gAlert(error.message);
       button.disabled = false;
     }
   }
 
   async function deleteCalendarEvent(button) {
     const event = calendarCache.events.find((item) => item.id === button.dataset.calDelete);
-    if (!event || !confirm(`Smazat akci „${event.title}“?${event.signups.length ? `\n\nPřihlášeným (${event.signups.length}) přijde upozornění, že se ruší.` : ''}`)) return;
+    if (!event || !await gConfirm(`Smazat akci „${event.title}“?${event.signups.length ? `\n\nPřihlášeným (${event.signups.length}) přijde upozornění, že se ruší.` : ''}`)) return;
     button.disabled = true;
     try {
       await postJson('/api/calendar', { id: event.id }, 'DELETE');
       calendarFocusId = null;
       await loadCalendar();
     } catch (error) {
-      alert(error.message);
+      gAlert(error.message);
       button.disabled = false;
     }
   }
@@ -5005,13 +5047,13 @@
       }
     };
     $('#rbDelete')?.addEventListener('click', async () => {
-      if (!confirm('Smazat zprávu s tlačítkem z Discordu? Kdo už roli má, tomu zůstane.')) return;
+      if (!await gConfirm('Smazat zprávu s tlačítkem z Discordu? Kdo už roli má, tomu zůstane.')) return;
       try { await postJson('/api/admin/role-button', {}, 'DELETE'); botSettingsCache.roleButton = null; showToast('Zpráva smazána.'); renderBotSettings(); } catch (error) { $('#rbStatus').textContent = error.message; }
     });
     $('#botNotifyGuild').onchange = async (changeEvent) => {
       const select = changeEvent.currentTarget;
       const name = select.selectedOptions[0]?.textContent || '';
-      if (!confirm(`Posílat oznámení na server „${name}“?\n\nKanály, role k označení a role oddělení patří ke konkrétnímu serveru, takže se vymažou a nastavíš je znovu. Soukromé zprávy (DM) zůstanou, jak jsou.`)) {
+      if (!await gConfirm(`Posílat oznámení na server „${name}“?\n\nKanály, role k označení a role oddělení patří ke konkrétnímu serveru, takže se vymažou a nastavíš je znovu. Soukromé zprávy (DM) zůstanou, jak jsou.`)) {
         select.value = notifyGuildId;
         return;
       }
@@ -5021,7 +5063,7 @@
         showToast(`Oznámení teď půjdou na „${name}“. Nastav kanály a role.`);
         await renderBotSettings();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         select.value = notifyGuildId;
         select.disabled = false;
       }
@@ -5049,7 +5091,7 @@
           const result = await postJson('/api/admin/bot-settings/test', { key: row.dataset.botKey, target, mentionRole: $('[data-bot-role]', row).value });
           showToast(result.where === 'dm' ? 'Zkušební zpráva ti přišla do DM.' : 'Zkušební zpráva odeslaná do kanálu.');
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         } finally {
           button.disabled = false;
         }
@@ -5110,7 +5152,7 @@
     const apply = $('#roleSyncApply');
     if (!apply) return;
     apply.onclick = async () => {
-      if (!confirm(`Provést ${czechCount(count, 'změnu', 'změny', 'změn')} na Discordu?`)) return;
+      if (!await gConfirm(`Provést ${czechCount(count, 'změnu', 'změny', 'změn')} na Discordu?`)) return;
       apply.disabled = true;
       button.disabled = true;
       const progress = $('#roleSyncProgress');
@@ -5203,14 +5245,14 @@
         <p class="edit-note">Záznamy i pochvaly vidí jen správci. Dotyčný je nevidí a nedostane o nich upozornění. Platí, dokud je správce ručně nezruší.</p>`;
       const liftButton = $('[data-suspension-lift]', panel);
       if (liftButton) liftButton.onclick = async () => {
-        if (!confirm('Zrušit suspendaci? Na web se dostane hned (nejpozději do půl minuty).')) return;
+        if (!await gConfirm('Zrušit suspendaci? Na web se dostane hned (nejpozději do půl minuty).')) return;
         liftButton.disabled = true;
         try {
           await postJson('/api/admin/suspensions/lift', { id: liftButton.dataset.suspensionLift, note: $('[data-suspension-note]', panel).value.trim() });
           showToast('Suspendace zrušena.');
           await refreshDisciplineRow(row);
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
           liftButton.disabled = false;
         }
       };
@@ -5220,25 +5262,25 @@
         if (reason.length < 3) { $('[data-suspension-reason]', panel).focus(); return; }
         const select = $('[data-suspension-days]', panel);
         const name = rosterCache?.members?.find((member) => member.discordId === discordId)?.fullName || 'tohoto člověka';
-        if (!confirm(`Suspendovat ${name} — ${select.selectedOptions[0].textContent.toLowerCase()}? Okamžitě přijde o přístup na web.`)) return;
+        if (!await gConfirm(`Suspendovat ${name} — ${select.selectedOptions[0].textContent.toLowerCase()}? Okamžitě přijde o přístup na web.`)) return;
         addSuspension.disabled = true;
         try {
           await postJson('/api/admin/suspensions', { discordId, reason, days: select.value ? Number(select.value) : null });
           showToast('Suspendace udělena.');
           await refreshDisciplineRow(row);
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
           addSuspension.disabled = false;
         }
       };
       $$('[data-discipline-revoke]', panel).forEach((button) => button.onclick = async () => {
-        if (!confirm('Zrušit platnost záznamu? V historii zůstane jako neplatný.')) return;
+        if (!await gConfirm('Zrušit platnost záznamu? V historii zůstane jako neplatný.')) return;
         button.disabled = true;
         try {
           await postJson('/api/admin/discipline/revoke', { id: button.dataset.disciplineRevoke });
           await refreshDisciplineRow(row);
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
           button.disabled = false;
         }
       });
@@ -5251,7 +5293,7 @@
           await postJson('/api/admin/discipline', { discordId, kind: $('[data-discipline-kind]', panel).value, reason });
           await refreshDisciplineRow(row);
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
           button.disabled = false;
         }
       };
@@ -5351,18 +5393,18 @@
           await loadVehicles();
           openVehicleKindPhotos();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       };
       const remove = $('[data-kind-delete]', box);
       if (remove) remove.onclick = async () => {
-        if (!confirm(`Odebrat společnou fotku pro „${kinds[kind]}“? Auta bez vlastní fotky pak budou bez obrázku.`)) return;
+        if (!await gConfirm(`Odebrat společnou fotku pro „${kinds[kind]}“? Auta bez vlastní fotky pak budou bez obrázku.`)) return;
         try {
           await postJson('/api/vehicles/kind-image', { kind }, 'DELETE');
           await loadVehicles();
           openVehicleKindPhotos();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       };
     });
@@ -5484,7 +5526,7 @@
             showToast(result.backInService ? 'Opraveno — vozidlo je zpět v provozu.' : 'Závada označená jako opravená.');
             await loadVehicles();
           } catch (error) {
-            alert(error.message);
+            gAlert(error.message);
             pendingButton.disabled = false;
           }
         };
@@ -5492,14 +5534,14 @@
       $('[data-vehicle-people]', card)?.addEventListener('click', () => toggle('people', renderVehiclePeople));
       $('[data-vehicle-edit]', card)?.addEventListener('click', () => openVehicleEditor(vehicle));
       $('[data-vehicle-delete]', card)?.addEventListener('click', async (event) => {
-        if (!confirm(`Smazat vozidlo ${vehicle.callsign}? Zmizí i jeho fotka a všechna přiřazení.`)) return;
+        if (!await gConfirm(`Smazat vozidlo ${vehicle.callsign}? Zmizí i jeho fotka a všechna přiřazení.`)) return;
         const pendingButton = event.currentTarget;
         pendingButton.disabled = true;
         try {
           await postJson('/api/vehicles', { id: vehicle.id }, 'DELETE');
           await loadVehicles();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
           pendingButton.disabled = false;
         }
       });
@@ -5526,7 +5568,7 @@
         showToast('Závada nahlášená.');
         await loadVehicles();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         button.disabled = false;
       }
     };
@@ -5565,7 +5607,7 @@
         showToast(result.recipients ? `Oznámení posláno ${czechCount(result.recipients, 'člověku', 'lidem', 'lidem')}.` : 'Oznámení uloženo — k autu ale zatím nikdo jiný přiřazený není.');
         await loadVehicles();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         button.disabled = false;
       }
     };
@@ -5620,7 +5662,7 @@
         await postJson('/api/vehicles/assign', { vehicleId: vehicle.id, scope: scopeSelect.value, ref: $('[data-assign-ref]', panel).value, role: roleSelect.value });
         await refresh();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         pendingButton.disabled = false;
       }
     };
@@ -5631,7 +5673,7 @@
         await postJson('/api/vehicles/assign', { vehicleId: vehicle.id, scope: row.dataset.scope, ref: row.dataset.ref }, 'DELETE');
         await refresh();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         button.disabled = false;
       }
     });
@@ -5925,8 +5967,8 @@
     $('[data-cost-cancel]', body)?.addEventListener('click', () => { costEditing = null; renderMyCosts(); });
     $$('[data-cost-edit]', body).forEach((button) => button.onclick = () => { costEditing = button.dataset.costEdit; renderMyCosts(); });
     $$('[data-cost-delete]', body).forEach((button) => button.onclick = async () => {
-      if (!confirm('Smazat náklad?')) return;
-      try { await postJson('/api/staff-expenses', { id: button.dataset.costDelete }, 'DELETE'); renderMyCosts(); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Smazat náklad?')) return;
+      try { await postJson('/api/staff-expenses', { id: button.dataset.costDelete }, 'DELETE'); renderMyCosts(); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -5951,9 +5993,9 @@
           ${data.canRevert ? `<td>${item.revertedAt ? '' : `<button type="button" class="btn ghost small danger" data-pay-revert="${escapeHtml(item.id)}" data-label="${escapeHtml(`${item.name} ${costMoney(item.total)}`)}">Vrátit</button>`}</td>` : ''}</tr>`).join('')}
         </tbody></table></div>` : '<div class="empty-card">Zatím nikdo nic nedostal.</div>';
       $$('[data-pay-revert]', list).forEach((button) => button.onclick = async () => {
-        if (!confirm(`Vrátit výplatu ${button.dataset.label}? Smažou se její řádky ve Financích a prémie i náklady budou znovu k vyplacení.`)) return;
+        if (!await gConfirm(`Vrátit výplatu ${button.dataset.label}? Smažou se její řádky ve Financích a prémie i náklady budou znovu k vyplacení.`)) return;
         button.disabled = true;
-        try { await postJson('/api/admin/payouts/revert', { id: button.dataset.payRevert }); showToast('Výplata vrácena.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+        try { await postJson('/api/admin/payouts/revert', { id: button.dataset.payRevert }); showToast('Výplata vrácena.'); reload(); } catch (error) { gAlert(error.message); button.disabled = false; }
       });
       return;
     }
@@ -6001,13 +6043,13 @@
           const picked = $$('[data-pay-item]:checked', card).map((input) => input.dataset.payItem.split(':'));
           const total = $$('[data-pay-item]:checked', card).reduce((sum, input) => sum + Number(input.dataset.amount), 0);
           if (!picked.length) return;
-          if (!confirm(`Vyplatit ${button.dataset.name} ${costMoney(total)}? Prémie se označí jako vyplacené, náklady jako vyplacené a výplata se zapíše do Financí. Zaměstnanec dostane zprávu na Discord.`)) return;
+          if (!await gConfirm(`Vyplatit ${button.dataset.name} ${costMoney(total)}? Prémie se označí jako vyplacené, náklady jako vyplacené a výplata se zapíše do Financí. Zaměstnanec dostane zprávu na Discord.`)) return;
           button.disabled = true;
           try {
             const result = await postJson('/api/admin/payouts', { discordId: button.dataset.pay, bonusIds: picked.filter(([type]) => type === 'bonus').map(([, id]) => id), costIds: picked.filter(([type]) => type === 'cost').map(([, id]) => id) });
             showToast(result.dmOk ? 'Vyplaceno – zapsáno do Financí, zaměstnanec dostal zprávu.' : 'Vyplaceno a zapsáno do Financí. Zpráva na Discord nedošla – zaměstnanec má upozornění jen na webu.');
             reload();
-          } catch (error) { alert(error.message); button.disabled = false; }
+          } catch (error) { gAlert(error.message); button.disabled = false; }
         };
       });
     };
@@ -6161,14 +6203,14 @@
         ${waiting.length ? `<div class="cost-list">${waiting.map((item) => row({ ...item, kindLabel: `${item.hospital ? 'Nemocnice' : item.memberName} — ${item.kindLabel}` }, true)).join('')}</div>
           <div class="ct-actions"><button type="button" class="btn ghost small" id="costReimbursed">Označit vybrané jako proplacené vládou</button></div>` : '<div class="empty-card">Nic nečeká.</div>'}`;
       $$('[data-cost-payout]', list).forEach((button) => button.onclick = async () => {
-        if (!confirm(`Vyplatit ${button.dataset.name} ${costMoney(button.dataset.total)}? Zapíše se jako výdaj do Financí nemocnice.`)) return;
+        if (!await gConfirm(`Vyplatit ${button.dataset.name} ${costMoney(button.dataset.total)}? Zapíše se jako výdaj do Financí nemocnice.`)) return;
         button.disabled = true;
-        try { await postJson('/api/admin/staff-expenses/payout', { discordId: button.dataset.costPayout }); showToast('Vyplaceno a zapsáno do Financí.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+        try { await postJson('/api/admin/staff-expenses/payout', { discordId: button.dataset.costPayout }); showToast('Vyplaceno a zapsáno do Financí.'); reload(); } catch (error) { gAlert(error.message); button.disabled = false; }
       });
       $('#costReimbursed', list)?.addEventListener('click', async () => {
         const ids = $$('.cost-check:checked', list).map((input) => input.value);
-        if (!ids.length) { alert('Vyber položky.'); return; }
-        try { await postJson('/api/admin/staff-expenses/reimbursed', { ids }); showToast('Označeno jako proplacené vládou.'); reload(); } catch (error) { alert(error.message); }
+        if (!ids.length) { gAlert('Vyber položky.'); return; }
+        try { await postJson('/api/admin/staff-expenses/reimbursed', { ids }); showToast('Označeno jako proplacené vládou.'); reload(); } catch (error) { gAlert(error.message); }
       });
       return;
     }
@@ -6226,8 +6268,8 @@
           toggleAll.onclick = () => { const open = !all.every((details) => details.open); all.forEach((details) => { details.open = open; }); };
         }
         $$('[data-cost-admin-delete]', list).forEach((button) => button.onclick = async () => {
-          if (!confirm('Smazat náklad?')) return;
-          try { await postJson('/api/admin/staff-expenses', { id: button.dataset.costAdminDelete }, 'DELETE'); reload(); } catch (error) { alert(error.message); }
+          if (!await gConfirm('Smazat náklad?')) return;
+          try { await postJson('/api/admin/staff-expenses', { id: button.dataset.costAdminDelete }, 'DELETE'); reload(); } catch (error) { gAlert(error.message); }
         });
       };
       draw();
@@ -6244,10 +6286,10 @@
       <div class="ct-actions cost-review-actions"><button type="button" class="btn primary small" id="costApprove">Schválit vybrané</button><button type="button" class="btn ghost small danger" id="costReject">Zamítnout vybrané</button></div>`
       : '<div class="empty-card">Nic nečeká na schválení.</div>';
     const review = async (ids, decision) => {
-      if (!ids.length) { alert('Vyber položky.'); return; }
+      if (!ids.length) { gAlert('Vyber položky.'); return; }
       let note = '';
-      if (decision === 'reject') { note = prompt('Proč náklady neschvaluješ? (zaměstnanec to uvidí)', ''); if (note === null) return; }
-      try { await postJson('/api/admin/staff-expenses/review', { ids, decision, note }); showToast(decision === 'reject' ? 'Zamítnuto.' : 'Schváleno.'); reload(); } catch (error) { alert(error.message); }
+      if (decision === 'reject') { note = await gPrompt('Proč náklady neschvaluješ? (zaměstnanec to uvidí)', ''); if (note === null) return; }
+      try { await postJson('/api/admin/staff-expenses/review', { ids, decision, note }); showToast(decision === 'reject' ? 'Zamítnuto.' : 'Schváleno.'); reload(); } catch (error) { gAlert(error.message); }
     };
     $$('[data-cost-approve-all]', list).forEach((button) => button.onclick = () => review(button.dataset.costApproveAll.split(','), 'approve'));
     $('#costApprove', list)?.addEventListener('click', () => review($$('.cost-check:checked', list).map((input) => input.value), 'approve'));
@@ -6284,10 +6326,10 @@
         if (!response.ok || !result.ok) throw new Error(result.error || 'Fotku se nepodařilo nahrát.');
         showToast('Fotka nahraná — ukáže se, až ji schválí vedení.');
         drawMyPhoto(box);
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     };
     $('#myPhotoCancel', box)?.addEventListener('click', async () => {
-      try { await postJson('/api/staff-photos/me', {}, 'DELETE'); drawMyPhoto(box); } catch (error) { alert(error.message); }
+      try { await postJson('/api/staff-photos/me', {}, 'DELETE'); drawMyPhoto(box); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -6314,16 +6356,16 @@
     const reload = () => renderStaffPhotosAdmin();
     $$('[data-sp-approve]', list).forEach((button) => button.onclick = async () => {
       button.disabled = true;
-      try { await postJson('/api/admin/staff-photos/review', { discordId: button.dataset.spApprove, decision: 'approve' }); showToast('Fotka schválena.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+      try { await postJson('/api/admin/staff-photos/review', { discordId: button.dataset.spApprove, decision: 'approve' }); showToast('Fotka schválena.'); reload(); } catch (error) { gAlert(error.message); button.disabled = false; }
     });
     $$('[data-sp-reject]', list).forEach((button) => button.onclick = async () => {
-      const note = prompt('Proč fotku neschvaluješ? (zaměstnanec to uvidí)', 'Fotka nepatří k postavě / není vhodná.');
+      const note = await gPrompt('Proč fotku neschvaluješ? (zaměstnanec to uvidí)', 'Fotka nepatří k postavě / není vhodná.');
       if (note === null) return;
-      try { await postJson('/api/admin/staff-photos/review', { discordId: button.dataset.spReject, decision: 'reject', note }); showToast('Fotka zamítnuta.'); reload(); } catch (error) { alert(error.message); }
+      try { await postJson('/api/admin/staff-photos/review', { discordId: button.dataset.spReject, decision: 'reject', note }); showToast('Fotka zamítnuta.'); reload(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-sp-remove]', list).forEach((button) => button.onclick = async () => {
-      if (!confirm('Odebrat schválenou fotku? Zmizí z webu i z intranetu.')) return;
-      try { await postJson('/api/admin/staff-photos', { discordId: button.dataset.spRemove }, 'DELETE'); showToast('Fotka odebrána.'); reload(); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Odebrat schválenou fotku? Zmizí z webu i z intranetu.')) return;
+      try { await postJson('/api/admin/staff-photos', { discordId: button.dataset.spRemove }, 'DELETE'); showToast('Fotka odebrána.'); reload(); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -6342,14 +6384,14 @@
         </div>
       </div>`;
     $('#logoutAllBtn').onclick = async (event) => {
-      if (!confirm('Opravdu odhlásit všechny? Každý se bude muset znovu přihlásit přes Discord.')) return;
+      if (!await gConfirm('Opravdu odhlásit všechny? Každý se bude muset znovu přihlásit přes Discord.')) return;
       const button = event.currentTarget;
       button.disabled = true;
       try {
         await postJson('/api/admin/sessions/logout-all', {});
         showToast('Všichni jsou odhlášení. Ty zůstáváš přihlášený/á.');
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       } finally {
         button.disabled = false;
       }
@@ -6523,7 +6565,7 @@
       $('[data-publish-confirm]', panel).onclick = async (event) => {
         const button = event.currentTarget;
         const errorBox = $('.content-editor-error', panel);
-        if (!confirm(dept ? 'Zveřejnit novou verzi? Členové oddělení ji budou muset potvrdit.' : 'Zveřejnit novou verzi? Všem členům se web zamkne, dokud předpisy nepotvrdí.')) return;
+        if (!await gConfirm(dept ? 'Zveřejnit novou verzi? Členové oddělení ji budou muset potvrdit.' : 'Zveřejnit novou verzi? Všem členům se web zamkne, dokud předpisy nepotvrdí.')) return;
         button.disabled = true;
         try {
           await postJson('/api/rules/publish', rulesPayload({ summary: $('#rulesSummary').value }));
@@ -6546,18 +6588,18 @@
         await postJson('/api/rules/move', rulesPayload({ id: button.dataset.rulesMove, direction: Number(button.dataset.dir) }));
         rulesScope.reload();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     });
     $$('[data-rules-delete]', body).forEach((button) => button.onclick = async () => {
       const section = rulesCache.sections.find((item) => item.id === button.dataset.rulesDelete);
-      if (!confirm(`Smazat kapitolu „${section.title}“ i s jejím textem? Nejde to vzít zpátky.`)) return;
+      if (!await gConfirm(`Smazat kapitolu „${section.title}“ i s jejím textem? Nejde to vzít zpátky.`)) return;
       try {
         await postJson('/api/rules', rulesPayload({ id: section.id }), 'DELETE');
         showToast('Kapitola smazána.');
         rulesScope.reload();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     });
     $('[data-rules-ack]', body)?.addEventListener('click', async (event) => {
@@ -6568,7 +6610,7 @@
         showToast('Předpisy potvrzeny.');
         loadPendingAcks();
         rulesScope.reload();
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
     $$('[data-rules-jump]', body).forEach((link) => link.onclick = (event) => {
       event.preventDefault();
@@ -6682,8 +6724,8 @@
         setBusy(false);
       }
     };
-    $('[data-ce="cancel"]', editor).onclick = () => {
-      if ((titleInput.value.trim() || textarea.value.trim()) && !confirm('Zahodit rozepsaný záznam?')) return;
+    $('[data-ce="cancel"]', editor).onclick = async () => {
+      if ((titleInput.value.trim() || textarea.value.trim()) && !await gConfirm('Zahodit rozepsaný záznam?')) return;
       close();
     };
     $('[data-ce="preview"]', editor).onclick = () => {
@@ -6694,7 +6736,7 @@
   }
 
   async function deleteChangelogEntryFor(id) {
-    if (!confirm('Smazat tenhle záznam? Nejde to vzít zpátky.')) return;
+    if (!await gConfirm('Smazat tenhle záznam? Nejde to vzít zpátky.')) return;
     try {
       const response = await fetch('/api/changelog', {
         method: 'DELETE',
@@ -6706,7 +6748,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
       await renderChangelog();
     } catch (error) {
-      alert(error.message || 'Smazání se nepovedlo.');
+      gAlert(error.message || 'Smazání se nepovedlo.');
     }
   }
 
@@ -6714,7 +6756,7 @@
   // The price list (sections → items at a fixed price in whole dollars) is
   // edited in Administrace → Ceník; everyone uses it here to add up an
   // invoice: quantities, a % discount, and a copy-as-text button.
-  const formatDollars = (value) => `$${Math.round(value).toLocaleString('cs-CZ')}`;
+  const formatDollars = (value) => `${Math.round(value).toLocaleString('cs-CZ')}\u00a0$`;
   let pricingCache = null;
   // Kept while moving around the site, so a half-made invoice isn't lost.
   const invoiceDraft = { qty: new Map(), discount: 0, patient: '', search: '' };
@@ -6736,7 +6778,7 @@
     let pricing; let agencies;
     try {
       [pricing, agencies] = await Promise.all([pricingCache || loadPricing(), fetchJson('/api/agency-treatments').then((r) => r.agencies || []).catch(() => [])]);
-    } catch (error) { alert(error.message); return null; }
+    } catch (error) { gAlert(error.message); return null; }
     const items = new Map(pricing.sections.flatMap((section) => section.items.map((item) => [item.id, item])));
     const qty = new Map((current?.items || []).filter((item) => items.has(item.id)).map((item) => [item.id, item.qty]));
     let agency = current?.agency || '';
@@ -6979,8 +7021,8 @@
     if (invoiceDraft.search) $('#pricingSearch').oninput({ target: $('#pricingSearch') });
     $('#invoicePatient').oninput = (event) => { invoiceDraft.patient = event.target.value; };
     $('#invoiceJump').onclick = () => scrollTo({ top: $('.invoice-card', body).getBoundingClientRect().top + scrollY - 80, behavior: 'smooth' });
-    $('#invoiceClear').onclick = () => {
-      if (invoiceDraft.qty.size && !confirm('Vymazat celou fakturu?')) return;
+    $('#invoiceClear').onclick = async () => {
+      if (invoiceDraft.qty.size && !await gConfirm('Vymazat celou fakturu?')) return;
       invoiceDraft.qty.clear();
       invoiceDraft.discount = 0;
       invoiceDraft.patient = '';
@@ -6999,7 +7041,7 @@
         await navigator.clipboard.writeText(text);
         $('#invoiceCopied').textContent = 'Zkopírováno — můžeš vložit na Discord nebo do hry.';
       } catch {
-        prompt('Zkopíruj fakturu (Ctrl+C):', text);
+        await gPrompt('Zkopíruj fakturu (Ctrl+C):', text);
       }
     };
     $('#invoiceAgency').onclick = () => openAgencyTreatmentDialog(renderInvoice());
@@ -7026,15 +7068,15 @@
       <ul>${data.mine.map((item) => `<li><span><b>${escapeHtml(item.agencyLabel)} · ${escapeHtml(item.patientName)}</b><small>${escapeHtml(costDay(item.treatedOn))} · ${formatDollars(item.total)} · materiál ${formatDollars(item.material)} · ${escapeHtml(item.statusLabel)}</small></span>${item.canDelete ? `<button type="button" class="btn ghost small danger" data-agency-delete="${escapeHtml(item.id)}">Smazat</button>` : ''}</li>`).join('')}</ul>
       <small>Svůj zápis smažeš do 24 hodin, později jen vedení.</small></details>`;
     $$('[data-agency-delete]', box).forEach((button) => button.onclick = async () => {
-      if (!confirm('Smazat zápis ošetření?')) return;
-      try { await postJson('/api/agency-treatments', { id: button.dataset.agencyDelete }, 'DELETE'); showToast('Zápis smazán.'); drawAgencyMine(); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Smazat zápis ošetření?')) return;
+      try { await postJson('/api/agency-treatments', { id: button.dataset.agencyDelete }, 'DELETE'); showToast('Zápis smazán.'); drawAgencyMine(); } catch (error) { gAlert(error.message); }
     });
   }
   async function openAgencyTreatmentDialog({ lines, subtotal }) {
     if (!lines.length) return;
     let data;
-    try { data = agencyOptions || await loadAgencyOptions(); } catch (error) { alert(error.message); return; }
-    if (!data.agencies.length) { alert('Vedení zatím nenastavilo žádnou složku.'); return; }
+    try { data = agencyOptions || await loadAgencyOptions(); } catch (error) { gAlert(error.message); return; }
+    if (!data.agencies.length) { gAlert('Vedení zatím nenastavilo žádnou složku.'); return; }
     const material = Math.round(subtotal * data.percent / 100);
     const dialog = document.createElement('dialog');
     dialog.className = 'viewas-dialog agency-dialog';
@@ -7107,7 +7149,7 @@
           try { const result = await postJson('/api/admin/agency-treatments/settings', { agencies }); agencies = result.settings.agencies.map((item) => ({ ...item })); showToast('Složky uloženy.'); draw(); } catch (err) { error.textContent = err.message; error.hidden = false; }
         };
         $('#agencyPercentSave', list)?.addEventListener('click', async () => {
-          try { await postJson('/api/admin/agency-treatments/settings', { percent: Number($('#agencyPercent', list).value) }); showToast('Procento uloženo.'); } catch (err) { alert(err.message); }
+          try { await postJson('/api/admin/agency-treatments/settings', { percent: Number($('#agencyPercent', list).value) }); showToast('Procento uloženo.'); } catch (err) { gAlert(err.message); }
         });
       };
       draw();
@@ -7133,8 +7175,8 @@
       </div>`).join('')}</div>` : '<div class="empty-card">V tomhle období žádné ošetření složek.</div>'}`;
     $('#agencyFilter', list).onclick = () => { agencyAdminRange = { from: $('#agencyFrom', list).value, to: $('#agencyTo', list).value }; reload(); };
     $$('[data-agency-admin-delete]', list).forEach((button) => button.onclick = async () => {
-      if (!confirm('Smazat zápis ošetření?')) return;
-      try { await postJson('/api/agency-treatments', { id: button.dataset.agencyAdminDelete }, 'DELETE'); reload(); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Smazat zápis ošetření?')) return;
+      try { await postJson('/api/agency-treatments', { id: button.dataset.agencyAdminDelete }, 'DELETE'); reload(); } catch (error) { gAlert(error.message); }
     });
   }
   let agencyAdminRange = {};
@@ -7278,7 +7320,7 @@
     });
     $('#govIssue', list)?.addEventListener('click', async (event) => {
       const button = event.currentTarget;
-      if (!confirm(`${s.version ? 'Vydat opravenou verzi' : 'Vydat vyúčtování'} na ${formatDollars(t.total)} a poslat ho odpovědným osobám za vládu?`)) return;
+      if (!await gConfirm(`${s.version ? 'Vydat opravenou verzi' : 'Vydat vyúčtování'} na ${formatDollars(t.total)} a poslat ho odpovědným osobám za vládu?`)) return;
       button.disabled = true;
       try {
         const result = await postJson(`/api/admin/gov-settlements/${s.id}/issue`, {});
@@ -7287,7 +7329,7 @@
       } catch (err) { fail(err); button.disabled = false; }
     });
     $('#govCopy', list)?.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(data.publicUrl); showToast('Odkaz zkopírován.'); } catch { prompt('Zkopíruj odkaz:', data.publicUrl); }
+      try { await navigator.clipboard.writeText(data.publicUrl); showToast('Odkaz zkopírován.'); } catch { await gPrompt('Zkopíruj odkaz:', data.publicUrl); }
     });
     $('#govResend', list)?.addEventListener('click', async () => {
       try { const result = await postJson(`/api/admin/gov-settlements/${s.id}/resend`, {}); showToast(result.mail.failed.length ? `${result.mail.failed.length} zpráv nedošlo.` : 'Posláno znovu.'); reload(); } catch (err) { fail(err); }
@@ -7295,9 +7337,9 @@
     $('#govCancel', list)?.addEventListener('click', async () => {
       let reason = '';
       if (s.version) {
-        reason = prompt('Proč vyúčtování rušíš? (uvidí to i vláda na odkazu; položky se vrátí mezi nevykázané)', '');
+        reason = await gPrompt('Proč vyúčtování rušíš? (uvidí to i vláda na odkazu; položky se vrátí mezi nevykázané)', '');
         if (reason === null) return;
-      } else if (!confirm('Smazat koncept? Položky se vrátí mezi nevykázané.')) return;
+      } else if (!await gConfirm('Smazat koncept? Položky se vrátí mezi nevykázané.')) return;
       try {
         const result = await postJson(`/api/admin/gov-settlements/${s.id}/cancel`, { reason });
         if (result.deleted) govSettlementOpen = null;
@@ -7389,24 +7431,24 @@
       <section class="msu-section"><h2>Žebříček časů</h2><p class="exp-muted">Nejlepší jízda bez nehody od každého.</p>${msuLeaderboardHtml(data.leaderboard)}</section>`;
     const requestButton = $('#msuRequest');
     if (requestButton) requestButton.onclick = async () => {
-      const note = prompt('Poznámka pro vedení (nepovinné) — např. kdy se ti zkouška hodí:', '');
+      const note = await gPrompt('Poznámka pro vedení (nepovinné) — např. kdy se ti zkouška hodí:', '');
       if (note === null) return;
       try {
         await postJson('/api/msu/request', { note });
         showToast('Žádost o zkoušku odeslána vedení.');
         renderMsu();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     };
     const cancel = $('#msuCancel');
     if (cancel) cancel.onclick = async () => {
-      if (!confirm('Zrušit žádost o zkoušku MSU?')) return;
+      if (!await gConfirm('Zrušit žádost o zkoušku MSU?')) return;
       try {
         await postJson('/api/msu/request', { id: me.pendingRequest.id }, 'DELETE');
         renderMsu();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     };
   }
@@ -7481,36 +7523,36 @@
       const submit = $('#msuForm [type="submit"]');
       submit.disabled = true;
       try {
-        if (!result()) { alert('Vyber, jestli uspěl, nebo neuspěl.'); submit.disabled = false; return; }
+        if (!result()) { gAlert('Vyber, jestli uspěl, nebo neuspěl.'); submit.disabled = false; return; }
         const outcome = await postJson('/api/admin/msu/attempt', { discordId: $('#msuWho').value, result: result(), time: result() === 'pass' ? $('#msuTime').value : '', note: $('#msuNote').value });
         showToast(outcome.passed ? (outcome.newlyCertified ? 'Uspěl — certifikace MSU udělena.' : 'Zapsáno jako úspěšná jízda.') : 'Zapsáno jako neúspěšná jízda.');
-        if (outcome.roleError) alert(`Certifikace je udělená, ale roli na Discordu se nepodařilo přidat: ${outcome.roleError}`);
+        if (outcome.roleError) gAlert(`Certifikace je udělená, ale roli na Discordu se nepodařilo přidat: ${outcome.roleError}`);
         msuPrefill = null;
         renderMsuAdmin();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         submit.disabled = false;
       }
     };
     $$('[data-msu-run]', list).forEach((button) => { button.onclick = () => { msuPrefill = button.dataset.msuRun; $('#msuWho').value = msuPrefill; $('#msuTime').focus(); $('#msuForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); }; });
     $$('[data-msu-cancel]', list).forEach((button) => {
       button.onclick = async () => {
-        const reason = prompt('Zamítnout žádost o zkoušku? Důvod (nepovinný) uvidí žadatel. Novou žádost pak může podat až za 24 hodin.', '');
+        const reason = await gPrompt('Zamítnout žádost o zkoušku? Důvod (nepovinný) uvidí žadatel. Novou žádost pak může podat až za 24 hodin.', '');
         if (reason === null) return;
-        try { await postJson('/api/msu/request', { id: button.dataset.msuCancel, reason }, 'DELETE'); showToast('Žádost zamítnuta.'); renderMsuAdmin(); } catch (error) { alert(error.message); }
+        try { await postJson('/api/msu/request', { id: button.dataset.msuCancel, reason }, 'DELETE'); showToast('Žádost zamítnuta.'); renderMsuAdmin(); } catch (error) { gAlert(error.message); }
       };
     });
     $$('[data-msu-revoke]', list).forEach((button) => {
       button.onclick = async () => {
-        const reason = prompt('Důvod odebrání certifikace MSU (uvidí ho dotyčný):', '');
+        const reason = await gPrompt('Důvod odebrání certifikace MSU (uvidí ho dotyčný):', '');
         if (!reason) return;
         try {
           const result = await postJson('/api/admin/msu/revoke', { discordId: button.dataset.msuRevoke, reason });
           showToast('Certifikace odebrána.');
-          if (result.roleError) alert(`Roli na Discordu se nepodařilo odebrat: ${result.roleError}`);
+          if (result.roleError) gAlert(`Roli na Discordu se nepodařilo odebrat: ${result.roleError}`);
           renderMsuAdmin();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       };
     });
@@ -7583,7 +7625,7 @@
     const rows = contracts.filter(filter[2]);
     list.innerHTML = `
       <div class="ct-toolbar">
-        <div class="admin-subtabs" role="tablist">${FILTERS.map(([key, label, test]) => `<button type="button" class="admin-subtab${key === filter[0] ? ' active' : ''}" data-ct-filter="${key}">${escapeHtml(label)} (${contracts.filter(test).length})</button>`).join('')}</div>
+        <div class="approval-filters" role="group" aria-label="Filtr">${FILTERS.map(([key, label, test]) => `<button type="button" aria-pressed="${key === filter[0]}" data-ct-filter="${key}">${escapeHtml(label)} <span>${contracts.filter(test).length}</span></button>`).join('')}</div>
       </div>
       ${rows.length ? `<div class="ct-list">${rows.map((c) => {
         const [label, cls] = contractStateLabel(c);
@@ -7665,7 +7707,7 @@
         const kind = $('#ctEndKind').value;
         const date = $('#ctEndDate').value;
         const kindText = EMPLOYMENT_END_KINDS.find(([key]) => key === kind)?.[2] || '';
-        if (!confirm(`Zapsat, že pracovní poměr ${c.partyName} skončí ${kindText}, posledním dnem ${ctDay(date)}?`)) return;
+        if (!await gConfirm(`Zapsat, že pracovní poměr ${c.partyName} skončí ${kindText}, posledním dnem ${ctDay(date)}?`)) return;
         try {
           await postJson('/api/contracts/end', { id: c.id, kind, date, reason: $('#ctEndReason').value });
           showToast('Ukončení pracovního poměru zapsáno.');
@@ -7674,17 +7716,17 @@
       };
     }
     $('[data-ct-end-undo]', list)?.addEventListener('click', async () => {
-      if (!confirm('Vzít zapsané ukončení zpět? Smlouva bude znovu platit jako dřív.')) return;
+      if (!await gConfirm('Vzít zapsané ukončení zpět? Smlouva bude znovu platit jako dřív.')) return;
       try {
         await postJson('/api/contracts/end', { id: c.id }, 'DELETE');
         showToast('Ukončení vzato zpět.');
         drawContractDetail(list, c.id);
-      } catch (err) { alert(err.message); }
+      } catch (err) { gAlert(err.message); }
     });
     fitContractPaper(sheet);
     $('[data-ct-back]', list).onclick = () => { contractOpenId = null; drawContractList(list); };
     $('[data-ct-copy]', list).onclick = async () => {
-      try { await navigator.clipboard.writeText(data.publicUrl); showToast('Odkaz zkopírován.'); } catch { prompt('Zkopíruj odkaz:', data.publicUrl); }
+      try { await navigator.clipboard.writeText(data.publicUrl); showToast('Odkaz zkopírován.'); } catch { await gPrompt('Zkopíruj odkaz:', data.publicUrl); }
     };
     $('[data-ct-print]', list).onclick = () => {
       const win = window.open('', '_blank');
@@ -7699,22 +7741,22 @@
       location.hash = 'admin/contracts/new';
     });
     $('[data-ct-cancel]', list)?.addEventListener('click', async () => {
-      const reason = prompt('Důvod zrušení (uvidí ho i druhá strana):', '');
+      const reason = await gPrompt('Důvod zrušení (uvidí ho i druhá strana):', '');
       if (reason === null) return;
       try {
         await postJson('/api/contracts/cancel', { id: c.id, reason });
         showToast('Smlouva zrušena.');
         drawContractDetail(list, c.id);
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     });
     $('[data-ct-delete]', list)?.addEventListener('click', async () => {
-      if (!confirm(`Smazat smlouvu ${c.number}? Odkaz pro druhou stranu přestane fungovat. Nejde to vzít zpátky.`)) return;
+      if (!await gConfirm(`Smazat smlouvu ${c.number}? Odkaz pro druhou stranu přestane fungovat. Nejde to vzít zpátky.`)) return;
       try {
         await postJson('/api/contracts', { id: c.id }, 'DELETE');
         showToast('Smlouva smazána.');
         contractOpenId = null;
         renderContractsAdmin(ADMIN_SECTIONS.find((item) => item.key === 'contracts'));
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -7759,7 +7801,7 @@
         const error = $('#ctPayError');
         error.hidden = true;
         const amount = Number($('#ctPayAmount').value);
-        if (!confirm(`Potvrdit převzetí ${ctMoney(amount)} v hotovosti od ${$('#ctPayPayer').value}?`)) return;
+        if (!await gConfirm(`Potvrdit převzetí ${ctMoney(amount)} v hotovosti od ${$('#ctPayPayer').value}?`)) return;
         try {
           const result = await postJson('/api/contracts/payments', { id: c.id, amount, date: $('#ctPayDate').value, purpose: $('#ctPayPurpose').value, payer: $('#ctPayPayer').value });
           showToast(`Potvrzení ${result.number} vystaveno.`);
@@ -7768,12 +7810,12 @@
       };
     }
     $$('[data-ct-pay-delete]', list).forEach((button) => button.onclick = async () => {
-      if (!confirm('Smazat toto potvrzení o převzetí hotovosti? Zmizí i druhé straně.')) return;
+      if (!await gConfirm('Smazat toto potvrzení o převzetí hotovosti? Zmizí i druhé straně.')) return;
       try {
         await postJson('/api/contracts/payments', { id: button.dataset.ctPayDelete }, 'DELETE');
         showToast('Potvrzení smazáno.');
         drawContractDetail(list, c.id);
-      } catch (err) { alert(err.message); }
+      } catch (err) { gAlert(err.message); }
     });
   }
 
@@ -7879,7 +7921,7 @@
       const error = $('#certError');
       error.hidden = true;
       const draft = read();
-      if (!confirm(`Vystavit certifikát pro ${draft.holderName || '…'}? Dostane číslo a odkaz. Zrušit ho půjde, upravit ne.`)) return;
+      if (!await gConfirm(`Vystavit certifikát pro ${draft.holderName || '…'}? Dostane číslo a odkaz. Zrušit ho půjde, upravit ne.`)) return;
       pendingButton.disabled = true;
       try {
         const result = await postJson('/api/certificates', draft);
@@ -7930,16 +7972,16 @@
     fitCertificate($('#certSheet'));
     $('[data-cert-back]', host).onclick = back;
     $('[data-cert-copy]', host).onclick = async () => {
-      try { await navigator.clipboard.writeText(c.publicUrl); showToast('Odkaz zkopírován.'); } catch { prompt('Zkopíruj odkaz:', c.publicUrl); }
+      try { await navigator.clipboard.writeText(c.publicUrl); showToast('Odkaz zkopírován.'); } catch { await gPrompt('Zkopíruj odkaz:', c.publicUrl); }
     };
     $('[data-cert-revoke]', host)?.addEventListener('click', async () => {
-      const reason = prompt('Důvod zrušení (uvidí ho i absolvent):', '');
+      const reason = await gPrompt('Důvod zrušení (uvidí ho i absolvent):', '');
       if (reason === null) return;
-      try { await postJson('/api/certificates/revoke', { id: c.id, reason }); showToast('Certifikát zrušen.'); drawCertDetail(host, data, id, back); } catch (error) { alert(error.message); }
+      try { await postJson('/api/certificates/revoke', { id: c.id, reason }); showToast('Certifikát zrušen.'); drawCertDetail(host, data, id, back); } catch (error) { gAlert(error.message); }
     });
     $('[data-cert-delete]', host)?.addEventListener('click', async () => {
-      if (!confirm(`Smazat certifikát ${c.number}? Odkaz přestane fungovat. Nejde to vzít zpátky.`)) return;
-      try { await postJson('/api/certificates', { id: c.id }, 'DELETE'); showToast('Certifikát smazán.'); back(); } catch (error) { alert(error.message); }
+      if (!await gConfirm(`Smazat certifikát ${c.number}? Odkaz přestane fungovat. Nejde to vzít zpátky.`)) return;
+      try { await postJson('/api/certificates', { id: c.id }, 'DELETE'); showToast('Certifikát smazán.'); back(); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -7967,8 +8009,8 @@
     $('[data-course-cancel]', host)?.addEventListener('click', () => { certCourseEditing = null; drawCertCourses(host, data, again); });
     $$('[data-course-edit]', host).forEach((button) => button.onclick = () => { certCourseEditing = button.dataset.courseEdit; drawCertCourses(host, data, again); });
     $$('[data-course-archive]', host).forEach((button) => button.onclick = async () => {
-      if (!confirm('Vyřadit kurz? Přestane se nabízet u nových certifikátů, vystavené zůstanou platné.')) return;
-      try { await postJson('/api/certificate-courses', { id: button.dataset.courseArchive }, 'DELETE'); again('courses'); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Vyřadit kurz? Přestane se nabízet u nových certifikátů, vystavené zůstanou platné.')) return;
+      try { await postJson('/api/certificate-courses', { id: button.dataset.courseArchive }, 'DELETE'); again('courses'); } catch (error) { gAlert(error.message); }
     });
     $('#courseSave')?.addEventListener('click', async (event) => {
       const pendingButton = event.currentTarget;
@@ -8042,7 +8084,7 @@
     $('#mrMine')?.addEventListener('change', (event) => { mrFilter.mine = event.target.checked; reload(); });
     $('#mrSettings')?.addEventListener('submit', async (event) => {
       event.preventDefault();
-      try { await postJson('/api/medical-records/settings', { minPositionId: $('#mrMinPos').value }); showToast('Uloženo.'); } catch (error) { alert(error.message); }
+      try { await postJson('/api/medical-records/settings', { minPositionId: $('#mrMinPos').value }); showToast('Uloženo.'); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -8140,8 +8182,8 @@
     button.disabled = true;
     try {
       const result = await postJson(path, draft);
-      try { await navigator.clipboard.writeText(result.text); showToast('Zkopírováno jako text – záznam se u nás neuložil.'); } catch { prompt('Zkopíruj text:', result.text); }
-    } catch (error) { alert(error.message); } finally { button.disabled = false; }
+      try { await navigator.clipboard.writeText(result.text); showToast('Zkopírováno jako text – záznam se u nás neuložil.'); } catch { await gPrompt('Zkopíruj text:', result.text); }
+    } catch (error) { gAlert(error.message); } finally { button.disabled = false; }
   }
 
   function mrFieldInput(field, value, data) {
@@ -8572,7 +8614,7 @@
       error.hidden = true;
       const draft = read();
       const kind = kindOf(draft.kind);
-      if (!existing && !confirm(`Vystavit ${kind.label.toLocaleLowerCase('cs')} pro ${draft.patientName || '…'}? Dostane číslo, ID a odkaz, na kterém ho pacient otevře bez přihlášení.`)) return;
+      if (!existing && !await gConfirm(`Vystavit ${kind.label.toLocaleLowerCase('cs')} pro ${draft.patientName || '…'}? Dostane číslo, ID a odkaz, na kterém ho pacient otevře bez přihlášení.`)) return;
       button.disabled = true;
       try {
         const result = await postJson('/api/medical-records', draft);
@@ -8622,18 +8664,18 @@
       </div>
       <div class="ct-sheet-wrap" id="mrSheet">${detail.html}</div>`;
     fitContractPaper($('#mrSheet'));
-    const copy = async (value, done) => { try { await navigator.clipboard.writeText(value); showToast(done); } catch { prompt('Zkopíruj:', value); } };
+    const copy = async (value, done) => { try { await navigator.clipboard.writeText(value); showToast(done); } catch { await gPrompt('Zkopíruj:', value); } };
     $('[data-mr-copy]', body).onclick = () => copy(r.publicUrl, 'Odkaz zkopírován.');
     $('[data-mr-copy-code]', body).onclick = () => copy(r.code, 'ID zkopírováno.');
     $('[data-mr-copy-text]', body).onclick = () => copy(detail.text, 'Záznam zkopírován jako text – můžeš ho vložit kamkoli.');
     $('[data-mr-cancel]', body)?.addEventListener('click', async () => {
-      const reason = prompt('Důvod zrušení (uvidí ho i pacient):', '');
+      const reason = await gPrompt('Důvod zrušení (uvidí ho i pacient):', '');
       if (reason === null) return;
-      try { await postJson('/api/medical-records/cancel', { id: r.id, reason }); showToast('Záznam zrušen.'); mrDetail(body, id); } catch (error) { alert(error.message); }
+      try { await postJson('/api/medical-records/cancel', { id: r.id, reason }); showToast('Záznam zrušen.'); mrDetail(body, id); } catch (error) { gAlert(error.message); }
     });
     $('[data-mr-delete]', body)?.addEventListener('click', async () => {
-      if (!confirm(`Smazat záznam ${r.number}? Odkaz i ID přestanou fungovat. Nejde to vzít zpátky.`)) return;
-      try { await postJson('/api/medical-records', { id: r.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = 'records'; } catch (error) { alert(error.message); }
+      if (!await gConfirm(`Smazat záznam ${r.number}? Odkaz i ID přestanou fungovat. Nejde to vzít zpátky.`)) return;
+      try { await postJson('/api/medical-records', { id: r.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = 'records'; } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -8782,9 +8824,9 @@
       } catch (err) { error.textContent = err.message; error.hidden = false; button.disabled = false; }
     };
     $$('[data-sale-cancel]', body).forEach((button) => button.onclick = async () => {
-      const reason = prompt('Proč prodej rušíš? (např. překlep)');
+      const reason = await gPrompt('Proč prodej rušíš? (např. překlep)');
       if (reason === null) return;
-      try { await postJson('/api/sales/cancel', { id: button.dataset.saleCancel, reason }); showToast('Prodej zrušen.'); reload(); } catch (err) { alert(err.message); }
+      try { await postJson('/api/sales/cancel', { id: button.dataset.saleCancel, reason }); showToast('Prodej zrušen.'); reload(); } catch (err) { gAlert(err.message); }
     });
     draw();
   }
@@ -8817,10 +8859,10 @@
       </div>`;
       $('#blockForm', list).onsubmit = async (event) => {
         event.preventDefault();
-        try { await postJson('/api/admin/sales/blocks', { buyerName: $('#blockName').value, buyerBirth: $('#blockBirth').value, reason: $('#blockReason').value }); showToast('Zákaz uložen.'); reload(); } catch (err) { alert(err.message); }
+        try { await postJson('/api/admin/sales/blocks', { buyerName: $('#blockName').value, buyerBirth: $('#blockBirth').value, reason: $('#blockReason').value }); showToast('Zákaz uložen.'); reload(); } catch (err) { gAlert(err.message); }
       };
       $$('[data-unblock]', list).forEach((button) => button.onclick = async () => {
-        try { await postJson('/api/admin/sales/blocks', { id: button.dataset.unblock }, 'DELETE'); showToast('Zákaz zrušen.'); reload(); } catch (err) { alert(err.message); }
+        try { await postJson('/api/admin/sales/blocks', { id: button.dataset.unblock }, 'DELETE'); showToast('Zákaz zrušen.'); reload(); } catch (err) { gAlert(err.message); }
       });
       return;
     }
@@ -8862,7 +8904,7 @@
             await postJson('/api/admin/sales/settings', { products, access: { everyone: $('#accEveryone').checked, minPositionId: $('#accMinPos').value, departments: $$('[data-acc-dept]:checked', list).map((x) => x.value), people: $$('[data-acc-person]:checked', list).map((x) => x.value) } });
             showToast('Nastavení prodeje uloženo.');
             reload();
-          } catch (err) { alert(err.message); }
+          } catch (err) { gAlert(err.message); }
         };
       };
       draw();
@@ -8905,9 +8947,9 @@
     $('#salesRange', list).onsubmit = () => { salesAdminRange.from = $('#salesFrom').value; salesAdminRange.to = $('#salesTo').value; reload(); return false; };
     $$('[data-range]', list).forEach((button) => button.onclick = () => { salesAdminRange.from = button.dataset.range; salesAdminRange.to = todayYmd(); reload(); });
     $$('[data-sale-cancel]', list).forEach((button) => button.onclick = async () => {
-      const reason = prompt('Proč prodej rušíš?');
+      const reason = await gPrompt('Proč prodej rušíš?');
       if (reason === null) return;
-      try { await postJson('/api/sales/cancel', { id: button.dataset.saleCancel, reason }); showToast('Prodej zrušen.'); reload(); } catch (err) { alert(err.message); }
+      try { await postJson('/api/sales/cancel', { id: button.dataset.saleCancel, reason }); showToast('Prodej zrušen.'); reload(); } catch (err) { gAlert(err.message); }
     });
   }
 
@@ -9242,7 +9284,7 @@
           $('#crDup').hidden = false;
           $('#crDup').innerHTML = `<b>${dup.mine ? 'Tenhle výjezd už jsi možná zapsal/a' : `Tenhle výjezd už možná zapsal${dup.authorCallsign ? ` ${escapeHtml(dup.authorCallsign)}` : ''} ${escapeHtml(dup.authorName)}`}</b><span>Stejný pacient, zapsáno ${escapeHtml(formatEditDate(dup.createdAt))} (${escapeHtml(dup.number)}). ${dup.mine ? '' : dup.inCrew ? 'V jeho posádce už jsi.' : 'Jestli jste jeli spolu, stačí se přidat do jeho posádky — prémii dostaneš stejně.'}</span>
             <div class="ct-actions">${dup.inCrew ? `<a class="btn primary small" href="#runs/${encodeURIComponent(dup.id)}">Otevřít ${dup.mine ? 'zápis' : 'jeho zápis'}</a>` : '<button type="button" class="btn primary small" id="crJoin">Přidat se do jeho posádky</button>'}<button type="button" class="btn ghost small" id="crForce">Je to jiný výjezd — uložit</button></div>`;
-          $('#crJoin')?.addEventListener('click', async () => { try { await postJson('/api/call-reports/join', { id: dup.id }); try { localStorage.removeItem(draftKey); } catch { /* no storage */ } showToast('Přidán/a do posádky.'); location.hash = `runs/${dup.id}`; } catch (e) { alert(e.message); } });
+          $('#crJoin')?.addEventListener('click', async () => { try { await postJson('/api/call-reports/join', { id: dup.id }); try { localStorage.removeItem(draftKey); } catch { /* no storage */ } showToast('Přidán/a do posádky.'); location.hash = `runs/${dup.id}`; } catch (e) { gAlert(e.message); } });
           $('#crForce').onclick = () => save(true);
           $('#crDup').scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
@@ -9326,7 +9368,7 @@
       </div>
       <div class="ct-sheet-wrap" id="crSheet">${detail.html}</div>`;
     fitContractPaper($('#crSheet'));
-    const copy = async (value, done) => { try { await navigator.clipboard.writeText(value); showToast(done); } catch { prompt('Zkopíruj:', value); } };
+    const copy = async (value, done) => { try { await navigator.clipboard.writeText(value); showToast(done); } catch { await gPrompt('Zkopíruj:', value); } };
     $('[data-cr-copy]', body)?.addEventListener('click', () => copy(r.publicUrl, 'Odkaz zkopírován.'));
     $('[data-cr-copy-text]', body).onclick = () => copy(r.description, 'Popis zkopírován.');
     $('[data-cr-copy-all]', body).onclick = () => copy(detail.text, 'Záznam zkopírován jako text – můžeš ho vložit kamkoli.');
@@ -9352,20 +9394,20 @@
       location.hash = 'records/new';
     });
     const publish = async (on) => {
-      if (on && !confirm('Zveřejnit záznam odkazem? Kdo odkaz dostane, uvidí celý záznam bez přihlášení. Zveřejnění půjde kdykoli zrušit.')) return;
-      if (!on && !confirm('Zrušit zveřejnění? Odkaz přestane fungovat.')) return;
-      try { await postJson('/api/call-reports/publish', { id: r.id, public: on }); showToast(on ? 'Záznam je zveřejněný.' : 'Odkaz zrušen.'); crDetail(body, id); } catch (error) { alert(error.message); }
+      if (on && !await gConfirm('Zveřejnit záznam odkazem? Kdo odkaz dostane, uvidí celý záznam bez přihlášení. Zveřejnění půjde kdykoli zrušit.')) return;
+      if (!on && !await gConfirm('Zrušit zveřejnění? Odkaz přestane fungovat.')) return;
+      try { await postJson('/api/call-reports/publish', { id: r.id, public: on }); showToast(on ? 'Záznam je zveřejněný.' : 'Odkaz zrušen.'); crDetail(body, id); } catch (error) { gAlert(error.message); }
     };
     $('[data-cr-publish]', body)?.addEventListener('click', () => publish(true));
     $('[data-cr-unpublish]', body)?.addEventListener('click', () => publish(false));
     $('[data-cr-cancel]', body)?.addEventListener('click', async () => {
-      const reason = prompt('Proč zápis rušíš? (např. zapsáno omylem, duplicitní)', '');
+      const reason = await gPrompt('Proč zápis rušíš? (např. zapsáno omylem, duplicitní)', '');
       if (reason === null) return;
-      try { await postJson('/api/call-reports/cancel', { id: r.id, reason }); showToast('Zápis zrušen.'); crDetail(body, id); } catch (error) { alert(error.message); }
+      try { await postJson('/api/call-reports/cancel', { id: r.id, reason }); showToast('Zápis zrušen.'); crDetail(body, id); } catch (error) { gAlert(error.message); }
     });
     $('[data-cr-delete]', body)?.addEventListener('click', async () => {
-      if (!confirm(`Smazat zápis ${r.number}? Nejde to vzít zpátky.`)) return;
-      try { await postJson('/api/call-reports', { id: r.id }, 'DELETE'); showToast('Zápis smazán.'); location.hash = 'runs'; } catch (error) { alert(error.message); }
+      if (!await gConfirm(`Smazat zápis ${r.number}? Nejde to vzít zpátky.`)) return;
+      try { await postJson('/api/call-reports', { id: r.id }, 'DELETE'); showToast('Zápis smazán.'); location.hash = 'runs'; } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -9513,7 +9555,7 @@
     $('#ctIssue').onclick = async (event) => {
       const errorBox = $('#ctError');
       errorBox.hidden = true;
-      if (!confirm('Vystavit smlouvu? Dostane číslo a odkaz pro druhou stranu. Text už pak nepůjde upravit (jen zrušit a vystavit novou).')) return;
+      if (!await gConfirm('Vystavit smlouvu? Dostane číslo a odkaz pro druhou stranu. Text už pak nepůjde upravit (jen zrušit a vystavit novou).')) return;
       const pendingButton = event.currentTarget;
       pendingButton.disabled = true;
       try {
@@ -9553,8 +9595,8 @@
     $('[data-tpl-new]', list).onclick = () => { contractTemplateEditing = 'new'; drawContractTemplates(list); };
     $$('[data-tpl-edit]', list).forEach((button) => button.onclick = () => { contractTemplateEditing = button.dataset.tplEdit; drawContractTemplates(list); });
     $$('[data-tpl-archive]', list).forEach((button) => button.onclick = async () => {
-      if (!confirm('Vyřadit předlohu? Přestane se nabízet u nových smluv, vystavené smlouvy zůstanou.')) return;
-      try { await postJson('/api/contract-templates', { id: button.dataset.tplArchive }, 'DELETE'); drawContractTemplates(list); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Vyřadit předlohu? Přestane se nabízet u nových smluv, vystavené smlouvy zůstanou.')) return;
+      try { await postJson('/api/contract-templates', { id: button.dataset.tplArchive }, 'DELETE'); drawContractTemplates(list); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -9707,9 +9749,9 @@
   const compactDollars = (value) => {
     const abs = Math.abs(value);
     const sign = value < 0 ? '−' : '';
-    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} mil.`;
-    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })}k`;
-    return `${sign}$${abs}`;
+    if (abs >= 1e6) return `${sign}${(abs / 1e6).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} mil. $`;
+    if (abs >= 1e3) return `${sign}${(abs / 1e3).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })}k $`;
+    return `${sign}${abs} $`;
   };
 
   function financeChartsHtml(entries) {
@@ -9856,7 +9898,7 @@
         loadNavBadges();
         renderCashAdmin();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         submit.disabled = false;
       }
     };
@@ -9867,14 +9909,14 @@
     });
     $$('[data-cash-delete]', list).forEach((button) => {
       button.onclick = async () => {
-        if (!confirm(`Smazat stav kasy k neděli ${cashDay(button.dataset.cashDelete)}?`)) return;
+        if (!await gConfirm(`Smazat stav kasy k neděli ${cashDay(button.dataset.cashDelete)}?`)) return;
         try {
           await postJson('/api/admin/cash', { sunday: button.dataset.cashDelete }, 'DELETE');
           showToast('Zápis smazán.');
           navBadgesCache = null;
           renderCashAdmin();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       };
     });
@@ -9884,7 +9926,7 @@
         await navigator.clipboard.writeText(cashReportText(latest));
         showToast('Report zkopírován — vlož ho třeba na Discord.');
       } catch {
-        prompt('Zkopíruj report:', cashReportText(latest));
+        await gPrompt('Zkopíruj report:', cashReportText(latest));
       }
     };
   }
@@ -9907,13 +9949,13 @@
     if (!select) return;
     select.onchange = async () => {
       const day = Number(select.value);
-      if (!confirm(`Změnit začátek týdne ${what} na ${WEEKDAY_NAMES[day]}? Položky se podle toho jinak rozdělí do týdnů (žádná se nesmaže ani nezmění).`)) { select.value = String(startDay); return; }
+      if (!await gConfirm(`Změnit začátek týdne ${what} na ${WEEKDAY_NAMES[day]}? Položky se podle toho jinak rozdělí do týdnů (žádná se nesmaže ani nezmění).`)) { select.value = String(startDay); return; }
       try {
         await postJson(endpoint, { weekStartDay: day });
         showToast(`Týden ${what} teď začíná: ${WEEKDAY_NAMES[day]}.`);
         onSaved();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         select.value = String(startDay);
       }
     };
@@ -9998,7 +10040,7 @@
       const code = $('#resetCode', card).value.trim();
       if (phrase.toUpperCase() !== data.phrase) { error(`Napiš přesně „${data.phrase}“.`); return; }
       if (!/^\d{6}$/.test(code)) { error('Opiš 6místný kód z Discord DM (tlačítko „Poslat kód do Discordu“).'); return; }
-      if (!confirm('Opravdu smazat všechny záznamy ze hry a odebrat přístup všem kromě tebe? Tohle nejde vzít zpět jinak než obnovou ze zálohy.')) return;
+      if (!await gConfirm('Opravdu smazat všechny záznamy ze hry a odebrat přístup všem kromě tebe? Tohle nejde vzít zpět jinak než obnovou ze zálohy.')) return;
       // 10 s to change your mind
       let left = 10;
       let cancelled = false;
@@ -10084,7 +10126,7 @@
       try {
         await postJson('/api/admin/season', { season: box.checked ? 'xmas' : '' });
         showToast(box.checked ? 'Vánoční výzdoba zapnutá — ukáže se po obnovení stránky.' : 'Vánoční výzdoba vypnutá — zmizí po obnovení stránky.');
-      } catch (error) { box.checked = !box.checked; alert(error.message); }
+      } catch (error) { box.checked = !box.checked; gAlert(error.message); }
       box.disabled = false;
     });
     bindWeekStartControl('setBonusWeek', bonusDay, '/api/admin/bonuses/settings', 'prémií', renderOperationsSettings);
@@ -10095,7 +10137,7 @@
         await postJson('/api/admin/msu/settings', { limit: $('#msuLimit').value, roleId: $('#msuRole').value });
         showToast('Nastavení MSU uloženo.');
         renderOperationsSettings();
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     });
     $('#cashSettings').onsubmit = async (event) => {
       event.preventDefault();
@@ -10105,7 +10147,7 @@
         navBadgesCache = null;
         loadNavBadges();
         renderOperationsSettings();
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     };
   }
 
@@ -10209,14 +10251,14 @@
     $$('[data-bonus-paid]', list).forEach((box) => {
       box.onchange = async () => {
         const item = data.bonuses.find((row) => row.id === box.dataset.bonusPaid);
-        if (!box.checked && !confirm(`Zrušit vyplacení prémie ${formatDollars(item.amount)} — ${item.memberName}?\nVýdaj ve Financích nemocnice se smaže.`)) { box.checked = true; return; }
+        if (!box.checked && !await gConfirm(`Zrušit vyplacení prémie ${formatDollars(item.amount)} — ${item.memberName}?\nVýdaj ve Financích nemocnice se smaže.`)) { box.checked = true; return; }
         box.disabled = true;
         try {
           await postJson('/api/admin/bonuses/paid', { id: item.id, paid: box.checked });
           showToast(box.checked ? 'Vyplaceno — zapsáno do Financí nemocnice.' : 'Vyplacení zrušeno, výdaj smazán.');
           renderBonusesAdmin();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
           box.checked = !box.checked;
           box.disabled = false;
         }
@@ -10228,14 +10270,14 @@
     $$('[data-bonus-delete]', list).forEach((button) => {
       button.onclick = async () => {
         const item = data.bonuses.find((row) => row.id === button.dataset.bonusDelete);
-        if (!confirm(`Smazat prémii ${formatDollars(item.amount)} — ${item.memberName}?${item.paidOn ? '\nJe vyplacená, takže se smaže i výdaj ve Financích nemocnice.' : ''}`)) return;
+        if (!await gConfirm(`Smazat prémii ${formatDollars(item.amount)} — ${item.memberName}?${item.paidOn ? '\nJe vyplacená, takže se smaže i výdaj ve Financích nemocnice.' : ''}`)) return;
         try {
           await postJson('/api/admin/bonuses', { id: item.id }, 'DELETE');
           showToast('Prémie smazána.');
           if (bonusEditing === item.id) bonusEditing = null;
           renderBonusesAdmin();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       };
     });
@@ -10252,7 +10294,7 @@
         if (awarded < week.start || awarded > week.end) bonusWeek = awarded; // jump to the week it landed in
         renderBonusesAdmin();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         submit.disabled = false;
       }
     };
@@ -10415,8 +10457,8 @@
     $('#expForm').onsubmit = async (event) => {
       event.preventDefault();
       const [kind, id] = $('#expRecipient').value.split(':');
-      if (!kind) { alert($('input[name="expDir"]:checked')?.value === 'in' ? 'Vyber, od koho peníze jsou (nebo „Nikdo konkrétní“).' : 'Vyber, komu se platí (nebo „Nikdo konkrétní“).'); return; }
-      if (earlierLicenses().length && !confirm(`${$('#expLicenseWarn').textContent.replace(/^⚠ /, '')}\n\nOpravdu ho proplatit znovu?`)) return;
+      if (!kind) { gAlert($('input[name="expDir"]:checked')?.value === 'in' ? 'Vyber, od koho peníze jsou (nebo „Nikdo konkrétní“).' : 'Vyber, komu se platí (nebo „Nikdo konkrétní“).'); return; }
+      if (earlierLicenses().length && !await gConfirm(`${$('#expLicenseWarn').textContent.replace(/^⚠ /, '')}\n\nOpravdu ho proplatit znovu?`)) return;
       const amount = Number(String($('#expAmount').value).replace(/[\s$]/g, ''));
       const submit = $('#expForm [type="submit"]');
       submit.disabled = true;
@@ -10428,7 +10470,7 @@
         if (spent < week.start || spent > week.end) expensesWeek = spent; // jump to the week it landed in
         renderExpensesAdmin();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         submit.disabled = false;
       }
     };
@@ -10440,14 +10482,14 @@
     $$('[data-exp-delete]', list).forEach((button) => {
       button.onclick = async () => {
         const item = data.expenses.find((row) => row.id === button.dataset.expDelete);
-        if (!confirm(`Smazat ${item.direction === 'in' ? 'příjem' : 'výdaj'} ${formatDollars(item.amount)} — ${item.recipient.name || 'bez jména'}?${item.fromBonus ? '\nPrémie v seznamu prémií se vrátí mezi nevyplacené.' : ''}`)) return;
+        if (!await gConfirm(`Smazat ${item.direction === 'in' ? 'příjem' : 'výdaj'} ${formatDollars(item.amount)} — ${item.recipient.name || 'bez jména'}?${item.fromBonus ? '\nPrémie v seznamu prémií se vrátí mezi nevyplacené.' : ''}`)) return;
         try {
           await postJson('/api/admin/expenses', { id: item.id }, 'DELETE');
           showToast('Smazáno.');
           if (expenseEditing === item.id) expenseEditing = null;
           renderExpensesAdmin();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       };
     });
@@ -10458,7 +10500,7 @@
         showToast('Přidáno.');
         renderExpensesAdmin().then(() => { const details = $('.exp-payees'); if (details) details.open = true; });
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
       }
     };
     $$('[data-payee-toggle]', list).forEach((button) => {
@@ -10467,7 +10509,7 @@
           await postJson('/api/admin/expenses/payees', { id: button.dataset.payeeToggle, active: button.dataset.active !== '1' });
           renderExpensesAdmin().then(() => { const details = $('.exp-payees'); if (details) details.open = true; });
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       };
     });
@@ -10526,7 +10568,7 @@
       </div>`;
 
     const reload = () => renderPricingAdmin();
-    const fail = (error) => alert(error.message || 'Uložení se nepovedlo.');
+    const fail = (error) => gAlert(error.message || 'Uložení se nepovedlo.');
     $('#repriceCheck', list).onclick = async (event) => {
       const button = event.currentTarget;
       const out = $('#repriceResult', list);
@@ -10546,7 +10588,7 @@
         ${preview.count > preview.items.length ? `<p class="edit-note">…a dalších ${preview.count - preview.items.length}.</p>` : ''}
         <div class="ct-actions"><button type="button" class="btn primary small" id="repriceApply">Přepočítat ${czechCount(preview.count, 'záznam', 'záznamy', 'záznamů')}</button></div>`;
       $('#repriceApply', out).onclick = async (applyEvent) => {
-        if (!confirm(`Přepočítat ceny v ${czechCount(preview.count, 'záznamu', 'záznamech', 'záznamech')} podle aktuálního ceníku? Změní se i příjmy ve Financích a ošetření složek.`)) return;
+        if (!await gConfirm(`Přepočítat ceny v ${czechCount(preview.count, 'záznamu', 'záznamech', 'záznamech')} podle aktuálního ceníku? Změní se i příjmy ve Financích a ošetření složek.`)) return;
         applyEvent.currentTarget.disabled = true;
         try {
           const result = await postJson('/api/admin/pricing/reprice', {});
@@ -10563,9 +10605,9 @@
       const nameInput = $('.price-section-name', sectionEl);
       nameInput.onchange = () => postJson('/api/admin/pricing/section', { id: sectionId, name: nameInput.value }).then(() => showToast('Sekce uložena.')).catch(fail);
       $$('[data-move-section]', sectionEl).forEach((button) => button.onclick = () => postJson('/api/admin/pricing/move', { kind: 'section', id: sectionId, dir: Number(button.dataset.moveSection) }).then(reload).catch(fail));
-      $('[data-delete-section]', sectionEl).onclick = () => {
+      $('[data-delete-section]', sectionEl).onclick = async () => {
         const count = $$('.price-edit-row[data-item-id]', sectionEl).length;
-        if (!confirm(`Smazat sekci „${nameInput.value}“${count ? ` i s ${czechCount(count, 'úkonem', 'úkony', 'úkony')}` : ''}?`)) return;
+        if (!await gConfirm(`Smazat sekci „${nameInput.value}“${count ? ` i s ${czechCount(count, 'úkonem', 'úkony', 'úkony')}` : ''}?`)) return;
         postJson('/api/admin/pricing/section', { id: sectionId }, 'DELETE').then(reload).catch(fail);
       };
       $$('.price-edit-row[data-item-id]', sectionEl).forEach((row) => {
@@ -10577,8 +10619,8 @@
         };
         $$('[data-field]', row).forEach((input) => { input.onchange = save; });
         $$('[data-move-item]', row).forEach((button) => button.onclick = () => postJson('/api/admin/pricing/move', { kind: 'item', id: row.dataset.itemId, dir: Number(button.dataset.moveItem) }).then(reload).catch(fail));
-        $('[data-delete-item]', row).onclick = () => {
-          if (!confirm(`Smazat úkon „${$('[data-field="name"]', row).value}“?`)) return;
+        $('[data-delete-item]', row).onclick = async () => {
+          if (!await gConfirm(`Smazat úkon „${$('[data-field="name"]', row).value}“?`)) return;
           postJson('/api/admin/pricing/item', { id: row.dataset.itemId }, 'DELETE').then(reload).catch(fail);
         };
       });
@@ -10916,7 +10958,7 @@
   }
 
   async function deleteUniformFor(id) {
-    if (!confirm('Smazat tohle oblečení i s obrázky? Nejde to vzít zpátky.')) return;
+    if (!await gConfirm('Smazat tohle oblečení i s obrázky? Nejde to vzít zpátky.')) return;
     try {
       const response = await fetch('/api/uniforms', {
         method: 'DELETE',
@@ -10928,14 +10970,14 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
       await loadUniforms();
     } catch (error) {
-      alert(error.message || 'Smazání se nepovedlo.');
+      gAlert(error.message || 'Smazání se nepovedlo.');
     }
   }
 
   async function uploadUniformImage(input) {
     const file = input.files && input.files[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { alert('Obrázek je moc velký (max 5 MB).'); input.value = ''; return; }
+    if (file.size > 5 * 1024 * 1024) { gAlert('Obrázek je moc velký (max 5 MB).'); input.value = ''; return; }
     const formData = new FormData();
     formData.append('uniformId', input.dataset.uniformImageUpload);
     formData.append('gender', input.dataset.gender);
@@ -10947,14 +10989,14 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nahrání se nepovedlo.');
       await loadUniforms();
     } catch (error) {
-      alert(error.message || 'Nahrání se nepovedlo.');
+      gAlert(error.message || 'Nahrání se nepovedlo.');
       input.disabled = false;
       input.value = '';
     }
   }
 
   async function deleteUniformImageFor(id) {
-    if (!confirm('Smazat tenhle obrázek?')) return;
+    if (!await gConfirm('Smazat tenhle obrázek?')) return;
     try {
       const response = await fetch('/api/uniforms/images', {
         method: 'DELETE',
@@ -10966,7 +11008,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
       await loadUniforms();
     } catch (error) {
-      alert(error.message || 'Smazání se nepovedlo.');
+      gAlert(error.message || 'Smazání se nepovedlo.');
     }
   }
 
@@ -11543,7 +11585,7 @@
     if (!action || !sosAlert) return;
     const kind = action.dataset.sos;
     if (kind === 'mute') { sosAck(sosAlert.id); sosAlarm.stop(); return; }
-    if (kind !== 'go' && !confirm(kind === 'false' ? 'Označit jako planý poplach a ukončit ho?' : 'Ukončit poplach? Červená lišta zmizí všem a zpráva na Discordu se označí jako ukončená.')) return;
+    if (kind !== 'go' && !await gConfirm(kind === 'false' ? 'Označit jako planý poplach a ukončit ho?' : 'Ukončit poplach? Červená lišta zmizí všem a zpráva na Discordu se označí jako ukončená.')) return;
     action.disabled = true;
     try {
       if (kind === 'go') {
@@ -11557,7 +11599,7 @@
         showToast('Poplach ukončen.');
       }
       loadNotifications();
-    } catch (error) { alert(error.message); action.disabled = false; }
+    } catch (error) { gAlert(error.message); action.disabled = false; }
   });
 
   // ---------- zápis do služby: the top-bar button, Moje → Služby, Administrace → Služby ----------
@@ -11750,7 +11792,7 @@
     $$('[data-rc-id]', list).forEach((button) => button.onclick = async () => {
       const exclude = button.dataset.rcExcluded !== 'true';
       let note = '';
-      if (exclude) { note = prompt('Proč zápis vyřazuješ z prémií? (uvidí to vedení)', ''); if (note === null) return; }
+      if (exclude) { note = await gPrompt('Proč zápis vyřazuješ z prémií? (uvidí to vedení)', ''); if (note === null) return; }
       try { await postJson('/api/admin/duty/exclude', { kind: button.dataset.rcKind, id: button.dataset.rcId, excluded: exclude, note }); showToast(exclude ? 'Zápis vyřazen z prémií.' : 'Zápis vrácen do prémií.'); renderRecordCheck(section); } catch (error) { showToast(error.message); }
     });
   }
@@ -11924,20 +11966,20 @@
       $('#dutyApply')?.addEventListener('click', async () => {
         const forGovernment = Boolean($('#dutyApplyGov')?.checked);
         const govAmount = includeRecords() ? data.total : dutyTotal;
-        if (!confirm(`Vytvořit prémie za období ${day(data.period.start)} – ${day(data.period.end)} v celkové výši ${formatDollars(data.total)}?${forGovernment ? `\n\nVládě se zároveň vykáže ${formatDollars(govAmount)}${includeRecords() ? '' : ' (jen prémie za službu, bez prémií za zápisy)'}.` : ''}`)) return;
+        if (!await gConfirm(`Vytvořit prémie za období ${day(data.period.start)} – ${day(data.period.end)} v celkové výši ${formatDollars(data.total)}?${forGovernment ? `\n\nVládě se zároveň vykáže ${formatDollars(govAmount)}${includeRecords() ? '' : ' (jen prémie za službu, bez prémií za zápisy)'}.` : ''}`)) return;
         const done = (result) => { showToast(result.government ? 'Prémie vytvořené a vykázané vládě.' : 'Prémie vytvořené.'); reload(); };
         const body = { period: data.period.start, forGovernment, includeRecords: includeRecords() };
         try {
           done(await postJson('/api/admin/duty/bonuses', body));
         } catch (error) {
-          if (/čeká/.test(error.message) && confirm(`${error.message}\n\nVytvořit prémie i tak (neschválené služby se nezapočítají)?`)) {
+          if (/čeká/.test(error.message) && await gConfirm(`${error.message}\n\nVytvořit prémie i tak (neschválené služby se nezapočítají)?`)) {
             try { done(await postJson('/api/admin/duty/bonuses', { ...body, ignorePending: true })); } catch (again) { showToast(again.message); }
           } else showToast(error.message);
         }
       });
       $('#dutyGov')?.addEventListener('click', async () => {
         const amount = includeRecords() ? data.applied.total : data.applied.dutyTotal;
-        if (!confirm(`Vykázat prémie za období ${day(data.period.start)} – ${day(data.period.end)} (${formatDollars(amount)}${includeRecords() ? '' : ', jen za službu'}) vládě k proplacení?`)) return;
+        if (!await gConfirm(`Vykázat prémie za období ${day(data.period.start)} – ${day(data.period.end)} (${formatDollars(amount)}${includeRecords() ? '' : ', jen za službu'}) vládě k proplacení?`)) return;
         try { await postJson('/api/admin/duty/bonuses/government', { period: data.period.start, includeRecords: includeRecords() }); showToast('Vykázáno — přidá se do dalšího vyúčtování pro vládu.'); reload(); } catch (error) { showToast(error.message); }
       });
       return;
@@ -11984,7 +12026,7 @@
         try { await postJson('/api/admin/duty/panel', { channelId: $('#dutyPanelChannel').value }); showToast('Zpráva s tlačítky je na Discordu.'); reload(); } catch (error) { showToast(error.message); }
       };
       $('#dutyPanelDelete')?.addEventListener('click', async () => {
-        if (!confirm('Smazat zprávu s tlačítky z Discordu?')) return;
+        if (!await gConfirm('Smazat zprávu s tlačítky z Discordu?')) return;
         try { await postJson('/api/admin/duty/panel', {}, 'DELETE'); showToast('Zpráva smazána.'); reload(); } catch (error) { showToast(error.message); }
       });
       return;
@@ -12019,7 +12061,7 @@
       all.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     $$('[data-admin-end]', list).forEach((button) => button.onclick = async () => {
-      if (!confirm('Ukončit službu teď?')) return;
+      if (!await gConfirm('Ukončit službu teď?')) return;
       try { await postJson('/api/admin/duty/edit', { id: button.dataset.adminEnd, end: true }); showToast('Služba ukončena.'); reload(); } catch (error) { showToast(error.message); }
     });
     $$('[data-edit]', list).forEach((row) => {
@@ -12028,7 +12070,7 @@
         try { await postJson('/api/admin/duty/edit', { id: row.dataset.edit, startedAt: times.startedAt, endedAt: times.endedAt }); showToast('Uloženo.'); reload(); } catch (error) { showToast(error.message); }
       };
       $('[data-remove]', row).onclick = async () => {
-        if (!confirm('Smazat tuhle službu? Nepůjde to vrátit.')) return;
+        if (!await gConfirm('Smazat tuhle službu? Nepůjde to vrátit.')) return;
         try { await postJson('/api/admin/duty/edit', { id: row.dataset.edit, delete: true }); showToast('Smazáno.'); reload(); } catch (error) { showToast(error.message); }
       };
     });
@@ -12387,7 +12429,7 @@
         const resetBtn = $('#seasonResetBtn');
         if (resetBtn) {
           resetBtn.onclick = async () => {
-            if (!confirm('Opravdu spustit novou sezónu? Aktuální žebříčky se archivují a začnou počítat od nuly.')) return;
+            if (!await gConfirm('Opravdu spustit novou sezónu? Aktuální žebříčky se archivují a začnou počítat od nuly.')) return;
             resetBtn.disabled = true;
             resetBtn.textContent = 'Spouštím…';
             try {
@@ -12396,12 +12438,12 @@
               if (res.ok && resetResult.ok) {
                 renderBadges();
               } else {
-                alert(resetResult.error || 'Nepodařilo se spustit novou sezónu.');
+                gAlert(resetResult.error || 'Nepodařilo se spustit novou sezónu.');
                 resetBtn.disabled = false;
                 resetBtn.textContent = '🔄 Nová sezóna';
               }
             } catch (error) {
-              alert('Nepodařilo se spustit novou sezónu.');
+              gAlert('Nepodařilo se spustit novou sezónu.');
               resetBtn.disabled = false;
               resetBtn.textContent = '🔄 Nová sezóna';
             }
@@ -12769,7 +12811,7 @@
     }
   }
   const pwReload = () => renderAdmin();
-  const pwFail = (error) => alert(error.message);
+  const pwFail = (error) => gAlert(error.message);
   const pwOpenLink = (href, label = 'Otevřít na webu') => `<a class="btn ghost small" href="${escapeHtml(href)}" target="_blank" rel="noopener">${label} ↗</a>`;
 
   async function pwUpload(target, id, file) {
@@ -12874,15 +12916,15 @@
     });
     const noun = { applications: 'přihlášku', complaints: 'podání', messages: 'zprávu' }[kind];
     $$('[data-pw-delete-item]', list).forEach((button) => button.onclick = async () => {
-      if (!confirm(`Opravdu trvale smazat tuhle ${noun}? Nejde to vrátit a odesílatel ji pak nenajde ani podle ID.`)) return;
+      if (!await gConfirm(`Opravdu trvale smazat tuhle ${noun}? Nejde to vrátit a odesílatel ji pak nenajde ani podle ID.`)) return;
       try { await postJson(`/api/admin/public/${kind}`, { id: button.dataset.pwDeleteItem }, 'DELETE'); showToast('Smazáno.'); pwReload(); } catch (error) { pwFail(error); }
     });
     // templates: a click puts the formal text in; picking the status fills it in while the field is empty
     if (kind === 'applications') $$('[data-pw-item]', list).forEach((form) => {
       const row = data.items.find((item) => item.id === form.dataset.pwItem);
       const reply = form.elements.reply;
-      const put = (key) => {
-        if (reply.value.trim() && !confirm('Nahradit text zprávy šablonou?')) return;
+      const put = async (key) => {
+        if (reply.value.trim() && !await gConfirm('Nahradit text zprávy šablonou?')) return;
         reply.value = applicationTemplate(key, row);
         reply.dispatchEvent(new Event('input', { bubbles: true }));
       };
@@ -12897,8 +12939,8 @@
       const payload = { id: form.dataset.pwItem, status: f.status.value, reply: f.reply.value, note: f.note?.value, sendDm: f.sendDm.checked };
       if (kind === 'applications') Object.assign(payload, { slots: [...form.querySelectorAll('[name="slot"]')].map((input) => input.value).filter(Boolean), interviewPlace: f.interviewPlace.value });
       if (f.toDiscipline?.value) {
-        if (!f.discordId.value) { alert('Vyber zaměstnance, kterého se stížnost týká.'); return; }
-        if (!confirm('Zapsat stížnost do disciplinárky vybraného zaměstnance?')) return;
+        if (!f.discordId.value) { gAlert('Vyber zaměstnance, kterého se stížnost týká.'); return; }
+        if (!await gConfirm('Zapsat stížnost do disciplinárky vybraného zaměstnance?')) return;
         payload.toDiscipline = f.toDiscipline.value; payload.discordId = f.discordId.value;
       }
       try {
@@ -12985,7 +13027,7 @@
     if (data.admin) {
       drawNewsEditors($('#nrEditors'));
       $('#nrApproval').onchange = async () => {
-        try { await postJson('/api/newsroom/settings', { approval: $('#nrApproval').checked }); showToast($('#nrApproval').checked ? 'Články redaktorů teď schvaluje vedení.' : 'Redaktoři teď zveřejňují sami.'); again(); } catch (error) { alert(error.message); }
+        try { await postJson('/api/newsroom/settings', { approval: $('#nrApproval').checked }); showToast($('#nrApproval').checked ? 'Články redaktorů teď schvaluje vedení.' : 'Redaktoři teď zveřejňují sami.'); again(); } catch (error) { gAlert(error.message); }
       };
     }
     $('[data-nr-new]', host)?.addEventListener('click', () => { newsEditing = 'new'; again(); });
@@ -13029,7 +13071,7 @@
         const file = $('#nrCover').files[0];
         $('#nrCover').value = '';
         if (!file) return;
-        if (file.size > 5 * 1024 * 1024) { alert('Obrázek je moc velký (max 5 MB).'); return; }
+        if (file.size > 5 * 1024 * 1024) { gAlert('Obrázek je moc velký (max 5 MB).'); return; }
         if (!editing.id) {
           // the page's CSP allows data: pictures, not blob:
           pendingCover = file;
@@ -13038,29 +13080,29 @@
           reader.readAsDataURL(file);
           return;
         }
-        try { const url = await uploadCover(editing.id, file); editing.coverUrl = url; showCover(url); showToast('Obrázek nahraný.'); } catch (err) { alert(err.message); }
+        try { const url = await uploadCover(editing.id, file); editing.coverUrl = url; showCover(url); showToast('Obrázek nahraný.'); } catch (err) { gAlert(err.message); }
       });
       $('#nrCoverRemove').addEventListener('click', async () => {
         if (!editing.id) { pendingCover = null; showCover(''); return; }
-        if (!confirm('Odebrat obrázek z článku?')) return;
-        try { await postJson('/api/newsroom/cover', { id: editing.id }, 'DELETE'); editing.coverUrl = ''; showCover(''); showToast('Obrázek odebrán.'); } catch (err) { alert(err.message); }
+        if (!await gConfirm('Odebrat obrázek z článku?')) return;
+        try { await postJson('/api/newsroom/cover', { id: editing.id }, 'DELETE'); editing.coverUrl = ''; showCover(''); showToast('Obrázek odebrán.'); } catch (err) { gAlert(err.message); }
       });
     }
     $$('[data-nr-approve]', host).forEach((button) => button.onclick = async () => {
-      try { await postJson('/api/newsroom/review', { id: button.dataset.nrApprove, decision: 'approve' }); showToast('Článek je na webu.'); again(); } catch (error) { alert(error.message); }
+      try { await postJson('/api/newsroom/review', { id: button.dataset.nrApprove, decision: 'approve' }); showToast('Článek je na webu.'); again(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-nr-return]', host).forEach((button) => button.onclick = async () => {
-      const note = prompt('Co je potřeba v článku upravit? (redaktor to uvidí)', '');
+      const note = await gPrompt('Co je potřeba v článku upravit? (redaktor to uvidí)', '');
       if (note === null) return;
-      try { await postJson('/api/newsroom/review', { id: button.dataset.nrReturn, decision: 'return', note }); showToast('Článek vrácen redaktorovi.'); again(); } catch (error) { alert(error.message); }
+      try { await postJson('/api/newsroom/review', { id: button.dataset.nrReturn, decision: 'return', note }); showToast('Článek vrácen redaktorovi.'); again(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-nr-unpublish]', host).forEach((button) => button.onclick = async () => {
-      if (!confirm('Stáhnout článek z webu? Zůstane jako koncept.')) return;
-      try { await postJson('/api/newsroom/unpublish', { id: button.dataset.nrUnpublish }); showToast('Článek stažen z webu.'); again(); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Stáhnout článek z webu? Zůstane jako koncept.')) return;
+      try { await postJson('/api/newsroom/unpublish', { id: button.dataset.nrUnpublish }); showToast('Článek stažen z webu.'); again(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-nr-delete]', host).forEach((button) => button.onclick = async () => {
-      if (!confirm('Smazat článek? Nejde to vrátit.')) return;
-      try { await postJson('/api/newsroom', { id: button.dataset.nrDelete }, 'DELETE'); showToast('Článek smazán.'); again(); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Smazat článek? Nejde to vrátit.')) return;
+      try { await postJson('/api/newsroom', { id: button.dataset.nrDelete }, 'DELETE'); showToast('Článek smazán.'); again(); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -13083,12 +13125,12 @@
       const discordId = $('#nrEditorPick', box).value;
       if (!discordId) return;
       pendingButton.disabled = true;
-      try { await postJson('/api/newsroom/editors', { discordId, add: true }); showToast('Redaktor přidán — role na Discordu přidělena.'); drawNewsEditors(box); } catch (error) { alert(error.message); pendingButton.disabled = false; }
+      try { await postJson('/api/newsroom/editors', { discordId, add: true }); showToast('Redaktor přidán — role na Discordu přidělena.'); drawNewsEditors(box); } catch (error) { gAlert(error.message); pendingButton.disabled = false; }
     };
     $$('[data-nr-editor-remove]', box).forEach((button) => button.onclick = async () => {
-      if (!confirm('Odebrat redaktora? Bot mu vezme roli na Discordu.')) return;
+      if (!await gConfirm('Odebrat redaktora? Bot mu vezme roli na Discordu.')) return;
       button.disabled = true;
-      try { await postJson('/api/newsroom/editors', { discordId: button.dataset.nrEditorRemove, add: false }); showToast('Redaktor odebrán.'); drawNewsEditors(box); } catch (error) { alert(error.message); button.disabled = false; }
+      try { await postJson('/api/newsroom/editors', { discordId: button.dataset.nrEditorRemove, add: false }); showToast('Redaktor odebrán.'); drawNewsEditors(box); } catch (error) { gAlert(error.message); button.disabled = false; }
     });
   }
 
@@ -13113,13 +13155,13 @@
       ${panel?.messageId ? '<p class="bot-group-note log-panel-state">✅ Panel je na Discordu.</p>' : ''}`;
     $('#logPanelSend', body).onclick = async (event) => {
       const pendingButton = event.currentTarget;
-      if (!$('#logPanelChannel', body).value) { alert('Vyber kanál.'); return; }
+      if (!$('#logPanelChannel', body).value) { gAlert('Vyber kanál.'); return; }
       pendingButton.disabled = true;
-      try { await postJson('/api/admin/log-panel', { channelId: $('#logPanelChannel', body).value }); showToast('Panel zápisů je na Discordu.'); renderLogPanelSetting(host); } catch (error) { alert(error.message); pendingButton.disabled = false; }
+      try { await postJson('/api/admin/log-panel', { channelId: $('#logPanelChannel', body).value }); showToast('Panel zápisů je na Discordu.'); renderLogPanelSetting(host); } catch (error) { gAlert(error.message); pendingButton.disabled = false; }
     };
     $('#logPanelDelete', body)?.addEventListener('click', async () => {
-      if (!confirm('Smazat panel zápisů z Discordu?')) return;
-      try { await postJson('/api/admin/log-panel', {}, 'DELETE'); showToast('Panel smazán.'); renderLogPanelSetting(host); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Smazat panel zápisů z Discordu?')) return;
+      try { await postJson('/api/admin/log-panel', {}, 'DELETE'); showToast('Panel smazán.'); renderLogPanelSetting(host); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -13144,13 +13186,13 @@
       ${panel?.messageId ? '<p class="bot-group-note log-panel-state">✅ Tlačítko je na Discordu.</p>' : ''}`;
     $('#emergencyPanelSend', body).onclick = async (event) => {
       const pendingButton = event.currentTarget;
-      if (!$('#emergencyPanelChannel', body).value) { alert('Vyber kanál.'); return; }
+      if (!$('#emergencyPanelChannel', body).value) { gAlert('Vyber kanál.'); return; }
       pendingButton.disabled = true;
-      try { await postJson('/api/admin/emergency-panel', { channelId: $('#emergencyPanelChannel', body).value }); showToast('Tlačítko Emergency je na Discordu.'); renderEmergencyPanelSetting(host); } catch (error) { alert(error.message); pendingButton.disabled = false; }
+      try { await postJson('/api/admin/emergency-panel', { channelId: $('#emergencyPanelChannel', body).value }); showToast('Tlačítko Emergency je na Discordu.'); renderEmergencyPanelSetting(host); } catch (error) { gAlert(error.message); pendingButton.disabled = false; }
     };
     $('#emergencyPanelDelete', body)?.addEventListener('click', async () => {
-      if (!confirm('Smazat zprávu s tlačítkem Emergency z Discordu?')) return;
-      try { await postJson('/api/admin/emergency-panel', {}, 'DELETE'); showToast('Zpráva smazána.'); renderEmergencyPanelSetting(host); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Smazat zprávu s tlačítkem Emergency z Discordu?')) return;
+      try { await postJson('/api/admin/emergency-panel', {}, 'DELETE'); showToast('Zpráva smazána.'); renderEmergencyPanelSetting(host); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -13166,7 +13208,7 @@
           <span><button type="button" class="btn primary small" id="nrRoleSave">Uložit</button></span>
         </div>`;
       $('#nrRoleSave', body).onclick = async () => {
-        try { await postJson('/api/newsroom/settings', { role: $('#nrRoleSelect', body).value }); showToast('Role redaktorů uložena.'); } catch (error) { alert(error.message); }
+        try { await postJson('/api/newsroom/settings', { role: $('#nrRoleSelect', body).value }); showToast('Role redaktorů uložena.'); } catch (error) { gAlert(error.message); }
       };
     } catch (error) {
       body.innerHTML = `<p class="bot-group-note">${escapeHtml(error.message)}</p>`;
@@ -13216,7 +13258,7 @@
             <div class="pw-dept-head"><b>${escapeHtml(d.name)}</b><small>${d.chief ? `Chief: ${escapeHtml(d.chief)}` : 'bez Chiefa'}</small><label class="pw-check"><input type="checkbox" name="visible"${d.visible ? ' checked' : ''}> Ukázat na webu</label></div>
             <input type="text" name="nameCs" maxlength="80" value="${escapeHtml(d.nameCs || '')}" placeholder="Český název na webu (nepovinné), např. Kardiologie">
             <textarea name="summary" maxlength="240" rows="2" placeholder="Krátký popisek na kartu — čím se oddělení zabývá">${escapeHtml(d.summary || '')}</textarea>
-            <div class="pw-save"><button type="submit" class="btn ghost small">Uložit</button><a class="btn ghost small" href="#department/${escapeHtml(d.id)}/public-page">${d.hasDescription ? 'Upravit dlouhý popis' : 'Napsat dlouhý popis'}</a></div>
+            <div class="pw-save"><button type="submit" class="btn primary small">Uložit</button><a class="btn ghost small" href="#department/${escapeHtml(d.id)}/public-page">${d.hasDescription ? 'Upravit dlouhý popis' : 'Napsat dlouhý popis'}</a></div>
           </form>`).join('')}</div>
       </section>`;
     const add = $('#pwLeaderAdd');
@@ -13226,7 +13268,7 @@
       const id = form.dataset.pwLeader;
       form.onsubmit = (event) => { event.preventDefault(); const f = form.elements; postJson('/api/admin/public/leaders', { id, name: f.name.value, title: f.title.value, bio: f.bio.value }).then(() => showToast('Uloženo.')).catch(pwFail); };
       $$('[data-pw-move]', form).forEach((b) => b.onclick = () => postJson('/api/admin/public/leaders', { id, move: Number(b.dataset.pwMove) }).then(pwReload).catch(pwFail));
-      $('[data-pw-remove]', form).onclick = () => { if (confirm('Odebrat z vedení na webu?')) postJson('/api/admin/public/leaders', { id }, 'DELETE').then(pwReload).catch(pwFail); };
+      $('[data-pw-remove]', form).onclick = async () => { if (await gConfirm('Odebrat z vedení na webu?')) postJson('/api/admin/public/leaders', { id }, 'DELETE').then(pwReload).catch(pwFail); };
     });
     $$('[data-pw-dept]', list).forEach((form) => form.onsubmit = (event) => {
       event.preventDefault();
@@ -13306,7 +13348,7 @@
             <span class="pw-creds"></span>
             <select class="pw-cred-add" aria-label="Přidat za jméno — ${escapeHtml(m.name)}"><option value="">+ přidat za jméno…</option>${addOptions}<option value="__own">Jiný (napsat vlastní)…</option></select>
           </div>
-          <button type="submit" class="btn ghost small">Uložit</button>
+          <button type="submit" class="btn primary small">Uložit</button>
           <span class="pw-title-preview"></span>
         </form>`).join('') || '<div class="empty-card">V sestavě nikdo není.</div>'}</div>`;
     const filter = () => {
@@ -13327,10 +13369,10 @@
       };
       draw();
       f.before.onchange = draw;
-      $('.pw-cred-add', form).onchange = (event) => {
+      $('.pw-cred-add', form).onchange = async (event) => {
         let value = event.currentTarget.value;
         event.currentTarget.value = '';
-        if (value === '__own') value = (prompt('Zkratka za jméno (např. CFRN):') || '').replace(/[<>",]/g, '').trim().slice(0, 15);
+        if (value === '__own') value = (await gPrompt('Zkratka za jméno (např. CFRN):') || '').replace(/[<>",]/g, '').trim().slice(0, 15);
         if (!value) return;
         creds = sortCredentials([...creds, value]);
         draw();
@@ -13366,7 +13408,7 @@
     $$('[data-pw-position]', list).forEach((form) => {
       const id = form.dataset.pwPosition;
       form.onsubmit = (event) => { event.preventDefault(); const f = form.elements; postJson('/api/admin/public/positions', { id, title: f.title.value, description: f.description.value, open: f.open.checked }).then(() => showToast('Uloženo.')).catch(pwFail); };
-      $('[data-pw-remove]', form).onclick = () => { if (confirm('Smazat pozici?')) postJson('/api/admin/public/positions', { id }, 'DELETE').then(pwReload).catch(pwFail); };
+      $('[data-pw-remove]', form).onclick = async () => { if (await gConfirm('Smazat pozici?')) postJson('/api/admin/public/positions', { id }, 'DELETE').then(pwReload).catch(pwFail); };
     });
   }
 
@@ -13750,10 +13792,10 @@
       const response = await fetch('/api/admin/roster/resync', { method: 'POST', credentials: 'same-origin' });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to natáhnout.');
-      alert(`Hotovo. Z ${result.totalMembers} členů serveru aktualizováno ${result.updated}, uvolněno ${result.freed}.`);
+      gAlert(`Hotovo. Z ${result.totalMembers} členů serveru aktualizováno ${result.updated}, uvolněno ${result.freed}.`);
       await loadStaffRoster();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se to natáhnout.');
+      gAlert(error.message || 'Nepodařilo se to natáhnout.');
       button.disabled = false;
       button.textContent = original;
     }
@@ -13886,9 +13928,9 @@
         <div class="ct-sheet-wrap ct-preview lt-preview" hidden></div>`}
       ${past.length ? `<details class="lt-history"><summary>Dřívější dotazy (${past.length})</summary><ul>${past.map((letter) => `<li><a href="#letter/${encodeURIComponent(letter.id)}">${escapeHtml(letter.number)}</a> · ${escapeHtml(letterWhen(letter.createdAt))} ${letterChip(letter)}${letter.resolution ? ` <small>${letter.resolution === 'offboarded' ? 'propuštěn/a' : 'ponechán/a'}</small>` : ''}${letter.answerNote ? ` <small>„${escapeHtml(letter.answerNote)}“</small>` : ''}</li>`).join('')}</ul></details>` : ''}`;
     $('[data-letter-withdraw]', panel)?.addEventListener('click', async (event) => {
-      if (!confirm('Stáhnout dopis? Dostane zprávu, že na něj nemusí odpovídat.')) return;
+      if (!await gConfirm('Stáhnout dopis? Dostane zprávu, že na něj nemusí odpovídat.')) return;
       event.currentTarget.disabled = true;
-      try { await postJson('/api/admin/letters/cancel', { id: event.currentTarget.dataset.letterWithdraw }); showToast('Dopis stažen.'); onChange(); } catch (error) { alert(error.message); event.currentTarget.disabled = false; }
+      try { await postJson('/api/admin/letters/cancel', { id: event.currentTarget.dataset.letterWithdraw }); showToast('Dopis stažen.'); onChange(); } catch (error) { gAlert(error.message); event.currentTarget.disabled = false; }
     });
     $('[data-letter-close]', panel).onclick = () => { panel.hidden = true; panel.innerHTML = ''; };
     const payload = () => ({ discordId, salutation: $('[data-letter-salutation]', panel).value, note: $('[data-letter-note]', panel).value });
@@ -13907,15 +13949,15 @@
     });
     $('[data-letter-send]', panel)?.addEventListener('click', async (event) => {
       if (needSalutation()) return;
-      if (!confirm(`Poslat ${info.member.name} dotaz na pokračování? Na odpověď má ${info.deadlineHours / 24} dny, bez odpovědi se to bere jako NE.`)) return;
+      if (!await gConfirm(`Poslat ${info.member.name} dotaz na pokračování? Na odpověď má ${info.deadlineHours / 24} dny, bez odpovědi se to bere jako NE.`)) return;
       const button = event.currentTarget;
       button.disabled = true;
       try {
         const result = await postJson('/api/admin/letters', payload());
         if (result.dm.ok) showToast(`Dopis ${result.number} odeslán.`);
-        else alert(`Dopis ${result.number} je na webu, ale soukromá zpráva na Discord nedošla${result.dm.error ? ` (${result.dm.error})` : ''}. Uvidí ho, až se přihlásí na web — případně mu napiš jinak.`);
+        else gAlert(`Dopis ${result.number} je na webu, ale soukromá zpráva na Discord nedošla${result.dm.error ? ` (${result.dm.error})` : ''}. Uvidí ho, až se přihlásí na web — případně mu napiš jinak.`);
         onChange();
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
   }
 
@@ -13957,7 +13999,7 @@
   async function offboardRosterMember(button) {
     const row = button.closest('.roster-row');
     const name = $('.roster-name b', row)?.textContent || '';
-    if (!confirm(`Opravdu ukončit ${name} u EMS? Přijde o přístup na web i o role na Discordu.`)) return;
+    if (!await gConfirm(`Opravdu ukončit ${name} u EMS? Přijde o přístup na web i o role na Discordu.`)) return;
     button.disabled = true;
     try {
       const result = await postJson('/api/admin/roster/offboard', { discordId: row.dataset.discordId, reason: $('[data-offboard-reason]', row).value.trim() });
@@ -13966,11 +14008,11 @@
         result.discord.access && !result.discord.access.ok ? `Roli pro přístup na tvém Discordu se nepodařilo odebrat: ${result.discord.access.error} Odeber ji ručně.` : '',
         result.discord.notify && !result.discord.notify.ok ? `Na EMS Discordu se nepodařilo dokončit úklid: ${result.discord.notify.error}` : '',
       ].filter(Boolean);
-      if (problems.length) alert(`${result.name} je ukončen/a na webu, ale:\n\n${problems.join('\n\n')}`);
+      if (problems.length) gAlert(`${result.name} je ukončen/a na webu, ale:\n\n${problems.join('\n\n')}`);
       else showToast(`${result.name}: ukončeno — přístup i role odebrány.`);
       await loadStaffRoster();
     } catch (error) {
-      alert(error.message);
+      gAlert(error.message);
       button.disabled = false;
     }
   }
@@ -14100,7 +14142,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to uložit.');
       await loadStaffRoster();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se to uložit.');
+      gAlert(error.message || 'Nepodařilo se to uložit.');
       checkbox.checked = !checkbox.checked;
       checkbox.disabled = false;
     }
@@ -14123,7 +14165,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to odebrat.');
       await loadStaffRoster();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se to odebrat.');
+      gAlert(error.message || 'Nepodařilo se to odebrat.');
       button.disabled = false;
     }
   }
@@ -14135,7 +14177,7 @@
     const departmentId = $('[data-dept-new]', panel).value;
     const chiefCheckbox = $('[data-dept-new-chief]', panel);
     const isChief = chiefCheckbox ? chiefCheckbox.checked : false;
-    if (!departmentId) { alert('Vyber oddělení.'); return; }
+    if (!departmentId) { gAlert('Vyber oddělení.'); return; }
     button.disabled = true;
     try {
       const response = await fetch('/api/admin/roster/department', {
@@ -14148,7 +14190,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se přidat.');
       await loadStaffRoster();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se přidat.');
+      gAlert(error.message || 'Nepodařilo se přidat.');
       button.disabled = false;
     }
   }
@@ -14170,7 +14212,7 @@
       if (member) { member.phone = phone.trim(); }
       renderRosterGroups();
     } catch (error) {
-      alert(error.message || 'Uložení se nepovedlo.');
+      gAlert(error.message || 'Uložení se nepovedlo.');
       button.disabled = false;
     }
   }
@@ -14189,10 +14231,10 @@
     };
     let { response, result } = await send(false);
     if (!response.ok && result.discordFailed) {
-      const proceed = confirm(`Přezdívku na Discordu se nepodařilo změnit:\n${result.error}\n\nUložit změnu jen do tabulky? Přezdívku pak musíš přepsat ručně, jinak ji noční synchronizace vrátí.`);
+      const proceed = await gConfirm(`Přezdívku na Discordu se nepodařilo změnit:\n${result.error}\n\nUložit změnu jen do tabulky? Přezdívku pak musíš přepsat ručně, jinak ji noční synchronizace vrátí.`);
       if (!proceed) return null;
       ({ response, result } = await send(true));
-      if (response.ok && result.ok) alert(`Uloženo jako ${result.callsign}. Nezapomeň přepsat přezdívku na Discordu na „[${result.callsign.split('-')[0]}] ${payload.fullName}“.`);
+      if (response.ok && result.ok) gAlert(`Uloženo jako ${result.callsign}. Nezapomeň přepsat přezdívku na Discordu na „[${result.callsign.split('-')[0]}] ${payload.fullName}“.`);
     }
     if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se to uložit.');
     return result;
@@ -14210,7 +14252,7 @@
       if (!result) { button.disabled = false; return; }
       await loadStaffRoster();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se to opravit.');
+      gAlert(error.message || 'Nepodařilo se to opravit.');
       button.disabled = false;
     }
   }
@@ -14250,7 +14292,7 @@
       const id = row.dataset.departmentId;
       const name = $('[data-df="name"]', row).value.trim();
       const order = Number($('[data-df="order"]', row).value) || 0;
-      if (!name) { alert('Vyplň název oddělení.'); return; }
+      if (!name) { gAlert('Vyplň název oddělení.'); return; }
       button.disabled = true;
       try {
         const response = await fetch('/api/admin/roster/departments', {
@@ -14262,14 +14304,14 @@
         await loadStaffRoster();
         toggleRosterDepartmentsPanel();
       } catch (error) {
-        alert(error.message || 'Uložení se nepovedlo.');
+        gAlert(error.message || 'Uložení se nepovedlo.');
         button.disabled = false;
       }
     });
     $$('[data-department-delete]', panel).forEach((button) => button.onclick = async () => {
       const row = button.closest('.roster-department-row');
       const id = row.dataset.departmentId;
-      if (!confirm('Smazat tohle oddělení? Všem, kdo ho mají přiřazené (včetně případného Chiefa), se přiřazení zruší.')) return;
+      if (!await gConfirm('Smazat tohle oddělení? Všem, kdo ho mají přiřazené (včetně případného Chiefa), se přiřazení zruší.')) return;
       button.disabled = true;
       try {
         const response = await fetch('/api/admin/roster/departments', {
@@ -14281,7 +14323,7 @@
         await loadStaffRoster();
         toggleRosterDepartmentsPanel();
       } catch (error) {
-        alert(error.message || 'Smazání se nepovedlo.');
+        gAlert(error.message || 'Smazání se nepovedlo.');
         button.disabled = false;
       }
     });
@@ -14289,7 +14331,7 @@
       const btn = event.currentTarget;
       const name = $('#rosterDeptNewName').value.trim();
       const order = Number($('#rosterDeptNewOrder').value) || undefined;
-      if (!name) { alert('Vyplň název oddělení.'); return; }
+      if (!name) { gAlert('Vyplň název oddělení.'); return; }
       btn.disabled = true;
       try {
         const response = await fetch('/api/admin/roster/departments', {
@@ -14301,7 +14343,7 @@
         await loadStaffRoster();
         toggleRosterDepartmentsPanel();
       } catch (error) {
-        alert(error.message || 'Přidání se nepovedlo.');
+        gAlert(error.message || 'Přidání se nepovedlo.');
         btn.disabled = false;
       }
     };
@@ -15093,22 +15135,22 @@
       </div>
       <div class="ct-sheet-wrap" id="drecSheet">${detail.html}</div>`;
     fitContractPaper($('#drecSheet'));
-    $('[data-drec-copy]', body)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.publicUrl); showToast('Odkaz zkopírován.'); } catch { prompt('Zkopíruj:', r.publicUrl); } });
+    $('[data-drec-copy]', body)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.publicUrl); showToast('Odkaz zkopírován.'); } catch { await gPrompt('Zkopíruj:', r.publicUrl); } });
     const publish = async (on) => {
-      if (on && !confirm('Zveřejnit záznam odkazem? Kdo odkaz dostane, uvidí celý dokument bez přihlášení. Zveřejnění půjde kdykoli zrušit.')) return;
-      if (!on && !confirm('Zrušit zveřejnění? Odkaz přestane fungovat.')) return;
-      try { await postJson('/api/dept-records/publish', { id: r.id, public: on }); showToast(on ? 'Záznam je zveřejněný.' : 'Odkaz zrušen.'); drecDetail(body, id); } catch (error) { alert(error.message); }
+      if (on && !await gConfirm('Zveřejnit záznam odkazem? Kdo odkaz dostane, uvidí celý dokument bez přihlášení. Zveřejnění půjde kdykoli zrušit.')) return;
+      if (!on && !await gConfirm('Zrušit zveřejnění? Odkaz přestane fungovat.')) return;
+      try { await postJson('/api/dept-records/publish', { id: r.id, public: on }); showToast(on ? 'Záznam je zveřejněný.' : 'Odkaz zrušen.'); drecDetail(body, id); } catch (error) { gAlert(error.message); }
     };
     $('[data-drec-publish]', body)?.addEventListener('click', () => publish(true));
     $('[data-drec-unpublish]', body)?.addEventListener('click', () => publish(false));
     $('[data-drec-cancel]', body)?.addEventListener('click', async () => {
-      const reason = prompt('Proč záznam rušíš? (např. vystaveno omylem)', '');
+      const reason = await gPrompt('Proč záznam rušíš? (např. vystaveno omylem)', '');
       if (reason === null) return;
-      try { await postJson('/api/dept-records/cancel', { id: r.id, reason }); showToast('Záznam zrušen.'); drecDetail(body, id); } catch (error) { alert(error.message); }
+      try { await postJson('/api/dept-records/cancel', { id: r.id, reason }); showToast('Záznam zrušen.'); drecDetail(body, id); } catch (error) { gAlert(error.message); }
     });
     $('[data-drec-delete]', body)?.addEventListener('click', async () => {
-      if (!confirm(`Smazat záznam ${r.number}? Nejde to vzít zpátky.`)) return;
-      try { await postJson('/api/dept-records', { id: r.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = drecHref().slice(1); } catch (error) { alert(error.message); }
+      if (!await gConfirm(`Smazat záznam ${r.number}? Nejde to vzít zpátky.`)) return;
+      try { await postJson('/api/dept-records', { id: r.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = drecHref().slice(1); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -15138,11 +15180,11 @@
       </article>`).join('')}</div>` : '<div class="empty-card">Zatím žádný druh záznamu. Založ první tlačítkem nahoře.</div>'}`;
     $$('[data-drec-archive]', body).forEach((button) => button.onclick = async () => {
       const archived = button.dataset.archived !== 'true';
-      if (archived && !confirm('Archivovat? Nové záznamy toho druhu už nepůjde psát; ty napsané zůstanou.')) return;
+      if (archived && !await gConfirm('Archivovat? Nové záznamy toho druhu už nepůjde psát; ty napsané zůstanou.')) return;
       try { await postJson('/api/dept-records/types/archive', { id: button.dataset.drecArchive, archived }); departmentPageCache.department.recordTypes += archived ? -1 : 1; renderDepartmentSidebar(); renderDepartmentRecordTypes(); } catch (error) { showToast(error.message); }
     });
     $$('[data-drec-type-delete]', body).forEach((button) => button.onclick = async () => {
-      if (!confirm('Smazat druh záznamu? Jde to jen, dokud podle něj nikdo nic nenapsal.')) return;
+      if (!await gConfirm('Smazat druh záznamu? Jde to jen, dokud podle něj nikdo nic nenapsal.')) return;
       try { await postJson('/api/dept-records/types', { id: button.dataset.drecTypeDelete }, 'DELETE'); showToast('Smazáno.'); rerenderDepartment(); } catch (error) { showToast(error.message); }
     });
   }
@@ -15619,7 +15661,7 @@
           await postJson('/api/department/folder', { departmentId: department.id, discordId: person.discordId, id: $('#dfNoteForm').dataset.id || undefined, title: $('#dfNoteTitle').value, content: $('#dfNoteText').value, shared: $('#dfNoteShared').checked });
           showToast('Uloženo.');
           reload();
-        } catch (error) { alert(error.message); $('#dfNoteSave').disabled = false; }
+        } catch (error) { gAlert(error.message); $('#dfNoteSave').disabled = false; }
       };
       host.scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
@@ -15629,7 +15671,7 @@
       $('[data-df-cancel]', host).onclick = () => { host.innerHTML = ''; };
       $('#dfFileSave').onclick = async () => {
         const file = $('#dfFile').files?.[0];
-        if (!file) { alert('Vyber soubor.'); return; }
+        if (!file) { gAlert('Vyber soubor.'); return; }
         $('#dfFileSave').disabled = true;
         try {
           const form = new FormData();
@@ -15643,7 +15685,7 @@
           if (!response.ok || !result.ok) throw new Error(result.error || 'Nahrání se nepovedlo.');
           showToast('Soubor nahrán.');
           reload();
-        } catch (error) { alert(error.message); $('#dfFileSave').disabled = false; }
+        } catch (error) { gAlert(error.message); $('#dfFileSave').disabled = false; }
       };
     };
     $$('[data-df-edit]', body).forEach((button) => button.onclick = () => openNote(items.find((item) => item.id === button.dataset.dfEdit)));
@@ -15653,16 +15695,16 @@
       try {
         await postJson('/api/department/folder', { departmentId: department.id, id: item.id, title: item.title, content: item.content, shared: !item.shared });
         reload();
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
     $$('[data-df-delete]', body).forEach((button) => button.onclick = async () => {
       const item = items.find((entry) => entry.id === button.dataset.dfDelete);
-      if (!confirm(`Smazat „${item.title}“? Nejde to vzít zpátky.`)) return;
+      if (!await gConfirm(`Smazat „${item.title}“? Nejde to vzít zpátky.`)) return;
       try {
         await postJson('/api/department/folder', { departmentId: department.id, id: item.id }, 'DELETE');
         showToast('Smazáno.');
         reload();
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -15812,20 +15854,20 @@
       <div class="dn-list">${data.checks.map(checkHtml).join('') || '<div class="empty-card">Zatím žádná kontrola.</div>'}</div>`;
     $('#daStart')?.addEventListener('click', async (event) => {
       const button = event.currentTarget;
-      if (!confirm(`Vyhlásit kontrolu aktivity pro oddělení ${department.name}?`)) return;
+      if (!await gConfirm(`Vyhlásit kontrolu aktivity pro oddělení ${department.name}?`)) return;
       button.disabled = true;
       try {
         await postJson('/api/department/activity-checks', { departmentId: department.id, days: Number($('#daDays').value), message: $('#daText').value });
         showToast('Kontrola vyhlášena. Členům přišlo upozornění.');
         renderDepartmentActivity();
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
     $$('[data-da-resolve]', body).forEach((select) => select.onchange = async () => {
       if (!select.value) return;
       try {
         await postJson('/api/department/activity-checks/resolve', { departmentId: department.id, checkId: select.dataset.daResolve, discordId: select.dataset.person, resolution: select.value });
         renderDepartmentActivity();
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -15907,7 +15949,7 @@
           await postJson('/api/department/permissions', { departmentId: department.id, id: form.dataset.dpForm || undefined, name: $('.dp-name', form).value, description: $('.dp-desc', form).value, validDays: Number($('.dp-days', form).value) || null, stage: $('.dp-stage', form).value });
           showToast('Oprávnění uloženo.');
           reload();
-        } catch (error) { alert(error.message); button.disabled = false; }
+        } catch (error) { gAlert(error.message); button.disabled = false; }
       };
       $('[data-dp-cancel]', form)?.addEventListener('click', reload);
     };
@@ -15930,14 +15972,14 @@
     });
     $$('[data-dp-delete]', body).forEach((button) => button.onclick = async () => {
       const permission = permissions.find((item) => item.id === button.dataset.dpDelete);
-      if (!confirm(`Smazat oprávnění „${permission.name}“? Všem, kdo ho mají, se odebere.`)) return;
-      try { await postJson('/api/department/permissions', { departmentId: department.id, id: permission.id }, 'DELETE'); showToast('Oprávnění smazáno.'); reload(); } catch (error) { alert(error.message); }
+      if (!await gConfirm(`Smazat oprávnění „${permission.name}“? Všem, kdo ho mají, se odebere.`)) return;
+      try { await postJson('/api/department/permissions', { departmentId: department.id, id: permission.id }, 'DELETE'); showToast('Oprávnění smazáno.'); reload(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-dp-grant]', body).forEach((button) => button.onclick = async () => {
       const select = $(`[data-dp-person="${CSS.escape(button.dataset.dpGrant)}"]`, body);
       if (!select.value) { select.focus(); return; }
       button.disabled = true;
-      try { await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpGrant, discordId: select.value }); showToast('Oprávnění uděleno.'); reload(); } catch (error) { alert(error.message); button.disabled = false; }
+      try { await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpGrant, discordId: select.value }); showToast('Oprávnění uděleno.'); reload(); } catch (error) { gAlert(error.message); button.disabled = false; }
     });
     $$('[data-dp-renew]', body).forEach((button) => button.onclick = async () => {
       button.disabled = true;
@@ -15945,11 +15987,11 @@
         const result = await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpRenew, discordId: button.dataset.person });
         showToast(result.expiresAt ? `Prodlouženo do ${formatEditDate(result.expiresAt)}.` : 'Prodlouženo.');
         reload();
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
     $$('[data-dp-revoke]', body).forEach((button) => button.onclick = async () => {
-      if (!confirm('Odebrat oprávnění?')) return;
-      try { await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpRevoke, discordId: button.dataset.person }, 'DELETE'); showToast('Oprávnění odebráno.'); reload(); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Odebrat oprávnění?')) return;
+      try { await postJson('/api/department/permissions/grant', { departmentId: department.id, permissionId: button.dataset.dpRevoke, discordId: button.dataset.person }, 'DELETE'); showToast('Oprávnění odebráno.'); reload(); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -16456,7 +16498,7 @@
       try { const result = await postJson('/api/department/public-forms/copy', { departmentId: gfState.departmentId, id: form.id }); showToast('Kopie vytvořena — je nezveřejněná.'); location.hash = gfHref(result.id); } catch (error) { showToast(error.message); }
     };
     $('#gfDelete').onclick = async () => {
-      if (!confirm(`Smazat formulář „${form.title}“${data.responses.length ? ` a všech ${data.responses.length} odpovědí` : ''}? Nejde to vrátit.`)) return;
+      if (!await gConfirm(`Smazat formulář „${form.title}“${data.responses.length ? ` a všech ${data.responses.length} odpovědí` : ''}? Nejde to vrátit.`)) return;
       try { clearTimeout(gfTimer); gfState.dirty = false; await postJson('/api/department/public-forms', { departmentId: gfState.departmentId, id: form.id }, 'DELETE'); showToast('Formulář smazán.'); location.hash = gfHref(); } catch (error) { showToast(error.message); }
     };
   }
@@ -16575,7 +16617,7 @@
     gfRecordButtons(selected);
     $('[data-copy-id]', host)?.addEventListener('click', async (event) => {
       const id = event.currentTarget.dataset.copyId;
-      try { await navigator.clipboard.writeText(id); showToast('ID zkopírováno.'); } catch { prompt('Zkopíruj ID:', id); }
+      try { await navigator.clipboard.writeText(id); showToast('ID zkopírováno.'); } catch { await gPrompt('Zkopíruj ID:', id); }
     });
     const search = $('#gfRespSearch', host);
     // filter in place, so a half-written reply on the right isn't lost
@@ -16587,7 +16629,7 @@
       $('#gfRespNone', host).hidden = visible > 0;
     };
     $('#gfMeetingCancel', host)?.addEventListener('click', async () => {
-      if (!confirm('Zrušit nabídnuté termíny? Domluvená schůzka zmizí i z kalendáře.')) return;
+      if (!await gConfirm('Zrušit nabídnuté termíny? Domluvená schůzka zmizí i z kalendáře.')) return;
       try { await postJson('/api/department/public-forms/meeting', { departmentId: gfState.departmentId, id: selected.id, cancel: true }); showToast('Termíny zrušeny.'); await reload(); } catch (error) { showToast(error.message); }
     });
     const reload = async () => {
@@ -16605,7 +16647,7 @@
       } catch (error) { showToast(error.message); }
     };
     if ($('#gfRespDelete', host)) $('#gfRespDelete', host).onclick = async () => {
-      if (!confirm(`Smazat odpověď „${gfRespName(selected)}“?`)) return;
+      if (!await gConfirm(`Smazat odpověď „${gfRespName(selected)}“?`)) return;
       try { await postJson('/api/department/public-forms/response', { departmentId: gfState.departmentId, id: selected.id }, 'DELETE'); gfState.responseId = ''; showToast('Odpověď smazána.'); await reload(); } catch (error) { showToast(error.message); }
     };
   }
@@ -16705,7 +16747,7 @@
     bindDeptVisibility($('#ffEditor'));
     $('#ffSave').onclick = async () => {
       let visibleRanks;
-      try { visibleRanks = readDeptVisibility($('#ffEditor')); } catch (error) { alert(error.message); return; }
+      try { visibleRanks = readDeptVisibility($('#ffEditor')); } catch (error) { gAlert(error.message); return; }
       const payload = $$('.ff-card', list).map((card) => ({
         key: card.dataset.key || undefined, type: $('.ff-type', card).value, label: $('.ff-label', card).value,
         required: $('.ff-req', card).checked, options: $('.ff-opts', card).value.split('\n'),
@@ -16715,11 +16757,11 @@
         await postJson('/api/department/forms', { departmentId: department.id, id: form?.id, title: $('#ffTitle').value, description: $('#ffDesc').value, fields: payload, active: $('#ffActive').checked, visibleRanks });
         showToast('Formulář uložen.');
         location.hash = formsHref().slice(1);
-      } catch (error) { alert(error.message); $('#ffSave').disabled = false; }
+      } catch (error) { gAlert(error.message); $('#ffSave').disabled = false; }
     };
     $('#ffDelete')?.addEventListener('click', async () => {
-      if (!confirm(`Smazat formulář „${form.title}“? Už vyplněné záznamy zůstanou.`)) return;
-      try { await postJson('/api/department/forms', { departmentId: department.id, id: form.id }, 'DELETE'); showToast('Formulář smazán.'); location.hash = formsHref().slice(1); } catch (error) { alert(error.message); }
+      if (!await gConfirm(`Smazat formulář „${form.title}“? Už vyplněné záznamy zůstanou.`)) return;
+      try { await postJson('/api/department/forms', { departmentId: department.id, id: form.id }, 'DELETE'); showToast('Formulář smazán.'); location.hash = formsHref().slice(1); } catch (error) { gAlert(error.message); }
     });
     refresh();
   }
@@ -16803,12 +16845,12 @@
         await postJson('/api/department/form-entries/review', { departmentId: department.id, id: entry.id, status: button.dataset.ffReview, note: $('#ffNote').value });
         showToast(button.dataset.ffReview === 'checked' ? 'Označeno jako zkontrolované.' : 'Vráceno autorovi k opravě.');
         renderDepartmentForms(`entry-${entry.id}`);
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
     $('#ffEdit')?.addEventListener('click', () => drawFormFill(body, null, entry));
     $('#ffEntryDelete')?.addEventListener('click', async () => {
-      if (!confirm('Smazat tento záznam?')) return;
-      try { await postJson('/api/department/form-entries', { departmentId: department.id, id: entry.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = formsHref().slice(1); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Smazat tento záznam?')) return;
+      try { await postJson('/api/department/form-entries', { departmentId: department.id, id: entry.id }, 'DELETE'); showToast('Záznam smazán.'); location.hash = formsHref().slice(1); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -16855,11 +16897,11 @@
         list.insertAdjacentHTML('beforeend', rankRow({ name: '', stage: '' }));
         $('.dr-name', list.lastElementChild).focus();
       };
-      list.addEventListener('click', (event) => {
+      list.addEventListener('click', async (event) => {
         const row = event.target.closest('[data-dr-remove]')?.closest('.dr-row');
         if (!row) return;
         const holders = row.dataset.id ? members.filter((member) => member.rankId === row.dataset.id).length : 0;
-        if (holders && !confirm(`Hodnost má ${czechCount(holders, 'člověk', 'lidé', 'lidí')}. Po uložení o ni přijdou. Pokračovat?`)) return;
+        if (holders && !await gConfirm(`Hodnost má ${czechCount(holders, 'člověk', 'lidé', 'lidí')}. Po uložení o ni přijdou. Pokračovat?`)) return;
         row.remove();
       });
       $('#drSave').onclick = async (event) => {
@@ -16870,7 +16912,7 @@
           await postJson('/api/department/ranks', { departmentId: department.id, ranks: payload });
           showToast('Hodnosti uloženy.');
           rerenderDepartment();
-        } catch (error) { alert(error.message); button.disabled = false; }
+        } catch (error) { gAlert(error.message); button.disabled = false; }
       };
     }
     $$('[data-dr-member]', body).forEach((select) => select.onchange = async () => {
@@ -16881,7 +16923,7 @@
         const result = await postJson('/api/department/rank', { departmentId: department.id, discordId: member.discordId, rankId: select.value || null });
         member.rankId = result.rankId;
         showToast(result.rankId ? `${member.fullName}: ${deptRankName(result.rankId)}` : `${member.fullName}: bez hodnosti`);
-      } catch (error) { alert(error.message); select.value = previous; }
+      } catch (error) { gAlert(error.message); select.value = previous; }
       select.disabled = false;
     });
   }
@@ -16919,13 +16961,13 @@
         await postJson('/api/department/deputies', { departmentId: department.id, discordId, rights });
         showToast('Uloženo.');
         rerenderDepartment();
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     };
     $$('[data-dz]', body).forEach((card) => {
       $('[data-dz-save]', card).onclick = (event) => save(card.dataset.dz, $$('[data-dz-right]:checked', card).map((input) => input.dataset.dzRight), event.currentTarget);
       $('[data-dz-remove]', card).onclick = async () => {
-        if (!confirm('Odvolat zástupce? Přijde o všechna práva zástupce, v oddělení zůstane jako člen.')) return;
-        try { await postJson('/api/department/deputies', { departmentId: department.id, discordId: card.dataset.dz }, 'DELETE'); showToast('Zástupce odvolán.'); rerenderDepartment(); } catch (error) { alert(error.message); }
+        if (!await gConfirm('Odvolat zástupce? Přijde o všechna práva zástupce, v oddělení zůstane jako člen.')) return;
+        try { await postJson('/api/department/deputies', { departmentId: department.id, discordId: card.dataset.dz }, 'DELETE'); showToast('Zástupce odvolán.'); rerenderDepartment(); } catch (error) { gAlert(error.message); }
       };
     });
     $('#dzAdd')?.addEventListener('click', (event) => {
@@ -17004,7 +17046,7 @@
         let visibleRanks;
         try { visibleRanks = readDeptVisibility($('#dnForm')); } catch (err) { error.textContent = err.message; error.hidden = false; return; }
         const audience = visibleRanks ? `členům s hodností ${visibleRanks.map(deptRankName).join(', ')}` : `všem členům oddělení ${department.name}`;
-        if (!confirm(`Poslat ${requireAck ? 'povinné ' : ''}oznámení ${audience}?`)) return;
+        if (!await gConfirm(`Poslat ${requireAck ? 'povinné ' : ''}oznámení ${audience}?`)) return;
         $('#dnSend').disabled = true;
         try {
           await postJson('/api/department/announcements', { departmentId: department.id, message: $('#dnText').value, requireAck, days: Number($('#dnDays').value), visibleRanks });
@@ -17021,11 +17063,11 @@
         // a handler returns false when the person cancels its confirm()
         if (await handler(button) === false) { button.disabled = false; return; }
         reload();
-      } catch (err) { alert(err.message); button.disabled = false; }
+      } catch (err) { gAlert(err.message); button.disabled = false; }
     });
     act('[data-dn-remind]', async (button) => { const result = await postJson('/api/department/announcements/remind', { departmentId: department.id, id: button.dataset.dnRemind }); showToast(result.reminded ? `Připomenuto ${czechCount(result.reminded, 'člověku', 'lidem', 'lidem')}.` : 'Všichni už potvrdili.'); });
-    act('[data-dn-close]', async (button) => { if (!confirm('Uzavřít oznámení? Členové ho už neuvidí a nebudou ho muset potvrzovat.')) return false; await postJson('/api/department/announcements/close', { departmentId: department.id, id: button.dataset.dnClose }); });
-    act('[data-dn-delete]', async (button) => { if (!confirm('Smazat oznámení i s potvrzeními?')) return false; await postJson('/api/department/announcements', { departmentId: department.id, id: button.dataset.dnDelete }, 'DELETE'); });
+    act('[data-dn-close]', async (button) => { if (!await gConfirm('Uzavřít oznámení? Členové ho už neuvidí a nebudou ho muset potvrzovat.')) return false; await postJson('/api/department/announcements/close', { departmentId: department.id, id: button.dataset.dnClose }); });
+    act('[data-dn-delete]', async (button) => { if (!await gConfirm('Smazat oznámení i s potvrzeními?')) return false; await postJson('/api/department/announcements', { departmentId: department.id, id: button.dataset.dnDelete }, 'DELETE'); });
     act('[data-dn-ack]', async (button) => { await postJson('/api/announcements/ack', { id: button.dataset.dnAck }); showToast('Potvrzeno.'); loadPendingAcks(); });
   }
 
@@ -17237,7 +17279,7 @@
       const member = members.find((item) => item.discordId === button.closest('[data-dc-member]').dataset.dcMember);
       const taskId = button.dataset.dcTask;
       const wasDone = Boolean(member.done[taskId]);
-      if (wasDone && !confirm('Zrušit splnění tohoto úkolu?')) return;
+      if (wasDone && !await gConfirm('Zrušit splnění tohoto úkolu?')) return;
       button.disabled = true;
       try {
         const result = await postJson('/api/department/checklist/progress', { departmentId: departmentPageCache.department.id, discordId: member.discordId, taskId, done: !wasDone });
@@ -17251,7 +17293,7 @@
         if (result.allDone) showToast(`${member.fullName} má splněné všechny úkoly 🎉${gained.length ? ` Získal/a: ${gained.join(', ')}` : ''}`);
         else if (gained.length) showToast(`Fáze splněna — ${member.fullName} získal/a: ${gained.join(', ')}`);
         drawDepartmentProgressMembers(body);
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
   }
 
@@ -17331,14 +17373,14 @@
       form.dataset.dirty = '1';
       refresh();
     });
-    list.addEventListener('click', (event) => {
+    list.addEventListener('click', async (event) => {
       const card = event.target.closest('.dc-edit-card');
       if (!card) return;
       if (event.target.closest('[data-dc-up]') && card.previousElementSibling) list.insertBefore(card, card.previousElementSibling);
       else if (event.target.closest('[data-dc-down]') && card.nextElementSibling) list.insertBefore(card.nextElementSibling, card);
       else if (event.target.closest('[data-dc-remove]')) {
         const saved = Boolean(card.dataset.id);
-        if (saved && !confirm('Smazat úkol? Zmizí i jeho splnění u všech členů. Smaže se hned (spolu s ostatními úpravami v seznamu).')) return;
+        if (saved && !await gConfirm('Smazat úkol? Zmizí i jeho splnění u všech členů. Smaže se hned (spolu s ostatními úpravami v seznamu).')) return;
         card.remove();
         form.dataset.dirty = '1';
         refresh();
@@ -17453,25 +17495,25 @@
       }).join('')}</div>` : '<div class="empty-card">Oddělení zatím nemá žádné otázky. Začni novou sekcí — třeba „Sterilita a sál“ nebo „Anestezie“.</div>'}`;
     const reload = () => renderDepartmentTests('questions');
     $('#dqNew').onclick = async () => {
-      const title = prompt('Název nové sekce otázek:');
+      const title = await gPrompt('Název nové sekce otázek:');
       if (!title?.trim()) return;
       try {
         const result = await postJson('/api/department/question-sections', { departmentId, title });
         deptTests.sections.push(result.section);
         openDepartmentQuestionEditor(host, result.section, true);
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     };
     $$('[data-dq-edit]', host).forEach((button) => button.onclick = () => openDepartmentQuestionEditor(host, sections.find((item) => item.id === button.dataset.dqEdit)));
     $$('[data-dq-rename]', host).forEach((button) => button.onclick = async () => {
       const section = sections.find((item) => item.id === button.dataset.dqRename);
-      const title = prompt('Nový název sekce:', section.title);
+      const title = await gPrompt('Nový název sekce:', section.title);
       if (!title?.trim() || title === section.title) return;
-      try { await postJson('/api/department/question-sections', { departmentId, id: section.id, title }); reload(); } catch (error) { alert(error.message); }
+      try { await postJson('/api/department/question-sections', { departmentId, id: section.id, title }); reload(); } catch (error) { gAlert(error.message); }
     });
     $$('[data-dq-delete]', host).forEach((button) => button.onclick = async () => {
       const section = sections.find((item) => item.id === button.dataset.dqDelete);
-      if (!confirm(`Smazat sekci „${section.title}“ i s otázkami? Už napsané testy zůstanou.`)) return;
-      try { await postJson('/api/department/question-sections', { departmentId, id: section.id }, 'DELETE'); showToast('Sekce smazána.'); reload(); } catch (error) { alert(error.message); }
+      if (!await gConfirm(`Smazat sekci „${section.title}“ i s otázkami? Už napsané testy zůstanou.`)) return;
+      try { await postJson('/api/department/question-sections', { departmentId, id: section.id }, 'DELETE'); showToast('Sekce smazána.'); reload(); } catch (error) { gAlert(error.message); }
     });
   }
 
@@ -17538,12 +17580,12 @@
       const sectionIds = $$('[name="dtSection"]:checked', form).map((input) => input.value);
       const count = Number($('#dtCount').value) || 10;
       if (!discordIds.length || !sectionIds.length) { error.textContent = 'Vyber lidi i aspoň jednu sekci otázek.'; error.hidden = false; return; }
-      if (!confirm(`Zadat test o ${czechCount(count, 'otázce', 'otázkách', 'otázkách')} ${czechCount(discordIds.length, 'člověku', 'lidem', 'lidem')}? Během psaní se jim zbytek webu zamkne.`)) return;
+      if (!await gConfirm(`Zadat test o ${czechCount(count, 'otázce', 'otázkách', 'otázkách')} ${czechCount(discordIds.length, 'člověku', 'lidem', 'lidem')}? Během psaní se jim zbytek webu zamkne.`)) return;
       $('#dtSend').disabled = true;
       try {
         const result = await postJson('/api/department/tests', { departmentId: department.id, discordIds, sectionIds, count });
         showToast(result.assigned.length ? `Test zadán: ${result.assigned.length}×` : 'Nikomu nezadáno.');
-        if (result.skipped.length) alert(`Tito lidé už mají rozepsaný jiný test, nový dostanou až po něm:\n${result.skipped.join('\n')}`);
+        if (result.skipped.length) gAlert(`Tito lidé už mají rozepsaný jiný test, nový dostanou až po něm:\n${result.skipped.join('\n')}`);
         location.hash = departmentHref('tests').slice(1);
       } catch (err) { error.textContent = err.message; error.hidden = false; $('#dtSend').disabled = false; }
     };
@@ -17625,7 +17667,7 @@
     const file = input.files && input.files[0];
     if (!file) return;
     const sectionId = input.dataset.deptAttachmentUpload;
-    if (file.size > 20 * 1024 * 1024) { alert('Soubor je moc velký (max 20 MB).'); input.value = ''; return; }
+    if (file.size > 20 * 1024 * 1024) { gAlert('Soubor je moc velký (max 20 MB).'); input.value = ''; return; }
     const formData = new FormData();
     formData.append('departmentId', departmentPageCache.id);
     formData.append('sectionId', sectionId);
@@ -17641,14 +17683,14 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nahrání se nepovedlo.');
       await rerenderDepartment();
     } catch (error) {
-      alert(error.message || 'Nahrání se nepovedlo.');
+      gAlert(error.message || 'Nahrání se nepovedlo.');
       input.disabled = false;
       input.value = '';
     }
   }
 
   async function deleteDepartmentAttachmentFor(id) {
-    if (!confirm('Smazat tuhle přílohu? Nejde to vzít zpátky.')) return;
+    if (!await gConfirm('Smazat tuhle přílohu? Nejde to vzít zpátky.')) return;
     try {
       const response = await fetch('/api/department/sections/attachments', {
         method: 'DELETE',
@@ -17660,7 +17702,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
       await rerenderDepartment();
     } catch (error) {
-      alert(error.message || 'Smazání se nepovedlo.');
+      gAlert(error.message || 'Smazání se nepovedlo.');
     }
   }
 
@@ -17768,9 +17810,9 @@
         setBusy(false);
       }
     };
-    $('[data-ce="cancel"]', editor).onclick = () => {
+    $('[data-ce="cancel"]', editor).onclick = async () => {
       const dirty = node ? (titleInput.value.trim() !== node.title || textarea.value.trim() !== (node.content || '').trim()) : (titleInput.value.trim() || textarea.value.trim());
-      if (dirty && !confirm('Zahodit neuložené změny?')) return;
+      if (dirty && !await gConfirm('Zahodit neuložené změny?')) return;
       close();
     };
     $('[data-ce="preview"]', editor).onclick = () => {
@@ -17784,7 +17826,7 @@
     const question = node.parentId
       ? `Smazat stránku „${node.title}“ i s jejími přílohami? Nejde to vzít zpátky.`
       : `Smazat sekci „${node.title}“${pageCount ? ` včetně ${czechCount(pageCount, 'stránky', 'stránek', 'stránek')} a jejich příloh` : ''}? Nejde to vzít zpátky.`;
-    if (!confirm(question)) return;
+    if (!await gConfirm(question)) return;
     try {
       const response = await fetch('/api/department/sections', {
         method: 'DELETE',
@@ -17796,7 +17838,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
       location.hash = departmentHref(node.parentId || null);
     } catch (error) {
-      alert(error.message || 'Smazání se nepovedlo.');
+      gAlert(error.message || 'Smazání se nepovedlo.');
     }
   }
 
@@ -17940,11 +17982,11 @@
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Logo se nepodařilo nahrát.');
         department.logoUrl = result.logoUrl; refreshLogo(); showToast('Logo uloženo.');
-      } catch (error) { alert(error.message); }
+      } catch (error) { gAlert(error.message); }
     };
     $('#dsLogoRemove').onclick = async () => {
-      if (!confirm('Odebrat logo? Místo něj se zase ukážou počáteční písmena.')) return;
-      try { await postJson('/api/department/logo', { departmentId: id }, 'DELETE'); department.logoUrl = ''; refreshLogo(); showToast('Logo odebráno.'); } catch (error) { alert(error.message); }
+      if (!await gConfirm('Odebrat logo? Místo něj se zase ukážou počáteční písmena.')) return;
+      try { await postJson('/api/department/logo', { departmentId: id }, 'DELETE'); department.logoUrl = ''; refreshLogo(); showToast('Logo odebráno.'); } catch (error) { gAlert(error.message); }
     };
     $('#dsReset').onclick = () => { Object.assign(d, JSON.parse(JSON.stringify(initial))); $('#dsAnnouncement').value = d.announcement; $$('[data-feature]').forEach((x) => { x.checked = d[x.dataset.feature]; }); drawBlocks(); changed(); };
     $('#dsSaveBtn').onclick = async () => {
@@ -17958,7 +18000,7 @@
         });
         if (result.ranksEnabled && !department.ranksEnabled) showToast('Hodnosti zapnuté — vytvoříš je v menu „Hodnosti“.'); else showToast('Přehled uložen.');
         await rerenderDepartment();
-      } catch (error) { alert(error.message); $('#dsSaveBtn').disabled = false; }
+      } catch (error) { gAlert(error.message); $('#dsSaveBtn').disabled = false; }
     };
     enhanceMarkdownEditor(box, '#dsAnnouncement', { compact: true });
     d.announcement = $('#dsAnnouncement').value; // a draft restored by the editor counts as a change
@@ -18120,8 +18162,8 @@
         setBusy(false);
       }
     };
-    $('[data-ce="cancel"]', editor).onclick = () => {
-      if ((titleInput.value.trim() || textarea.value.trim()) && !confirm('Zahodit neuložené oznámení?')) return;
+    $('[data-ce="cancel"]', editor).onclick = async () => {
+      if ((titleInput.value.trim() || textarea.value.trim()) && !await gConfirm('Zahodit neuložené oznámení?')) return;
       close();
     };
     $('[data-ce="preview"]', editor).onclick = () => {
@@ -18157,7 +18199,7 @@
     $('[data-apply-cancel]', form).onclick = () => { host.innerHTML = ''; };
     form.onsubmit = (event) => {
       event.preventDefault();
-      if (textarea.value.trim().length < 20) { alert('Napiš do přihlášky aspoň pár vět.'); return; }
+      if (textarea.value.trim().length < 20) { gAlert('Napiš do přihlášky aspoň pár vět.'); return; }
       submitAccreditationRequest(button, textarea.value.trim(), $('[type="submit"]', form));
     };
   }
@@ -18167,8 +18209,8 @@
     const postingId = button.dataset.boardPosting;
     const posting = departmentBoardCache?.postings.find((item) => item.id === postingId);
     if (posting?.applicationRequired && message === null) { openApplicationForm(button, posting); return; }
-    if (message === null && !confirm('Odeslat žádost o akreditaci na tohle oddělení?')) return;
-    if (message !== null && !confirm('Odeslat přihlášku? Uvidí ji Chief oddělení a vedení.')) return;
+    if (message === null && !await gConfirm('Odeslat žádost o akreditaci na tohle oddělení?')) return;
+    if (message !== null && !await gConfirm('Odeslat přihlášku? Uvidí ji Chief oddělení a vedení.')) return;
     const busy = submitButton || button;
     busy.disabled = true;
     try {
@@ -18182,13 +18224,13 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se odeslat žádost.');
       await renderDepartmentBoard();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se odeslat žádost.');
+      gAlert(error.message || 'Nepodařilo se odeslat žádost.');
       busy.disabled = false;
     }
   }
 
   async function deleteDepartmentPostingFor(id) {
-    if (!confirm('Smazat tohle oznámení? Nejde to vzít zpátky.')) return;
+    if (!await gConfirm('Smazat tohle oznámení? Nejde to vzít zpátky.')) return;
     try {
       const response = await fetch('/api/department-board/postings', {
         method: 'DELETE',
@@ -18200,14 +18242,14 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání se nepovedlo.');
       await renderDepartmentBoard();
     } catch (error) {
-      alert(error.message || 'Smazání se nepovedlo.');
+      gAlert(error.message || 'Smazání se nepovedlo.');
     }
   }
 
   async function decideAccreditationRequest(button) {
     const id = button.dataset.boardDecide;
     const approve = button.dataset.approve === '1';
-    if (!confirm(approve ? 'Schválit žádost a přidat člověka do oddělení?' : 'Zamítnout žádost?')) return;
+    if (!await gConfirm(approve ? 'Schválit žádost a přidat člověka do oddělení?' : 'Zamítnout žádost?')) return;
     button.disabled = true;
     try {
       const response = await fetch('/api/department-board/requests/decide', {
@@ -18220,7 +18262,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se vyřídit žádost.');
       await renderDepartmentBoard();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se vyřídit žádost.');
+      gAlert(error.message || 'Nepodařilo se vyřídit žádost.');
       button.disabled = false;
     }
   }
@@ -18251,7 +18293,7 @@
       const fullName = $('#rosterNewName').value.trim();
       const tag = $('#rosterNewTag').value;
       const number = Number($('#rosterNewNumber').value) || undefined;
-      if (!discordId || !fullName) { alert('Vyplň Discord ID i jméno.'); return; }
+      if (!discordId || !fullName) { gAlert('Vyplň Discord ID i jméno.'); return; }
       btn.disabled = true;
       try {
         const result = await postRosterOverride({ discordId, fullName, tag, number });
@@ -18259,7 +18301,7 @@
         panel.innerHTML = '';
         await loadStaffRoster();
       } catch (error) {
-        alert(error.message || 'Nepodařilo se přidat.');
+        gAlert(error.message || 'Nepodařilo se přidat.');
         btn.disabled = false;
       }
     };
@@ -18303,7 +18345,7 @@
       const name = $('[data-pf="name"]', row).value.trim();
       const tag = $('[data-pf="tag"]', row).value.trim();
       const order = Number($('[data-pf="order"]', row).value) || 0;
-      if (!name || !tag) { alert('Vyplň název i volačku.'); return; }
+      if (!name || !tag) { gAlert('Vyplň název i volačku.'); return; }
       button.disabled = true;
       try {
         const response = await fetch('/api/admin/roster/positions', {
@@ -18315,14 +18357,14 @@
         await loadStaffRoster();
         toggleRosterManagePanel();
       } catch (error) {
-        alert(error.message || 'Uložení se nepovedlo.');
+        gAlert(error.message || 'Uložení se nepovedlo.');
         button.disabled = false;
       }
     });
     $$('[data-position-delete]', panel).forEach((button) => button.onclick = async () => {
       const row = button.closest('.roster-position-row');
       const id = row.dataset.positionId;
-      if (!confirm('Smazat tuhle hodnost? Lidé, kteří ji už mají, v seznamu zůstanou, ale zmizí z filtru, dokud hodnost znovu nepřidáš.')) return;
+      if (!await gConfirm('Smazat tuhle hodnost? Lidé, kteří ji už mají, v seznamu zůstanou, ale zmizí z filtru, dokud hodnost znovu nepřidáš.')) return;
       button.disabled = true;
       try {
         const response = await fetch('/api/admin/roster/positions', {
@@ -18334,7 +18376,7 @@
         await loadStaffRoster();
         toggleRosterManagePanel();
       } catch (error) {
-        alert(error.message || 'Smazání se nepovedlo.');
+        gAlert(error.message || 'Smazání se nepovedlo.');
         button.disabled = false;
       }
     });
@@ -18343,7 +18385,7 @@
       const name = $('#rosterPosNewName').value.trim();
       const tag = $('#rosterPosNewTag').value.trim();
       const order = Number($('#rosterPosNewOrder').value) || undefined;
-      if (!name || !tag) { alert('Vyplň název i volačku.'); return; }
+      if (!name || !tag) { gAlert('Vyplň název i volačku.'); return; }
       btn.disabled = true;
       try {
         const response = await fetch('/api/admin/roster/positions', {
@@ -18355,7 +18397,7 @@
         await loadStaffRoster();
         toggleRosterManagePanel();
       } catch (error) {
-        alert(error.message || 'Přidání se nepovedlo.');
+        gAlert(error.message || 'Přidání se nepovedlo.');
         btn.disabled = false;
       }
     };
@@ -18586,7 +18628,7 @@
         ? { options: pollOptionValues().map((value) => value.trim()).filter(Boolean), anonymous: $('#announcementPollAnonymous').checked }
         : null;
       if (poll && new Set(poll.options).size < 2) { $('#announcementMsg').textContent = 'Hlasování potřebuje aspoň 2 různé možnosti.'; return; }
-      if (!confirm(requireAck ? 'Zveřejnit povinné oznámení? Každému, pro koho je, bude svítit pruh, dokud ho nepotvrdí.' : `Poslat tohle oznámení všem do zvonečku (do ${expiresAt.toLocaleString('cs')})?`)) return;
+      if (!await gConfirm(requireAck ? 'Zveřejnit povinné oznámení? Každému, pro koho je, bude svítit pruh, dokud ho nepotvrdí.' : `Poslat tohle oznámení všem do zvonečku (do ${expiresAt.toLocaleString('cs')})?`)) return;
       const btn = $('#announcementPublishBtn');
       btn.disabled = true;
       btn.textContent = 'Zveřejňuji…';
@@ -18667,13 +18709,13 @@
         </div>`)).join('') : '<p class="announce-none">Teď žádné oznámení neplatí.</p>';
       $$('[data-announcement-end]', currentWrap).forEach((button) => button.onclick = () => endAnnouncementNow(button.dataset.announcementEnd, Boolean(active.find((entry) => entry.id === button.dataset.announcementEnd)?.poll)));
       $$('[data-poll-close]', currentWrap).forEach((button) => button.onclick = async () => {
-        if (!confirm('Ukončit hlasování? Oznámení zůstane, ale hlasovat už nepůjde. Na Discordu se místo tlačítek ukáže výsledek.')) return;
+        if (!await gConfirm('Ukončit hlasování? Oznámení zůstane, ale hlasovat už nepůjde. Na Discordu se místo tlačítek ukáže výsledek.')) return;
         try {
           await postJson('/api/admin/announcements/poll-close', { id: button.dataset.pollClose });
           showToast('Hlasování ukončeno.');
           loadAnnouncementsAdminData();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       });
       $$('[data-announcement-remind]', currentWrap).forEach((button) => button.onclick = async () => {
@@ -18682,18 +18724,18 @@
           const done = await postJson('/api/admin/announcements/remind', { id: button.dataset.announcementRemind });
           showToast(`Připomenuto ${czechCount(done.reminded, 'člověku', 'lidem', 'lidem')}.`);
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
           button.disabled = false;
         }
       });
       $$('[data-announcement-close]', currentWrap).forEach((button) => button.onclick = async () => {
-        if (!confirm('Uzavřít povinné oznámení? Kdo ho ještě nepotvrdil, tomu pruh zmizí.')) return;
+        if (!await gConfirm('Uzavřít povinné oznámení? Kdo ho ještě nepotvrdil, tomu pruh zmizí.')) return;
         try {
           await postJson('/api/admin/announcements/close', { id: button.dataset.announcementClose });
           showToast('Oznámení uzavřeno.');
           loadAnnouncementsAdminData();
         } catch (error) {
-          alert(error.message);
+          gAlert(error.message);
         }
       });
 
@@ -18716,7 +18758,7 @@
   }
 
   async function endAnnouncementNow(id, hasPoll = false) {
-    if (!confirm(hasPoll ? 'Ukončit tohle oznámení hned teď? Zmizí všem ze zvonečku a hlasování skončí — výsledek zůstane v historii.' : 'Ukončit tohle oznámení hned teď? Zmizí všem ze zvonečku.')) return;
+    if (!await gConfirm(hasPoll ? 'Ukončit tohle oznámení hned teď? Zmizí všem ze zvonečku a hlasování skončí — výsledek zůstane v historii.' : 'Ukončit tohle oznámení hned teď? Zmizí všem ze zvonečku.')) return;
     try {
       const response = await fetch('/api/admin/announcements', {
         method: 'DELETE',
@@ -18729,7 +18771,7 @@
       loadAnnouncementsAdminData();
       loadNotifications();
     } catch (error) {
-      alert(error.message || 'Ukončení selhalo.');
+      gAlert(error.message || 'Ukončení selhalo.');
     }
   }
 
@@ -18778,25 +18820,25 @@
       if (kind === 'letter') {
         const offboard = button.dataset.approval === 'offboard';
         const who = button.closest('.approval-row')?.querySelector('.approval-what b')?.textContent.split(' · ')[0] || 'zaměstnance';
-        if (!confirm(offboard ? `Propustit ${who}? Přijde o přístup na web i o role na Discordu.` : `Ponechat ${who} v EMS? Dotaz se uzavře bez propuštění.`)) return;
+        if (!await gConfirm(offboard ? `Propustit ${who}? Přijde o přístup na web i o role na Discordu.` : `Ponechat ${who} v EMS? Dotaz se uzavře bez propuštění.`)) return;
         button.disabled = true;
         try {
           const result = await postJson('/api/admin/letters/resolve', { id, resolution: offboard ? 'offboard' : 'keep' });
           const problems = [result.discord?.access && !result.discord.access.ok ? `Roli pro přístup se nepodařilo odebrat: ${result.discord.access.error}` : '', result.discord?.notify && !result.discord.notify.ok ? `Na EMS Discordu se nepodařilo dokončit úklid: ${result.discord.notify.error}` : ''].filter(Boolean);
-          if (problems.length) alert(`${result.name} je ukončen/a na webu, ale:\n\n${problems.join('\n\n')}`);
+          if (problems.length) gAlert(`${result.name} je ukončen/a na webu, ale:\n\n${problems.join('\n\n')}`);
           else showToast(offboard ? `${result.name}: propuštěn/a.` : `${result.name}: ponechán/a.`);
           button.closest('.approval-row')?.classList.add('done');
           navBadgesCache = null;
           setTimeout(() => { renderApprovals(); loadNavBadges(); }, 350);
-        } catch (error) { alert(error.message); button.disabled = false; }
+        } catch (error) { gAlert(error.message); button.disabled = false; }
         return;
       }
       const reject = button.dataset.approval === 'reject';
       let note = '';
       if (reject && kind !== 'accreditation') {
-        note = prompt(kind === 'cost' ? 'Proč náklad neschvaluješ? (zaměstnanec to uvidí)' : kind === 'commendation' ? 'Proč pochvalu neschvaluješ? (uvidí to chief, který ji navrhl)' : 'Důvod zamítnutí (uvidí ho zaměstnanec):', '');
+        note = await gPrompt(kind === 'cost' ? 'Proč náklad neschvaluješ? (zaměstnanec to uvidí)' : kind === 'commendation' ? 'Proč pochvalu neschvaluješ? (uvidí to chief, který ji navrhl)' : 'Důvod zamítnutí (uvidí ho zaměstnanec):', '');
         if (note === null) return;
-        if (kind === 'cost' && !note.trim()) { alert('U zamítnutého nákladu napiš důvod.'); return; }
+        if (kind === 'cost' && !note.trim()) { gAlert('U zamítnutého nákladu napiš důvod.'); return; }
       }
       button.disabled = true;
       try {
@@ -18810,7 +18852,7 @@
         showToast(reject ? 'Zamítnuto.' : kind === 'leave' ? 'Omluvenka přijata.' : 'Schváleno.');
         navBadgesCache = null;
         setTimeout(() => { renderApprovals(); loadNavBadges(); }, 350);
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
   }
 
@@ -19547,7 +19589,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     const scenarioMode = $('#bulkTestTypeToggle').dataset.mode === 'scenario';
     const scenarioId = scenarioMode ? $('#bulkTestScenarioSelect').value : null;
     if (scenarioMode && !scenarioId) return;
-    if (!confirm(`Zadat test (${czechCount(bulkAssignUsers.length, 'člověk', 'lidé', 'lidí')})? Každý se přepne do testovacího režimu.`)) return;
+    if (!await gConfirm(`Zadat test (${czechCount(bulkAssignUsers.length, 'člověk', 'lidé', 'lidí')})? Každý se přepne do testovacího režimu.`)) return;
 
     const btn = $('#bulkAssignBtn');
     btn.disabled = true;
@@ -19658,7 +19700,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     const row = button.closest('.admin-row');
     const discordId = row.dataset.discordId;
     const isCurrentlyChampion = row.dataset.isTestChampion === '1';
-    if (!isCurrentlyChampion && !confirm('Nastavit tohoto uživatele jako testovacího šampiona sezóny? Odebere se tím titul komukoli, kdo ho měl teď.')) return;
+    if (!isCurrentlyChampion && !await gConfirm('Nastavit tohoto uživatele jako testovacího šampiona sezóny? Odebere se tím titul komukoli, kdo ho měl teď.')) return;
     button.disabled = true;
     try {
       const response = await fetch('/api/admin/test-champion', {
@@ -19672,13 +19714,13 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       loadAdminUsers();
       loadTestChampionBanner();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se to nastavit.');
+      gAlert(error.message || 'Nepodařilo se to nastavit.');
       button.disabled = false;
     }
   }
 
   async function resetAllStreaks(button) {
-    if (!confirm('Opravdu vynulovat aktuální sérii u otázky dne úplně všem čtenářům? Nejdelší dosažené série, odznaky a historie odpovědí zůstanou zachovány — smaže se jen živá série, takže zlatý titul zůstane dočasně neobsazený.')) return;
+    if (!await gConfirm('Opravdu vynulovat aktuální sérii u otázky dne úplně všem čtenářům? Nejdelší dosažené série, odznaky a historie odpovědí zůstanou zachovány — smaže se jen živá série, takže zlatý titul zůstane dočasně neobsazený.')) return;
     button.disabled = true;
     const originalText = button.textContent;
     button.textContent = 'Nuluji…';
@@ -19689,14 +19731,14 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       loadAdminUsers();
       loadChampionBanner();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se to vynulovat.');
+      gAlert(error.message || 'Nepodařilo se to vynulovat.');
       button.disabled = false;
       button.textContent = originalText;
     }
   }
 
   async function deleteAdminUser(discordId, button) {
-    if (!confirm('Opravdu trvale smazat poznámky a oblíbené tohoto uživatele?')) return;
+    if (!await gConfirm('Opravdu trvale smazat poznámky a oblíbené tohoto uživatele?')) return;
     button.disabled = true;
     button.textContent = 'Mažu…';
     try {
@@ -19710,7 +19752,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání selhalo.');
       await loadAdminUsers();
     } catch (error) {
-      alert(error.message || 'Smazání selhalo.');
+      gAlert(error.message || 'Smazání selhalo.');
       button.disabled = false;
       button.textContent = 'Smazat data';
     }
@@ -19878,7 +19920,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     const scenarioId = scenarioMode ? $('#testScenarioSelect').value : null;
     if (scenarioMode && !scenarioId) return;
     const scenarioNote = scenarioMode ? ' a modelovou situaci' : '';
-    if (!confirm(`Zadat test uživateli ${userName}${scenarioNote}? Přepne se do testovacího režimu a nebude moct procházet materiály, dokud test neodešle.`)) return;
+    if (!await gConfirm(`Zadat test uživateli ${userName}${scenarioNote}? Přepne se do testovacího režimu a nebude moct procházet materiály, dokud test neodešle.`)) return;
 
     const btn = $('#readListAssignBtn');
     btn.disabled = true;
@@ -19949,7 +19991,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
   }
 
   async function bulkResolveReports(ids) {
-    if (!confirm(`Označit ${ids.length} hlášení jako vyřešené?`)) return;
+    if (!await gConfirm(`Označit ${ids.length} hlášení jako vyřešené?`)) return;
     try {
       const response = await fetch('/api/admin/reports/bulk', {
         method: 'POST',
@@ -19961,7 +20003,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       if (!response.ok || !result.ok) throw new Error(result.error || 'Hromadná úprava selhala.');
       loadAdminReports();
     } catch (error) {
-      alert(error.message || 'Hromadná úprava selhala.');
+      gAlert(error.message || 'Hromadná úprava selhala.');
     }
   }
 
@@ -19976,7 +20018,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       fillTicketDialog();
       $('#ticketDialog').showModal();
     } catch (error) {
-      alert(error.message || 'Nepodařilo se načíst hlášení.');
+      gAlert(error.message || 'Nepodařilo se načíst hlášení.');
     }
   }
 
@@ -19995,7 +20037,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
 
   async function deleteCurrentTicket() {
     if (!currentTicket) return;
-    if (!confirm('Opravdu trvale smazat toto hlášení?')) return;
+    if (!await gConfirm('Opravdu trvale smazat toto hlášení?')) return;
     try {
       const response = await fetch('/api/admin/reports', {
         method: 'DELETE',
@@ -20009,7 +20051,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       currentTicket = null;
       if (state.adminTab === 'reports') loadAdminReports();
     } catch (error) {
-      alert(error.message || 'Smazání hlášení selhalo.');
+      gAlert(error.message || 'Smazání hlášení selhalo.');
     }
   }
 
@@ -20214,13 +20256,13 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
   async function deleteQuestionSection(section) {
     if (!section) return;
     const count = (questionAdmin.banks[section.id] || []).length;
-    if (!confirm(`Smazat sekci „${section.title}“${count ? ` i s ${czechCount(count, 'otázkou', 'otázkami', 'otázkami')}` : ''}? Testy, které už někdo psal, zůstanou beze změny.`)) return;
+    if (!await gConfirm(`Smazat sekci „${section.title}“${count ? ` i s ${czechCount(count, 'otázkou', 'otázkami', 'otázkami')}` : ''}? Testy, které už někdo psal, zůstanou beze změny.`)) return;
     try {
       await postJson('/api/admin/question-sections', { id: section.id }, 'DELETE');
       showToast('Sekce smazána.');
       questionSectionsCache = null;
       await loadAdminQuestions();
-    } catch (error) { alert(error.message); }
+    } catch (error) { gAlert(error.message); }
   }
 
   function filterAdminNestedList(listSelector, query, rowSelector = '.admin-row[data-search]') {
@@ -20369,14 +20411,14 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     };
     const markDirty = () => { form.dataset.dirty = '1'; refresh(); };
     form.addEventListener('input', markDirty);
-    list.addEventListener('click', (event) => {
+    list.addEventListener('click', async (event) => {
       const card = event.target.closest('.qa-card');
       if (!card) return;
       if (event.target.closest('[data-qa-up]') && card.previousElementSibling) { list.insertBefore(card, card.previousElementSibling); markDirty(); }
       else if (event.target.closest('[data-qa-down]') && card.nextElementSibling) { list.insertBefore(card.nextElementSibling, card); markDirty(); }
       else if (event.target.closest('[data-qa-remove]')) {
         const hasText = $('.qa-text', card).value.trim() || $('.qa-answer', card).value.trim();
-        if (hasText && !confirm('Odebrat tuhle otázku?')) return;
+        if (hasText && !await gConfirm('Odebrat tuhle otázku?')) return;
         card.remove();
         markDirty();
       }
@@ -20386,13 +20428,13 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       refresh();
       $('.qa-text', list.lastElementChild).focus();
     };
-    $('[data-qa-back]', container).onclick = () => {
-      if (form.dataset.dirty === '1' && !confirm('Máš neuložené změny. Opravdu odejít bez uložení?')) return;
+    $('[data-qa-back]', container).onclick = async () => {
+      if (form.dataset.dirty === '1' && !await gConfirm('Máš neuložené změny. Opravdu odejít bez uložení?')) return;
       window.removeEventListener('beforeunload', questionEditorUnload);
       ctx.back();
     };
-    $('[data-qa-cancel]', form).onclick = () => {
-      if (!confirm('Zahodit neuložené změny?')) return;
+    $('[data-qa-cancel]', form).onclick = async () => {
+      if (!await gConfirm('Zahodit neuložené změny?')) return;
       drawQuestionEditor(container, { ...ctx, fresh: false });
     };
     $('#qaSave').onclick = async () => {
@@ -20454,7 +20496,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
   }
 
   async function deleteScenarioAdmin(id, button) {
-    if (!confirm('Opravdu trvale smazat tuto modelovou situaci?')) return;
+    if (!await gConfirm('Opravdu trvale smazat tuto modelovou situaci?')) return;
     button.disabled = true;
     try {
       const response = await fetch('/api/admin/scenarios', {
@@ -20467,7 +20509,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       if (!response.ok || !result.ok) throw new Error(result.error || 'Smazání selhalo.');
       loadAdminScenarios();
     } catch (error) {
-      alert(error.message || 'Smazání selhalo.');
+      gAlert(error.message || 'Smazání selhalo.');
       button.disabled = false;
     }
   }
@@ -20739,7 +20781,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
   }
 
   async function bulkDeleteTests(compositeIds) {
-    if (!confirm(`Opravdu trvale smazat ${compositeIds.length} testů?`)) return;
+    if (!await gConfirm(`Opravdu trvale smazat ${compositeIds.length} testů?`)) return;
     const items = compositeIds.map((value) => {
       const [discordId, testId] = value.split('::');
       return { discordId, testId };
@@ -20755,7 +20797,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       if (!response.ok || !result.ok) throw new Error(result.error || 'Hromadné smazání selhalo.');
       loadAdminTests();
     } catch (error) {
-      alert(error.message || 'Hromadné smazání selhalo.');
+      gAlert(error.message || 'Hromadné smazání selhalo.');
     }
   }
 
@@ -20840,7 +20882,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       currentTestDetail = result.test;
       renderTestDetailBody(currentTestDetail);
     } catch (error) {
-      alert(error.message || 'Označení selhalo.');
+      gAlert(error.message || 'Označení selhalo.');
     }
   }
 
@@ -20852,7 +20894,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
 
   async function deleteCurrentTestRecord() {
     if (!currentTestDetail) return;
-    if (!confirm('Opravdu trvale smazat tento test?')) return;
+    if (!await gConfirm('Opravdu trvale smazat tento test?')) return;
     try {
       const response = await fetch('/api/admin/tests', {
         method: 'DELETE',
@@ -20866,7 +20908,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       currentTestDetail = null;
       if (state.adminTab === 'tests') loadAdminTests();
     } catch (error) {
-      alert(error.message || 'Smazání testu selhalo.');
+      gAlert(error.message || 'Smazání testu selhalo.');
     }
   }
 
@@ -20886,7 +20928,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       updateGradeButtons(currentTestDetail.grade);
       if (state.adminTab === 'tests') loadAdminTests();
     } catch (error) {
-      alert(error.message || 'Uložení hodnocení selhalo.');
+      gAlert(error.message || 'Uložení hodnocení selhalo.');
     }
   }
 
@@ -21079,7 +21121,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     } catch (error) {
       st.answered = false;
       st.selected = null;
-      alert(error.message || 'Nepodařilo se vyhodnotit odpověď.');
+      gAlert(error.message || 'Nepodařilo se vyhodnotit odpověď.');
       return;
     }
     renderPracticeCard();
@@ -21203,7 +21245,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
   }
 
   async function cancelActiveTest(discordId) {
-    if (!confirm('Opravdu zrušit tento test? Uživatel se vrátí k normálnímu prohlížení.')) return;
+    if (!await gConfirm('Opravdu zrušit tento test? Uživatel se vrátí k normálnímu prohlížení.')) return;
     try {
       const response = await fetch('/api/admin/test/cancel', {
         method: 'POST',
@@ -21216,7 +21258,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       $('#testDetailDialog').close();
       if (!testDetailOnChange) loadAdminTests();
     } catch (error) {
-      alert(error.message || 'Zrušení selhalo.');
+      gAlert(error.message || 'Zrušení selhalo.');
     }
   }
 
@@ -21863,7 +21905,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       await postJson('/api/view-as', { mode, departmentId });
       location.hash = mode === 'chief' ? `department/${departmentId}` : 'home';
       location.reload();
-    } catch (error) { alert(error.message); }
+    } catch (error) { gAlert(error.message); }
   }
   function pickViewAsDepartment() {
     return new Promise((resolve) => {
@@ -21998,7 +22040,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         showToast('Potvrzeno.');
         loadPendingAcks();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         button.disabled = false;
       }
     });
@@ -22009,7 +22051,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         await postJson('/api/activity-check/ack', { id: button.dataset.ackDeptCheck });
         showToast('Díky, aktivita potvrzena.');
         loadPendingAcks();
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { gAlert(error.message); button.disabled = false; }
     });
     $('[data-ack-activity]', bar)?.addEventListener('click', async (event) => {
       const pendingButton = event.currentTarget;
@@ -22019,7 +22061,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         showToast('Díky, aktivita potvrzena.');
         loadPendingAcks();
       } catch (error) {
-        alert(error.message);
+        gAlert(error.message);
         pendingButton.disabled = false;
       }
     });
@@ -22037,7 +22079,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       loadPendingAcks();
       loadNotifications();
     } catch (error) {
-      alert(error.message);
+      gAlert(error.message);
       $$('button', group).forEach((other) => { other.disabled = false; });
     }
   }
