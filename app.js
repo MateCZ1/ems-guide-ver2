@@ -3713,10 +3713,10 @@
         </div>
       </section>` : ''}`;
     fitContractPaper($('#ltSheet'));
-    $('[data-letter-cancel]', body)?.addEventListener('click', async (event) => {
+    $('[data-letter-cancel]', body)?.addEventListener('click', async (event) => { const eventTarget = event.currentTarget;
       if (!await gConfirm(`Stáhnout dopis ${l.number}? ${l.memberName} dostane zprávu, že na něj nemusí odpovídat.`)) return;
-      event.currentTarget.disabled = true;
-      try { await postJson('/api/admin/letters/cancel', { id: l.id }); showToast('Dopis stažen.'); renderLetter(id); } catch (error) { gAlert(error.message); event.currentTarget.disabled = false; }
+      eventTarget.disabled = true;
+      try { await postJson('/api/admin/letters/cancel', { id: l.id }); showToast('Dopis stažen.'); renderLetter(id); } catch (error) { gAlert(error.message); eventTarget.disabled = false; }
     });
     const box = $('#ltAnswer');
     if (!box) return;
@@ -5576,9 +5576,9 @@
       }));
       $('[data-vehicle-people]', card)?.addEventListener('click', () => toggle('people', renderVehiclePeople));
       $('[data-vehicle-edit]', card)?.addEventListener('click', () => openVehicleEditor(vehicle));
-      $('[data-vehicle-delete]', card)?.addEventListener('click', async (event) => {
+      $('[data-vehicle-delete]', card)?.addEventListener('click', async (event) => { const eventTarget = event.currentTarget;
         if (!await gConfirm(`Smazat vozidlo ${vehicle.callsign}? Zmizí i jeho fotka a všechna přiřazení.`)) return;
-        const pendingButton = event.currentTarget;
+        const pendingButton = eventTarget;
         pendingButton.disabled = true;
         try {
           await postJson('/api/vehicles', { id: vehicle.id }, 'DELETE');
@@ -6426,9 +6426,9 @@
           <button type="button" class="btn danger" id="logoutAllBtn">Odhlásit všechny</button>
         </div>
       </div>`;
-    $('#logoutAllBtn').onclick = async (event) => {
+    $('#logoutAllBtn').onclick = async (event) => { const eventTarget = event.currentTarget;
       if (!await gConfirm('Opravdu odhlásit všechny? Každý se bude muset znovu přihlásit přes Discord.')) return;
-      const button = event.currentTarget;
+      const button = eventTarget;
       button.disabled = true;
       try {
         await postJson('/api/admin/sessions/logout-all', {});
@@ -9595,11 +9595,11 @@
     });
     $('[data-ct-change]', form).onclick = () => { contractDraft = null; drawContractForm(list); };
     $('[data-ct-reset]', form).onclick = () => { contractDraft = null; location.hash = 'admin/contracts'; };
-    $('#ctIssue').onclick = async (event) => {
+    $('#ctIssue').onclick = async (event) => { const eventTarget = event.currentTarget;
       const errorBox = $('#ctError');
       errorBox.hidden = true;
       if (!await gConfirm('Vystavit smlouvu? Dostane číslo a odkaz pro druhou stranu. Text už pak nepůjde upravit (jen zrušit a vystavit novou).')) return;
-      const pendingButton = event.currentTarget;
+      const pendingButton = eventTarget;
       pendingButton.disabled = true;
       try {
         const result = await postJson('/api/contracts', read());
@@ -10187,10 +10187,10 @@
         renderOperationsSettings();
       } catch (error) { gAlert(error.message); button.disabled = false; }
     });
-    $('#mourningOff')?.addEventListener('click', async (event) => {
+    $('#mourningOff')?.addEventListener('click', async (event) => { const eventTarget = event.currentTarget;
       if (!(await gConfirm('Vypnout smuteční režim? Pruh, páska i tlumené barvy zmizí po obnovení stránky.', { ok: 'Vypnout' }))) return;
-      event.currentTarget.disabled = true;
-      try { await postJson('/api/admin/mourning', { off: true }); showToast('Smuteční režim vypnutý.'); renderOperationsSettings(); } catch (error) { gAlert(error.message); event.currentTarget.disabled = false; }
+      eventTarget.disabled = true;
+      try { await postJson('/api/admin/mourning', { off: true }); showToast('Smuteční režim vypnutý.'); renderOperationsSettings(); } catch (error) { gAlert(error.message); eventTarget.disabled = false; }
     });
     $('#seasonXmas')?.addEventListener('change', async (event) => {
       const box = event.currentTarget;
@@ -10659,9 +10659,9 @@
         </tbody></table></div>
         ${preview.count > preview.items.length ? `<p class="edit-note">…a dalších ${preview.count - preview.items.length}.</p>` : ''}
         <div class="ct-actions"><button type="button" class="btn primary small" id="repriceApply">Přepočítat ${czechCount(preview.count, 'záznam', 'záznamy', 'záznamů')}</button></div>`;
-      $('#repriceApply', out).onclick = async (applyEvent) => {
+      $('#repriceApply', out).onclick = async (applyEvent) => { const applyEventTarget = applyEvent.currentTarget;
         if (!await gConfirm(`Přepočítat ceny v ${czechCount(preview.count, 'záznamu', 'záznamech', 'záznamech')} podle aktuálního ceníku? Změní se i příjmy ve Financích a ošetření složek.`)) return;
-        applyEvent.currentTarget.disabled = true;
+        applyEventTarget.disabled = true;
         try {
           const result = await postJson('/api/admin/pricing/reprice', {});
           out.innerHTML = `<p class="edit-note reprice-ok">Hotovo — nové ceny má ${czechCount(result.count, 'záznam', 'záznamy', 'záznamů')} (${formatDollars(result.before)} → ${formatDollars(result.after)}).</p>`;
@@ -14004,10 +14004,10 @@
         </div>
         <div class="ct-sheet-wrap ct-preview lt-preview" hidden></div>`}
       ${past.length ? `<details class="lt-history"><summary>Dřívější dotazy (${past.length})</summary><ul>${past.map((letter) => `<li><a href="#letter/${encodeURIComponent(letter.id)}">${escapeHtml(letter.number)}</a> · ${escapeHtml(letterWhen(letter.createdAt))} ${letterChip(letter)}${letter.resolution ? ` <small>${letter.resolution === 'offboarded' ? 'propuštěn/a' : 'ponechán/a'}</small>` : ''}${letter.answerNote ? ` <small>„${escapeHtml(letter.answerNote)}“</small>` : ''}</li>`).join('')}</ul></details>` : ''}`;
-    $('[data-letter-withdraw]', panel)?.addEventListener('click', async (event) => {
+    $('[data-letter-withdraw]', panel)?.addEventListener('click', async (event) => { const eventTarget = event.currentTarget;
       if (!await gConfirm('Stáhnout dopis? Dostane zprávu, že na něj nemusí odpovídat.')) return;
-      event.currentTarget.disabled = true;
-      try { await postJson('/api/admin/letters/cancel', { id: event.currentTarget.dataset.letterWithdraw }); showToast('Dopis stažen.'); onChange(); } catch (error) { gAlert(error.message); event.currentTarget.disabled = false; }
+      eventTarget.disabled = true;
+      try { await postJson('/api/admin/letters/cancel', { id: eventTarget.dataset.letterWithdraw }); showToast('Dopis stažen.'); onChange(); } catch (error) { gAlert(error.message); eventTarget.disabled = false; }
     });
     $('[data-letter-close]', panel).onclick = () => { panel.hidden = true; panel.innerHTML = ''; };
     const payload = () => ({ discordId, salutation: $('[data-letter-salutation]', panel).value, note: $('[data-letter-note]', panel).value });
@@ -14024,10 +14024,10 @@
       wrap.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
       try { wrap.innerHTML = (await postJson('/api/admin/letters/preview', payload())).html; fitContractPaper(wrap); } catch (error) { wrap.innerHTML = `${errorCardHtml(error.message)}`; }
     });
-    $('[data-letter-send]', panel)?.addEventListener('click', async (event) => {
+    $('[data-letter-send]', panel)?.addEventListener('click', async (event) => { const eventTarget = event.currentTarget;
       if (needSalutation()) return;
       if (!await gConfirm(`Poslat ${info.member.name} dotaz na pokračování? Na odpověď má ${info.deadlineHours / 24} dny, bez odpovědi se to bere jako NE.`)) return;
-      const button = event.currentTarget;
+      const button = eventTarget;
       button.disabled = true;
       try {
         const result = await postJson('/api/admin/letters', payload());
