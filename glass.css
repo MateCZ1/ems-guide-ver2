@@ -1910,3 +1910,68 @@ dialog.g-ask[open] { animation: g-ask-in .28s var(--g-spring, ease) both; }
 :root[data-look] :is(main, dialog) :is(.roster-search-box, .inline-filter, .search-input-wrap, .qty-stepper, .sales-set-num, .gf-short-row) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"])):focus { border: 0; background: transparent; box-shadow: none; }
 :root[data-look] .inline-filter { border: 1px solid var(--g-hairline); border-radius: var(--g-r-sm); background-color: color-mix(in srgb, var(--g-ink) 5%, transparent); }
 :root[data-look] :is(.roster-search-box, .inline-filter, .qty-stepper):focus-within { border-color: var(--g-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--g-accent) 18%, transparent); }
+
+/* =====================================================================
+   Vlna 4 · ikony místo emoji, chybový stav, dotyková tlačítka,
+   jeden pohyb a jedna rozbalovací menu
+   ===================================================================== */
+
+/* --- tokeny pro stín při najetí a pro rozbalovací menu (každý vzhled svůj) --- */
+:root[data-look="a"] { --g-shadow-hover: 0 2px 4px rgba(20, 40, 80, .06), 0 22px 48px rgba(20, 40, 80, .2); --g-shadow-pop: 0 24px 60px rgba(20, 40, 80, .22); }
+:root[data-look="b"], :root[data-look="c"] { --g-shadow-hover: 0 2px 4px rgba(0, 0, 0, .2), 0 22px 48px rgba(0, 0, 0, .45); --g-shadow-pop: 0 24px 60px rgba(0, 0, 0, .45); }
+
+/* --- 1 · ikona v textu, štítku a tlačítku: velikost i zarovnání podle písma --- */
+.ico-inline { flex: none; width: 1.15em; height: 1.15em; margin-right: .32em; vertical-align: -.2em; }
+:is(.btn, .chip, .edit-btn, .bookmark-btn, button) > .ico-inline:only-child { margin-right: 0; }
+.ack-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--g-accent-soft, var(--accent-soft)); color: var(--g-accent, var(--accent)); font-size: 0; }
+.ack-icon .ico { width: 18px; height: 18px; }
+.ack-item.activity .ack-icon { background: var(--g-ok-soft, var(--accent-soft)); color: var(--g-ok, var(--accent)); }
+.ack-item.letter .ack-icon { background: var(--g-warn-soft, var(--amber-soft)); color: var(--g-warn, var(--amber)); }
+.msu-status-icon .ico { width: 22px; height: 22px; }
+.inbox-anon-tag .ico-inline { margin-right: 0; }
+
+/* --- 5 · chyba načítání vypadá jinak než „zatím tu nic není“ a jde zkusit znovu --- */
+.empty-card.is-error { display: grid; justify-items: center; gap: 10px; padding: 28px 20px; color: var(--g-ink, var(--text)); }
+:root[data-look] .empty-card.is-error { background-color: color-mix(in srgb, var(--g-bad) 7%, var(--g-glass)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-bad) 28%, transparent), var(--g-shadow); }
+.empty-card.is-error p { margin: 0; max-width: 520px; font-weight: 600; }
+.error-card-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--g-bad-soft, var(--red-soft)); color: var(--g-bad, var(--red)); }
+.error-card-icon .ico { width: 20px; height: 20px; }
+
+/* --- 3 · na dotykovém displeji jsou malá tlačítka aspoň 44 px vysoká (na počítači beze změny) --- */
+@media (pointer: coarse) {
+  :root[data-look] :is(.btn.small, .edit-btn, .btn-save, .btn-cancel, .chip-btn, .approval-filters button, .admin-subtab, .bookmark-btn) { min-height: 44px; }
+  :root[data-look] :is(.ping-chip, .ct-chip, .cal-chip) { min-height: 36px; }
+}
+
+/* --- 4 · jeden pohyb: karty se při najetí zvednou o 2 px (bez zvětšování), stín podle vzhledu --- */
+:root[data-look] :is(.roster-row, .pw-row, .category-card, .realm-card, .bookmark-card, .vehicle-card, .dept-card, a[class*="-card"], .request-start, .dash-kpi):hover {
+  transform: translateY(-2px);
+  box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow-hover);
+}
+:root[data-look] :is(.roster-row, .pw-row, .admin-row, .duty-row, .cost-row, .topic-row):hover { transform: none; box-shadow: inset 0 0 0 1px var(--g-hairline-strong); }
+:root[data-look] .ph-site :is(.ph-dept-tile:hover, .ph-dept-tile:focus-visible, .ph-dept:hover) { transform: translateY(-2px); }
+:root[data-look] .ph-site .ph-btn:hover { transform: scale(1.04); }
+:root[data-look] :is(.category-card, .realm-card, .bookmark-card, .vehicle-card, .dept-card, a[class*="-card"], .request-start, .dash-kpi) {
+  transition: transform .45s var(--g-spring), box-shadow .3s ease, background-color .2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look] *:hover { transform: none !important; }
+}
+
+/* --- 8 · rozbalovací menu: jeden vzhled (sklo, roh, stín) — zvoneček, služba, avatar, menu u řádku --- */
+:root[data-look] :is(.notifications-panel, .duty-pop, .user-menu, .row-menu-list) {
+  border: 0; border-radius: var(--g-r-lg);
+  box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow-pop);
+}
+:root[data-look] :is(.notifications-panel, .duty-pop, .row-menu-list) {
+  background-color: var(--g-glass-strong);
+  -webkit-backdrop-filter: blur(40px) saturate(190%); backdrop-filter: blur(40px) saturate(190%);
+}
+:root[data-look] .row-menu-list { padding: 6px; }
+:root[data-look] :is(.row-menu-list button, .row-menu-list a, .user-menu a, .user-menu > button) {
+  min-height: 34px; padding: 7px 12px; border: 0; border-radius: var(--g-r-sm);
+  background: none; color: var(--g-ink); font: 500 13.5px/1.3 var(--g-font); text-align: left;
+}
+:root[data-look] :is(.row-menu-list button, .row-menu-list a):hover { background: var(--g-hover); }
+:root[data-look] .row-menu-list button.danger { color: var(--g-bad); }
+:root[data-look] .empty-card.is-error p { color: var(--g-ink); }

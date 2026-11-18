@@ -220,6 +220,22 @@
   ICON_PATHS.doc = '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4M9 12.5h6M9 16h6"/>';
   ICON_PATHS.lock = '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>';
   ICON_PATHS.pulse = '<path d="M3 12h4l2.2-5.5L13 18l2.3-6H21"/>';
+  Object.assign(ICON_PATHS, {
+    check: '<path d="M5 12.5l4.2 4.2L19 7"/>',
+    x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+    refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/>',
+    undo: '<path d="M9 14 4.5 9.5 9 5"/><path d="M4.5 9.5h9a6 6 0 0 1 0 12h-2"/>',
+    pencil: '<path d="M14.5 5.5l4 4L8.5 19.5H4.5v-4z"/><path d="M12.5 7.5l4 4"/>',
+    trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/><path d="M10 11v5.5M14 11v5.5"/>',
+    alert: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17.2v.3"/>',
+    share: '<path d="M12 15V3.8M7.8 8 12 3.8 16.2 8"/><path d="M5.5 12.5v6.5a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6.5"/>',
+    link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
+    flag: '<path d="M5.5 21V4M5.5 4.5h11l-2 4 2 4h-11"/>',
+    eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.6A9.6 9.6 0 0 1 12 5.5c5 0 8.5 4.5 9.5 6.5a14 14 0 0 1-2.7 3.6M6.4 7.3C4.3 8.7 3 10.7 2.5 12c1 2 4.5 6.5 9.5 6.5 1.6 0 3-.4 4.2-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+    mute: '<path d="M6 9.5h-2v5h2l5 4.5v-14z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+  });
+  // an icon inside a line of text, a chip or a button: sized and aligned to the text
+  const ii = (name) => icon(name).replace('class="ico"', 'class="ico ico-inline"');
   ICON_PATHS.globe = '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5z"/>';
   ICON_PATHS.mail = '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>';
   ICON_PATHS.dollar = '<path d="M12 3.5v17"/><path d="M16.5 7.5c-.8-1.4-2.5-2.2-4.5-2.2-2.6 0-4.3 1.3-4.3 3.2 0 4.5 9 2.6 9 7 0 2-1.9 3.4-4.7 3.4-2.1 0-3.9-.9-4.7-2.4"/>';
@@ -249,6 +265,15 @@
   function icon(name) {
     return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   }
+
+  // a load that failed: the message, and a button that tries the same page again
+  function errorCardHtml(message) {
+    return `<div class="empty-card is-error" role="alert"><span class="error-card-icon">${icon('alert')}</span><p>${escapeHtml(message || 'Něco se nepovedlo.')}</p><button type="button" class="btn ghost small" data-retry>${ii('refresh')}Zkusit znovu</button></div>`;
+  }
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest?.('[data-retry]')) return;
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  });
 
   function skeletonHtml(rows = 3) {
     return `<div class="skeleton-block">${'<div class="skeleton-line"></div>'.repeat(rows)}</div>`;
@@ -926,7 +951,7 @@
         <div class="today-grid">
         <div class="today-card">
           <b>Co na tebe čeká</b>
-          ${todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" data-kind="${item.icon}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo. 👌</p>'}
+          ${todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" data-kind="${item.icon}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo.</p>'}
         </div>
         ${sideHtml}
         </div></div>`;
@@ -1536,8 +1561,8 @@
       <div class="topic-title-row">
         <div><div class="eyebrow"><span></span>${escapeHtml(category.title)}</div><h1>${escapeHtml(topic.title)}</h1></div>
         <div class="topic-actions">
-          <button class="bookmark-btn${saved ? ' saved' : ''}" data-bookmark="${topic.id}">${saved ? '★ Uloženo' : '☆ Uložit'}</button>
-          <button class="bookmark-btn" data-report="${topic.id}">🚩 Nahlásit</button>
+          <button class="bookmark-btn${saved ? ' saved' : ''}" data-bookmark="${topic.id}">${ii('star')}${saved ? 'Uloženo' : 'Uložit'}</button>
+          <button class="bookmark-btn" data-report="${topic.id}">${ii('flag')}Nahlásit</button>
         </div>
       </div>
       <p>${escapeHtml(topic.simple)}</p>`;
@@ -1680,7 +1705,7 @@
       if (!picked) { if (!highlightTool?.matches(':hover')) hideHighlightTool(); return; }
       if (picked.text.length > 1000) { hideHighlightTool(); return; }
       highlightSelection = picked;
-      showHighlightTool(picked.rect, `<button type="button" data-hl-add><span aria-hidden="true">🖍</span> Zvýraznit</button>`);
+      showHighlightTool(picked.rect, `<button type="button" data-hl-add>${ii('pencil')}Zvýraznit</button>`);
     }, 0);
   }
 
@@ -1728,7 +1753,7 @@
       return `<section class="content-block media-block" data-content-index="${index}">
         <div class="media-frame">
           ${image.spoiler
-            ? `<div class="spoiler-wrap">${picture}<button class="spoiler-button" type="button">⚠️ Zobrazit explicitní výukový obrázek</button></div>`
+            ? `<div class="spoiler-wrap">${picture}<button class="spoiler-button" type="button">${ii('alert')}Zobrazit explicitní výukový obrázek</button></div>`
             : picture}
         </div>
         <div class="media-caption">${caption}</div>
@@ -1785,7 +1810,7 @@
     });
     const actions = $('#topicHeader .topic-actions');
     if (actions && !actions.querySelector('[data-edit-simple]')) {
-      actions.insertAdjacentHTML('beforeend', '<button class="bookmark-btn" type="button" data-edit-simple title="Upravit krátký popis pod nadpisem">✏️ Popis</button>');
+      actions.insertAdjacentHTML('beforeend', '<button class="bookmark-btn" type="button" data-edit-simple title="Upravit krátký popis pod nadpisem">' + ii('pencil') + 'Popis</button>');
     }
   }
 
@@ -2638,7 +2663,7 @@
       renderCallsList();
     } catch (error) {
       const body = $('#callsBody');
-      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (body) body.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -2670,7 +2695,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Záznam se nepodařilo načíst.');
     } catch (error) {
       const box = $('#callDetail');
-      if (box) box.innerHTML = `<p><a class="back-link" href="#calls">← Výjezdy</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (box) box.innerHTML = `<p><a class="back-link" href="#calls">← Výjezdy</a></p>${errorCardHtml(error.message)}`;
       return;
     }
     const box = $('#callDetail');
@@ -2756,7 +2781,7 @@
       ]);
     } catch (error) {
       const host = $('#fieldGuideHost');
-      if (host) host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (host) host.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const host = $('#fieldGuideHost');
@@ -2869,7 +2894,7 @@
   function alsTermsListHtml(used) {
     const items = [...used].map((i) => alsCourse.glossary[i]).filter(Boolean).sort((a, b) => a.term.localeCompare(b.term, 'cs'));
     if (!items.length) return '';
-    return `<details class="als-terms"><summary>📖 Pojmy a zkratky v této lekci (${items.length})</summary><dl>${items.map((e) => `<dt>${escapeHtml(e.term)}</dt><dd>${escapeHtml(e.text)}</dd>`).join('')}</dl></details>`;
+    return `<details class="als-terms"><summary>${ii('book')}Pojmy a zkratky v této lekci (${items.length})</summary><dl>${items.map((e) => `<dt>${escapeHtml(e.term)}</dt><dd>${escapeHtml(e.text)}</dd>`).join('')}</dl></details>`;
   }
   // one floating bubble for all terms (hover / focus / tap)
   function alsTip(target) {
@@ -2916,7 +2941,7 @@
     if (fresh || alsCurrent?.id !== id) alsCurrent = await fetchJson(`/api/als/course?id=${encodeURIComponent(id)}`);
     return alsCurrent;
   }
-  const alsFail = (view, error) => { view.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; };
+  const alsFail = (view, error) => { view.innerHTML = `${errorCardHtml(error.message)}`; };
 
   async function renderAlsCourse(arg) {
     const view = $('#specialView');
@@ -2930,7 +2955,7 @@
     if (first === 'test') return renderAlsExam(view, 'alsplus');
     const course = alsCourse.courses.find((c) => c.id === first);
     if (course) {
-      if (!course.visible) { view.innerHTML = `<div class="empty-card">🔒 Kurz ${escapeHtml(course.short)} se odemkne po složení závěrečného testu kurzu ${escapeHtml(course.requires || '')}.</div>`; return; }
+      if (!course.visible) { view.innerHTML = `<div class="empty-card">${ii('lock')}Kurz ${escapeHtml(course.short)} se odemkne po složení závěrečného testu kurzu ${escapeHtml(course.requires || '')}.</div>`; return; }
       return second === 'test' ? renderAlsExam(view, course.id) : renderAlsOverview(view, course.id);
     }
     if (first) return renderAlsLesson(view, first);
@@ -2944,7 +2969,7 @@
       ${(alsCourse.tracks || [{ id: 'field', title: 'Kurzy' }]).map((track) => { const list = alsCourse.courses.filter((c) => (c.track || 'field') === track.id); return list.length ? `<h2 class="als-track-title">${escapeHtml(track.title)}</h2>
       <div class="als-course-grid">${list.map((c) => {
         const pct = Math.round((c.done / Math.max(1, c.lessonsTotal)) * 100);
-        const status = c.passed ? '<span class="chip acc">✓ Složeno</span>' : c.visible ? '' : '<span class="chip">🔒 Zamčeno</span>';
+        const status = c.passed ? '<span class="chip acc">' + ii('check') + 'Složeno</span>' : c.visible ? '' : '<span class="chip">' + ii('lock') + 'Zamčeno</span>';
         return `<section class="pw-card als-course-card${c.visible ? '' : ' locked'}">
           <header><span class="als-course-badge">${escapeHtml(c.short)}</span>${status}</header>
           <h2>${escapeHtml(c.title)}</h2>
@@ -2955,7 +2980,7 @@
           : `<p class="als-hint">Odemkne se po složení kurzu ${escapeHtml(c.requires || '')}.</p>`}
         </section>`;
       }).join('')}</div>` : ''; }).join('')}
-      <div class="als-overview-actions als-course-links"><a class="btn ghost" href="#kurz/slovnik">📖 Slovníček</a>${alsCourse.canManage ? '<a class="btn ghost" href="#kurz/admin">Přístup a výsledky</a>' : ''}</div>`;
+      <div class="als-overview-actions als-course-links"><a class="btn ghost" href="#kurz/slovnik">${ii('book')}Slovníček</a>${alsCourse.canManage ? '<a class="btn ghost" href="#kurz/admin">Přístup a výsledky</a>' : ''}</div>`;
   }
 
   async function renderAlsOverview(view, id) {
@@ -2976,10 +3001,10 @@
         <div class="als-overview-actions">
           ${nextLesson ? `<a class="btn primary" href="${alsHref(nextLesson.id)}">${done ? 'Pokračovat' : 'Začít kurz'}: ${escapeHtml(nextLesson.title)}</a>` : ''}
           <a class="btn${done === all.length && !passed ? ' primary' : ''}" href="${alsHref(course.id, 'test')}">Závěrečný test${passed ? ' ✓' : ''}</a>
-          <a class="btn ghost" href="#kurz/slovnik">📖 Slovníček</a>
+          <a class="btn ghost" href="#kurz/slovnik">${ii('book')}Slovníček</a>
           ${course.canManage ? '<a class="btn ghost" href="#kurz/admin">Přístup a výsledky</a>' : ''}
         </div>
-        ${passed ? `<p class="als-passed">✅ Závěrečný test složen (${passed.score}/${passed.total}).</p>` : `<p class="als-hint">Závěrečný test (${course.examSize} otázek, hranice ${course.passPercent} %) se otevře po dokončení všech lekcí.</p>`}
+        ${passed ? `<p class="als-passed">${ii('check')}Závěrečný test složen (${passed.score}/${passed.total}).</p>` : `<p class="als-hint">Závěrečný test (${course.examSize} otázek, hranice ${course.passPercent} %) se otevře po dokončení všech lekcí.</p>`}
       </section>
       <div class="als-modules">${course.modules.map((m, mi) => {
         const mDone = m.lessons.filter((l) => course.progress[l.id]).length;
@@ -3069,7 +3094,7 @@
         }
         const sameTrack = alsCourse.courses.filter((c) => (c.track || 'field') === (course.track || 'field'));
         const nextCourse = sameTrack[sameTrack.findIndex((c) => c.id === course.id) + 1];
-        $('.als-exam-foot', box).innerHTML = `<b class="${result.passed ? 'als-ok' : 'als-bad'}">${result.passed ? '✅ Složeno' : '❌ Nesloženo'} — ${result.score} z ${result.total} (${Math.round((result.score / result.total) * 100)} %)</b>${result.awarded?.credentials?.length ? `<span class="als-hint">Za jméno ti přibyl titul ${escapeHtml(result.awarded.credentials.join(', '))}${result.awarded.replaced?.length ? ` (nahradil ${escapeHtml(result.awarded.replaced.join(', '))})` : ''}.</span>` : ''}${result.awarded?.certificate?.publicUrl ? `<a class="btn" href="${escapeHtml(result.awarded.certificate.publicUrl)}" target="_blank" rel="noopener">🎓 Certifikát ${escapeHtml(result.awarded.certificate.number || '')}</a>` : ''}${result.passed && nextCourse ? `<span class="als-hint">Pokud k němu máš přístup, odemkl se ti kurz ${escapeHtml(nextCourse.short)}.</span>` : ''}<a class="btn" href="#kurz">Zpět na kurzy</a>`;
+        $('.als-exam-foot', box).innerHTML = `<b class="${result.passed ? 'als-ok' : 'als-bad'}">${result.passed ? `${ii('check')}Složeno` : `${ii('x')}Nesloženo`} — ${result.score} z ${result.total} (${Math.round((result.score / result.total) * 100)} %)</b>${result.awarded?.credentials?.length ? `<span class="als-hint">Za jméno ti přibyl titul ${escapeHtml(result.awarded.credentials.join(', '))}${result.awarded.replaced?.length ? ` (nahradil ${escapeHtml(result.awarded.replaced.join(', '))})` : ''}.</span>` : ''}${result.awarded?.certificate?.publicUrl ? `<a class="btn" href="${escapeHtml(result.awarded.certificate.publicUrl)}" target="_blank" rel="noopener">🎓 Certifikát ${escapeHtml(result.awarded.certificate.number || '')}</a>` : ''}${result.passed && nextCourse ? `<span class="als-hint">Pokud k němu máš přístup, odemkl se ti kurz ${escapeHtml(nextCourse.short)}.</span>` : ''}<a class="btn" href="#kurz">Zpět na kurzy</a>`;
         box.scrollIntoView({ behavior: 'smooth' });
       };
     };
@@ -3112,7 +3137,7 @@
       <div id="medsBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     if (!medsData) {
       try { medsData = await fetchJson('/api/meds'); } catch (error) {
-        $('#medsBody').innerHTML = `<div class="empty-card"><b>🔒 Léky smí podávat jen Paramedic a vyšší pozice.</b><br>EMT a Advanced EMT léky nepodávají — při výjezdu zavolej Paramedica nebo lékaře.</div>`;
+        $('#medsBody').innerHTML = `<div class="empty-card"><b>${ii('lock')}Léky smí podávat jen Paramedic a vyšší pozice.</b><br>EMT a Advanced EMT léky nepodávají — při výjezdu zavolej Paramedica nebo lékaře.</div>`;
         return;
       }
     }
@@ -3262,7 +3287,7 @@
       promotionsCache = result;
       renderPromotionsBody();
     } catch (error) {
-      $('#promotionsBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst žádosti o povýšení.')}</div>`;
+      $('#promotionsBody').innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst žádosti o povýšení.')}`;
     }
   }
 
@@ -3637,7 +3662,7 @@
     let data;
     try { data = await fetchJson(`/api/letters/${encodeURIComponent(id)}`); } catch (error) {
       const body = $('#letterBody');
-      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (body) body.innerHTML = `${errorCardHtml(error.message)}`;
       $('#letterLead').textContent = '';
       return;
     }
@@ -3717,7 +3742,7 @@
       if (!response.ok || !data.ok) throw new Error(data.error || 'Zprávy se nepodařilo načíst.');
     } catch (error) {
       const body = $('#inboxBody');
-      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (body) body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const body = $('#inboxBody');
@@ -3726,7 +3751,7 @@
       const [label, cls] = inboxStatus(thread.status);
       const fresh = showAuthor ? thread.status === 'open' : thread.authorUnread;
       return `<a class="inbox-row${fresh ? ' fresh' : ''}" href="#inbox/${encodeURIComponent(thread.id)}">
-        <span class="inbox-row-main"><b>${thread.anonymous ? '<span class="inbox-anon-tag" title="Anonymní zpráva">🕶</span> ' : ''}${escapeHtml(thread.subject)}</b><small>${showAuthor ? `${escapeHtml(thread.author.name)} · ` : ''}${thread.lastMessage ? `${thread.lastMessage.fromLeadership ? 'Vedení: ' : ''}${escapeHtml(thread.lastMessage.body)}` : ''}</small></span>
+        <span class="inbox-row-main"><b>${thread.anonymous ? `<span class="inbox-anon-tag" title="Anonymní zpráva">${ii('eyeOff')}</span> ` : ''}${escapeHtml(thread.subject)}</b><small>${showAuthor ? `${escapeHtml(thread.author.name)} · ` : ''}${thread.lastMessage ? `${thread.lastMessage.fromLeadership ? 'Vedení: ' : ''}${escapeHtml(thread.lastMessage.body)}` : ''}</small></span>
         <span class="inbox-chip ${cls}">${!showAuthor && thread.authorUnread ? 'Nová odpověď' : label}</span>
         <time>${escapeHtml(inboxWhen(thread.updatedAt))}</time>
       </a>`;
@@ -3748,7 +3773,7 @@
           <form class="inbox-compose" id="inboxCompose" hidden>
             <label>Předmět<input id="inboxSubject" maxlength="120" required placeholder="např. Žádost o volno, problém ve službě…" autocomplete="off"></label>
             <label>Zpráva<textarea id="inboxText" rows="6" maxlength="4000" required placeholder="Napiš, co potřebuješ. Vidí to jen vedení."></textarea></label>
-            <label class="inbox-anon"><input type="checkbox" id="inboxAnon"> <span><b>🕶 Poslat anonymně</b><small>Vedení neuvidí tvé jméno a web si ho nikam neuloží. Odpověď uvidíš jen tady (tečka u Zprávy vedení), nepřijde ti do zvonečku ani na Discord. Nepiš do zprávy nic, podle čeho by šlo poznat, kdo jsi.</small></span></label>
+            <label class="inbox-anon"><input type="checkbox" id="inboxAnon"> <span><b>${ii('eyeOff')}Poslat anonymně</b><small>Vedení neuvidí tvé jméno a web si ho nikam neuloží. Odpověď uvidíš jen tady (tečka u Zprávy vedení), nepřijde ti do zvonečku ani na Discord. Nepiš do zprávy nic, podle čeho by šlo poznat, kdo jsi.</small></span></label>
             <div class="inbox-compose-actions"><button type="button" class="btn ghost" id="inboxCancel">Zrušit</button><button type="submit" class="btn primary">Odeslat vedení</button></div>
           </form>
           ${data.mine.length ? `<div class="inbox-list">${data.mine.map((thread) => row(thread, false)).join('')}</div>` : '<div class="empty-card">Zatím jsi vedení nic nepsal/a.</div>'}
@@ -3795,7 +3820,7 @@
       if (!response.ok || !data.ok) throw new Error(data.error || 'Zprávu se nepodařilo načíst.');
     } catch (error) {
       const box = $('#inboxThread');
-      if (box) box.innerHTML = `<p><a class="back-link" href="${backHref}">← ${escapeHtml(backLabel)}</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (box) box.innerHTML = `<p><a class="back-link" href="${backHref}">← ${escapeHtml(backLabel)}</a></p>${errorCardHtml(error.message)}`;
       return;
     }
     const box = $('#inboxThread');
@@ -3886,7 +3911,7 @@
       await fetchLeaves();
       renderLeaveBody();
     } catch (error) {
-      $('#leaveBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      $('#leaveBody').innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -4038,10 +4063,10 @@
           <div class="absence-row">
             <span><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.eventTitle)} · ${escapeHtml(when(item.startsAt))}${item.recordedBy ? ` · zapsal/a ${escapeHtml(item.recordedBy)}` : ''}</small></span>
             <button type="button" class="btn ghost small" data-absence-discipline="${escapeHtml(item.discordId)}" data-name="${escapeHtml(item.name)}" data-reason="${escapeHtml(`Neomluvená absence na povinné akci „${item.eventTitle}“ (${when(item.startsAt)}).`)}">Disciplinární záznam</button>
-          </div>`).join('')}</div>` : '<div class="empty-card">Žádné neomluvené absence. 👌</div>'}`;
+          </div>`).join('')}</div>` : '<div class="empty-card">Žádné neomluvené absence.</div>'}`;
       $$('[data-absence-discipline]', box).forEach((button) => button.onclick = () => openDisciplineDialog({ discordId: button.dataset.absenceDiscipline, label: button.dataset.name, reason: button.dataset.reason }));
     } catch (error) {
-      box.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      box.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -4053,7 +4078,7 @@
     try {
       data = await fetchJson('/api/admin/departments/overview');
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const daysAgo = (iso) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400e3) : null);
@@ -4092,7 +4117,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Kontroly se nepodařilo načíst.');
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const day = (iso) => new Date(iso).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'Europe/Prague' });
@@ -4114,7 +4139,7 @@
               <button type="button" class="btn ghost small danger" data-ac-offboard="${escapeHtml(person.id)}" data-check="${escapeHtml(check.id)}" data-name="${escapeHtml(person.label)}">Ukončit v EMS</button>
             </span>`}
           </div>`).join('')}
-        </div>` : '<p class="exp-muted">Všichni potvrdili. 👌</p>'}
+        </div>` : '<p class="exp-muted">Všichni potvrdili.</p>'}
       </section>`;
     list.innerHTML = `
       ${running ? '' : `<form class="exp-form" id="activityCheckForm">
@@ -4184,7 +4209,7 @@
     try {
       await fetchLeaves();
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const { current, recent, unacknowledged } = leaveCache.overview;
@@ -4301,7 +4326,7 @@
       }
       renderCalendarBody();
     } catch (error) {
-      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (body) body.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -4314,8 +4339,8 @@
         <div class="cal-event-head">
           <h3>${escapeHtml(event.title)}</h3>
           <span class="cal-scope${event.departmentId ? '' : ' hospital'}">${escapeHtml(event.departmentName || 'Celá nemocnice')}</span>
-          ${event.audienceLabel ? `<span class="cal-scope limited" title="Akci vidí a přihlásit se můžou jen označení">🔒 Jen pro ${escapeHtml(event.audienceLabel)}</span>` : ''}
-          ${event.mandatory ? '<span class="cal-scope mandatory" title="Pozvaní se musí zúčastnit nebo se omluvit nejpozději den předem">❗ Povinná účast</span>' : ''}
+          ${event.audienceLabel ? `<span class="cal-scope limited" title="Akci vidí a přihlásit se můžou jen označení">${ii('lock')}Jen pro ${escapeHtml(event.audienceLabel)}</span>` : ''}
+          ${event.mandatory ? '<span class="cal-scope mandatory" title="Pozvaní se musí zúčastnit nebo se omluvit nejpozději den předem">' + ii('alert') + 'Povinná účast</span>' : ''}
         </div>
         <p class="cal-event-meta">${icon('clock')}<span>${escapeHtml(eventWhen(event.startsAt))}${event.endsAt ? ` – ${escapeHtml(new Date(event.endsAt).toDateString() === start.toDateString() ? eventClock(event.endsAt) : eventWhen(event.endsAt))}` : ''}</span>${event.location ? `<span class="cal-dot">·</span><span>${escapeHtml(event.location)}</span>` : ''}</p>
         ${event.description ? `<p class="cal-event-desc">${escapeHtml(event.description).replace(/\n/g, '<br>')}</p>` : ''}
@@ -4328,10 +4353,10 @@
           ${!event.signedUp && event.canSignUp ? `<button type="button" class="btn primary small" data-cal-signup="${escapeHtml(event.id)}" data-join="1">Přihlásit se</button>` : ''}
           ${!event.signedUp && !event.canSignUp && !event.past ? `<small class="cal-closed">${event.invited === false ? 'Nejsi mezi označenými — přihlásit se nemůžeš.' : event.capacity && event.signups.length >= event.capacity ? 'Akce je plná.' : 'Jen pro členy oddělení.'}</small>` : ''}
           ${event.mustAttend && !event.past ? (event.myExcuse
-            ? `<small class="cal-excused">🟡 Omluven/a: ${escapeHtml(event.myExcuse.reason)}${event.myExcuse.late ? ' <em>(pozdě — omluva má být nejpozději den předem)</em>' : ''}</small><button type="button" class="btn ghost small" data-cal-unexcuse="${escapeHtml(event.id)}">Zrušit omluvu</button>`
+            ? `<small class="cal-excused">Omluven/a: ${escapeHtml(event.myExcuse.reason)}${event.myExcuse.late ? ' <em>(pozdě — omluva má být nejpozději den předem)</em>' : ''}</small><button type="button" class="btn ghost small" data-cal-unexcuse="${escapeHtml(event.id)}">Zrušit omluvu</button>`
             : `<button type="button" class="btn ghost small" data-cal-excuse="${escapeHtml(event.id)}">Omluvit se</button>`) : ''}
-          ${event.canTakeAttendance ? `<button type="button" class="btn ghost small" data-cal-attendance="${escapeHtml(event.id)}">${event.attendanceTaken ? '✓ Upravit docházku' : 'Zapsat docházku'}</button>` : ''}
-          ${event.canAgenda ? `<button type="button" class="btn ghost small" data-cal-agenda="${escapeHtml(event.id)}">📋 Agenda${event.agendaCount ? ` (${event.agendaCount})` : ''}</button>` : ''}
+          ${event.canTakeAttendance ? `<button type="button" class="btn ghost small" data-cal-attendance="${escapeHtml(event.id)}">${event.attendanceTaken ? ii('check') + 'Upravit docházku' : 'Zapsat docházku'}</button>` : ''}
+          ${event.canAgenda ? `<button type="button" class="btn ghost small" data-cal-agenda="${escapeHtml(event.id)}">${ii('clipboard')}Agenda${event.agendaCount ? ` (${event.agendaCount})` : ''}</button>` : ''}
           ${event.canEdit ? `<button type="button" class="btn ghost small" data-cal-edit="${escapeHtml(event.id)}">Upravit</button><button type="button" class="btn ghost small danger" data-cal-delete="${escapeHtml(event.id)}">Smazat</button>` : ''}
         </div>
         <div class="cal-inline" data-cal-inline="${escapeHtml(event.id)}"></div>
@@ -4558,7 +4583,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Docházku se nepodařilo načíst.');
     } catch (error) {
-      host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      host.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const STATUSES = [['present', '✅ Přítomen'], ['excused', '🟡 Omluven'], ['absent', '❌ Neomluven']];
@@ -4785,7 +4810,7 @@
       const showPicks = audience || send;
       const chips = [
         ...options.roles.map((role) => (role.id === locked()
-          ? `<span class="ping-chip on locked" title="U náboru se tahle role označí vždy">🔒 @${escapeHtml(role.name)}</span>`
+          ? `<span class="ping-chip on locked" title="U náboru se tahle role označí vždy">${ii('lock')}@${escapeHtml(role.name)}</span>`
           : `<button type="button" class="ping-chip${selected.has(role.id) ? ' on' : ''}" data-ping-role="${escapeHtml(role.id)}" aria-pressed="${selected.has(role.id)}">@${escapeHtml(role.name)}</button>`)),
         ...(options.canEveryone && (send || audience) ? ['everyone', 'here'].map((kind) => `<button type="button" class="ping-chip warn${everyone === kind ? ' on' : ''}" data-ping-everyone="${kind}" aria-pressed="${everyone === kind}">@${kind}</button>`) : []),
       ];
@@ -4887,7 +4912,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst nastavení.');
       botSettingsCache = result;
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '', suspendedRole = '', roleButton = null, botCanMentionAll = null } = botSettingsCache;
@@ -5345,7 +5370,7 @@
       renderVehiclesBody();
     } catch (error) {
       const body = $('#vehiclesBody');
-      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (body) body.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -5777,7 +5802,7 @@
       me = await response.json();
       if (!response.ok || !me.ok) throw new Error(me.error || 'Nepodařilo se načíst profil.');
     } catch (error) {
-      $('#meBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      $('#meBody').innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const body = $('#meBody');
@@ -5909,7 +5934,7 @@
       <div id="costsBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#costsBody');
     let data;
-    try { data = await fetchJson('/api/staff-expenses'); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson('/api/staff-expenses'); } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (!body.isConnected) return;
     const editing = costEditing ? data.items.find((item) => item.id === costEditing) : null;
     const kind = editing?.kind || data.kinds[0]?.key || '';
@@ -5981,7 +6006,7 @@
     const list = $('#adminList');
     const tab = adminSubTab(section);
     let data;
-    try { data = await fetchJson('/api/admin/payouts'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson('/api/admin/payouts'); } catch (error) { list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const reload = () => renderPayoutsAdmin(section);
 
     if (tab === 'history') {
@@ -6060,7 +6085,7 @@
     const list = $('#adminList');
     const tab = adminSubTab(section);
     let data;
-    try { data = await fetchJson('/api/admin/staff-expenses'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson('/api/admin/staff-expenses'); } catch (error) { list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const reload = () => renderStaffExpensesAdmin(section);
     const byPerson = (items) => {
       const groups = new Map();
@@ -6337,7 +6362,7 @@
   async function renderStaffPhotosAdmin() {
     const list = $('#adminList');
     let data;
-    try { data = await fetchJson('/api/admin/staff-photos'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson('/api/admin/staff-photos'); } catch (error) { list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const pending = data.people.filter((person) => person.pending);
     const approved = data.people.filter((person) => person.photoUrl);
     list.innerHTML = `
@@ -6407,7 +6432,7 @@
       result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst zálohy.');
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const sizeText = (bytes) => (bytes === null ? '—' : bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`);
@@ -6457,7 +6482,7 @@
       await loadRulesInto();
       drawRules();
     } catch (error) {
-      $('#rulesBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      $('#rulesBody').innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -6491,7 +6516,7 @@
     const versionHtml = `
       ${revision ? `<div class="rules-version">
         <div><b>Platná verze z ${escapeHtml(formatEditDate(revision.publishedAt))}</b>${revision.publishedBy ? ` <small>· zveřejnil/a ${escapeHtml(revision.publishedBy)}</small>` : ''}<p>${escapeHtml(revision.summary)}</p></div>
-        ${myAck ? `<span class="rules-acked">✓ Potvrzeno ${escapeHtml(formatEditDate(myAck))}</span>` : dept ? '<button type="button" class="btn primary small" data-rules-ack>Přečetl/a jsem a potvrzuji</button>' : ''}
+        ${myAck ? `<span class="rules-acked">${ii('check')}Potvrzeno ${escapeHtml(formatEditDate(myAck))}</span>` : dept ? '<button type="button" class="btn primary small" data-rules-ack>Přečetl/a jsem a potvrzuji</button>' : ''}
       </div>` : ''}
       ${canEdit && acks ? `<details class="rules-acks"><summary>Potvrdilo <b>${acks.confirmed} z ${acks.total}</b> ${dept ? 'členů oddělení' : 'aktivních členů'}${acks.pending.length ? ` · čeká ${acks.pending.length}` : ' · všichni ✓'}</summary>${acks.pending.length ? `<ul>${acks.pending.map((name) => `<li>${escapeHtml(name)}</li>`).join('')}</ul>` : ''}</details>` : ''}
       ${canEdit && sections.length && (unpublishedChanges || !revision) ? `<div class="rules-publish">
@@ -6633,7 +6658,7 @@
       changelogCache = result;
       renderChangelogBody();
     } catch (error) {
-      $('#changelogBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst novinky.')}</div>`;
+      $('#changelogBody').innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst novinky.')}`;
     }
   }
 
@@ -6904,7 +6929,7 @@
     try {
       await loadPricing();
     } catch (error) {
-      $('#pricingBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      $('#pricingBody').innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     renderPricingBody();
@@ -6952,7 +6977,7 @@
             <button type="button" class="btn primary" id="invoiceCopy">Kopírovat fakturu</button>
             <button type="button" class="btn ghost" id="invoiceClear">Vymazat</button>
           </div>
-          <button type="button" class="btn ghost agency-record-btn" id="invoiceAgency">🛡 Zapsat jako ošetření složky</button>
+          <button type="button" class="btn ghost agency-record-btn" id="invoiceAgency">${ii('shield')}Zapsat jako ošetření složky</button>
           <small class="invoice-copied" id="invoiceCopied" role="status"></small>
           <div id="agencyMine"></div>
         </aside>
@@ -7119,7 +7144,7 @@
     const tab = adminSubTab(section);
     const params = new URLSearchParams(agencyAdminRange);
     let data;
-    try { data = await fetchJson(`/api/admin/agency-treatments?${params}`); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson(`/api/admin/agency-treatments?${params}`); } catch (error) { list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const reload = () => renderAgencyTreatmentsAdmin(section);
     if (tab === 'settings') {
       let agencies = data.settings.agencies.map((item) => ({ ...item }));
@@ -7192,7 +7217,7 @@
     const tab = adminSubTab(section);
     const reload = () => renderGovSettlementsAdmin(section);
     let data;
-    try { data = await fetchJson('/api/admin/gov-settlements'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson('/api/admin/gov-settlements'); } catch (error) { list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (tab === 'settings') {
       const settings = data.settings;
       let people = settings.responsible.map((item) => ({ ...item }));
@@ -7272,7 +7297,7 @@
     const list = $('#adminList');
     const reload = () => renderGovSettlementsAdmin(section);
     let data;
-    try { data = await fetchJson(`/api/admin/gov-settlements/${id}`); } catch (error) { govSettlementOpen = null; list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson(`/api/admin/gov-settlements/${id}`); } catch (error) { govSettlementOpen = null; list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const s = data.settlement;
     const t = data.totals;
     const items = [
@@ -7384,7 +7409,7 @@
       <h2 class="request-heading">Moje žádosti</h2>
       <div id="requestsBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     let data;
-    try { data = await fetchJson('/api/requests'); } catch (error) { const body = $('#requestsBody'); if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson('/api/requests'); } catch (error) { const body = $('#requestsBody'); if (body) body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const body = $('#requestsBody');
     if (!body) return;
     const when = (iso) => (iso ? new Date(iso).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric' }) : '');
@@ -7408,7 +7433,7 @@
       if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst.');
     } catch (error) {
       const body = $('#msuBody');
-      if (body) body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (body) body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const body = $('#msuBody');
@@ -7416,7 +7441,7 @@
     const { me } = data;
     body.innerHTML = `
       <section class="msu-status ${me.certified ? 'ok' : ''}">
-        <span class="msu-status-icon" aria-hidden="true">${me.certified ? '✓' : '🚙'}</span>
+        <span class="msu-status-icon" aria-hidden="true">${me.certified ? icon('check') : icon('car')}</span>
         <div>
           <b>${me.certified ? 'Certifikaci MSU máš' : 'Certifikaci MSU zatím nemáš'}</b>
           <p>${me.certified ? `Od ${escapeHtml(msuWhen(me.certifiedAt))}. Smíš řídit QRV.` : me.revoked ? `Odebráno ${escapeHtml(msuWhen(me.revoked.at))}: ${escapeHtml(me.revoked.reason)}` : `Limit na trati: <b>${raceTime(data.limitMs)}</b>, bez nehody.`}</p>
@@ -7462,7 +7487,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst.');
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const activeCerts = data.certs.filter((cert) => !cert.revokedAt);
@@ -7602,7 +7627,7 @@
     try {
       await loadContracts();
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const tab = adminSubTab(section);
@@ -7649,7 +7674,7 @@
       if (!response.ok || !data.ok) throw new Error(data.error || 'Smlouvu se nepodařilo načíst.');
     } catch (error) {
       contractOpenId = null;
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const c = data.contract;
@@ -7670,9 +7695,9 @@
           <a class="btn ghost small" href="${escapeHtml(data.publicUrl)}" target="_blank" rel="noopener">Otevřít jako druhá strana</a>
         </div>
       </div>
-      ${c.signedAt ? `<p class="ct-signed-note">✍️ Podepsala druhá strana (${escapeHtml(c.partyShort)}): <b>${escapeHtml(c.signedName)}</b>${c.signedRole ? `, ${escapeHtml(c.signedRole)}` : ''} · ${escapeHtml(formatEditDate(c.signedAt))}${c.signedOnlineId ? `<small>Ověřeno online ID: ${escapeHtml(c.signedOnlineName ? `@${c.signedOnlineName}` : '')} (${escapeHtml(c.signedOnlineId)})</small>` : ''}</p>` : c.signerOnlineId && !c.cancelledAt ? `<p class="ct-signed-note wait">🔐 Podepsat smí jen online ID ${escapeHtml(c.signerOnlineId)}.</p>` : ''}
-      ${c.endKind && !c.cancelledAt ? `<p class="ct-signed-note bad">📤 Pracovní poměr ${c.state === 'expired' ? 'skončil' : 'skončí'} ${escapeHtml(endLabel)} · poslední den ${escapeHtml(ctDay(c.validTo))}${c.endReason ? ` — ${escapeHtml(c.endReason)}` : ''}<small>Zapsal/a ${escapeHtml(c.endedByName)} ${escapeHtml(formatEditDate(c.endRecordedAt))}. Přístup na web a role odeber zvlášť (offboarding).${state.isSuperAdmin ? ' <button type="button" class="link-button" data-ct-end-undo>Vzít ukončení zpět</button>' : ''}</small></p>` : ''}
-      ${c.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(c.cancelledAt))}${c.cancelledBy ? ` (${escapeHtml(c.cancelledBy)})` : ''}${c.cancelReason ? ` — ${escapeHtml(c.cancelReason)}` : ''}</p>` : ''}
+      ${c.signedAt ? `<p class="ct-signed-note">${ii('pencil')}Podepsala druhá strana (${escapeHtml(c.partyShort)}): <b>${escapeHtml(c.signedName)}</b>${c.signedRole ? `, ${escapeHtml(c.signedRole)}` : ''} · ${escapeHtml(formatEditDate(c.signedAt))}${c.signedOnlineId ? `<small>Ověřeno online ID: ${escapeHtml(c.signedOnlineName ? `@${c.signedOnlineName}` : '')} (${escapeHtml(c.signedOnlineId)})</small>` : ''}</p>` : c.signerOnlineId && !c.cancelledAt ? `<p class="ct-signed-note wait">🔐 Podepsat smí jen online ID ${escapeHtml(c.signerOnlineId)}.</p>` : ''}
+      ${c.endKind && !c.cancelledAt ? `<p class="ct-signed-note bad">${ii('logout')}Pracovní poměr ${c.state === 'expired' ? 'skončil' : 'skončí'} ${escapeHtml(endLabel)} · poslední den ${escapeHtml(ctDay(c.validTo))}${c.endReason ? ` — ${escapeHtml(c.endReason)}` : ''}<small>Zapsal/a ${escapeHtml(c.endedByName)} ${escapeHtml(formatEditDate(c.endRecordedAt))}. Přístup na web a role odeber zvlášť (offboarding).${state.isSuperAdmin ? ' <button type="button" class="link-button" data-ct-end-undo>Vzít ukončení zpět</button>' : ''}</small></p>` : ''}
+      ${c.cancelledAt ? `<p class="ct-signed-note bad">${ii('x')}Zrušeno ${escapeHtml(formatEditDate(c.cancelledAt))}${c.cancelledBy ? ` (${escapeHtml(c.cancelledBy)})` : ''}${c.cancelReason ? ` — ${escapeHtml(c.cancelReason)}` : ''}</p>` : ''}
       <div class="ct-actions ct-detail-actions">
         ${canEnd ? '<button type="button" class="btn primary small" data-ct-end>Ukončit pracovní poměr</button>' : ''}
         ${c.isEmployment && !['expired', 'cancelled'].includes(c.state) ? '' : `<button type="button" class="btn ghost small" data-ct-renew>${c.state === 'expired' || c.state === 'cancelled' ? 'Vystavit znovu' : 'Prodloužit (nová smlouva)'}</button>`}
@@ -7840,7 +7865,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Certifikáty se nepodařilo načíst.');
     } catch (error) {
-      host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      host.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const again = (nextTab = tab) => renderCertificates(host, { departmentId, tab: nextTab, setTab });
@@ -7944,7 +7969,7 @@
       detail = await response.json();
       if (!response.ok || !detail.ok) throw new Error(detail.error || 'Certifikát se nepodařilo načíst.');
     } catch (error) {
-      host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      host.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const c = detail.certificate;
@@ -7963,7 +7988,7 @@
           <a class="btn ghost small" href="${escapeHtml(c.publicUrl)}" target="_blank" rel="noopener">Otevřít jako absolvent</a>
         </div>
       </div>
-      ${c.revokedAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(c.revokedAt))}${c.revokedBy ? ` (${escapeHtml(c.revokedBy)})` : ''}${c.revokeReason ? ` — ${escapeHtml(c.revokeReason)}` : ''}</p>` : ''}
+      ${c.revokedAt ? `<p class="ct-signed-note bad">${ii('x')}Zrušeno ${escapeHtml(formatEditDate(c.revokedAt))}${c.revokedBy ? ` (${escapeHtml(c.revokedBy)})` : ''}${c.revokeReason ? ` — ${escapeHtml(c.revokeReason)}` : ''}</p>` : ''}
       <div class="ct-actions ct-detail-actions">
         ${c.revokedAt ? '' : '<button type="button" class="btn ghost small" data-cert-revoke>Zrušit certifikát</button>'}
         ${data.canDelete ? '<button type="button" class="btn ghost small danger" data-cert-delete>Smazat</button>' : ''}
@@ -8054,7 +8079,7 @@
     const view = $('#specialView');
     view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Zápisy</div><h1>Lékařské záznamy</h1><p>Lékařské zprávy (od přijetí přes případnou operaci po doporučení), propouštěcí zprávy a potvrzení o pracovní neschopnosti. Pacient je otevře na odkazu bez přihlášení, nebo je najde podle ID na webu v Pro pacienty → Lékařské záznamy.</p></header><div id="mrBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#mrBody');
-    try { await mrLoad(); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { await mrLoad(); } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (arg === 'new') return mrForm(body, null);
     if (arg && arg.startsWith('edit-')) return mrForm(body, arg.slice(5));
     if (arg) return mrDetail(body, arg);
@@ -8078,7 +8103,7 @@
       ${data.canConfigure ? `<form class="mr-settings" id="mrSettings"><span>Vystavují: </span><select id="mrMinPos" aria-label="Nejnižší hodnost, která vystavuje">${data.rule.positions.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === data.rule.minPositionId ? ' selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select><span> a vyšší hodnosti (+ vedení)</span><button type="submit" class="btn ghost small">Uložit</button><small>jen super admin</small></form>` : ''}
       <div id="mrList">${mrRows(data)}</div>`;
     let timer = null;
-    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await mrLoad(); $('#mrList').innerHTML = mrRows(mrData); } catch (error) { $('#mrList').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; } }, 250); };
+    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await mrLoad(); $('#mrList').innerHTML = mrRows(mrData); } catch (error) { $('#mrList').innerHTML = `${errorCardHtml(error.message)}`; } }, 250); };
     $('#mrSearch').oninput = (event) => { mrFilter.q = event.target.value; reload(); };
     $('#mrKind').onchange = (event) => { mrFilter.kind = event.target.value; reload(); };
     $('#mrMine')?.addEventListener('change', (event) => { mrFilter.mine = event.target.checked; reload(); });
@@ -8267,7 +8292,7 @@
         if (!response.ok || !detail.ok) throw new Error(detail.error || 'Záznam se nepodařilo načíst.');
         if (!detail.canEdit) throw new Error('Tento záznam opravit nemůžeš.');
         existing = detail.record;
-      } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+      } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     }
     loadMkn10();
     const d = existing
@@ -8635,7 +8660,7 @@
       const response = await fetch(`/api/medical-records/detail?id=${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store' });
       detail = await response.json();
       if (!response.ok || !detail.ok) throw new Error(detail.error || 'Záznam se nepodařilo načíst.');
-    } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="#records">← Přehled záznamů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="#records">← Přehled záznamů</a></p>${errorCardHtml(error.message)}`; return; }
     const r = detail.record;
     body.innerHTML = `
       <p><a class="back-link ct-back" href="#records">← Přehled záznamů</a></p>
@@ -8652,9 +8677,9 @@
           <a class="btn ghost small" href="${escapeHtml(r.publicUrl)}" target="_blank" rel="noopener">Otevřít jako pacient</a>
         </div>
       </div>
-      ${detail.callReport ? `<p class="ct-signed-note cr-linked">🚑 Navazuje na <a href="#runs/${encodeURIComponent(detail.callReport.id)}">výjezd ${escapeHtml(detail.callReport.number)}</a></p>` : ''}
+      ${detail.callReport ? `<p class="ct-signed-note cr-linked">${ii('link')}Navazuje na <a href="#runs/${encodeURIComponent(detail.callReport.id)}">výjezd ${escapeHtml(detail.callReport.number)}</a></p>` : ''}
       ${detail.bonusExcluded ? '<p class="ct-signed-note bad">Vyřazeno z prémií (Prémie → Kontrola zápisů).</p>' : ''}
-      ${r.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
+      ${r.cancelledAt ? `<p class="ct-signed-note bad">${ii('x')}Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
       <div class="ct-actions ct-detail-actions">
         ${detail.canEdit ? `<a class="btn ghost small" href="#records/edit-${encodeURIComponent(r.id)}">Opravit</a>` : ''}
         <a class="btn ghost small" href="#patients/${encodeURIComponent(r.patientName)}">Historie pacienta</a>
@@ -8709,7 +8734,7 @@
       <div id="salesBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#salesBody');
     let data;
-    try { data = await fetchJson('/api/sales'); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson('/api/sales'); } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (!data.canSell) { body.innerHTML = '<div class="empty-card">Prodávat smí jen určení zaměstnanci – nastavuje vedení ve Správě → Prodeje.</div>'; return; }
     const reload = () => renderSales();
     let status = null; // what the buyer bought today
@@ -8839,7 +8864,7 @@
     const tab = adminSubTab(section);
     const query = salesAdminRange.from ? `?from=${encodeURIComponent(salesAdminRange.from)}&to=${encodeURIComponent(salesAdminRange.to)}` : '';
     let data;
-    try { data = await fetchJson(`/api/admin/sales${query}`); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson(`/api/admin/sales${query}`); } catch (error) { list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const reload = () => renderSalesAdmin(section);
 
     if (tab === 'blocks') {
@@ -8958,7 +8983,7 @@
     const view = $('#specialView');
     view.innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Zápisy</div><h1>Zápisy výjezdů</h1><p>Krátký záznam o každém výjezdu — skoro všechno se jen kliká a popis se napíše sám. Kdo výjezd zapíše, a koho přidá do posádky, dostane za něj prémii. Záznamy jsou interní; vedení může na požádání některý zpřístupnit odkazem.</p></header><div id="crBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     const body = $('#crBody');
-    try { await crLoad(); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { await crLoad(); } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (arg === 'new') return crForm(body, null);
     if (arg && arg.startsWith('edit-')) return crForm(body, arg.slice(5));
     if (arg) return crDetail(body, arg);
@@ -8977,7 +9002,7 @@
       </div>
       <div id="crList">${crRows(data)}</div>`;
     let timer = null;
-    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await crLoad(); $('#crList').innerHTML = crRows(crData); } catch (error) { $('#crList').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; } }, 250); };
+    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await crLoad(); $('#crList').innerHTML = crRows(crData); } catch (error) { $('#crList').innerHTML = `${errorCardHtml(error.message)}`; } }, 250); };
     $('#crSearch').oninput = (event) => { crFilter.q = event.target.value; reload(); };
     $('#crMine').onchange = (event) => { crFilter.mine = event.target.checked; reload(); };
   }
@@ -9009,7 +9034,7 @@
         const detail = await fetchJson(`/api/call-reports/detail?id=${encodeURIComponent(editId)}`);
         if (!detail.canEdit) throw new Error('Tento zápis opravit nemůžeš.');
         existing = detail.record;
-      } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+      } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     }
     const blank = { survey: {}, vitals: {}, times: {}, injuries: [], care: [], meds: [] };
     const d = existing
@@ -9183,7 +9208,7 @@
       keepDraft();
       clearTimeout(previewTimer);
       previewTimer = setTimeout(async () => {
-        try { const result = await postJson('/api/call-reports/preview', read()); $('#crPreview').innerHTML = result.html; fitContractPaper($('#crPreview')); } catch (error) { $('#crPreview').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
+        try { const result = await postJson('/api/call-reports/preview', read()); $('#crPreview').innerHTML = result.html; fitContractPaper($('#crPreview')); } catch (error) { $('#crPreview').innerHTML = `${errorCardHtml(error.message)}`; }
       }, 300);
     };
     const changed = () => {
@@ -9320,7 +9345,7 @@
         const data = await fetchJson(`/api/patients?q=${encodeURIComponent(q)}`);
         if ($('#ptSearch')?.value.trim() !== q) return;
         body.innerHTML = data.patients.length ? `<div class="ct-list">${data.patients.map((p) => `<a class="ct-row" href="#patients/${encodeURIComponent(p.name)}"><span class="ct-row-main"><b>${escapeHtml(p.name)}</b><small>${[p.calls ? czechCount(p.calls, 'výjezd', 'výjezdy', 'výjezdů') : '', p.records ? czechCount(p.records, 'lékařský záznam', 'lékařské záznamy', 'lékařských záznamů') : ''].filter(Boolean).join(' · ')}</small></span><span class="ct-row-date">${escapeHtml(formatEditDate(p.last))}<small>naposledy</small></span></a>`).join('')}</div>` : '<div class="empty-card">Nikoho takového nemáme.</div>';
-      } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
+      } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; }
     };
     let timer = null;
     $('#ptSearch').oninput = () => { clearTimeout(timer); timer = setTimeout(() => { if (location.hash !== '#patients') history.replaceState(null, '', '#patients'); showList(); }, 250); };
@@ -9335,12 +9360,12 @@
           <time>${escapeHtml(formatEditDate(item.at))}</time>
           <a href="${item.kind === 'call' ? `#runs/${encodeURIComponent(item.id)}` : `#records/${encodeURIComponent(item.id)}`}"><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.number)}${item.detail ? ` · ${escapeHtml(item.detail)}` : ''}</span><small>${escapeHtml(item.by || '')}${item.cancelled ? ' · zrušený' : ''}${item.callReportId ? ' · navazuje na výjezd' : ''}</small></a>
         </li>`).join('')}</ol>`;
-    } catch (error) { body.innerHTML = `<p><a class="back-link" href="#patients">← Hledat pacienta</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; }
+    } catch (error) { body.innerHTML = `<p><a class="back-link" href="#patients">← Hledat pacienta</a></p>${errorCardHtml(error.message)}`; }
   }
 
   async function crDetail(body, id) {
     let detail;
-    try { detail = await fetchJson(`/api/call-reports/detail?id=${encodeURIComponent(id)}`); } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="#runs">← Přehled výjezdů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { detail = await fetchJson(`/api/call-reports/detail?id=${encodeURIComponent(id)}`); } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="#runs">← Přehled výjezdů</a></p>${errorCardHtml(error.message)}`; return; }
     const r = detail.record;
     body.innerHTML = `
       <p><a class="back-link ct-back" href="#runs">← Přehled výjezdů</a></p>
@@ -9348,7 +9373,7 @@
         <div><h2>${escapeHtml(r.patientName || 'Neznámá osoba')}</h2><small>${escapeHtml(r.reasonLabel)} · ${escapeHtml(r.number)} · zapsal/a ${escapeHtml(r.authorName)} ${escapeHtml(formatEditDate(r.createdAt))}</small></div>
         <span class="promo-status ${r.cancelledAt ? 'rejected' : 'approved'}">${r.cancelledAt ? 'Zrušený' : 'Platný'}</span>
       </div>
-      ${detail.medicalRecords?.length ? `<p class="ct-signed-note cr-linked">🏥 Navazuje: ${detail.medicalRecords.map((m) => `<a href="#records/${encodeURIComponent(m.id)}">lékařská zpráva ${escapeHtml(m.number)}</a>${m.cancelled ? ' (zrušená)' : ''}`).join(', ')}</p>` : ''}
+      ${detail.medicalRecords?.length ? `<p class="ct-signed-note cr-linked">${ii('link')}Navazuje: ${detail.medicalRecords.map((m) => `<a href="#records/${encodeURIComponent(m.id)}">lékařská zpráva ${escapeHtml(m.number)}</a>${m.cancelled ? ' (zrušená)' : ''}`).join(', ')}</p>` : ''}
       ${detail.bonusExcluded ? '<p class="ct-signed-note bad">Vyřazeno z prémií (Prémie → Kontrola zápisů).</p>' : ''}
       ${r.outcome === 'transport' && !r.cancelledAt && !detail.medicalRecords?.length ? `<div class="ct-link-box cr-next"><div><b>Pacient jede do nemocnice?</b><small>Lékařská zpráva se otevře s vyplněným pacientem a popisem z výjezdu.</small></div><div class="ct-actions"><button type="button" class="btn primary small" id="crToRecord">Pokračovat lékařskou zprávou</button></div></div>` : ''}
       ${r.publicUrl ? `<div class="ct-link-box">
@@ -9356,7 +9381,7 @@
         <input type="text" readonly value="${escapeHtml(r.publicUrl)}" aria-label="Odkaz na záznam">
         <div class="ct-actions"><button type="button" class="btn primary small" data-cr-copy>Kopírovat odkaz</button><a class="btn ghost small" href="${escapeHtml(r.publicUrl)}" target="_blank" rel="noopener">Otevřít</a>${detail.canPublish ? '<button type="button" class="btn ghost small danger" data-cr-unpublish>Zrušit zveřejnění</button>' : ''}</div>
       </div>` : ''}
-      ${r.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
+      ${r.cancelledAt ? `<p class="ct-signed-note bad">${ii('x')}Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
       <div class="ct-actions ct-detail-actions">
         ${detail.canEdit ? `<a class="btn ghost small" href="#runs/edit-${encodeURIComponent(r.id)}">Opravit</a>` : ''}
         ${detail.canPublish && !r.publicUrl ? '<button type="button" class="btn ghost small" data-cr-publish>Zveřejnit odkazem</button>' : ''}
@@ -9582,7 +9607,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Předlohy se nepodařilo načíst.');
       templates = result.templates;
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     if (contractTemplateEditing) return drawContractTemplateEditor(list, contractTemplateEditing === 'new' ? null : templates.find((t) => t.id === contractTemplateEditing));
@@ -9829,7 +9854,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Stav kasy se nepodařilo načíst.');
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const editing = cashEditing ? data.entries.find((entry) => entry.sunday === cashEditing) : null;
@@ -10170,7 +10195,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Prémie se nepodařilo načíst.');
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const { week, overdue } = data;
@@ -10195,7 +10220,7 @@
         <section class="exp-total">
           <span>Prémie za týden</span>
           <b>${formatDollars(data.total)}</b>
-          <small>${data.unpaidCount ? `Čeká na vyplacení ${formatDollars(data.unpaidTotal)} (${czechCount(data.unpaidCount, 'prémie', 'prémie', 'prémií')})` : data.bonuses.length ? 'Všechno vyplacené 👌' : 'Zatím nic'}${paidCount ? ` · vyplaceno: ${paidCount}` : ''}</small>
+          <small>${data.unpaidCount ? `Čeká na vyplacení ${formatDollars(data.unpaidTotal)} (${czechCount(data.unpaidCount, 'prémie', 'prémie', 'prémií')})` : data.bonuses.length ? 'Všechno vyplacené' : 'Zatím nic'}${paidCount ? ` · vyplaceno: ${paidCount}` : ''}</small>
         </section>
       </div>
       <form class="exp-form" id="bonusForm">
@@ -10326,7 +10351,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Výdaje se nepodařilo načíst.');
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const { week, categories, incomeCategories, recipients } = data;
@@ -10344,7 +10369,7 @@
       : '<p class="exp-muted">Nic.</p>';
     const categoryOptions = (dir, selected) => Object.entries(dir === 'in' ? incomeCategories : categories).map(([key, label]) => `<option value="${key}"${selected === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
     list.innerHTML = `
-      ${cashStatusCache?.due ? `<a class="leave-banner warn cash-due-banner" href="#admin/finance/cash"><b>⚠ Chybí nedělní stav kasy (k ${escapeHtml(czDay(cashStatusCache.sunday))}).</b><span>Zapiš ho v záložce Kasa a týdenní report →</span></a>` : ''}
+      ${cashStatusCache?.due ? `<a class="leave-banner warn cash-due-banner" href="#admin/finance/cash"><b>${ii('alert')}Chybí nedělní stav kasy (k ${escapeHtml(czDay(cashStatusCache.sunday))}).</b><span>Zapiš ho v záložce Kasa a týdenní report →</span></a>` : ''}
       <div class="exp-week">
         <button type="button" class="btn ghost small" data-exp-week="-7" aria-label="Předchozí týden">←</button>
         <div class="exp-week-label"><b>${escapeHtml(expenseDay(week.start))} – ${escapeHtml(expenseDay(week.end, true))}</b><small>${week.current ? 'Tento týden' : escapeHtml(weekRuleText(data.weekStartDay ?? 1))}</small></div>
@@ -10520,7 +10545,7 @@
     try {
       await loadPricing();
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const { sections } = pricingCache;
@@ -10671,7 +10696,7 @@
       renderUniformsBody();
     } catch (error) {
       const container = $('#uniformsBody');
-      if (container) container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst oblečení.')}</div>`;
+      if (container) container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst oblečení.')}`;
     }
   }
 
@@ -11016,7 +11041,7 @@
     document.title = 'Modelové situace · EMS Internal System';
     $('#specialView').innerHTML = `
       <header class="special-head"><div class="eyebrow"><span></span>Znalosti a výcvik</div><h1>Modelové situace</h1><p>Projdi si simulovaný zásah krok za krokem a uvidíš, kam tě jednotlivé volby zavedou.</p>
-      <button type="button" class="btn primary" id="scenarioRandomBtn" style="display:none">🎲 Náhodná situace</button></header>
+      <button type="button" class="btn primary" id="scenarioRandomBtn" style="display:none">${ii('compass')}Náhodná situace</button></header>
       <div id="scenarioRealmFilter"></div>
       <div id="scenarioListBody"><div class="empty-card">${skeletonHtml()}</div></div>`;
     const container = $('#scenarioListBody');
@@ -11044,7 +11069,7 @@
         };
       }
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst situace.')}`;
     }
   }
 
@@ -11110,7 +11135,7 @@
       renderScenarioShell();
       renderScenarioNode(false);
     } catch (error) {
-      $('#specialView').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situaci.')}</div>`;
+      $('#specialView').innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst situaci.')}`;
     }
   }
 
@@ -11131,17 +11156,17 @@
     const outcome = scenarioOutcomeCopy[node.outcome] || scenarioOutcomeCopy.neutral;
     const relatedTopic = relatedTopicId ? topics.find((t) => t.id === relatedTopicId) : null;
     return `
-      ${feedback ? `<p class="scenario-feedback">💬 ${escapeHtml(feedback)}</p>` : ''}
+      ${feedback ? `<p class="scenario-feedback">${escapeHtml(feedback)}</p>` : ''}
       <div class="scenario-node-prompt-box${node.terminal ? ' terminal ' + outcome.className : ''}">
         ${node.terminal ? `<span class="scenario-outcome-badge ${outcome.className}">${outcome.label}</span>` : ''}
         <p>${escapeHtml(node.prompt)}</p>
         ${node.terminal ? `<p class="scenario-debrief">${escapeHtml(node.debrief)}</p>` : ''}
-        ${node.terminal && relatedTopic ? `<a class="scenario-related-topic" href="#topic/${relatedTopic.id}">📖 Související materiál: ${escapeHtml(relatedTopic.title)}</a>` : ''}
+        ${node.terminal && relatedTopic ? `<a class="scenario-related-topic" href="#topic/${relatedTopic.id}">${ii('book')}Související materiál: ${escapeHtml(relatedTopic.title)}</a>` : ''}
       </div>
       ${node.terminal ? `
         <div class="report-actions">
           <button type="button" class="btn ghost" id="scenarioBackBtn">← Zpět na seznam</button>
-          <button type="button" class="btn primary" id="scenarioRestartBtn">🔁 Zkusit znovu</button>
+          <button type="button" class="btn primary" id="scenarioRestartBtn">${ii('refresh')}Zkusit znovu</button>
         </div>` : `
         <div class="scenario-choice-buttons">
           ${node.choices.map((choice, index) => `
@@ -11518,8 +11543,8 @@
       <small>${alertInfo.responders.length ? `Nastupují (${alertInfo.responders.length}): ${alertInfo.responders.map((person) => escapeHtml(person.name)).join(', ')}` : 'Zatím nikdo nenastoupil.'}</small>
       ${sosAlarm.blocked() ? '<small class="sos-unmute">🔇 Prohlížeč zatím nepustil zvuk — klikni kamkoli na stránku a alarm se rozezní.</small>' : ''}</span>
       <span class="sos-bar-actions">
-        ${sosAlarm.ringing ? '<button type="button" class="btn small sos-mute" data-sos="mute">🔕 Vypnout alarm</button>' : ''}
-        ${coming ? '<span class="sos-coming">✅ Jedeš</span>' : `<button type="button" class="btn small sos-go" data-sos="go">${onDuty ? 'Jedu na místo' : 'Jdu do služby'}</button>`}
+        ${sosAlarm.ringing ? '<button type="button" class="btn small sos-mute" data-sos="mute">' + ii('mute') + 'Vypnout alarm</button>' : ''}
+        ${coming ? `<span class="sos-coming">${ii('check')}Jedeš</span>` : `<button type="button" class="btn small sos-go" data-sos="go">${onDuty ? 'Jedu na místo' : 'Jdu do služby'}</button>`}
         ${alertInfo.canEnd ? '<button type="button" class="btn ghost small" data-sos="end">Ukončit poplach</button>' : ''}
         ${alertInfo.canMarkFalse ? '<button type="button" class="btn ghost small" data-sos="false">Planý poplach</button>' : ''}
       </span>`;
@@ -11538,7 +11563,7 @@
         ${sosAlarm.blocked() ? '<small>🔇 Klikni kamkoli na monitor, ať je alarm slyšet.</small>' : ''}</div>
       <div class="mon-sos-crew"><span>Nastupují</span><b>${alertInfo.responders.length}</b></div>
       <div class="mon-sos-names">${alertInfo.responders.map((person) => `<i>${escapeHtml(person.name)}</i>`).join('') || '<small>Zatím nikdo</small>'}</div>
-      ${sosAlarm.ringing ? '<button type="button" class="mon-sos-mute" data-sos="mute">🔕 Vypnout alarm</button>' : ''}`;
+      ${sosAlarm.ringing ? '<button type="button" class="mon-sos-mute" data-sos="mute">' + ii('mute') + 'Vypnout alarm</button>' : ''}`;
     // the monitor's own clock tick fills in the "running for" time
     const since = $('[data-since]', band);
     if (since) { const m = Math.max(0, Math.floor((Date.now() - Date.parse(alertInfo.createdAt)) / 60000)); since.textContent = `${m} min`; }
@@ -11757,7 +11782,7 @@
         try { await postJson('/api/duty/correct', { id: button.dataset.dutyFix, endedAt: times.endedAt, ...(start ? { startedAt: times.startedAt } : {}) }); showToast('Služba opravena.'); renderMyDuty(); } catch (error) { showToast(error.message); }
       });
     } catch (error) {
-      box.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      box.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -11769,7 +11794,7 @@
   async function renderRecordCheck(section) {
     const list = $('#adminList');
     let data;
-    try { data = await fetchJson(`/api/admin/duty/records${dutyAdminPeriod ? `?period=${dutyAdminPeriod}` : ''}`); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson(`/api/admin/duty/records${dutyAdminPeriod ? `?period=${dutyAdminPeriod}` : ''}`); } catch (error) { list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
     const shown = recordCheckAll ? data.items : data.items.filter((item) => item.flags.length || item.excluded);
     const href = (item) => (item.kind === 'call' ? `#runs/${encodeURIComponent(item.id)}` : item.kind === 'dept' ? `#department/${encodeURIComponent(item.departmentId)}/records/${encodeURIComponent(item.id)}` : `#records/${encodeURIComponent(item.id)}`);
@@ -11804,7 +11829,7 @@
     try {
       data = await fetchJson(`/api/admin/duty${dutyAdminPeriod ? `?period=${dutyAdminPeriod}` : ''}`);
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -12104,7 +12129,7 @@
           </div>`).join('')}</div>`
         : '<div class="empty-card">Zatím jsi žádnou prémii nedostal/a.</div>';
     } catch (error) {
-      if (box) box.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (box) box.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -12138,7 +12163,7 @@
         </div>`;
       }).join('')}</div>`;
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst historii.')}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst historii.')}`;
     }
   }
 
@@ -12169,7 +12194,7 @@
         <div class="eyebrow"><span></span>Znalosti a výcvik</div><h1>Odznaky</h1>
         <p>Sbírej odznaky za to, co na webu projdeš.</p>
         <ul class="special-points"><li><b>Kapitola</b> — dočti všechna její témata.</li><li><b>Modelová situace</b> — dohraj ji do konce.</li><li><b>Tajné odznaky</b> — odemykají se za neobvyklé věci.</li></ul>
-        <button type="button" class="btn ghost" id="badgesShareBtn" style="margin-top:14px"><span aria-hidden="true">📤</span> Sdílet vizitku</button>
+        <button type="button" class="btn ghost" id="badgesShareBtn" style="margin-top:14px">${ii('share')}Sdílet vizitku</button>
       </header>
       <div id="seasonBanner"></div>
       <div id="seasonTrophies"></div>
@@ -12391,7 +12416,7 @@
           </div>`).join('')}</div>`;
       }
     } catch (error) {
-      $('#badgesLeaderboard').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst žebříček.')}</div>`;
+      $('#badgesLeaderboard').innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst žebříček.')}`;
     }
 
     try {
@@ -12410,7 +12435,7 @@
           </div>`).join('')}</div>`;
       }
     } catch (error) {
-      $('#testLeaderboard').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst žebříček.')}</div>`;
+      $('#testLeaderboard').innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst žebříček.')}`;
     }
 
     try {
@@ -12420,9 +12445,9 @@
         const banner = $('#seasonBanner');
         if (result.season) {
           const started = new Date(result.season.startedAt).toLocaleDateString('cs-CZ');
-          banner.innerHTML = `<p class="season-banner">📅 Sezóna č. ${result.season.number} běží od ${started} · <a href="#halloffame">📜 Síň slávy</a>${result.canReset ? ' <button type="button" class="btn ghost small" id="seasonResetBtn">🔄 Nová sezóna</button>' : ''}</p>`;
+          banner.innerHTML = `<p class="season-banner">📅 Sezóna č. ${result.season.number} běží od ${started} · <a href="#halloffame">📜 Síň slávy</a>${result.canReset ? ' <button type="button" class="btn ghost small" id="seasonResetBtn">' + ii('refresh') + ' Nová sezóna</button>' : ''}</p>`;
         } else if (result.canReset) {
-          banner.innerHTML = '<p class="season-banner">📅 Zatím žádná sezóna nebyla spuštěna. <button type="button" class="btn ghost small" id="seasonResetBtn">🔄 Spustit první sezónu</button></p>';
+          banner.innerHTML = '<p class="season-banner">📅 Zatím žádná sezóna nebyla spuštěna. <button type="button" class="btn ghost small" id="seasonResetBtn">' + ii('refresh') + ' Spustit první sezónu</button></p>';
         } else {
           banner.innerHTML = '<p class="season-banner"><a href="#halloffame">📜 Síň slávy</a></p>';
         }
@@ -12495,7 +12520,7 @@
           </div>
         </details>`).join('');
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst síň slávy.')}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst síň slávy.')}`;
     }
   }
 
@@ -12807,7 +12832,7 @@
       else if (tab === 'positions') renderPublicPositions(list, data);
       else renderPublicTexts(list, data);
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
   const pwReload = () => renderAdmin();
@@ -12962,7 +12987,7 @@
     try {
       data = await fetchJson('/api/newsroom');
     } catch (error) {
-      host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      host.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const again = () => renderNewsroom(host);
@@ -13330,7 +13355,7 @@
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Nepodařilo se načíst tituly.');
       people = data.people;
-    } catch (error) { card.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    } catch (error) { card.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const preview = (name, before, after) => `${before ? `${before} ` : ''}${name}${after.length ? `, ${after.join(', ')}` : ''}`;
     const whereLabel = { before: 'před jméno', after: 'za jméno', course: 'za jméno (spíš do životopisu)' };
     const addOptions = TITLE_GROUPS.map(([group, , items]) => `<optgroup label="${escapeHtml(group)}">${items.map(([code, desc]) => `<option value="${escapeHtml(code)}">${escapeHtml(code)} — ${escapeHtml(desc.split(' — ').pop())}</option>`).join('')}</optgroup>`).join('');
@@ -13524,7 +13549,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Nepodařilo se načíst zaměstnance.');
       members = result.members.filter((member) => !member.isYou);
     } catch (error) {
-      list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     list.innerHTML = `
@@ -13739,7 +13764,7 @@
       rosterFilterAbsent = false;
       renderRosterBody();
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst seznam zaměstnanců.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst seznam zaměstnanců.')}`;
     }
   }
 
@@ -13761,9 +13786,9 @@
         </select>
         ${state.isAdmin ? `<label class="roster-absent-filter"><input type="checkbox" id="rosterAbsentFilter"${rosterFilterAbsent ? ' checked' : ''}> Jen nepřítomní (${members.filter((member) => member.absentUntil).length})</label>` : ''}
         ${state.isAdmin ? '<button type="button" class="btn ghost" id="rosterAddManualBtn">+ Přidat ručně</button>' : ''}
-        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManagePositionsBtn">⚙️ Spravovat hodnosti</button>' : ''}
-        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManageDepartmentsBtn">🏥 Spravovat oddělení</button>' : ''}
-        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterResyncBtn">🔄 Natáhnout znovu z Discordu</button>' : ''}
+        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManagePositionsBtn">' + ii('gear') + 'Spravovat hodnosti</button>' : ''}
+        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManageDepartmentsBtn">' + ii('folder') + 'Spravovat oddělení</button>' : ''}
+        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterResyncBtn">' + ii('refresh') + 'Natáhnout znovu z Discordu</button>' : ''}
       </div>
       <div id="rosterManagePanel"></div>
       <div id="rosterDepartmentsPanel"></div>
@@ -13945,7 +13970,7 @@
       const wrap = $('.lt-preview', panel);
       wrap.hidden = false;
       wrap.innerHTML = `<div class="empty-card">${skeletonHtml(3)}</div>`;
-      try { wrap.innerHTML = (await postJson('/api/admin/letters/preview', payload())).html; fitContractPaper(wrap); } catch (error) { wrap.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
+      try { wrap.innerHTML = (await postJson('/api/admin/letters/preview', payload())).html; fitContractPaper(wrap); } catch (error) { wrap.innerHTML = `${errorCardHtml(error.message)}`; }
     });
     $('[data-letter-send]', panel)?.addEventListener('click', async (event) => {
       if (needSalutation()) return;
@@ -14403,7 +14428,7 @@
   function deptLimitedChip(list) {
     if (!deptRanksOn() || !Array.isArray(list)) return '';
     const names = list.map(deptRankName).filter(Boolean);
-    return `<span class="dept-chip limited" title="Vidí jen členové s touto hodností (a vedení oddělení)">🔒 ${names.length ? `jen ${escapeHtml(names.join(', '))}` : 'jen vedení'}</span>`;
+    return `<span class="dept-chip limited" title="Vidí jen členové s touto hodností (a vedení oddělení)">${ii('lock')}${names.length ? `jen ${escapeHtml(names.join(', '))}` : 'jen vedení'}</span>`;
   }
 
   // "Kdo to uvidí": everyone, or only the ticked ranks
@@ -14479,7 +14504,7 @@
     } catch (error) {
       departmentPageCache = null;
       $('#specialView').innerHTML = `<header class="special-head"><div class="eyebrow"><span></span>Oddělení</div><h1>Oddělení</h1></header>
-        <div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst stránku oddělení.')}</div>`;
+        ${errorCardHtml(error.message || 'Nepodařilo se načíst stránku oddělení.')}`;
     }
   }
 
@@ -14745,7 +14770,7 @@
   async function renderDepartmentRecords(subId) {
     const { department } = departmentPageCache;
     const body = deptNodeShell('records', 'Záznamy', 'Posudky, protokoly a další dokumenty oddělení. Jsou interní — vedení oddělení může některý na požádání zpřístupnit odkazem.');
-    try { await drecLoad(department.id); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { await drecLoad(department.id); } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (subId && subId.startsWith('new-')) return drecForm(body, { typeId: subId.slice(4) });
     if (subId && subId.startsWith('edit-')) return drecForm(body, { editId: subId.slice(5) });
     if (subId === 'kartoteka' || (subId && subId.startsWith('kartoteka~'))) return drecRegistry(body, subId.slice(10));
@@ -14776,7 +14801,7 @@
       </div>
       <div id="drecList">${drecRows(data)}</div>`;
     let timer = null;
-    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await drecLoad(drecFilter.departmentId); $('#drecList').innerHTML = drecRows(drecData); } catch (error) { $('#drecList').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; } }, 250); };
+    const reload = () => { clearTimeout(timer); timer = setTimeout(async () => { try { await drecLoad(drecFilter.departmentId); $('#drecList').innerHTML = drecRows(drecData); } catch (error) { $('#drecList').innerHTML = `${errorCardHtml(error.message)}`; } }, 250); };
     $('#drecSearch').oninput = (event) => { drecFilter.q = event.target.value; reload(); };
     $('#drecMine').onchange = (event) => { drecFilter.mine = event.target.checked; reload(); };
     $('#drecType')?.addEventListener('change', (event) => { drecFilter.typeId = event.target.value; reload(); });
@@ -14792,7 +14817,7 @@
   async function drecRegistry(body, initialQuery) {
     body.innerHTML = `${drecTabs('kartoteka')}<div class="empty-card">${skeletonHtml(3)}</div>`;
     let data;
-    try { data = await fetchJson(`/api/dept-records/registry?departmentId=${encodeURIComponent(drecFilter.departmentId)}`); } catch (error) { body.innerHTML = `${drecTabs('kartoteka')}<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson(`/api/dept-records/registry?departmentId=${encodeURIComponent(drecFilter.departmentId)}`); } catch (error) { body.innerHTML = `${drecTabs('kartoteka')}${errorCardHtml(error.message)}`; return; }
     const keyLabel = data.keyLabel || 'Identifikátor';
     let query = initialQuery ? decodeURIComponent(initialQuery) : '';
     body.innerHTML = `${drecTabs('kartoteka')}
@@ -14999,7 +15024,7 @@
         if (!detail.canEdit) throw new Error('Tento záznam opravit nemůžeš.');
         existing = detail.record;
         type = detail.type;
-      } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+      } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p>${errorCardHtml(error.message)}`; return; }
     } else {
       type = data.types.find((item) => item.id === typeId);
       if (!type?.canWrite) { body.innerHTML = `<p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p><div class="empty-card">Tenhle záznam psát nemůžeš.</div>`; return; }
@@ -15059,7 +15084,7 @@
           if (mine !== seq || !$('#drecPreview')) return;
           $('#drecPreview').innerHTML = result.html;
           fitContractPaper($('#drecPreview'));
-        } catch (error) { if ($('#drecPreview')) $('#drecPreview').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; }
+        } catch (error) { if ($('#drecPreview')) $('#drecPreview').innerHTML = `${errorCardHtml(error.message)}`; }
       }, 350);
     };
     if (priced) {
@@ -15112,7 +15137,7 @@
 
   async function drecDetail(body, id) {
     let detail;
-    try { detail = await fetchJson(`/api/dept-records/detail?id=${encodeURIComponent(id)}`); } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p><div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { detail = await fetchJson(`/api/dept-records/detail?id=${encodeURIComponent(id)}`); } catch (error) { body.innerHTML = `<p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p>${errorCardHtml(error.message)}`; return; }
     const r = detail.record;
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${drecHref()}">← Přehled záznamů</a></p>
@@ -15126,7 +15151,7 @@
         <input type="text" readonly value="${escapeHtml(r.publicUrl)}" aria-label="Odkaz na dokument">
         <div class="ct-actions"><button type="button" class="btn primary small" data-drec-copy>Kopírovat odkaz</button><a class="btn ghost small" href="${escapeHtml(r.publicUrl)}" target="_blank" rel="noopener">Otevřít</a>${detail.canPublish ? '<button type="button" class="btn ghost small danger" data-drec-unpublish>Zrušit zveřejnění</button>' : ''}</div>
       </div>` : ''}
-      ${r.cancelledAt ? `<p class="ct-signed-note bad">⛔ Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
+      ${r.cancelledAt ? `<p class="ct-signed-note bad">${ii('x')}Zrušeno ${escapeHtml(formatEditDate(r.cancelledAt))}${r.cancelledBy ? ` (${escapeHtml(r.cancelledBy)})` : ''}${r.cancelReason ? ` — ${escapeHtml(r.cancelReason)}` : ''}</p>` : ''}
       <div class="ct-actions ct-detail-actions">
         ${detail.canEdit ? `<a class="btn ghost small" href="${drecHref(`edit-${r.id}`)}">Opravit</a>` : ''}
         ${detail.canPublish && !r.publicUrl ? '<button type="button" class="btn ghost small" data-drec-publish>Zveřejnit odkazem</button>' : ''}
@@ -15158,7 +15183,7 @@
   async function renderDepartmentRecordTypes(subId) {
     const { department } = departmentPageCache;
     const body = deptNodeShell('record-types', 'Druhy záznamů', 'Navrhni, jaké záznamy oddělení vystavuje — třeba psychologický posudek. Pojmenuj ho, zvol zkratku pro číslování a poskládej formulář; členové pak záznamy píšou v sekci Záznamy.');
-    try { await drecLoad(department.id); } catch (error) { body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { await drecLoad(department.id); } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (!drecData.canManage) { body.innerHTML = '<div class="empty-card">Druhy záznamů spravuje Chief oddělení.</div>'; return; }
     if (subId) return drecTypeEditor(body, subId === 'new' ? null : drecData.types.find((type) => type.id === subId));
     const types = drecData.types;
@@ -15321,7 +15346,7 @@
       await coronerLoading;
     } catch (error) {
       const host = $('#coronerHost');
-      if (host) host.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      if (host) host.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const host = $('#coronerHost');
@@ -15506,8 +15531,8 @@
     const { canEdit, members } = departmentPageCache;
     const pending = deptPendingCache.departmentId === departmentId ? deptPendingCache : { announcements: 0, rules: null };
     const toConfirm = [
-      ...(pending.rules ? [`<a href="${departmentHref('rules')}"><span>📜 Nová verze předpisů</span><small>${escapeHtml(pending.rules.summary.slice(0, 90))}</small></a>`] : []),
-      ...(pending.announcements ? [`<a href="${departmentHref('news')}"><span>📣 ${czechCount(pending.announcements, 'povinné oznámení', 'povinná oznámení', 'povinných oznámení')}</span><small>Potvrď, že jsi je četl/a</small></a>`] : []),
+      ...(pending.rules ? [`<a href="${departmentHref('rules')}"><span>${ii('doc')}Nová verze předpisů</span><small>${escapeHtml(pending.rules.summary.slice(0, 90))}</small></a>`] : []),
+      ...(pending.announcements ? [`<a href="${departmentHref('news')}"><span>${ii('megaphone')}${czechCount(pending.announcements, 'povinné oznámení', 'povinná oznámení', 'povinných oznámení')}</span><small>Potvrď, že jsi je četl/a</small></a>`] : []),
     ];
     let progressCard = '';
     if (checklist?.ok && checklist.tasks.length) {
@@ -15553,7 +15578,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Složky se nepodařilo načíst.');
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const card = (person, former = false) => `<a class="df-person${former ? ' former' : ''}" href="${departmentHref('people')}/${encodeURIComponent(person.discordId)}">
@@ -15595,7 +15620,7 @@
       if (person && memberTasks(checklist, person).length) progress = checklistSummary(memberTasks(checklist, person), person.done);
       tests = (testList?.tests || []).filter((test) => test.discordId === folder.person.discordId).slice(0, 4);
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const { person, items } = folder;
@@ -15725,7 +15750,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Zprávy se nepodařilo načíst.');
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const row = (thread, showAuthor) => {
@@ -15787,7 +15812,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Přehled služeb se nepodařilo načíst.');
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const day = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -15830,7 +15855,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Kontroly se nepodařilo načíst.');
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const running = data.checks.find((check) => check.open);
@@ -15888,7 +15913,7 @@
         stages = [...new Set((checklist?.tasks || []).map((task) => task.stage).filter(Boolean))];
       }
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const { canEdit, canManage, permissions, grants } = data;
@@ -16032,7 +16057,7 @@
       ]);
       drawFormList(body, list, entries.entries);
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -16094,7 +16119,7 @@
         button.disabled = false;
       };
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -16114,7 +16139,7 @@
       gfState = null;
       gfList(body, await fetchJson(`/api/department/public-forms?departmentId=${encodeURIComponent(department.id)}`));
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -16833,8 +16858,8 @@
         <b>Kontrola záznamu</b>
         <textarea id="ffNote" rows="2" maxlength="1000" placeholder="Poznámka pro autora (při vrácení povinná)">${escapeHtml(entry.reviewNote)}</textarea>
         <div class="ct-actions">
-          <button type="button" class="btn primary small" data-ff-review="checked">✅ Zkontrolováno</button>
-          <button type="button" class="btn ghost small" data-ff-review="returned">↩️ Vrátit k opravě</button>
+          <button type="button" class="btn primary small" data-ff-review="checked">${ii('check')}Zkontrolováno</button>
+          <button type="button" class="btn ghost small" data-ff-review="returned">${ii('undo')}Vrátit k opravě</button>
           <button type="button" class="btn ghost small danger" id="ffEntryDelete">Smazat záznam</button>
         </div>
       </div>` : ''}
@@ -16935,7 +16960,7 @@
     try {
       data = await fetchJson(`/api/department/deputies?departmentId=${encodeURIComponent(department.id)}`);
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const deputyIds = new Set(data.deputies.map((deputy) => deputy.discordId));
@@ -16987,7 +17012,7 @@
       await loadRulesInto();
       drawRules();
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
     }
   }
 
@@ -17003,7 +17028,7 @@
       data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Oznámení se nepodařilo načíst.');
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const { canEdit, announcements } = data;
@@ -17017,7 +17042,7 @@
       </div>
       <p class="dn-text">${escapeHtml(entry.message)}</p>
       ${canEdit && entry.acks ? `<details class="rules-acks"><summary>Potvrdilo <b>${entry.acks.confirmed} z ${entry.acks.total}</b>${entry.acks.pending.length ? ` · čeká ${entry.acks.pending.length}` : ' · všichni ✓'}</summary>${entry.acks.pending.length ? `<ul>${entry.acks.pending.map((person) => `<li>${escapeHtml(person.label)}</li>`).join('')}</ul>` : ''}</details>` : ''}
-      ${!canEdit && entry.requiresAck ? (entry.acked ? '<p class="rules-acked">✓ Potvrzeno</p>' : `<button type="button" class="btn primary small" data-dn-ack="${escapeHtml(entry.id)}">Beru na vědomí</button>`) : ''}
+      ${!canEdit && entry.requiresAck ? (entry.acked ? `<p class="rules-acked">${ii('check')}Potvrzeno</p>` : `<button type="button" class="btn primary small" data-dn-ack="${escapeHtml(entry.id)}">Beru na vědomí</button>`) : ''}
       ${canEdit && !entry.active ? `<small class="dn-ended">${entry.closed ? 'Uzavřeno' : 'Platnost skončila'} — členové ho už nevidí.</small>` : ''}
     </article>`;
     body.innerHTML = `
@@ -17088,7 +17113,7 @@
         fetchJson(`/api/department/manage?departmentId=${encodeURIComponent(id)}`),
         deptCan('progress') ? fetchJson(`/api/department/checklist?departmentId=${encodeURIComponent(id)}`).catch(() => null) : null,
       ]);
-    } catch (error) { const box = $('#deptExtraBody'); if (box) box.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    } catch (error) { const box = $('#deptExtraBody'); if (box) box.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (departmentPageCache?.id !== id || departmentPageCache.nodeId !== 'manage') return;
     const card = (href, iconName, label, value, sub, attention = false) => `<a class="dh-card${attention ? ' attention' : ''}" href="${href}"><span class="dh-card-label">${icon(iconName)}${label}</span><b>${value}</b><small>${sub}</small></a>`;
     const waiting = (n, one, few, many, href, iconName, label) => (n === null ? '' : card(href, iconName, label, n ? czechCount(n, one, few, many) : 'Nic nečeká', n ? 'čeká na vyřízení' : 'vše vyřízeno', n > 0));
@@ -17173,7 +17198,7 @@
       ...(assignedTo.ranks || []).map(deptRankName).filter(Boolean),
       ...(assignedTo.people || []).map((id) => departmentPageCache.members.find((member) => member.discordId === id)?.fullName).filter(Boolean),
     ];
-    return `<span class="dept-chip limited">👤 ${names.length ? `jen ${escapeHtml(names.join(', '))}` : 'nikdo'}</span>`;
+    return `<span class="dept-chip limited">${ii('user')}${names.length ? `jen ${escapeHtml(names.join(', '))}` : 'nikdo'}</span>`;
   }
 
   function checklistSummary(tasks, done) {
@@ -17220,7 +17245,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'Postup se nepodařilo načíst.');
       deptChecklist = result;
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     if (deptChecklist.canManage && subId === 'tasks') drawDepartmentTaskEditor(body);
@@ -17442,7 +17467,7 @@
       if (!questions.ok) throw new Error(questions.error || 'Testy se nepodařilo načíst.');
       deptTests = { sections: questions.sections, banks: questions.banks, tests: tests.tests || [] };
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const tab = ['questions', 'assign'].includes(subId) ? subId : 'list';
@@ -17848,7 +17873,7 @@
     const { department, id } = departmentPageCache;
     deptNodeShell('commendations', 'Návrhy na pochvalu', 'Navrhni člena oddělení na pochvalu. Návrh dostane vedení nemocnice v Ke schválení; když ho schválí, pochvala se zapíše do záznamů zaměstnance a dostane o ní upozornění.');
     let data;
-    try { data = await fetchJson(`/api/department/commendations?departmentId=${encodeURIComponent(id)}`); } catch (error) { $('#deptExtraBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson(`/api/department/commendations?departmentId=${encodeURIComponent(id)}`); } catch (error) { $('#deptExtraBody').innerHTML = `${errorCardHtml(error.message)}`; return; }
     const STATUS = { pending: ['Čeká na vedení', 'pending'], approved: ['Schváleno', 'approved'], rejected: ['Zamítnuto', 'rejected'] };
     $('#deptExtraBody').innerHTML = `
       <form class="pw-card cm-form" id="cmForm" onsubmit="return false">
@@ -18023,7 +18048,7 @@
       departmentBoardCache = result;
       renderDepartmentBoardBody();
     } catch (error) {
-      $('#departmentBoardBody').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst nábory.')}</div>`;
+      $('#departmentBoardBody').innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst nábory.')}`;
     }
   }
 
@@ -18477,7 +18502,7 @@
       $('#activityLogSearchInput').oninput = applyFilters;
       $('#activityLogActionFilter').onchange = applyFilters;
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst log aktivity.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst log aktivity.')}`;
     }
   }
 
@@ -18511,7 +18536,7 @@
       }).join('');
       bindSimpleAdminSearch('inactiveSearchInput', '#inactiveList', '.admin-row');
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst uživatele.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst uživatele.')}`;
     }
   }
 
@@ -18560,7 +18585,7 @@
         </div>
         <div id="announcementPingHost"></div>
         <div class="report-actions" style="margin-top:6px">
-          <button type="button" class="btn primary" id="announcementPublishBtn">📣 Zveřejnit oznámení</button>
+          <button type="button" class="btn primary" id="announcementPublishBtn">${ii('megaphone')}Zveřejnit oznámení</button>
         </div>
         <small id="announcementMsg" role="status"></small>
       </div>
@@ -18657,7 +18682,7 @@
         $('#announcementMsg').textContent = error.message || 'Zveřejnění selhalo.';
       } finally {
         btn.disabled = false;
-        btn.textContent = '📣 Zveřejnit oznámení';
+        btn.innerHTML = `${ii('megaphone')}Zveřejnit oznámení`;
       }
     };
 
@@ -18678,7 +18703,7 @@
         if (!poll) return '';
         const max = Math.max(1, ...poll.counts);
         return `<div class="announce-poll-results">
-          <div class="announce-poll-head"><b>🗳 Hlasování</b> <span class="chip ${poll.open ? 'acc' : ''}">${poll.open ? 'běží' : 'skončilo'}</span>${poll.anonymous ? ' <span class="chip">tajné</span>' : ''}
+          <div class="announce-poll-head"><b>${ii('checklist')}Hlasování</b> <span class="chip ${poll.open ? 'acc' : ''}">${poll.open ? 'běží' : 'skončilo'}</span>${poll.anonymous ? ' <span class="chip">tajné</span>' : ''}
             <small>hlasovalo ${poll.total} z ${poll.eligible}</small>
             ${poll.open && entry.active ? `<button type="button" class="btn ghost small" data-poll-close="${escapeHtml(entry.id)}">Ukončit hlasování</button>` : ''}</div>
           ${poll.options.map((option, index) => `<div class="announce-poll-bar">
@@ -18693,7 +18718,7 @@
       currentWrap.innerHTML = active.length ? active.map((entry) => (entry.requiresAck ? `
         <div class="empty-card announcement-current-card mandatory">
           <div>
-            <b>📣 ${escapeHtml(entry.message)}</b> <span class="announce-ack-chip">Povinné</span><br>
+            <b>${ii('megaphone')}${escapeHtml(entry.message)}</b> <span class="announce-ack-chip">Povinné</span><br>
             <small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · zveřejněno ${new Date(entry.createdAt).toLocaleString('cs')}</small>
             ${pollBlock(entry)}
             ${entry.acks ? `<details class="announce-acks"><summary>Potvrdilo <b>${entry.acks.confirmed} z ${entry.acks.total}</b>${entry.acks.pending.length ? ` · čeká ${entry.acks.pending.length}` : ' · všichni ✓'}</summary>${entry.acks.pending.length ? `<ul>${entry.acks.pending.map((person) => `<li>${escapeHtml(person.label)}</li>`).join('')}</ul>` : ''}</details>` : ''}
@@ -18704,7 +18729,7 @@
           </div>
         </div>` : `
         <div class="empty-card announcement-current-card">
-          <div><b>📣 ${escapeHtml(entry.message)}</b><br><small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small>${pollBlock(entry)}</div>
+          <div><b>${ii('megaphone')}${escapeHtml(entry.message)}</b><br><small>${escapeHtml(entry.createdByName || '?')} · pro ${escapeHtml(entry.audienceLabel || 'všechny')} · platí do ${new Date(entry.expiresAt).toLocaleString('cs')}</small>${pollBlock(entry)}</div>
           <button type="button" class="btn ghost admin-delete" data-announcement-end="${escapeHtml(entry.id)}">Ukončit teď</button>
         </div>`)).join('') : '<p class="announce-none">Teď žádné oznámení neplatí.</p>';
       $$('[data-announcement-end]', currentWrap).forEach((button) => button.onclick = () => endAnnouncementNow(button.dataset.announcementEnd, Boolean(active.find((entry) => entry.id === button.dataset.announcementEnd)?.poll)));
@@ -18752,7 +18777,7 @@
           </div>
         </div>`).join('');
     } catch (error) {
-      currentWrap.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst oznámení.')}</div>`;
+      currentWrap.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst oznámení.')}`;
       history.innerHTML = '';
     }
   }
@@ -18786,7 +18811,7 @@
   async function renderApprovals() {
     const list = $('#adminList');
     let data;
-    try { data = await fetchJson('/api/admin/approvals'); } catch (error) { list.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { data = await fetchJson('/api/admin/approvals'); } catch (error) { list.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const counts = data.items.reduce((map, item) => map.set(item.kind, (map.get(item.kind) || 0) + 1), new Map());
     if (approvalsFilter !== 'all' && !counts.has(approvalsFilter)) approvalsFilter = 'all';
     const shown = data.items.filter((item) => approvalsFilter === 'all' || item.kind === approvalsFilter);
@@ -18803,7 +18828,7 @@
         : `<button type="button" class="btn small ok-btn" data-approval="${action}" data-kind="${item.kind}" data-id="${escapeHtml(item.id)}">${action === 'ack' ? 'Přijmout' : 'Schválit'}</button>`).join('');
     };
     list.innerHTML = `
-      ${data.alerts.map((alert) => `<a class="leave-banner warn" href="#${escapeHtml(alert.link)}"><b>⚠ ${escapeHtml(alert.title)}</b><span>${escapeHtml(alert.linkLabel)} →</span></a>`).join('')}
+      ${data.alerts.map((alert) => `<a class="leave-banner warn" href="#${escapeHtml(alert.link)}"><b>${ii('alert')}${escapeHtml(alert.title)}</b><span>${escapeHtml(alert.linkLabel)} →</span></a>`).join('')}
       ${data.items.length ? `<div class="approval-filters" role="group" aria-label="Filtr">
         <button type="button" data-approval-filter="all" aria-pressed="${approvalsFilter === 'all'}">Vše <span>${data.items.length}</span></button>
         ${[...counts].map(([kind, count]) => `<button type="button" data-approval-filter="${kind}" aria-pressed="${approvalsFilter === kind}">${escapeHtml(APPROVAL_KINDS[kind]?.[0] || kind)} <span>${count}</span></button>`).join('')}
@@ -18813,7 +18838,7 @@
         ${item.image ? `<img class="approval-photo" src="${escapeHtml(item.image)}" alt="" loading="lazy">` : ''}
         <span class="approval-what"><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.sub || '')}</small></span>
         <span class="approval-actions">${actions(item)}</span>
-      </div>`).join('')}</section>` : '<div class="empty-card">Nic nečeká na vedení. 👌</div>'}`;
+      </div>`).join('')}</section>` : '<div class="empty-card">Nic nečeká na vedení.</div>'}`;
     $$('[data-approval-filter]', list).forEach((button) => button.onclick = () => { approvalsFilter = button.dataset.approvalFilter; renderApprovals(); });
     $$('[data-approval]', list).forEach((button) => button.onclick = async () => {
       const { kind, id } = button.dataset;
@@ -19081,7 +19106,7 @@
     const container = $('#adminList');
     container.innerHTML = `<div class="empty-card">${skeletonHtml(4)}</div>`;
     let d;
-    try { d = await fetchJson('/api/admin/staff-dashboard'); } catch (error) { container.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`; return; }
+    try { d = await fetchJson('/api/admin/staff-dashboard'); } catch (error) { container.innerHTML = `${errorCardHtml(error.message)}`; return; }
     const n = d.now;
     const weekLabel = (i) => `${dashDay(d.weeks[i])} – ${dashDay(shiftYmd(d.weeks[i], 6))}`;
     const tile = (href, label, value, sub, tone = '', visual = '') => `<a class="dash-kpi g-lit${tone ? ` ${tone}` : ''}" href="#${href}"><span class="dash-kpi-label">${label}</span><span class="dash-kpi-value">${value}</span><span class="dash-kpi-sub">${sub}</span>${visual}</a>`;
@@ -19240,7 +19265,7 @@
         tile('admin/sales', 'Prodeje tento týden', dashMoney((d.finance.sales || [])[last] || 0), `léky na bolest a bandáže · minule ${dashMoney((d.finance.sales || [])[last - 1] || 0)}`, '', dashSpark(d.finance.sales || [])),
         tile('admin/govsettlements', 'Vláda dluží', dashMoney(d.finance.govOwed), `${d.finance.govOwed ? 'vydaná, nezaplacená vyúčtování' : 'nic nevyřízeného'}${d.finance.govWaiting ? ` · dalších ${dashMoney(d.finance.govWaiting)} čeká na příští vyúčtování` : ''}`),
       ];
-      const alerts = (d.approvals.alerts || []).map((a) => `<a class="leave-banner warn dash-alert" href="#${escapeHtml(a.link)}"><b>⚠ ${escapeHtml(a.title)}</b><span>${escapeHtml(a.linkLabel || 'Otevřít')} →</span></a>`).join('');
+      const alerts = (d.approvals.alerts || []).map((a) => `<a class="leave-banner warn dash-alert" href="#${escapeHtml(a.link)}"><b>${ii('alert')}${escapeHtml(a.title)}</b><span>${escapeHtml(a.linkLabel || 'Otevřít')} →</span></a>`).join('');
       const daily = duty.daily || [];
       const charts = {
         hours: { kind: 'area', title: 'Hodiny služby po dnech', labels: daily.map((p) => dashDay(p.day)), series: [{ name: 'Hodiny služby', color: '--dash-1', values: daily.map((p) => Math.round(p.minutes / 6) / 10) }], format: (v) => `${String(v).replace('.', ',')} h`, axisFormat: (v) => `${v} h`, tableHead: 'Den' },
@@ -19297,7 +19322,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         observer.observe(container);
       }
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst přehled.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst přehled.')}`;
     }
   }
 
@@ -19332,7 +19357,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       animateFills(list);
       bindSimpleAdminSearch('topicAccuracySearchInput', '#topicAccuracyList', '.progress-row');
     } catch (error) {
-      $('#topicAccuracyList').innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst přesnost témat.')}</div>`;
+      $('#topicAccuracyList').innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst přesnost témat.')}`;
     }
   }
 
@@ -19388,7 +19413,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       $('#progressSearchInput').oninput = (event) => filterAdminNestedList('#progressRealmList', event.target.value);
       animateFills(container);
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst postup.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst postup.')}`;
     }
   }
 
@@ -19419,7 +19444,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       roster = await response.json();
       if (!response.ok || !roster.ok) throw new Error(roster.error || 'Nepodařilo se načíst zaměstnance.');
     } catch (error) {
-      panel.innerHTML = `<div class="empty-card">${escapeHtml(error.message)}</div>`;
+      panel.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
     const selected = new Set();
@@ -19670,7 +19695,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
               <details class="row-menu">
                 <summary class="btn ghost" aria-label="Další akce">⋯</summary>
                 <div class="row-menu-list">
-                  ${state.isSuperAdmin ? `<button class="admin-toggle-champion" type="button">${user.isTestChampion ? '🚫 Zrušit testovacího šampiona' : '🎯 Nastavit jako testovacího šampiona'}</button>` : ''}
+                  ${state.isSuperAdmin ? `<button class="admin-toggle-champion" type="button">${user.isTestChampion ? ii('x') + 'Zrušit testovacího šampiona' : ii('target') + 'Nastavit jako testovacího šampiona'}</button>` : ''}
                   <button class="admin-delete danger" type="button">Smazat data čtenáře</button>
                 </div>
               </details>
@@ -19692,7 +19717,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       if (resetStreaksBtn) resetStreaksBtn.onclick = () => resetAllStreaks(resetStreaksBtn);
       bindSimpleAdminSearch('userSearchInput', '#userListBody', '.admin-row-wrap');
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst data.')}`;
     }
   }
 
@@ -19815,7 +19840,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       $('#readListSearchInput').value = '';
       updateAssignButtonState();
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst data.')}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst data.')}`;
       updateAssignButtonState();
     }
   }
@@ -19862,12 +19887,12 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       }).join('');
       const scenarioBlock = result.scenario ? `
         <div class="admin-row-wrap">
-          <b>🧭 Modelová situace: ${escapeHtml(result.scenario.title)}</b>
+          <b>${ii('compass')}Modelová situace: ${escapeHtml(result.scenario.title)}</b>
           <div class="ticket-note-block"><small>Úvod</small><p>${escapeHtml(result.scenario.intro || '(bez úvodu)')}</p></div>
         </div>` : '';
       body.innerHTML = topicBlocks + scenarioBlock || '<div class="empty-card">Vybraná témata zatím nemají žádné otázky.</div>';
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst náhled.')}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst náhled.')}`;
     }
   }
 
@@ -19962,7 +19987,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         <div class="bulk-bar" id="reportBulkBar">
           <label class="bulk-select-all"><input type="checkbox" id="reportSelectAll"> Vybrat vše</label>
           <span class="bulk-count" id="reportBulkCount"></span>
-          <button class="btn ghost" type="button" id="reportBulkResolve" disabled>✅ Označit vybrané jako vyřešené</button>
+          <button class="btn ghost" type="button" id="reportBulkResolve" disabled>${ii('check')}Označit vybrané jako vyřešené</button>
         </div>
         <div class="admin-list" id="reportListBody">${result.reports.map((report) => `
         <div class="admin-row-wrap" data-search="${escapeHtml((report.topicTitle || report.topicId || '').toLocaleLowerCase('cs'))}">
@@ -19986,7 +20011,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         actionButtons: [{ id: 'reportBulkResolve', handler: bulkResolveReports }],
       });
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst hlášení.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst hlášení.')}`;
     }
   }
 
@@ -20130,7 +20155,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       questionEditorState = null;
       drawQuestionList(container);
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst otázky.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst otázky.')}`;
     }
   }
 
@@ -20491,7 +20516,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       });
       bindSimpleAdminSearch('scenarioSearchInput', '#adminScenarioListBody', '.admin-row');
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst situace.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst situace.')}`;
     }
   }
 
@@ -20758,7 +20783,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         <div class="bulk-bar" id="testBulkBar">
           <label class="bulk-select-all"><input type="checkbox" id="testSelectAll"> Vybrat vše</label>
           <span class="bulk-count" id="testBulkCount"></span>
-          <button class="btn ghost admin-delete" type="button" id="testBulkDelete" disabled>🗑 Smazat vybrané</button>
+          <button class="btn ghost admin-delete" type="button" id="testBulkDelete" disabled>${ii('trash')}Smazat vybrané</button>
         </div>` : ''}
         <div class="admin-list" id="testListBody">${groups.filter(([, list]) => list.length).map(([title, list]) => `
           <h3 class="admin-group-title">${title} <span>${list.length}</span></h3>
@@ -20776,7 +20801,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
         });
       }
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst testy.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst testy.')}`;
     }
   }
 
@@ -20825,7 +20850,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       $('#testDetailGrade').hidden = test.status !== 'submitted';
       updateGradeButtons(test.grade);
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst test.')}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst test.')}`;
     }
   }
 
@@ -20995,7 +21020,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       $('#myTestsToolbar').hidden = false;
       renderMyTestsList();
     } catch (error) {
-      container.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst testy.')}</div>`;
+      container.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst testy.')}`;
     }
   }
 
@@ -21240,7 +21265,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
             : `<div class="ticket-note-block"><p>${escapeHtml(test.answers?.[question.id] || '(bez odpovědi)')}</p></div>`}
         </div>`).join('');
     } catch (error) {
-      body.innerHTML = `<div class="empty-card">${escapeHtml(error.message || 'Nepodařilo se načíst test.')}</div>`;
+      body.innerHTML = `${errorCardHtml(error.message || 'Nepodařilo se načíst test.')}`;
     }
   }
 
@@ -21688,6 +21713,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       if (event.target.closest('.user-menu')) return;
       event.stopPropagation();
       $('#userMenu').hidden = !$('#userMenu').hidden;
+      if (!$('#userMenu').hidden) { $('#notificationsPanel').hidden = true; if ($('#dutyPop')) $('#dutyPop').hidden = true; }
     });
     document.addEventListener('click', (event) => { if ($('#userMenu') && !event.target.closest?.('.user-menu-look')) $('#userMenu').hidden = true; });
     $$('[data-view-as]').forEach((button) => button.onclick = () => chooseViewAs(button.dataset.viewAs));
@@ -21718,8 +21744,13 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
       const panel = $('#notificationsPanel');
       const opening = panel.hidden;
       panel.hidden = !opening;
-      if (opening) renderNotificationsList();
+      if (opening) { if ($('#userMenu')) $('#userMenu').hidden = true; if ($('#dutyPop')) $('#dutyPop').hidden = true; renderNotificationsList(); }
     };
+    // one menu at a time; Escape closes any of them
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+      ['#userMenu', '#notificationsPanel', '#dutyPop'].forEach((selector) => { if ($(selector)) $(selector).hidden = true; });
+    });
     $('#notificationsPanel').onclick = (event) => event.stopPropagation();
     $('#announceBtn').onclick = openAnnounceDialog;
     $('#announceDialogClose').onclick = () => $('#announceDialog').close();
@@ -22001,32 +22032,32 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     }
     const items = [
       ...(data.letters || []).map((entry) => `<div class="ack-item letter">
-        <span class="ack-icon" aria-hidden="true">📨</span>
+        <span class="ack-icon" aria-hidden="true">${icon('mail')}</span>
         <div class="ack-text"><b>Dopis od vedení</b><span>Odpověz do ${escapeHtml(letterWhen(entry.deadline))}, jestli chceš u EMS pokračovat. Bez odpovědi se to bere jako NE.</span></div>
         <a class="btn primary small" href="#letter/${encodeURIComponent(entry.id)}">Přečíst a odpovědět</a>
       </div>`),
       ...(data.activityCheck ? [`<div class="ack-item activity">
-        <span class="ack-icon" aria-hidden="true">🟢</span>
+        <span class="ack-icon" aria-hidden="true">${icon('pulse')}</span>
         <div class="ack-text"><b>Kontrola aktivity</b><span>Potvrď do ${escapeHtml(new Date(data.activityCheck.deadline).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }))}, že jsi v EMS aktivní.${data.activityCheck.message ? ` ${escapeHtml(data.activityCheck.message)}` : ''}</span></div>
         <button type="button" class="btn primary small" data-ack-activity>Jsem aktivní</button>
       </div>`] : []),
       ...(data.departmentChecks || []).map((entry) => `<div class="ack-item activity">
-        <span class="ack-icon" aria-hidden="true">🟢</span>
+        <span class="ack-icon" aria-hidden="true">${icon('pulse')}</span>
         <div class="ack-text"><b>Kontrola aktivity · ${escapeHtml(entry.departmentName)}</b><span>Potvrď do ${escapeHtml(new Date(entry.deadline).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }))}, že jsi v oddělení aktivní.${entry.message ? ` ${escapeHtml(entry.message)}` : ''}</span></div>
         <button type="button" class="btn primary small" data-ack-dept-check="${escapeHtml(entry.id)}">Jsem aktivní</button>
       </div>`),
       ...(data.departmentRules || []).map((entry) => `<div class="ack-item">
-        <span class="ack-icon" aria-hidden="true">📜</span>
+        <span class="ack-icon" aria-hidden="true">${icon('doc')}</span>
         <div class="ack-text"><b>Nové předpisy oddělení ${escapeHtml(entry.departmentName)}</b><span>${escapeHtml(entry.summary)}</span></div>
         <a class="btn primary small" href="#department/${encodeURIComponent(entry.departmentId)}/rules">Přečíst a potvrdit</a>
       </div>`),
       ...(data.polls || []).map((entry) => `<div class="ack-item poll">
-        <span class="ack-icon" aria-hidden="true">🗳</span>
+        <span class="ack-icon" aria-hidden="true">${icon('checklist')}</span>
         <div class="ack-text"><b>Hlasování${entry.author ? ` · ${escapeHtml(entry.author)}` : ''}</b><span>${escapeHtml(entry.message)}</span></div>
         <div class="ack-poll-options">${entry.options.map((option, index) => `<button type="button" class="btn small" data-poll-vote="${escapeHtml(entry.id)}" data-option="${index}">${escapeHtml(option)}</button>`).join('')}</div>
       </div>`),
       ...data.announcements.map((entry) => `<div class="ack-item">
-        <span class="ack-icon" aria-hidden="true">📣</span>
+        <span class="ack-icon" aria-hidden="true">${icon('megaphone')}</span>
         <div class="ack-text"><b>Povinné oznámení${entry.author ? ` · ${escapeHtml(entry.author)}` : ''}</b><span>${escapeHtml(entry.message)}</span></div>
         <button type="button" class="btn primary small" data-ack-announcement="${escapeHtml(entry.id)}">Beru na vědomí</button>
       </div>`),
