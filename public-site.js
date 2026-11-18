@@ -325,7 +325,7 @@ ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-
   };
   const isMemorial = (n) => /^smuteční oznámení$/i.test(String(n.category || '').trim());
   const newsCard = (n) => `<article class="ph-card ph-news${isMemorial(n) ? ' memorial' : ''}">
-    <a class="ph-news-img${n.cover_key ? '' : ` empty art-${newsArt(n.category)}`}" href="/aktuality/${esc(n.slug)}" tabindex="-1" aria-hidden="true">${n.cover_key ? `<img src="${media(n.cover_key)}" alt="" loading="lazy">` : `<span><i>${NEWS_ART_ICONS[newsArt(n.category)]}</i></span>`}</a>
+    <a class="ph-news-img${n.cover_key ? '' : ` empty art-${newsArt(n.category)}`}" href="/aktuality/${esc(n.slug)}" tabindex="-1" aria-hidden="true"${n.cover_key ? ` style="--cover:url('${esc(media(n.cover_key))}')"` : ''}>${n.cover_key ? `<img src="${media(n.cover_key)}" alt="" loading="lazy">` : `<span><i>${NEWS_ART_ICONS[newsArt(n.category)]}</i></span>`}</a>
     <div class="ph-news-body">
       <p class="ph-meta">${n.category ? `<span class="ph-tag">${esc(n.category)}</span>` : ''}<time datetime="${esc(n.published_at)}">${esc(czDate(n.published_at))}</time></p>
       <h3><a href="/aktuality/${esc(n.slug)}">${esc(n.title)}</a></h3>

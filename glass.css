@@ -2093,6 +2093,7 @@ dialog.g-ask[open] { animation: g-ask-in .28s var(--g-spring, ease) both; }
 .ph-mourning .ph-wrap { width: min(1240px, calc(100% - 32px)); box-sizing: border-box; }
 /* zaškrtávátko „Smuteční oznámení“ svisle na střed vedle pole Rubrika */
 .pw-form .nr-memorial { align-self: center; align-items: center; }
-/* aktuality: fotka v kartě celá (bez ořezu na 16:10); karty bez fotky si nechávají zástupný obrázek */
-.ph-news-img:not(.empty) { aspect-ratio: auto; }
-.ph-news-img:not(.empty) img { display: block; height: auto; object-fit: contain; }
+/* aktuality: fotka v kartě celá v jednotném rámečku 4:3, okraje vyplní její rozmazaná kopie; karty bez fotky mají zástupný obrázek */
+.ph-news-img:not(.empty) { position: relative; aspect-ratio: 4 / 3; isolation: isolate; }
+.ph-news-img:not(.empty)::before { content: ""; position: absolute; inset: -24px; z-index: -1; background: var(--cover) center / cover no-repeat; filter: blur(22px) brightness(.72) saturate(1.1); }
+.ph-news-img:not(.empty) img { position: relative; display: block; width: 100%; height: 100%; object-fit: contain; }
