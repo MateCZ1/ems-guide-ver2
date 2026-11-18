@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS = {
   about: 'Poskytujeme akutní i plánovanou péči: urgentní příjem, traumacentrum, chirurgii, kardiologii, psychiatrickou krizovou intervenci a přednemocniční neodkladnou péči. Za každým zásahem stojí tým lidí, kteří svou práci dělají s nasazením a respektem k pacientům.',
   careers_text: 'Hledáme lidi, kteří se nebojí odpovědnosti a chtějí pomáhat druhým. Zaškolíme vás od základů — od prvního výjezdu až po specializaci v oddělení.',
   hero_key: '',
+  mourning: '', // JSON { name, rank, dates, link, until } — the mourning mode while it lasts (/api/admin/mourning)
   season: '', // 'xmas' = Christmas decorations (season.js) on the website and the intranet; only the super admin switches it
   notify_invite: '', // invite link to the server where the bot sends notifications (joining is up to the sender)
 };
@@ -178,7 +179,11 @@ export function createPublicSite(h) {
     const featured = settings.featuredForms || [];
     const nav = NAV.map((entry) => (entry.label === 'Pro pacienty' ? { ...entry, items: [...featured.map((f) => [esc(f.href), esc(f.title)]), ...entry.items] } : entry));
     const xmas = settings.season === 'xmas';
-    const html = `<!doctype html><html lang="cs"${xmas ? ' data-season="xmas"' : ''}><head>
+    let mourning = null;
+    try { const m = JSON.parse(settings.mourning || ''); if (m && m.name && m.until > nowIso()) mourning = m; } catch { mourning = null; }
+    const mourningHtml = mourning ? `<div class="ph-mourning-ribbon" aria-hidden="true"></div>
+<div class="ph-mourning" role="note"><div class="ph-wrap"><span class="ph-mourning-mark" aria-hidden="true"></span><p><span>Čest památce</span> <b>${esc(mourning.name)}</b>${mourning.rank ? `<span class="ph-mourning-rank">${esc(mourning.rank)}</span>` : ''}${mourning.dates ? `<span class="ph-mourning-dates">${esc(mourning.dates)}</span>` : ''}</p>${mourning.link ? `<a href="${esc(mourning.link)}">Oznámení</a>` : ''}</div></div>` : '';
+    const html = `<!doctype html><html lang="cs"${xmas ? ' data-season="xmas"' : ''}${mourning ? ' data-mourning' : ''}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(fullTitle)}</title>
 <meta name="description" content="${esc(description || plain(settings.hero_text, 155))}">
@@ -194,7 +199,7 @@ ${xmas ? `<script src="/season.js?v=${ASSET_VERSION}" defer></script>` : ''}
 ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
 ${head}</head><body class="ph-site">
 <a class="ph-skip" href="#obsah">Přeskočit na obsah</a>
-<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-dot" aria-hidden="true"></span><span><b>Ohrožení života?</b> Volejte <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><span class="ph-hide-sm"> — urgentní příjem je otevřený nonstop</span></span></div></div>
+${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-dot" aria-hidden="true"></span><span><b>Ohrožení života?</b> Volejte <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><span class="ph-hide-sm"> — urgentní příjem je otevřený nonstop</span></span></div></div>
 <header class="ph-header"><div class="ph-wrap ph-header-bar">
   <a class="ph-brand" href="/"><img src="/assets/server-icon.png" alt="" width="40" height="40"><span><b>Pillbox Hill</b><small>Medical Center</small></span></a>
   <input type="checkbox" id="ph-menu" class="ph-menu-toggle" aria-label="Menu"><label for="ph-menu" class="ph-menu-btn" aria-hidden="true"><span></span></label>
@@ -318,7 +323,8 @@ ${head}</head><body class="ph-site">
     if (/pacient|krev|zdrav/.test(name)) return 2;
     return name ? [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 4 : 3;
   };
-  const newsCard = (n) => `<article class="ph-card ph-news">
+  const isMemorial = (n) => /^smuteční oznámení$/i.test(String(n.category || '').trim());
+  const newsCard = (n) => `<article class="ph-card ph-news${isMemorial(n) ? ' memorial' : ''}">
     <a class="ph-news-img${n.cover_key ? '' : ` empty art-${newsArt(n.category)}`}" href="/aktuality/${esc(n.slug)}" tabindex="-1" aria-hidden="true">${n.cover_key ? `<img src="${media(n.cover_key)}" alt="" loading="lazy">` : `<span><i>${NEWS_ART_ICONS[newsArt(n.category)]}</i></span>`}</a>
     <div class="ph-news-body">
       <p class="ph-meta">${n.category ? `<span class="ph-tag">${esc(n.category)}</span>` : ''}<time datetime="${esc(n.published_at)}">${esc(czDate(n.published_at))}</time></p>
@@ -472,7 +478,7 @@ ${news.length ? `<section class="ph-section"><div class="ph-wrap">
     const n = await env.DB.prepare('SELECT * FROM public_news WHERE slug = ?1 AND published = 1 AND published_at <= ?2').bind(slug, nowIso()).first();
     if (!n) return notFound(env);
     const more = (await publishedNews(env, { limit: 4 })).filter((x) => x.id !== n.id).slice(0, 3);
-    const body = `<article class="ph-article">
+    const body = `<article class="ph-article${isMemorial(n) ? ' memorial' : ''}">
   <header class="ph-wrap ph-narrow"><p class="ph-meta">${n.category ? `<span class="ph-tag">${esc(n.category)}</span>` : ''}<time datetime="${esc(n.published_at)}">${esc(czDate(n.published_at))}</time></p><h1>${esc(n.title)}</h1>${n.perex ? `<p class="ph-lead">${esc(n.perex)}</p>` : ''}</header>
   ${n.cover_key && n.cover_position !== 'bottom' ? `<figure class="ph-wrap ph-cover"><img src="${media(n.cover_key)}" alt=""></figure>` : ''}
   <div class="ph-wrap ph-narrow ph-prose">${markdown(n.body)}${n.cover_key && n.cover_position === 'bottom' ? '' : `<p class="ph-byline">${esc(n.created_by_name || 'Tiskové oddělení')} · ${SITE_NAME}</p>`}</div>
@@ -1532,7 +1538,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     const at = nowIso();
     const statements = [];
     for (const key of SETTING_KEYS) {
-      if (key === 'hero_key' || key === 'season' || input[key] === undefined) continue; // season: super admin only, /api/admin/season
+      if (key === 'hero_key' || key === 'season' || key === 'mourning' || input[key] === undefined) continue; // season / mourning: super admin only, own APIs
       const value = String(input[key] ?? '').slice(0, 2000).trim();
       if (key === 'notify_invite' && value && !validInvite(value)) return h.json({ ok: false, error: 'Odkaz na server s oznámeními musí být pozvánka ve tvaru https://discord.gg/…' }, 400);
       statements.push(env.DB.prepare(`INSERT INTO public_settings (key, value, updated_at, updated_by_name) VALUES (?1, ?2, ?3, ?4)

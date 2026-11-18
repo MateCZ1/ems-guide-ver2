@@ -3533,6 +3533,24 @@
     }
   }
 
+  // ---------- smuteční režim: tichý pruh nahoře (server ho zapne meta značkou, sám skončí) ----------
+  (function mourningStrip() {
+    const meta = document.querySelector('meta[name="ems-mourning"]');
+    if (!meta) return;
+    let m; try { m = JSON.parse(meta.content); } catch { return; }
+    const place = () => {
+      const bar = document.getElementById('ackBar');
+      if (!bar || document.getElementById('mourningStrip')) return;
+      const strip = document.createElement('div');
+      strip.id = 'mourningStrip'; strip.className = 'mourning-strip'; strip.setAttribute('role', 'note');
+      strip.innerHTML = `<span class="mourning-mark" aria-hidden="true"></span><p><span>Čest památce</span> <b>${escapeHtml(m.name)}</b>${m.rank ? `<span class="mourning-rank">${escapeHtml(m.rank)}</span>` : ''}${m.dates ? `<span class="mourning-dates">${escapeHtml(m.dates)}</span>` : ''}</p>${m.link ? `<a href="${escapeHtml(m.link)}" target="_blank" rel="noopener">Oznámení</a>` : ''}`;
+      bar.parentNode.insertBefore(strip, bar);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();
+    const ribbon = document.createElement('div'); ribbon.className = 'mourning-ribbon'; ribbon.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(ribbon);
+  })();
+
   // ---------- skleněná okna místo alert / confirm / prompt prohlížeče ----------
   // gAlert(text) — upozornění s tlačítkem OK (nečeká se na něj)
   // await gConfirm(text) — true / false; nevratné akce (Smazat, Zrušit, Ukončit…) mají červené tlačítko
@@ -10110,7 +10128,8 @@
   async function renderOperationsSettings() {
     const list = $('#adminList');
     const get = (path) => fetch(path, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
-    const [bonuses, finance, msu, cash, season] = await Promise.all([get('/api/admin/bonuses'), get('/api/admin/expenses'), get('/api/msu'), get('/api/admin/cash/settings'), get('/api/admin/season')]);
+    const [bonuses, finance, msu, cash, season, mourning] = await Promise.all([get('/api/admin/bonuses'), get('/api/admin/expenses'), get('/api/msu'), get('/api/admin/cash/settings'), get('/api/admin/season'), get('/api/admin/mourning')]);
+    const m = mourning.mourning;
     const bonusDay = bonuses.weekStartDay ?? 1;
     const financeDay = finance.weekStartDay ?? 1;
     const xmasOn = season.season === 'xmas';
@@ -10119,6 +10138,19 @@
         <h2>Vánoční výzdoba</h2>
         <p class="exp-muted">Světýlka, padající sníh, námraza a rampouchy na dlaždicích, závěj dole, čepice na logu a sanitka v menu — na veřejném webu i v intranetu, pro všechny. ${season.canEdit ? 'Projeví se po obnovení stránky.' : 'Zapíná a vypíná ji super admin.'}</p>
         <label class="pw-check"><input type="checkbox" id="seasonXmas"${xmasOn ? ' checked' : ''}${season.canEdit ? '' : ' disabled'}> Zapnout vánoční výzdobu</label>
+      </section>` : ''}
+      ${mourning.ok ? `<section class="settings-card mourning-card${m ? ' on' : ''}">
+        <h2>Smuteční režim</h2>
+        <p class="exp-muted">Na uctění památky kolegy: na veřejném webu i v intranetu tlumené barvy, černá páska v rohu a nahoře tichý pruh se jménem. Po zvolené době se sám vypne. Smuteční oznámení napiš v <a href="#admin/web/news">Aktualitách</a> s rubrikou „Smuteční oznámení“ a odkaz na něj vlož sem.${mourning.canEdit ? '' : ' Zapíná ho super admin.'}</p>
+        ${m ? `<p class="mourning-state">Běží: <b>${escapeHtml(m.name)}</b>${m.rank ? ` · ${escapeHtml(m.rank)}` : ''}${m.dates ? ` · ${escapeHtml(m.dates)}` : ''} — do ${escapeHtml(formatEditDate(m.until))}</p>
+          ${mourning.canEdit ? '<div class="exp-form-actions"><button type="button" class="btn ghost small" id="mourningOff">Vypnout smuteční režim</button></div>' : ''}` : mourning.canEdit ? `<form class="exp-form-grid" id="mourningForm">
+          <label class="wide">Jméno<input id="mourningName" maxlength="80" required placeholder="jméno postavy"></label>
+          <label>Hodnost / pozice<input id="mourningRank" maxlength="60" placeholder="např. Paramedic"></label>
+          <label>Data<input id="mourningDates" maxlength="60" placeholder="např. 1994 – 2026"></label>
+          <label class="wide">Odkaz na oznámení <small>nepovinné</small><input id="mourningLink" maxlength="200" placeholder="/aktuality/…"></label>
+          <label>Jak dlouho<select id="mourningDays">${[1, 2, 3, 4, 5, 7].map((d) => `<option value="${d}"${d === 3 ? ' selected' : ''}>${czechCount(d, 'den', 'dny', 'dní')}</option>`).join('')}</select></label>
+          <div class="exp-form-actions"><button type="submit" class="btn primary small">Zapnout smuteční režim</button></div>
+        </form>` : '<p class="exp-muted">Teď neběží.</p>'}
       </section>` : ''}
       <section class="settings-card">
         <h2>Týdny</h2>
@@ -10145,6 +10177,21 @@
       </section>
       ${state.owner ? '<section class="settings-card reset-card" id="serverResetCard"><h2>Nový herní server</h2><p class="exp-muted">Načítám…</p></section>' : ''}`;
     if (state.owner) renderServerResetCard();
+    $('#mourningForm')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = $('button[type="submit"]', event.currentTarget);
+      button.disabled = true;
+      try {
+        await postJson('/api/admin/mourning', { name: $('#mourningName').value, rank: $('#mourningRank').value, dates: $('#mourningDates').value, link: $('#mourningLink').value, days: Number($('#mourningDays').value) });
+        showToast('Smuteční režim zapnutý — ukáže se po obnovení stránky.');
+        renderOperationsSettings();
+      } catch (error) { gAlert(error.message); button.disabled = false; }
+    });
+    $('#mourningOff')?.addEventListener('click', async (event) => {
+      if (!(await gConfirm('Vypnout smuteční režim? Pruh, páska i tlumené barvy zmizí po obnovení stránky.', { ok: 'Vypnout' }))) return;
+      event.currentTarget.disabled = true;
+      try { await postJson('/api/admin/mourning', { off: true }); showToast('Smuteční režim vypnutý.'); renderOperationsSettings(); } catch (error) { gAlert(error.message); event.currentTarget.disabled = false; }
+    });
     $('#seasonXmas')?.addEventListener('change', async (event) => {
       const box = event.currentTarget;
       box.disabled = true;
@@ -13011,6 +13058,7 @@
         ${editing.published && !data.direct ? '<p class="wide nr-returned">Článek je na webu. Když ho upravíš a odešleš, stáhne se z webu, dokud úpravu neschválí vedení.</p>' : ''}
         <label class="wide">Nadpis<input name="title" required maxlength="160" value="${escapeHtml(editing.title || '')}"></label>
         <label>Rubrika <small>např. Záchranná služba, Akce, Pro pacienty</small><input name="category" maxlength="40" value="${escapeHtml(editing.category || '')}"></label>
+        <label class="pw-check nr-memorial"><input type="checkbox" data-nr-memorial${/^smuteční oznámení$/i.test(String(editing.category || '').trim()) ? ' checked' : ''}> <span>Smuteční oznámení <small>tichý černobílý vzhled místo běžné aktuality (rubrika se nastaví sama)</small></span></label>
         <label class="wide">Perex <small>krátké shrnutí pod nadpisem a v náhledu</small><textarea name="perex" maxlength="300" rows="2">${escapeHtml(editing.perex || '')}</textarea></label>
         <label class="wide">Text článku<textarea name="body" class="pw-news-body" maxlength="30000" rows="12" required>${escapeHtml(editing.body || '')}</textarea></label>
         <fieldset class="wide nr-picture"><legend>Obrázek <small>na náhledu aktuality je vždy; PNG, JPEG nebo WEBP do 5 MB</small></legend>
@@ -13061,6 +13109,10 @@
     const form = $('#nrForm');
     if (form) {
       enhanceMarkdownEditor(form, 'textarea.pw-news-body');
+      // "Smuteční oznámení" is a category the public site recognises — the tick just writes it
+      $('[data-nr-memorial]', form)?.addEventListener('change', (event) => {
+        form.elements.category.value = event.currentTarget.checked ? 'Smuteční oznámení' : '';
+      });
       $$('[data-nr-save]', form).forEach((button) => button.onclick = async () => {
         const f = form.elements;
         const error = $('#nrError');

@@ -626,6 +626,29 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/expenses/settings' && request.method === 'POST') return saveBonusSettings(request, env, session, 'finance_week_start', 'financí');
   if (url.pathname === '/api/admin/pricing/item' && request.method === 'DELETE') return deletePriceItem(request, env, session);
   if (url.pathname === '/api/admin/pricing/move' && request.method === 'POST') return movePriceEntry(request, env, session);
+  // Smuteční režim: a few days in memory of a colleague — muted colours, a black ribbon, a quiet strip with the name
+  if (url.pathname === '/api/admin/mourning' && request.method === 'GET') {
+    if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+    return json({ ok: true, mourning: await mourningSetting(env), canEdit: isSuperAdmin(session), maxDays: MOURNING_MAX_DAYS });
+  }
+  if (url.pathname === '/api/admin/mourning' && request.method === 'POST') {
+    if (!isSuperAdmin(session)) return json({ ok: false, error: 'Smuteční režim zapíná super admin.' }, 403);
+    const body = await readJsonBody(request);
+    let value = '';
+    if (!body?.off) {
+      const clean = (text, max) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+      const name = clean(body?.name, 80);
+      if (!name) return json({ ok: false, error: 'Napiš jméno.' }, 400);
+      const link = clean(body?.link, 200);
+      if (link && !/^\/[\w\-/?=&%.]*$/.test(link)) return json({ ok: false, error: 'Odkaz zadej jako adresu na webu, např. /aktuality/rozlouceni.' }, 400);
+      const days = Math.min(MOURNING_MAX_DAYS, Math.max(1, Math.round(Number(body?.days) || 3)));
+      value = JSON.stringify({ name, rank: clean(body?.rank, 60), dates: clean(body?.dates, 60), link, until: new Date(Date.now() + days * 86400e3).toISOString() });
+    }
+    await env.DB.prepare(`INSERT INTO public_settings (key, value, updated_at, updated_by_name) VALUES ('mourning', ?1, ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(value, new Date().toISOString(), session.displayName || null).run();
+    await logActivity(env, session, 'mourning.set', value ? `Smuteční režim zapnut: ${JSON.parse(value).name}` : 'Smuteční režim vypnut', null);
+    return json({ ok: true, mourning: value ? JSON.parse(value) : null });
+  }
   // Vánoční výzdoba (season.js) on the website and the intranet — off unless the super admin turns it on
   if (url.pathname === '/api/admin/season' && request.method === 'GET') {
     if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
@@ -12172,6 +12195,19 @@ const CACHE_POLICIES = {
 };
 
 // the intranet's single page; with the Christmas decorations on, <html> says so (season.js reads it)
+// the mourning mode while it lasts (it switches itself off after `until`)
+const MOURNING_MAX_DAYS = 7;
+function parseMourning(raw) {
+  try {
+    const value = JSON.parse(raw || '');
+    return value && value.name && value.until > new Date().toISOString() ? value : null;
+  } catch { return null; }
+}
+async function mourningSetting(env) {
+  if (!env.DB) return null;
+  const row = await env.DB.prepare("SELECT value FROM public_settings WHERE key = 'mourning'").first().catch(() => null);
+  return parseMourning(row?.value);
+}
 async function seasonSetting(env) {
   if (!env.DB) return '';
   const row = await env.DB.prepare("SELECT value FROM public_settings WHERE key = 'season'").first().catch(() => null);
@@ -12179,9 +12215,11 @@ async function seasonSetting(env) {
 }
 async function intranetPage(request, env, url) {
   const asset = await env.ASSETS.fetch(new Request(`${url.origin}/`, { headers: request.headers }));
-  const season = asset.ok ? await seasonSetting(env) : '';
-  if (!season) return secure(asset, true, 'revalidate');
-  const html = (await asset.text()).replace('<html lang="cs"', `<html lang="cs" data-season="${season}"`);
+  const [season, mourning] = asset.ok ? await Promise.all([seasonSetting(env), mourningSetting(env)]) : ['', null];
+  if (!season && !mourning) return secure(asset, true, 'revalidate');
+  const attrs = `${season ? ` data-season="${season}"` : ''}${mourning ? ' data-mourning' : ''}`;
+  let html = (await asset.text()).replace('<html lang="cs"', `<html lang="cs"${attrs}`);
+  if (mourning) html = html.replace('</head>', `<meta name="ems-mourning" content="${escapeHtml(JSON.stringify(mourning))}"></head>`);
   const response = secure(new Response(html, { status: 200, headers: asset.headers }), true, 'revalidate');
   response.headers.delete('ETag'); response.headers.delete('Last-Modified'); response.headers.delete('Content-Length');
   return response;
