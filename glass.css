@@ -2091,3 +2091,5 @@ dialog.g-ask[open] { animation: g-ask-in .28s var(--g-spring, ease) both; }
 /* veřejný web: pruh úplně nahoře stránky, nad tísňovým pruhem — nic nepřekrývá, roluje s obsahem */
 .ph-mourning { position: relative; z-index: 21; padding: 10px 0 0; }
 .ph-mourning .ph-wrap { width: min(1240px, calc(100% - 32px)); box-sizing: border-box; }
+/* zaškrtávátko „Smuteční oznámení“ svisle na střed vedle pole Rubrika */
+.pw-form .nr-memorial { align-self: center; align-items: center; }
