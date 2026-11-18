@@ -8313,7 +8313,7 @@
       const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
       $('#mrFields').innerHTML = `
         ${k.header.length ? `<fieldset><legend>${escapeHtml(k.label)} — hlavička</legend><div class="mr-field-grid">${k.header.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>` : ''}
-        ${k.sections.filter((section) => !section.when || (section.when.values || [section.when.value]).includes(d.fields[section.when.key])).map((section, i) => `<fieldset${section.when ? ' class="mr-op-section"' : ''}><legend>${roman[i]}. ${escapeHtml(section.title)} <small>(${escapeHtml(section.en)})</small></legend><div class="mr-field-grid">${section.fields.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>`).join('')}`;
+        ${k.sections.filter((section) => (!section.when || (section.when.values || [section.when.value]).includes(d.fields[section.when.key])) && (!section.unless || !section.unless.values.includes(d.fields[section.unless.key]))).map((section, i) => `<fieldset${section.when ? ' class="mr-op-section"' : ''}><legend>${roman[i]}. ${escapeHtml(section.title)} <small>(${escapeHtml(section.en)})</small></legend><div class="mr-field-grid">${section.fields.map((field) => mrFieldInput(field, d.fields[field.key], data)).join('')}</div></fieldset>`).join('')}`;
     };
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${existing ? `#records/${encodeURIComponent(existing.id)}` : '#records'}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>

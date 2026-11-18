@@ -33,6 +33,7 @@
     { key: 'dyspnea', label: 'Dušnost', text: 'k dušnosti', dx: ['R06.0'] },
     { key: 'illness', label: 'Jiné onemocnění', text: 'k náhlému zhoršení zdravotního stavu', dx: ['R69'] },
     { key: 'drowning', label: 'Tonutí', text: 'k tonutí', dx: ['T75.1'] },
+    { key: 'chemical', label: 'Zasažení chemickou látkou', text: 'k zasažení chemickou látkou', dx: ['T65.9'] },
     { key: 'other', label: 'Jiné', text: 'k události', injury: 'laceration' },
   ];
 
@@ -149,7 +150,7 @@
     'S49.9': 'Neurčené poranění ramene a paže (nadloktí)', 'S69.9': 'Neurčené poranění zápěstí a ruky', 'S79.9': 'Neurčené poranění kyčle a stehna', 'S89.9': 'Neurčená poranění bérce', 'S99.9': 'Neurčené poranění kotníku a nohy pod ním',
     'S06.0': 'Otřes mozku', 'S06.9': 'Nitrolební poranění NS', 'S27.0': 'Úrazový pneumotorax', 'S36.9': 'Poranění neurčeného nitrobřišního orgánu', 'S27.1': 'Úrazový hemotorax', 'S37.9': 'Poranění neurčeného pánevního orgánu', 'T79.4': 'Úrazový šok',
     'I46.9': 'Srdeční zástava NS', 'R40.2': 'Bezvědomí (kóma) NS', 'R55': 'Mdloba (synkopa) a zhroucení (kolaps)', 'T50.9': 'Otrava léčivy - jiné a neurčené léky, léčiva, návykové a biologické látky',
-    'R56.8': 'Jiné a neurčené křeče', 'R07.4': 'Bolest hrudi NS', 'R06.0': 'Dušnost [dyspnoe]', 'R69': 'Neznámé a neurčené příčiny nemocnosti', 'T75.1': 'Tonutí a utonutí', 'E16.2': 'Hypoglykemie NS',
+    'R56.8': 'Jiné a neurčené křeče', 'R07.4': 'Bolest hrudi NS', 'R06.0': 'Dušnost [dyspnoe]', 'R69': 'Neznámé a neurčené příčiny nemocnosti', 'T75.1': 'Tonutí a utonutí', 'T65.9': 'Toxický účinek neurčené látky', 'E16.2': 'Hypoglykemie NS',
   };
 
   // ---------- care, grouped along XABCDE: [key, label, how the record says it] ----------

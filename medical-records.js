@@ -29,7 +29,12 @@ const ANESTHESIA = ['Lokální', 'Celková', 'Regionální (svodná)', 'Analgose
 const DISPOSITION = [
   'Propuštění do domácí péče (Discharged Home)', 'Hospitalizace (Hospital Admission)', 'Překlad na ICU (Intensive Care Unit)',
   'Překlad na jiné oddělení (Internal Transfer)', 'Propuštění na negativní reverz (Against Medical Advice)', 'Předání jinému zdravotnickému zařízení (Transfer of Care)',
+  'Úmrtí pacienta (Death)',
 ];
+const DIED = DISPOSITION[6];
+const DEATH_PLACE = ['Operační sál', 'Urgentní příjem', 'JIP / ICU', 'Standardní oddělení', 'Jiné'];
+const DEATH_CIRCUMSTANCE = ['Během neúspěšné resuscitace', 'Během operačního výkonu', 'Po ukončení léčby (bez resuscitace)', 'Jiné'];
+const DEATH_BODY = ['Předáno koronerovi k ohledání a pitvě', 'Bez pitvy — předáno k vydání pozůstalým'];
 const TREATMENT = ['Ambulantně (bez nutnosti operace)', 'Operativně'];
 const STAY_CONDITION = ['Zlepšený', 'Stabilní', 'Nezměněný', 'Zhoršený'];
 const STAY_END = ['Do domácí péče', 'Na negativní reverz', 'Do jiného zdravotnického zařízení'];
@@ -129,8 +134,18 @@ export const MEDICAL_RECORD_KINDS = {
         { key: 'stayCondition', label: 'Stav při propuštění', type: 'select', options: STAY_CONDITION },
         { key: 'stayEnd', label: 'Propuštěn/a', type: 'select', options: STAY_END },
       ] },
-      // only on records written since it exists (older ones stay as they were)
-      { key: 'instructions', title: 'Poučení pacienta', en: 'Patient Instructions', newOnly: true, fields: [
+      // the patient died (e.g. in the operating theatre during resuscitation) — written as sentences on the sheet
+      { key: 'death', title: 'Úmrtí pacienta', en: 'Death', when: { key: 'disposition', values: [DIED] }, fields: [
+        { key: 'deathAt', label: 'Datum a čas úmrtí', type: 'datetime', required: true },
+        { key: 'deathPlace', label: 'Místo úmrtí', type: 'select', options: DEATH_PLACE },
+        { key: 'deathCircumstance', label: 'Okolnosti', type: 'select', options: DEATH_CIRCUMSTANCE },
+        { key: 'cprDuration', label: 'Délka resuscitace', type: 'line', placeholder: 'např. 35 min' },
+        { key: 'cprCourse', label: 'Průběh resuscitace', type: 'text', placeholder: 'Zahájení KPR, rytmus, defibrilace, podané léky (adrenalin…), zajištění dýchacích cest, kdy a proč byla KPR ukončena.' },
+        { key: 'deathCause', label: 'Bezprostřední příčina smrti', type: 'line', placeholder: 'např. srdeční zástava při otravě lewisitem' },
+        { key: 'deathBody', label: 'Další postup', type: 'select', options: DEATH_BODY },
+      ] },
+      // only on records written since it exists (older ones stay as they were); never when the patient died
+      { key: 'instructions', title: 'Poučení pacienta', en: 'Patient Instructions', newOnly: true, unless: { key: 'disposition', values: [DIED] }, fields: [
         { key: 'instructions', label: '', type: 'instructions', blocks: INSTRUCTION_BLOCKS, followups: FOLLOWUPS },
       ] },
     ],
@@ -252,6 +267,7 @@ export const MEDICAL_RECORD_KINDS = {
 };
 // a section with `when` (e.g. Operační výkon) counts only when that answer was given
 const sectionShown = (section, fields) => (!section.when || (section.when.values || [section.when.value]).includes(fields[section.when.key]))
+  && (!section.unless || !section.unless.values.includes(fields[section.unless.key]))
   && (!section.newOnly || Boolean(fields[section.key] && typeof fields[section.key] === 'object'));
 const kindFields = (kind, raw = null) => [...kind.header, ...kind.sections.filter((section) => !raw || sectionShown(section, raw)).flatMap((section) => section.fields)];
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -354,6 +370,21 @@ export function createMedicalRecords(h) {
       (to || where || f.stayCondition) && `${a('Propuštěn')}${to ? ` ${to}` : ''}${where ? ` ${where}` : ''}${STATE_LOC[f.stayCondition] ? ` ve stavu ${STATE_LOC[f.stayCondition]}` : ''}.`,
     ].filter(Boolean).join(' ');
   }
+  // "Pacient zemřel v 21:14 na operačním sále během neúspěšné resuscitace (KPR 35 min). Bezprostřední příčina smrti: … Tělo předáno koronerovi k ohledání a pitvě."
+  function deathText(f) {
+    const { P, a } = sexed(f);
+    const when = clock(f.deathAt, f.examAt);
+    const where = { [DEATH_PLACE[0]]: 'na operačním sále', [DEATH_PLACE[1]]: 'na urgentním příjmu', [DEATH_PLACE[2]]: 'na JIP', [DEATH_PLACE[3]]: 'na standardním oddělení' }[f.deathPlace] || '';
+    const how = { [DEATH_CIRCUMSTANCE[0]]: 'během neúspěšné resuscitace', [DEATH_CIRCUMSTANCE[1]]: 'během operačního výkonu', [DEATH_CIRCUMSTANCE[2]]: 'po ukončení léčby' }[f.deathCircumstance] || '';
+    const cpr = String(f.cprDuration || '').trim();
+    const cause = String(f.deathCause || '').trim().replace(/[.\s]+$/, '');
+    const body = { [DEATH_BODY[0]]: 'Tělo předáno koronerovi k ohledání a pitvě.', [DEATH_BODY[1]]: 'Pitva nebyla indikována, tělo předáno k vydání pozůstalým.' }[f.deathBody] || '';
+    return [
+      `${P} ${a('zemřel')}${when ? ` ${when}` : ''}${where ? ` ${where}` : ''}${how ? ` ${how}` : ''}${cpr ? ` (KPR ${cpr})` : ''}.`,
+      cause && `Bezprostřední příčina smrti: ${cause}.`,
+      body,
+    ].filter(Boolean).join(' ');
+  }
   // the instructions: the ticked blocks, the follow-up, and that the patient understood
   function instructionsOf(f) {
     const ins = f.instructions || {};
@@ -445,6 +476,7 @@ export function createMedicalRecords(h) {
     // a section where nothing was written reads as one line, not a column of "Neuvedeno"
     const sectionBody = (section) => {
       if (section.key === 'stay') return `<div class="mr-item mr-block"><p>${esc(stayText(f))}</p></div>`;
+      if (section.key === 'death') return `<div class="mr-item mr-block"><p>${esc(deathText(f))}</p></div>${String(f.cprCourse || '').trim() ? `<div class="mr-item mr-block"><span class="mr-label">Průběh resuscitace:</span><p>${esc(f.cprCourse).replace(/\n/g, '<br>')}</p></div>` : ''}`;
       if (section.key === 'instructions') {
         const ins = instructionsOf(f);
         return `${ins.blocks.length ? `<div class="mr-item mr-block"><ul class="mr-instr">${ins.blocks.map(([, title, said]) => `<li><b>${esc(title)}:</b> ${esc(said)}</li>`).join('')}</ul></div>` : ''}${ins.followText ? `<div class="mr-item mr-row"><span class="mr-label">Kontrola:</span> <span class="mr-value">${esc(ins.followText)}</span></div>` : ''}<p class="mr-ack">${esc(ins.ack)}</p>`;
@@ -506,6 +538,7 @@ export function createMedicalRecords(h) {
     if (r.kind === 'sickleave') lines.push('', `${f._sex === 'žena' ? 'Pacientka' : f._sex === 'muž' ? 'Pacient' : 'Pacient/ka'} ${r.patientName || ''} je od ${day(f.from) || '…'} ${f.to ? `předpokládaně do ${day(f.to)}` : 'do odvolání'} v dočasné pracovní neschopnosti.`);
     for (const section of kind.sections.filter((s) => sectionShown(s, f))) {
       if (section.key === 'stay') { lines.push('', section.title.toLocaleUpperCase('cs'), stayText(f)); continue; }
+      if (section.key === 'death') { lines.push('', section.title.toLocaleUpperCase('cs'), deathText(f), ...(String(f.cprCourse || '').trim() ? [`Průběh resuscitace: ${String(f.cprCourse).trim()}`] : [])); continue; }
       if (section.key === 'instructions') {
         const ins = instructionsOf(f);
         lines.push('', section.title.toLocaleUpperCase('cs'), ...ins.blocks.map(([, title, said]) => `- ${title}: ${said}`), ...(ins.followText ? [`Kontrola: ${ins.followText}`] : []), ins.ack);
@@ -639,7 +672,7 @@ export function createMedicalRecords(h) {
       const priced = await h.agencyTreatments().priceFor(env, input.price, { recordId: input.id || '', patientName, previous: parseFields(prior?.fields_json)._price || null });
       if (priced.error && strict) return { error: priced.error };
       if (priced.price) fields._price = priced.price;
-      else if (strict) return { error: 'Zaznamenej cenu ošetření (tlačítko „Zaznamenat cenu“ dole ve zprávě).' };
+      else if (strict && fields.disposition !== DIED) return { error: 'Zaznamenej cenu ošetření (tlačítko „Zaznamenat cenu“ dole ve zprávě).' };
     }
     // the call this report continues from (Zápisy výjezdů → Pokračovat lékařskou zprávou)
     const callReportId = input.callReportId ? (await env.DB.prepare('SELECT id FROM call_reports WHERE id = ?1').bind(String(input.callReportId)).first().catch(() => null))?.id || '' : '';

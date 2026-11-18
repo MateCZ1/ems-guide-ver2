@@ -569,6 +569,66 @@
         },
       },
       {
+        key: 'chemical', label: 'Zasažení chemickou látkou (bojová / průmyslová)',
+        params: [
+          { key: 'agent', label: 'Látka', options: [['lewisite', 'lewisit (zpuchýřující, arzen)'], ['mustard', 'yperit (zpuchýřující)'], ['nerve', 'nervově paralytická (sarin, VX)'], ['chlorine', 'chlor / dráždivý plyn'], ['cyanide', 'kyanidy'], ['teargas', 'slzný plyn / pepřový sprej'], ['unknown', 'neznámá látka']] },
+          { key: 'route', label: 'Cesta zasažení', options: [['combined', 'kůže a vdechnutí'], ['skin', 'kůže'], ['inhal', 'vdechnutí'], ['eyes', 'oči']] },
+          { key: 'sev', label: 'Závažnost', options: [['mild', 'lehká (dráždění, kašel)'], ['moderate', 'střední (dušnost, puchýře)'], ['severe', 'těžká (selhávání dýchání / oběhu)']] },
+          { key: 'decon', label: 'Dekontaminace', options: [['field', 'provedena na místě'], ['hospital', 'provedena na příjmu'], ['none', 'neprovedena']] },
+          { key: 'end', label: 'Výsledek', options: [['auto', 'podle závažnosti (doporučeno)'], ['home', 'propuštění domů'], ['admit', 'hospitalizace'], ['icu', 'na JIP / ICU'], ['died', 'zemřel/a během resuscitace']] },
+        ],
+        build(p, c) {
+          const AGENTS = {
+            lewisite: { name: 'lewisitem', code: 'T57.0', what: 'zpuchýřující bojovou látkou s obsahem arzenu (lewisit)', antidote: { name: 'Dimerkaprol (BAL)', dose: '3 mg/kg', route: 'IM' }, local: 'okamžitá bolest a pálení kůže, erytém, tvorba puchýřů' },
+            mustard: { name: 'yperitem', code: 'T65.8', what: 'zpuchýřující bojovou látkou (yperit)', antidote: null, local: 'erytém a puchýře s opožděným nástupem' },
+            nerve: { name: 'nervově paralytickou látkou', code: 'T60.0', what: 'nervově paralytickou látkou', antidote: { name: 'Atropin', dose: '2 mg opakovaně do vysušení sekretů', route: 'IV' }, local: 'bez kožních změn, výrazná hypersekrece' },
+            chlorine: { name: 'chlorem', code: 'T59.4', what: 'plynným chlorem', antidote: null, local: 'podráždění očí a sliznic' },
+            cyanide: { name: 'kyanidy', code: 'T65.0', what: 'kyanidy', antidote: { name: 'Hydroxokobalamin', dose: '5 g', route: 'IV' }, local: 'třešňově červená barva kůže' },
+            teargas: { name: 'slzným plynem', code: 'T59.3', what: 'slzným plynem / pepřovým sprejem', antidote: null, local: 'překrvení spojivek, slzení, pálení kůže obličeje' },
+            unknown: { name: 'neznámou chemickou látkou', code: 'T65.9', what: 'neznámou chemickou látkou', antidote: null, local: 'podráždění kůže a sliznic' },
+          };
+          const a = AGENTS[p.agent] || AGENTS.unknown;
+          const sev = p.sev || 'moderate';
+          const died = p.end === 'died';
+          const severe = sev === 'severe' || died;
+          const lungs = ['inhal', 'combined'].includes(p.route);
+          const dispo = p.end && !['auto', 'died'].includes(p.end) ? p.end : severe ? 'icu' : sev === 'moderate' ? 'admit' : 'home';
+          const decon = { field: 'Dekontaminace provedena na místě zásahu.', hospital: 'Na příjmu provedena dekontaminace – odložení oděvu, oplach kůže a očí velkým množstvím vody.', none: '' }[p.decon] || '';
+          const meds = [
+            { name: 'Kyslík', dose: severe ? '15 l/min' : '5 l/min', route: 'inhalačně' },
+            ...(a.antidote && sev !== 'mild' ? [a.antidote] : []),
+            ...(p.agent === 'nerve' && sev !== 'mild' ? [{ name: 'Pralidoxim', dose: '2 g', route: 'IV' }, { name: 'Diazepam', dose: '10 mg', route: 'IV' }] : []),
+            ...(lungs && !severe ? [{ name: 'Salbutamol', dose: '5 mg', route: 'inhalačně' }] : []),
+            ...(['lewisite', 'mustard'].includes(p.agent) || sev !== 'mild' ? [{ name: 'Morfin', dose: '5 mg', route: 'IV' }] : []),
+            ...(died ? [{ name: 'Adrenalin', dose: '1 mg á 4 min', route: 'IV' }] : []),
+          ];
+          const fields = {
+            admission: 'EMS', chief: `Zasažení ${a.name}.`,
+            hpi: sentences(`${c.P} ${c.g('zasažen', 'zasažena')} ${a.what} – ${{ combined: 'kontakt s kůží a vdechnutí', skin: 'kontakt s kůží', inhal: 'vdechnutí', eyes: 'zasažení očí' }[p.route] || 'kontakt s kůží'}, ${c.g('přivezen', 'přivezena')} posádkou EMS.`, decon, severe ? 'Při přijetí výrazná dušnost a oběhová nestabilita.' : sev === 'moderate' ? 'Při přijetí dušný/á, bolest a pálení zasažených míst.' : 'Při přijetí dráždivý kašel a pálení očí.'),
+            condition: severe ? 'Kritický' : sev === 'moderate' ? 'Nestabilní' : 'Stabilní',
+            consciousness: severe ? 'Sopor' : 'Při vědomí', orientation: severe ? [] : ['Osobou', 'Místem', 'Časem', 'Situací'],
+            vitals: { bp: severe ? '80/45' : '135/85', hr: severe ? '138' : '104', rr: severe ? '32' : lungs ? '24' : '18', spo2: severe ? '78' : lungs ? '90' : '97', temp: '36,9', gcs: severe ? '9' : '15' },
+            local: sentences(`${a.local[0].toLocaleUpperCase('cs')}${a.local.slice(1)}.`, lungs ? `Poslechově ${severe ? 'difuzní chrůpky a pískoty, známky plicního edému' : 'pískoty a vrzoty'}.` : '', p.route === 'eyes' ? 'Spojivky překrvené, slzení, blefarospasmus.' : ''),
+            neuro: p.agent === 'nerve' ? 'Zornice miotické, svalové záškuby, hypersalivace.' : severe ? 'Útlum vědomí, zornice izokorické.' : 'Bez ložiskové neurologické symptomatologie.',
+            tests: sentences('Astrup, krevní obraz, minerály, ledvinné a jaterní funkce, EKG.', lungs ? 'RTG hrudníku.' : '', p.agent === 'nerve' ? 'Aktivita cholinesterázy.' : '', p.agent === 'cyanide' ? 'Laktát.' : ''),
+            results: sentences(severe ? 'Těžká hypoxemie a metabolická acidóza.' : lungs ? 'Lehká hypoxemie.' : 'Bez závažných odchylek.', lungs && sev !== 'mild' ? 'RTG hrudníku s oboustrannými infiltráty – chemická pneumonitida.' : ''),
+            mainDx: c.dx(a.code), otherDx: [...(lungs && sev !== 'mild' ? [c.dx('J68.0')] : []), ...(p.route === 'eyes' ? [c.dx('T26.4')] : []), ...(died ? [c.dx('I46.9')] : [])],
+            treatment: 'Ambulantně (bez nutnosti operace)',
+            procedures: sentences(decon ? '' : 'Dekontaminace – odložení oděvu, oplach kůže a očí.', 'Zajištění žilního vstupu, monitorace vitálních funkcí, oxygenoterapie.', severe ? 'Orotracheální intubace a umělá plicní ventilace.' : '', ['lewisite', 'mustard'].includes(p.agent) ? 'Ošetření puchýřů a kožních lézí, sterilní krytí.' : ''),
+            meds,
+            anesthesia: severe ? 'Celková' : 'Neprovedena',
+            course: died ? `Přes zahájenou léčbu došlo k progresi respiračního a oběhového selhání a k zástavě oběhu. Zahájena kardiopulmonální resuscitace, která byla neúspěšná.` : severe ? `${c.P} ${c.g('zajištěn', 'zajištěna')} a ${c.g('přeložen', 'přeložena')} k intenzivní péči.` : 'Po léčbě postupné zlepšení dechových obtíží.',
+            plan: died ? '' : severe ? 'Intenzivní péče, opakované podání antidota dle klinického stavu.' : 'Observace pro riziko opožděného plicního edému (24 h).',
+            outcome: died ? 'Exitus letalis' : c.g('Stabilizován', 'Stabilizována'),
+            summary: sentences(`${c.P} ${c.g('přijat', 'přijata')} po zasažení ${a.name}.`, died ? 'Navzdory léčbě a resuscitaci zemřel' + c.g('', 'a') + '.' : severe ? 'Zajištěny dýchací cesty, zahájena intenzivní péče a antidotní léčba.' : 'Po dekontaminaci a symptomatické léčbě stav stabilizován.', died ? '' : dispoSentence(dispo, c)),
+            advice: died ? '' : homeAdvice('Při zhoršení dechu, kašli nebo bolesti na hrudi i za několik hodin po zasažení se ihned vraťte.'),
+          };
+          if (died) Object.assign(fields, { disposition: 'Úmrtí pacienta (Death)', deathPlace: 'Urgentní příjem', deathCircumstance: 'Během neúspěšné resuscitace', deathCause: `srdeční zástava při zasažení ${a.name}`, deathBody: 'Předáno koronerovi k ohledání a pitvě' });
+          else fields.disposition = dispoValue(dispo);
+          return fields;
+        },
+      },
+      {
         key: 'burn', label: 'Popálenina / poleptání',
         params: [{ key: 'mech', label: 'Mechanismus', options: [['flame', 'plamen'], ['scald', 'opaření'], ['chemical', 'chemikálie (poleptání)'], ['electric', 'elektrický proud']] }, REGION, PART, SIDE,
           { key: 'degree', label: 'Stupeň', options: [['1', 'zarudnutí (I. stupeň)'], ['2', 'puchýře (II. stupeň)'], ['3', 'bílá nebo zuhelnatělá kůže (III. stupeň)']] }, { key: 'tbsa', label: 'Rozsah (dlaň pacienta ≈ 1 %)', options: [['2', 'do 5 %'], ['10', 'cca 10 %'], ['20', 'cca 20 %'], ['40', 'cca 40 %']] },

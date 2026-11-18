@@ -183,3 +183,25 @@ test('lékařská zpráva: krátký pobyt na JIP jako věta, poučení pacienta 
   const ama = await call(ctx, admin, 'POST', '/api/medical-records', { ...base, fields: { ...base.fields, disposition: 'Propuštění na negativní reverz (Against Medical Advice)', instructions: { items: ['warning'] } } });
   assert.match((await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${ama.body.id}`)).body.html, /poučena o možných rizicích předčasného ukončení péče/);
 });
+
+test('lékařská zpráva: úmrtí na sále během resuscitace — věta na listu, bez poučení, čas úmrtí povinný', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const fields = {
+    examAt: '2026-11-18T20:30', treatment: 'Operativně', opAt: '2026-11-18T20:45', opProcedure: 'Akutní revize', opTechnique: 'Zahájena revize, během výkonu oběhová zástava.',
+    mainDx: { code: 'T57.0', name: 'Toxický účinek arsenu a jeho sloučenin' },
+    disposition: 'Úmrtí pacienta (Death)', deathPlace: 'Operační sál', deathCircumstance: 'Během neúspěšné resuscitace', cprDuration: '35 min',
+    cprCourse: 'Asystolie, adrenalin 1 mg á 4 min, KPR ukončena ve 21:14.', deathCause: 'srdeční zástava při otravě lewisitem', deathBody: 'Předáno koronerovi k ohledání a pitvě',
+    instructions: { items: ['warning'], touched: [], followup: '7d' },
+  };
+  const missing = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'report', patientName: 'John Doe', patientSex: 'muž', fields });
+  assert.equal(missing.status, 400, 'bez času úmrtí to nejde');
+  const saved = await call(ctx, admin, 'POST', '/api/medical-records', { kind: 'report', patientName: 'John Doe', patientSex: 'muž', fields: { ...fields, deathAt: '2026-11-18T21:14' } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const detail = (await call(ctx, admin, 'GET', `/api/medical-records/detail?id=${saved.body.id}`)).body;
+  assert.match(detail.html, /ÚMRTÍ PACIENTA/);
+  assert.match(detail.html, /Pacient zemřel v 21:14 na operačním sále během neúspěšné resuscitace \(KPR 35 min\)\. Bezprostřední příčina smrti: srdeční zástava při otravě lewisitem\. Tělo předáno koronerovi k ohledání a pitvě\./);
+  assert.match(detail.html, /Průběh resuscitace:[\s\S]*adrenalin 1 mg/);
+  assert.doesNotMatch(detail.html, /POUČENÍ PACIENTA|poučení porozuměl/, 'zemřelému se poučení nepíše');
+  assert.match(detail.text, /ÚMRTÍ PACIENTA\nPacient zemřel v 21:14/);
+});
