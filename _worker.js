@@ -2353,7 +2353,7 @@ async function getAdminDashboard(env, session) {
   const [dutyStats, money, calls, treatments, applications, positions, staff, absent, owed, approvals, medical, runs, agencyEarned] = await Promise.all([
     duty().dashboard(env).catch(() => null),
     all("SELECT spent_on, COALESCE(direction, 'out') AS direction, amount, category FROM expenses WHERE spent_on >= ?1", from),
-    all('SELECT started_at, created_at FROM call_records WHERE created_at >= ?1', isoFrom),
+    Promise.resolve([]), // (call_records: the old XABCDE table, no longer on the dashboard)
     all("SELECT treated_on FROM agency_treatments WHERE treated_on >= ?1 AND status != 'cancelled'", from),
     all('SELECT created_at, status FROM public_applications WHERE created_at >= ?1', isoFrom),
     all('SELECT name, tag, sort_order FROM roster_positions ORDER BY sort_order ASC, name ASC'),
@@ -2452,7 +2452,7 @@ async function getAdminDashboard(env, session) {
       })(),
     },
     activity: {
-      calls: series(callCount), treatments: series(treatCount), applications: series(appCount), records: series(recordCount), recordKinds,
+      treatments: series(treatCount), applications: series(appCount), records: series(recordCount), recordKinds,
       runs: series(runCount), medical: series(medicalCount), response: weeks.map((w) => median(responseBy.get(w))),
       reasons: [...reasons].map(([label, value]) => ({ label, value })).sort((x, y) => y.value - x.value),
       triage: TRIAGE_ORDER.filter(([key]) => triage.get(key)).map(([key, label]) => ({ key, label, value: triage.get(key) })),
@@ -2527,6 +2527,17 @@ async function getStaffDashboard(env, session) {
     nonResponders: [...missed].filter(([, n]) => n >= 2).map(([id, n]) => ({ discordId: id, name: label(active.find((m) => String(m.discord_id) === id)), missed: n, of: Math.min(5, finished.length) })).sort((a, b) => b.missed - a.missed),
     lowHours: period ? { period: period.period, rows: active.filter((m) => !onLeave(m.discord_id, today)).map((m) => ({ discordId: String(m.discord_id), name: label(m), minutes: period.minutes.get(String(m.discord_id)) || 0 })).sort((a, b) => a.minutes - b.minutes).slice(0, 10) } : null,
     tenure: TENURE.map(([name, from, to]) => ({ label: name, value: active.filter((m) => months(m) >= from && months(m) < to).length })),
+    ranks: await (async () => {
+      const positions = await loadRosterPositions(env).catch(() => []);
+      const countByTag = new Map();
+      for (const m of active) countByTag.set(m.tag || '', (countByTag.get(m.tag || '') || 0) + 1);
+      const ranks = [];
+      for (const pos of positions) if (countByTag.has(pos.tag) && !ranks.some((r) => r.tag === pos.tag)) ranks.push({ label: pos.tag, tag: pos.tag, value: countByTag.get(pos.tag) });
+      const known = new Set(positions.map((pos) => pos.tag));
+      const other = active.filter((m) => !known.has(m.tag || '')).length;
+      if (other) ranks.push({ label: 'Bez hodnosti', tag: '', value: other });
+      return ranks;
+    })(),
   });
 }
 

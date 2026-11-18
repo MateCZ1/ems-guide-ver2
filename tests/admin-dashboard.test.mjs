@@ -25,7 +25,7 @@ test('Přehled správy: dashboard sums hours, money and traffic per week', async
   assert.equal(d.finance.income.at(-1), 5000);
   assert.equal(d.finance.expenses.at(-1), 1200);
   assert.equal(d.finance.expenses.reduce((a, b) => a + b, 0), 1200);
-  assert.equal(d.activity.calls.at(-1), 1);
+  assert.equal(d.activity.calls, undefined, 'the old XABCDE table is no longer read for the dashboard');
   assert.equal(d.duty.onDuty, 1);
   assert.equal(d.duty.daily.length, 28);
   assert.equal(d.duty.daily.reduce((sum, p) => sum + p.minutes, 0), 120, 'only the ended shift counts');
