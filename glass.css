@@ -1595,3 +1595,135 @@ body.sos-active .sos-btn { animation: sos-pulse 1.4s ease-in-out infinite; }
 .mr-instr-item > span { min-width: 0; }
 .mr-instr-item small { white-space: normal; overflow-wrap: anywhere; }
 .mr-instr-item input { margin-top: 3px; flex: none; }
+
+/* =====================================================================
+   Vlna 1 · jednotný základ: jeden materiál skla, barvy jen z tokenů,
+   jedny štítky, jedna tlačítka, jedna pole (i v dialozích)
+   ===================================================================== */
+
+/* --- stavové barvy pro starší vrstvu (styles.css je bere přes var(--ok/--red/--amber)) --- */
+:root[data-look] { --ok: var(--g-ok); --ok-soft: var(--g-ok-soft); }
+
+/* --- materiál: každý samostatný panel je sklo (rozmazání, světlá hrana, stín, stejný roh) ---
+   vnořené karty dál řeší pravidlo „karta v kartě“ výš (má vyšší přednost) */
+:root[data-look] :is(.content-block, .pw-card, .gf-card, .exp-card, .settings-card, .do-card, .sp-card, .dp-card, .dh-card,
+  .cost-form, .uniform-card, .vehicle-card, .leave-item, .msu-status, .dept-section-tile, .bot-settings-group, .dept-settings-group,
+  .profile-card, .empty-card) {
+  border: 1px solid transparent;
+  border-radius: var(--g-r-lg);
+  background-color: var(--g-glass);
+  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-low), var(--g-shadow);
+}
+:root[data-look] :is(.content-block, .pw-card, .gf-card, .exp-card, .bot-settings-group, .dept-settings-group, .dh-card, .dept-widget, .widget,
+  .profile-card, .today-card, .settings-card, .do-card, .sp-card, .cost-form, .uniform-card, .dash-card)
+  :is(.content-block, .pw-card, .gf-card, .exp-card, .settings-card, .do-card, .sp-card, .dp-card, .dh-card, .cost-form, .uniform-card,
+  .vehicle-card, .leave-item, .msu-status, .dept-section-tile, .bot-settings-group, .dept-settings-group, .empty-card) {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  background-color: color-mix(in srgb, var(--g-ink) 4%, transparent);
+  box-shadow: inset 0 0 0 1px var(--g-hairline);
+  border-radius: var(--g-r);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-look] :is(.content-block, .pw-card, .gf-card, .exp-card, .settings-card, .do-card, .sp-card, .dp-card, .dh-card, .cost-form,
+    .uniform-card, .vehicle-card, .leave-item, .msu-status, .dept-section-tile, .bot-settings-group, .dept-settings-group, .profile-card,
+    .empty-card, .btn, .leave-banner, .badge-toast, .notifications-panel, .duty-pop, .request-start, .approval-filters button, dialog) {
+    background-color: var(--g-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+}
+
+/* --- informační pruhy a štítek „bad“: tokeny místo pevných barev --- */
+:root[data-look] .leave-banner { background-color: color-mix(in srgb, var(--g-warn) 16%, var(--g-glass)); }
+:root[data-look] .leave-banner.warn { background-color: color-mix(in srgb, var(--g-bad) 14%, var(--g-glass)); }
+:root[data-look] .chip.bad { background: var(--g-bad-soft); color: var(--g-bad); }
+:root[data-look] .chip.ok { background: var(--g-ok-soft); color: var(--g-ok); }
+:root[data-look] .nav-count { background: var(--g-bad); box-shadow: 0 2px 6px color-mix(in srgb, var(--g-bad) 35%, transparent); }
+
+/* --- štítky: jedna kapsle pro všechny stavové štítky (velikost, řez, barvy podle tónu) --- */
+:root[data-look] :is(.chip, .promo-status, .duty-chip, .level-pill, .dept-chip, .msu-chip, .inbox-chip, .exp-chip, .dn-chip, .absent-pill,
+  .suspended-pill, .status-pill, .sales-status, .gf-status, .pw-status, .qa-chip, .role-sync-chip, .you-pill, .access-pill, .request-status) {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 9px; border: 0; border-radius: var(--g-pill);
+  background: color-mix(in srgb, var(--g-ink) 7%, transparent); color: var(--g-ink-2);
+  font-size: 12px; font-weight: 600; line-height: 1.5; letter-spacing: 0; text-transform: none; white-space: nowrap;
+  box-shadow: none;
+}
+/* tón: v pořádku / hotovo */
+:root[data-look] :is(.msu-chip.ok, .duty-chip.ok, .duty-chip.live, .pw-status.ok, .inbox-chip.answered, .status-pill.status-done, .role-sync-chip.add,
+  .exp-chip.in, .promo-status.approved, .chip.ok) { background: var(--g-ok-soft); color: var(--g-ok); }
+/* tón: čeká / pozor */
+:root[data-look] :is(.duty-chip.warn, .inbox-chip.waiting, .status-pill.status-new, .pw-status.new, .promo-status.pending, .absent-pill, .chip.warn,
+  .role-sync-chip.nick) { background: var(--g-warn-soft); color: var(--g-warn); }
+/* tón: chyba / zamítnuto */
+:root[data-look] :is(.msu-chip.bad, .duty-chip.bad, .pw-status.bad, .sales-status.bad, .suspended-pill, .role-sync-chip.remove, .promo-status.rejected,
+  .chip.bad) { background: var(--g-bad-soft); color: var(--g-bad); }
+/* tón: informace / akcent */
+:root[data-look] :is(.status-pill.status-in, .pw-status.work, .promo-status.upcoming, .you-pill, .access-pill, .chip.acc, .dept-chip.rank) { background: var(--g-accent-soft); color: var(--g-accent); }
+/* ukazatel počtu u tlačítek zůstává malý a kulatý */
+:root[data-look] .count-badge { border-radius: var(--g-pill); font-weight: 600; letter-spacing: 0; text-transform: none; }
+:root[data-look] .count-badge.good { background: var(--g-ok-soft); color: var(--g-ok); }
+
+/* --- tlačítka: starší třídy mluví stejným jazykem jako .btn --- */
+:root[data-look] :is(.btn-cancel, .chip-btn, .admin-delete:not(.btn)) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 13px; border: 0; border-radius: var(--g-pill);
+  background: color-mix(in srgb, var(--g-ink) 5%, transparent); color: var(--g-ink);
+  box-shadow: inset 0 0 0 1px var(--g-hairline);
+  font: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; cursor: pointer;
+  transition: background-color .2s ease, transform .45s var(--g-spring);
+}
+:root[data-look] :is(.btn-cancel, .chip-btn, .admin-delete:not(.btn)):hover { background: var(--g-hover); }
+:root[data-look] .admin-delete, :root[data-look] .admin-delete:not(.btn) { color: var(--g-bad); }
+:root[data-look] .btn-save { min-height: 32px; padding: 0 15px; border-radius: var(--g-pill); font-size: 13px; font-weight: 600; }
+:root[data-look] .btn-save.danger { color: #fff; background-image: linear-gradient(180deg, color-mix(in srgb, var(--g-bad) 80%, white), var(--g-bad)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 6px 16px color-mix(in srgb, var(--g-bad) 35%, transparent); }
+:root[data-look] .edit-btn { min-height: 32px; border: 0; background: color-mix(in srgb, var(--g-ink) 5%, transparent); color: var(--g-ink-2); box-shadow: inset 0 0 0 1px var(--g-hairline); font-weight: 600; }
+:root[data-look] .edit-btn:hover { background: var(--g-hover); color: var(--g-ink); }
+:root[data-look] .edit-btn.danger { color: var(--g-bad); }
+/* „Schválit“ ve frontě vypadá jako hlavní tlačítko všude jinde (ne zvlášť zelené) */
+:root[data-look] .btn.ok-btn {
+  color: var(--g-accent-ink);
+  background-color: var(--g-accent);
+  background-image: radial-gradient(circle 90px at var(--mx, -999px) var(--my, -999px), rgba(255, 255, 255, calc(var(--ga, 0) * .5)) 0%, transparent 70%), linear-gradient(180deg, var(--g-accent-2), var(--g-accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px color-mix(in srgb, var(--g-accent) 38%, transparent);
+}
+/* tlačítko formuláře v mřížce se neroztahuje na výšku buňky (dřív z „Uložit“ vznikalo kolečko) */
+.exp-form-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.exp-form-grid > .exp-form-actions { align-self: end; }
+
+/* --- viditelné zaměření z klávesnice: jeden prstenec v barvě akcentu --- */
+:root[data-look] :is(a, button, summary, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--g-accent); outline-offset: 2px;
+}
+:root[data-look] :is(input, select, textarea):focus-visible { outline: none; }
+
+/* --- formulářová pole: stejná pole i v dialozích a vyskakovacích panelech --- */
+:root[data-look] :is(dialog, .user-menu, .notifications-panel, .duty-pop) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea) {
+  border: 1px solid var(--g-hairline);
+  border-radius: var(--g-r-sm);
+  background-color: color-mix(in srgb, var(--g-ink) 5%, transparent);
+  color: var(--g-ink);
+}
+:root[data-look] :is(dialog, .user-menu, .notifications-panel, .duty-pop) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, textarea):focus {
+  border-color: var(--g-accent);
+  background-color: var(--g-glass-strong);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--g-accent) 18%, transparent);
+  outline: none;
+}
+:root[data-look] dialog select option { background: var(--g-solid); color: var(--g-ink); }
+:root[data-look] dialog :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--g-accent); }
+/* starší pole s vlastním vzhledem (formuláře výdajů, nákladů) */
+:root[data-look] :is(.exp-form-grid, .exp-payee-form, .cost-form) :is(input:not([type="checkbox"]):not([type="radio"]), select) { border-radius: var(--g-r-sm); background-color: color-mix(in srgb, var(--g-ink) 5%, transparent); border-color: var(--g-hairline); }
+
+/* --- dialogy: všechny ze stejného skla (SOS si nechává červený nádech) --- */
+:root[data-look] :is(.discipline-dialog, .viewas-dialog, .agency-dialog, .cr-dialog, .qa-section-dialog) {
+  border: 0; border-radius: var(--g-r-xl);
+  background-color: var(--g-glass-strong);
+  -webkit-backdrop-filter: blur(40px) saturate(190%); backdrop-filter: blur(40px) saturate(190%);
+  color: var(--g-ink);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 40px 100px rgba(0, 0, 0, .4);
+}
+:root[data-look] :is(.discipline-dialog, .viewas-dialog, .agency-dialog, .cr-dialog)::backdrop { background: rgba(5, 10, 20, .32); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+
+/* --- oznámení (toast): běžná hláška není „odznak“ (bez jantarového okraje a popisku) --- */
+:root[data-look] .badge-toast.info-toast { border: 0; }
+:root[data-look] .badge-toast.info-toast .badge-toast-label { color: var(--g-muted); }
