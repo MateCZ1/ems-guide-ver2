@@ -461,9 +461,9 @@ export function createMedicalRecords(h) {
     const closedAt = new Date(r.createdAt || Date.now());
     const closed = `${day(h.pragueDate(closedAt))} – ${closedAt.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}`;
     const dept = departmentEn(r);
-    return `<article class="ct-paper mr-paper${cancelled ? ' void' : ''}" data-doc="Záznam" data-org="PILLBOX MEDICAL CENTRE"${r.code ? ` data-code="${esc(r.code)}"` : ''}>
+    return `<article class="ct-paper mr-paper${cancelled ? ' void' : ''}" data-doc="Záznam" data-org="SAN ANDREAS MEDICAL SERVICES"${r.code ? ` data-code="${esc(r.code)}"` : ''}>
     ${cancelled ? `<div class="ct-void" role="note">${esc(cancelled.toUpperCase())}</div>` : ''}
-    <div class="ct-top mr-top"><div class="ct-org">PILLBOX MEDICAL CENTRE<small>Los Santos, San Andreas · Department of ${esc(dept)}</small></div><div class="ct-num">Záznam č.<b>${esc(r.number || 'SAMS-LZ-…')}</b></div></div>
+    <div class="ct-top mr-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center · Department of ${esc(dept)} · Los Santos</small></div><div class="ct-num">Číslo záznamu<b>${esc(r.number || 'SAMS-LZ-…')}</b></div></div>
     <h1 class="ct-title">${esc(kind.label)}</h1>
     <p class="ct-subtitle">${esc(kind.enOperative && f.treatment === TREATMENT[1] ? kind.enOperative : kind.en)}</p>
     <div class="ct-body">

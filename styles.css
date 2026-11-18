@@ -2707,12 +2707,12 @@ a.btn { text-decoration: none; }
 .cr-doc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; color: var(--muted); font-size: 13px; }
 .cr-doc-actions .dirty { color: var(--amber, #f5a524); }
 .cr-paper-wrap { overflow-x: auto; padding: 12px; border-radius: 14px; background: #2b3036; }
-.cr-paper { position: relative; box-sizing: border-box; width: 210mm; max-width: none; min-height: 297mm; margin: 0 auto; padding: 22mm 20mm; overflow: hidden; background: #fff; color: #111; font: 11pt/1.45 Arial, Helvetica, sans-serif; box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
-.cr-paper > * { position: relative; }
+.cr-paper:not(.ct-paper) { position: relative; box-sizing: border-box; width: 210mm; max-width: none; min-height: 297mm; margin: 0 auto; padding: 22mm 20mm; overflow: hidden; background: #fff; color: #111; font: 11pt/1.45 Arial, Helvetica, sans-serif; box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
+.cr-paper:not(.ct-paper) > * { position: relative; }
 .doc-watermark { position: absolute !important; top: 120px; left: 50%; width: 150mm; height: 150mm; transform: translateX(-50%); background: url('/assets/coroner-stamp.webp') center / contain no-repeat; opacity: .07; pointer-events: none; }
 .doc-office { text-align: center; font-weight: 700; font-size: 15pt; line-height: 1.35; }
-.cr-paper hr { margin: 14px 0; border: 0; border-top: 1px solid #bbb; }
-.cr-paper h1, .cr-paper h2 { font-family: inherit; letter-spacing: 0; line-height: 1.25; text-transform: none; }
+.cr-paper:not(.ct-paper) hr { margin: 14px 0; border: 0; border-top: 1px solid #bbb; }
+.cr-paper:not(.ct-paper) :is(h1, h2) { font-family: inherit; letter-spacing: 0; line-height: 1.25; text-transform: none; }
 .doc-title { margin: 18px 0 4px; font-size: 22pt; font-weight: 800; letter-spacing: 0; }
 .doc-sub { margin: 0; color: #444; font-style: italic; font-size: 10pt; }
 .doc-section { margin-top: 18px; break-inside: auto; }

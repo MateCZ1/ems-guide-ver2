@@ -173,7 +173,7 @@ export function createCallReports(h) {
     const closed = `${day(h.pragueDate(closedAt))} – ${closedAt.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}`;
     return `<article class="ct-paper mr-paper cr-paper${cancelled ? ' void' : ''}" data-doc="Výjezd" data-org="SAN ANDREAS MEDICAL SERVICES">
     ${cancelled ? `<div class="ct-void" role="note">${esc(cancelled.toUpperCase())}</div>` : ''}
-    <div class="ct-top mr-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Emergency Medical Services · Los Santos, San Andreas</small></div><div class="ct-num">Výjezd č.<b>${esc(r.number || 'SAMS-VJ-…')}</b></div></div>
+    <div class="ct-top mr-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center · Emergency Medical Services · Los Santos</small></div><div class="ct-num">Číslo výjezdu<b>${esc(r.number || 'SAMS-VJ-…')}</b></div></div>
     <h1 class="ct-title">Záznam o výjezdu</h1>
     <p class="ct-subtitle">Prehospital Patient Care Report</p>
     <div class="ct-body">

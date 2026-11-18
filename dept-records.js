@@ -199,7 +199,7 @@ export function createDeptRecords(h) {
     const closed = `${day(h.pragueDate(created))} – ${created.toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit' })}`;
     return `<article class="ct-paper mr-paper drec-paper${cancelled ? ' void' : ''}" data-doc="${esc(form.name || 'Záznam')}" data-org="SAN ANDREAS MEDICAL SERVICES">
     ${cancelled ? `<div class="ct-void" role="note">${esc(cancelled.toUpperCase())}</div>` : ''}
-    <div class="ct-top mr-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>${esc(r.departmentName || 'Pillbox Medical Centre')} · Los Santos, San Andreas</small></div><div class="ct-num">Záznam č.<b>${esc(r.number || `${form.prefix || ''}-…`)}</b></div></div>
+    <div class="ct-top mr-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center${r.departmentName ? ` · ${esc(r.departmentName)}` : ''} · Los Santos</small></div><div class="ct-num">Číslo záznamu<b>${esc(r.number || `${form.prefix || ''}-…`)}</b></div></div>
     <h1 class="ct-title">${esc(form.name || 'Záznam')}</h1>
     <div class="ct-body">
       <dl class="mr-head">${head.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>

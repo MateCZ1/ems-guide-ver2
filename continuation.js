@@ -68,7 +68,7 @@ export function createContinuation(h) {
       : '';
     return `<article class="ct-paper lt-paper${row.cancelled_at ? ' void' : ''}" data-doc="Dopis">
     ${row.cancelled_at ? `<div class="ct-void" role="note">DOPIS STAŽEN</div>` : ''}
-    <div class="ct-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Emergency Medical Services · Pillbox Hill, Los Santos</small></div><div class="ct-num">Č. j.<b>${esc(row.number || 'SAMS-DV-…')}</b></div></div>
+    <div class="ct-top"><div class="ct-org">SAN ANDREAS MEDICAL SERVICES<small>Pillbox Hill Medical Center · Emergency Medical Services · Los Santos</small></div><div class="ct-num">Číslo dopisu<b>${esc(row.number || 'SAMS-DV-…')}</b></div></div>
     <div class="lt-head">
       <div class="lt-to"><span>Adresát</span><b>${esc(row.member_name)}</b>${row.member_callsign ? `<small>Služební číslo ${esc(row.member_callsign)}</small>` : ''}<small>Emergency Medical Services</small></div>
       <div class="lt-date">V Los Santos dne ${esc(czDate(row.created_at))}</div>
@@ -85,6 +85,7 @@ export function createContinuation(h) {
         <div class="ct-who"><b>${esc(row.created_by_name || 'Vedení EMS')}</b><span>za vedení Emergency Medical Services</span></div>
       </div>
     </div>
+    <div class="ct-foot"><span>Dopis č. ${esc(row.number || '')}</span><span>Vedeno elektronicky v systému San Andreas Medical Services</span></div>
     ${reply || resolved ? `<div class="ct-current lt-reply${answer === 'yes' ? ' ok' : answer ? ' ct-ending' : ''}">${reply}${resolved}</div>` : ''}
   </article>`;
   }

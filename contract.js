@@ -53,7 +53,8 @@
 
     function newPage() {
       page = document.createElement('article');
-      page.className = 'ct-paper ct-page' + (paper.classList.contains('void') ? ' void' : '') + (paper.classList.contains('mr-paper') ? ' mr-paper' : '');
+      // every class of the sheet (mr-paper, drec-paper, vy-paper, lt-paper, void…) stays on each page
+      page.className = paper.className.replace(/\bct-paper\b/, '').trim() + ' ct-paper ct-page';
       if (stamp) page.appendChild(stamp.cloneNode(true));
       if (!pages.length && top) page.appendChild(top.cloneNode(true));
       else {
@@ -70,7 +71,10 @@
       var foot = document.createElement('footer');
       foot.className = 'ct-page-foot';
       foot.innerHTML = '<span></span><span class="ct-page-no"></span>';
-      foot.firstChild.textContent = (paper.dataset.doc || 'Smlouva') + ' č. ' + number + (paper.dataset.code ? ' · ID ' + paper.dataset.code : '') + ' · vedeno elektronicky v systému San Andreas Medical Services';
+      // the sheet's own footer (number + "Pravost ověříte na …"), else the generic line
+      var ownFoot = paper.querySelector('.ct-foot');
+      var ownText = ownFoot ? Array.prototype.map.call(ownFoot.children, function (span) { return span.textContent.trim(); }).filter(Boolean).join(' · ') : '';
+      foot.firstChild.textContent = ownText || ((paper.dataset.doc || 'Smlouva') + ' č. ' + number + (paper.dataset.code ? ' · ID ' + paper.dataset.code : '') + ' · vedeno elektronicky v systému San Andreas Medical Services');
       page.appendChild(foot);
       book.appendChild(page);
       pages.push(page);

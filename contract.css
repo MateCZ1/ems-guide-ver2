@@ -272,3 +272,64 @@ body.ct-public { margin: 0; background: #0b1420; color: #e8eef6; font: 15px/1.5 
 .lt-signs { margin-top: 2mm; }
 .lt-reply { margin-top: 12mm; }
 .lt-reply.ok { border-color: rgba(30, 130, 80, .55); background: #eef8f1; }
+
+/* =====================================================================
+   Vlna 3 · samostatné stránky bez přihlášení (suspendace, chybová hláška):
+   stejné tmavé sklo jako web (vzhled B), bez závislosti na look.js
+   ===================================================================== */
+body.ct-public {
+  min-height: 100vh;
+  background: radial-gradient(60% 55% at 15% 5%, rgba(40, 110, 200, .55) 0%, transparent 70%), radial-gradient(45% 50% at 95% 30%, rgba(30, 170, 160, .42) 0%, transparent 70%), radial-gradient(60% 55% at 45% 105%, rgba(110, 70, 200, .38) 0%, transparent 70%), linear-gradient(160deg, #0a1220, #0d1424);
+  background-attachment: fixed;
+  color: #f3f7fc;
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, "Segoe UI", sans-serif;
+}
+body.ct-public .ct-shell { max-width: 720px; gap: 16px; padding: clamp(24px, 6vh, 64px) 16px 48px; }
+body.ct-public :is(.ct-banner, .ct-signform) {
+  border: 1px solid transparent; border-radius: 22px;
+  background-color: rgba(34, 44, 62, .46);
+  -webkit-backdrop-filter: blur(26px) saturate(185%); backdrop-filter: blur(26px) saturate(185%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), inset 0 -1px 0 rgba(255, 255, 255, .04), 0 16px 40px rgba(0, 0, 0, .38);
+}
+body.ct-public .ct-banner { padding: 18px 20px; }
+body.ct-public .ct-banner > span { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; font-size: 20px; background: rgba(255, 69, 58, .18); }
+body.ct-public .ct-banner b { font-size: 17px; font-weight: 650; }
+body.ct-public .ct-banner.bad b { color: #ff6f66; }
+body.ct-public .ct-banner.ok b { color: #4fdb8e; }
+body.ct-public .ct-banner.ok > span { background: rgba(48, 209, 88, .18); }
+body.ct-public .ct-banner.wait b { color: #ffc046; }
+body.ct-public .ct-banner.wait > span { background: rgba(255, 159, 10, .18); }
+body.ct-public :is(.ct-banner p, .ct-signform p, .ct-signform label, .ct-appeal label span) { color: #c3cfdd; }
+body.ct-public .ct-signform { padding: 18px 20px; }
+body.ct-public :is(.ct-signform input:not([type="checkbox"]), .ct-signform textarea) {
+  border: 1px solid rgba(255, 255, 255, .08); border-radius: 12px; background: rgba(255, 255, 255, .05); color: #f3f7fc;
+}
+body.ct-public :is(.ct-signform input, .ct-signform textarea):focus { outline: none; border-color: #34d3c0; box-shadow: 0 0 0 4px rgba(52, 211, 192, .18); }
+body.ct-public .ct-signform button {
+  min-height: 40px; padding: 0 20px; border-radius: 999px; font-weight: 600;
+  background: linear-gradient(180deg, #6be5d6, #34d3c0); color: #04201c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px rgba(52, 211, 192, .35);
+}
+body.ct-public .ct-logout button { min-height: 36px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); font-weight: 600; }
+body.ct-public .ct-logout button:hover { background: rgba(255, 255, 255, .1); }
+body.ct-public .ct-verified { color: #4fdb8e !important; font-weight: 650; }
+body.ct-public .ct-error { color: #ff6f66 !important; font-weight: 650; }
+body.ct-public :is(a, button, textarea, input):focus-visible { outline: 2px solid #34d3c0; outline-offset: 2px; }
+@media (prefers-reduced-transparency: reduce) {
+  body.ct-public :is(.ct-banner, .ct-signform) { background-color: #172131; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* ---------- veřejné stránky s listem (lékařská zpráva, výjezd, záznam oddělení): stejný obal jako smlouvy ---------- */
+.ph-medrec-doc .ph-wrap { display: grid; gap: 16px; }
+.ph-medrec-doc .ct-sheet-wrap { overflow-x: auto; padding: 16px; border: 1px solid var(--line, #e3e9f0); border-radius: var(--r, 20px); background: var(--soft, #f3f6fa); }
+.ph-medrec-doc .ct-paper, .ph-contract-doc .ct-paper { box-shadow: 0 1px 2px rgba(11, 23, 38, .06), 0 14px 34px -14px rgba(11, 23, 38, .28); }
+/* tisk: jen list(y), bez hlavičky webu, tapety a patičky (smlouvy a certifikáty mají vlastní pravidla výš) */
+@media print {
+  body:has(.ph-medrec-doc) { background: #fff !important; }
+  body:has(.ph-medrec-doc)::before { display: none !important; }
+  body:has(.ph-medrec-doc) :is(.ph-header, .ph-alert, .ph-topbar, .ph-pagehead, .ph-footer, .ph-look, .ph-medrec-doc .ph-wrap > :not(.ct-sheet-wrap)) { display: none !important; }
+  body:has(.ph-medrec-doc) .ct-sheet-wrap { padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; overflow: visible !important; }
+  body:has(.ph-medrec-doc) .ct-pages { gap: 0 !important; }
+  body:has(.ph-medrec-doc) .ct-paper { box-shadow: none !important; margin: 0 !important; zoom: 1 !important; transform: none !important; break-after: page; }
+  @page { size: A4; margin: 0; }
+}

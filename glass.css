@@ -1855,3 +1855,58 @@ dialog.g-ask[open] { animation: g-ask-in .28s var(--g-spring, ease) both; }
 :root[data-look] .dept-node.dept-extra { padding: 0; border: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 :root[data-look] .dept-node-layout { padding-top: 22px; }
 :root[data-look] .dept-node:not(.dept-extra) { border: 1px solid transparent; border-radius: var(--g-r-lg); background-color: var(--g-glass); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-low), var(--g-shadow); }
+
+/* =====================================================================
+   Vlna 3 · dokumenty a veřejný web
+   ===================================================================== */
+
+/* --- podložka pod listem (A4) je všude sklo — v intranetu i na veřejném webu, ve všech vzhledech --- */
+:root[data-look] :is(.ct-sheet-wrap, .ct-cert-wrap, .cr-paper-wrap),
+:root[data-look] .ph-site :is(.ph-contract-doc .ct-sheet-wrap, .ph-cert-doc .ct-cert-wrap, .ph-medrec-doc .ct-sheet-wrap) {
+  border: 0; border-radius: var(--g-r-lg);
+  background: color-mix(in srgb, var(--g-ink) 6%, var(--g-glass));
+  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+  box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow);
+}
+:root[data-look] :is(.ct-paper, .ct-cert, .cr-paper) { box-shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 14px 34px -14px rgba(0, 0, 0, .35); }
+/* poznámky pod dokumentem (zveřejněno, zrušeno…) barvami vzhledu */
+:root[data-look] .ct-signed-note { color: var(--g-ink-2); }
+:root[data-look] .ct-signed-note.ok { color: var(--g-ok); }
+:root[data-look] .ct-signed-note.bad { color: var(--g-bad); }
+
+/* --- veřejný web v tmavých vzhledech: nic světlého pod světlým textem --- */
+:root[data-look] .ph-site .ph-code { background: color-mix(in srgb, var(--g-ink) 8%, var(--g-glass)); color: var(--g-ink); box-shadow: inset 0 0 0 1px var(--g-hairline); }
+:root[data-look] .ph-site .ph-price-search input {
+  border: 1px solid var(--g-hairline); background-color: var(--g-glass-strong); color: var(--g-ink);
+  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); box-shadow: inset 0 1px 0 var(--g-edge), var(--g-shadow);
+}
+:root[data-look] .ph-site .ph-price-search input:focus { border-color: var(--g-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--g-accent) 18%, transparent); }
+:root[data-look] .ph-site .ph-meeting.done { border-color: color-mix(in srgb, var(--g-ok) 40%, transparent); background: color-mix(in srgb, var(--g-ok) 12%, var(--g-glass)); }
+:root[data-look] .ph-site .pf-alert { border-color: color-mix(in srgb, var(--g-bad) 40%, transparent); background: var(--g-bad-soft); color: var(--g-bad); }
+:root[data-look] .ph-site :is(.pf-legend, .pf-req, .pf-missing) { color: var(--g-bad); }
+
+/* --- formuláře oddělení: viditelné zaměření a stejná pole jako ostatní formuláře webu --- */
+:root[data-look] .ph-site .pf-line { min-height: 44px; padding: 10px 14px; border-radius: var(--g-r-sm); }
+:root[data-look] .ph-site :is(.pf-line, .pf-select):focus { outline: none; border-color: var(--g-accent); background-color: var(--g-glass-strong); box-shadow: 0 0 0 4px color-mix(in srgb, var(--g-accent) 18%, transparent); }
+:root[data-look] .ph-site .pf-select { border-radius: var(--g-r-sm); }
+:root[data-look] .ph-site .pf-head::before { background: linear-gradient(90deg, var(--g-accent), var(--g-accent-2)); }
+:root[data-look] .ph-site .pf-section h2 { background: linear-gradient(90deg, var(--g-accent), var(--g-accent-2)); color: var(--g-accent-ink); }
+:root[data-look] .ph-site .pf-submit { min-height: 44px; padding: 0 26px; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 16px color-mix(in srgb, var(--g-accent) 38%, transparent); }
+
+/* --- rohy veřejného webu z tokenů --- */
+:root[data-look] body.ph-site { --r: var(--g-r-xl); }
+:root[data-look] .ph-site .pf-card { border-radius: var(--g-r-lg); }
+:root[data-look] .ph-site :is(.pf-opt, .pf-select) { border-radius: var(--g-r-sm); }
+
+/* --- mobilní menu: názvy skupin větou jako jinde (ne VELKÝMI PÍSMENY) --- */
+@media (max-width: 1080px) {
+  :root[data-look] .ph-site .ph-dd-btn { letter-spacing: 0; text-transform: none; font-size: 13px; font-weight: 600; color: var(--g-muted); }
+}
+
+/* --- pole zabalené v rámečku (hledání, filtr, krokovač): rámeček nese obal, vnitřní pole je čisté — nikde dvojitý okraj --- */
+:root[data-look] :is(main, dialog) :is(.roster-search-box, .inline-filter, .search-input-wrap, .qty-stepper, .sales-set-num, .gf-short-row) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"])) {
+  border: 0; border-radius: 0; background: transparent; box-shadow: none; min-height: 0; outline: none;
+}
+:root[data-look] :is(main, dialog) :is(.roster-search-box, .inline-filter, .search-input-wrap, .qty-stepper, .sales-set-num, .gf-short-row) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"])):focus { border: 0; background: transparent; box-shadow: none; }
+:root[data-look] .inline-filter { border: 1px solid var(--g-hairline); border-radius: var(--g-r-sm); background-color: color-mix(in srgb, var(--g-ink) 5%, transparent); }
+:root[data-look] :is(.roster-search-box, .inline-filter, .qty-stepper):focus-within { border-color: var(--g-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--g-accent) 18%, transparent); }
