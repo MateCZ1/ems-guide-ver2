@@ -1265,8 +1265,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     <p class="ph-status-kind">${esc(found.what)}${found.detail ? ` <span>· ${esc(found.detail)}</span>` : ''}</p>
     <p class="ph-status-line"><span class="ph-pill s-${esc(STATUS_PILL[found.status] || found.status)}">${esc(found.label || found.status)}</span><span>podáno ${esc(czDate(row.created_at))}${updated && updated !== row.created_at ? ` · aktualizováno ${esc(czDate(updated))}` : ''}</span></p>
     ${found.kind === 'form' && row.meeting_status ? await meetingBlock(env, row) : ''}
-    ${found.kind === 'career' && row.status === 'interview' ? await interviewBlock(env, row) : ''}
-    ${row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : '<p class="ph-muted">Zatím bez odpovědi. Jakmile ji napíšeme, objeví se tady.</p>'}</div>` : ''}
+    ${found.kind === 'career' && row.status === 'interview' ? `${row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : ''}${await interviewBlock(env, row)}` : ''}
+    ${found.kind === 'career' && row.status === 'interview' ? '' : row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : '<p class="ph-muted">Zatím bez odpovědi. Jakmile ji napíšeme, objeví se tady.</p>'}</div>` : ''}
 </div></section>`;
     return privateRespond(page(env, settings, { title: 'Stav žádosti', path: '/stav', body }));
   }
@@ -1801,16 +1801,18 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   const INTERVIEW_NOTE = 'interview:note:';
   async function sendApplicationDm(env, app) {
     const greeting = `Dobrý den, ${app.name},`;
+    // a full letter (from a template, starting with a greeting) replaces the bot's own greeting; a short note is added under it
+    const letter = /^(dobrý den|vážen)/i.test(String(app.reply || '').trim());
     const job = app.position_title ? ` na pozici **${app.position_title}**` : '';
     const slots = interviewSlotsOf(app);
     if (app.status === 'interview' && slots.length && !app.interview_at) {
       const numbers = ['1️⃣', '2️⃣', '3️⃣'];
       const text = [
         `🏥 **${SITE_NAME} — pozvánka na pohovor**`,
-        `${greeting} děkujeme za vaši přihlášku${job}. Rádi bychom vás pozvali na osobní pohovor. Vyberte prosím jeden z termínů:`,
+        letter ? `${app.reply}\n\n**Vyberte prosím jeden z termínů:**` : `${greeting} děkujeme za vaši přihlášku${job}. Rádi bychom vás pozvali na osobní pohovor. Vyberte prosím jeden z termínů:`,
         ...slots.map((slot, i) => `${numbers[i]} **${interviewWhen(slot)}**`),
         app.interview_place ? `📍 ${app.interview_place}` : '',
-        app.reply ? `\n${app.reply}` : '',
+        app.reply && !letter ? `\n${app.reply}` : '',
         statusLine(env, app.code),
       ].filter(Boolean).join('\n');
       const buttons = [{ type: 1, components: [
@@ -1824,7 +1826,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         `🏥 **${SITE_NAME} — pohovor**`,
         `${greeting} termín vašeho pohovoru${job} je domluvený:`,
         `📅 **${interviewWhen(app.interview_at)}**${app.interview_place ? `\n📍 ${app.interview_place}` : ''}`,
-        app.reply ? `\n${app.reply}` : '',
+        app.reply && !letter ? `\n${app.reply}` : '',
         statusLine(env, app.code),
       ].filter(Boolean).join('\n');
       return h.sendDiscordDm(env, app.discord_id, text);
@@ -1832,9 +1834,9 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (app.status === 'interview' && app.interview_at) {
       const text = [
         `🏥 **${SITE_NAME} — pozvánka na pohovor**`,
-        `${greeting} děkujeme za vaši přihlášku${job}. Rádi bychom vás pozvali na osobní pohovor:`,
+        letter ? `${app.reply}\n\n**Termín:**` : `${greeting} děkujeme za vaši přihlášku${job}. Rádi bychom vás pozvali na osobní pohovor:`,
         `📅 **${interviewWhen(app.interview_at)}**${app.interview_place ? `\n📍 ${app.interview_place}` : ''}`,
-        app.reply ? `\n${app.reply}` : '',
+        app.reply && !letter ? `\n${app.reply}` : '',
         '\nPotvrďte nám prosím termín tlačítkem níž, nebo si řekněte o jiný.',
         statusLine(env, app.code),
       ].filter(Boolean).join('\n');
@@ -1846,8 +1848,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     }
     const text = [
       `🏥 **${SITE_NAME} — vaše přihláška${job}**`,
-      `${greeting} stav vaší přihlášky: **${APPLICATION_STATUS[app.status] || app.status}**.`,
-      app.reply ? `\n${app.reply}` : '',
+      letter ? `Stav přihlášky: **${APPLICATION_STATUS[app.status] || app.status}**\n\n${app.reply}` : `${greeting} stav vaší přihlášky: **${APPLICATION_STATUS[app.status] || app.status}**.`,
+      app.reply && !letter ? `\n${app.reply}` : '',
       statusLine(env, app.code),
     ].filter(Boolean).join('\n');
     return h.sendDiscordDm(env, app.discord_id, text);

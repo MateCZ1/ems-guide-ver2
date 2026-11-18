@@ -194,3 +194,18 @@ test('termín pohovoru jde vybrat i na webu pod ID přihlášky', async () => {
   }
   assert.equal(ctx.db.prepare('SELECT interview_at FROM public_applications').get().interview_at, slot);
 });
+
+test('pozvánka na pohovor ze šablony: celý dopis nahradí pozdrav bota, termíny se připojí pod něj', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '100', ADMIN);
+  const { cookie } = await applicantLogin(ctx);
+  await submit(ctx, '/kariera', APPLY, cookie);
+  const { id } = ctx.db.prepare('SELECT id FROM public_applications').get();
+  const day = (offset) => new Date(Date.now() + offset * 86400e3).toISOString().slice(0, 10);
+  const letter = 'Dobrý den,\n\nděkujeme Vám za zájem o práci v Pillbox Hill Medical Center.\n\nS pozdravem\nEmily Admin';
+  const invited = await call(ctx, admin, 'POST', '/api/admin/public/applications', { id, status: 'interview', slots: [`${day(2)}T18:00`], reply: letter, sendDm: true });
+  assert.equal(invited.status, 200, JSON.stringify(invited.body));
+  const dm = ctx.sent.find((m) => m.channel === `dm-${APPLICANT}`);
+  assert.doesNotMatch(dm.content, /děkujeme za vaši přihlášku/, 'bez druhého pozdravu od bota');
+  assert.match(dm.content, /Dobrý den,\n\nděkujeme Vám[\s\S]*S pozdravem\nEmily Admin\n\n\*\*Vyberte prosím jeden z termínů:\*\*\n1️⃣/);
+});

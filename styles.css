@@ -4473,6 +4473,7 @@ details.cost-person > summary span { margin-left: auto; }
 .lt-other select { width: 100%; }
 .lt-card-panel { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--g-edge, var(--line)); }
 .lt-card-panel[hidden] { display: none; }
+.pw-templates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .lt-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .lt-panel-head .offboard-title { margin: 0; }
 .lt-row-state { display: grid; justify-items: end; gap: 2px; }

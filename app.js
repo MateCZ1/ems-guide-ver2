@@ -12788,6 +12788,33 @@
     });
   }
 
+  // formal replies to an application; the hospital, the position and who signs are filled in
+  const APPLICATION_TEMPLATES = [
+    ['interview', 'Pozvánka na pohovor'], ['accepted', 'Přijetí'], ['rejected', 'Zamítnutí'],
+  ];
+  function applicationTemplate(key, row) {
+    const job = row.position ? `pozici ${row.position}` : 'práci';
+    const signer = String(state.displayName || '').replace(/^\[[^\]]*\]\s*/, '').trim();
+    const sign = ['S pozdravem', signer, 'za vedení Emergency Medical Services', 'Pillbox Hill Medical Center'].filter(Boolean).join('\n');
+    const body = {
+      interview: [
+        `děkujeme Vám za zájem o ${job} v Pillbox Hill Medical Center. Vaši přihlášku jsme posoudili a rádi bychom Vás pozvali na osobní pohovor.`,
+        'Termín si prosím vyberte z nabízených možností. Pokud Vám žádný z nich nevyhovuje, dejte nám vědět a navrhneme jiný.',
+        'Na pohovor si prosím vyhraďte přibližně 30 minut, dostavte se včas a vezměte si s sebou platný doklad totožnosti.',
+      ],
+      accepted: [
+        `s potěšením Vám oznamujeme, že jste ve výběrovém řízení na ${job} v Pillbox Hill Medical Center uspěli a rádi Vás přivítáme v našem týmu.`,
+        'O dalším postupu a termínu nástupu Vás budeme v nejbližších dnech informovat.',
+      ],
+      rejected: [
+        `děkujeme Vám za zájem o ${job} v Pillbox Hill Medical Center a za čas, který jste výběrovému řízení věnovali.`,
+        'Po pečlivém zvážení jsme se rozhodli Vaši přihlášku tentokrát nepřijmout. Toto rozhodnutí nevylučuje, že se k nám v budoucnu přihlásíte znovu.',
+        'Přejeme Vám mnoho úspěchů.',
+      ],
+    }[key];
+    return ['Dobrý den,', ...body, sign].join('\n\n');
+  }
+
   // --- přihlášky, stížnosti, zprávy ---
   async function renderPublicInbox(list, kind) {
     const response = await fetch(`/api/admin/public/${kind}`, { credentials: 'same-origin', cache: 'no-store' });
@@ -12821,7 +12848,8 @@
             ${row.interviewAt && row.interviewResponse === 'confirmed' ? `<p class="wide pw-linked">✅ Domluveno: <b>${escapeHtml(`${czDay(row.interviewAt.slice(0, 10))} ${row.interviewAt.slice(11, 16)}`)}</b>${row.interviewBy ? ` · navrhl/a ${escapeHtml(row.interviewBy)} (je v jeho/jejím kalendáři)` : ''} (${escapeHtml(pwDate(row.interviewResponseAt))})</p>`
               : row.interviewResponse === 'reschedule' ? `<p class="wide pw-linked">🔄 Uchazeči se termíny nehodí: „${escapeHtml(row.interviewResponseNote)}“ (${escapeHtml(pwDate(row.interviewResponseAt))}) — navrhni nové.</p>`
                 : row.interviewSlots.length ? `<p class="wide pw-linked">⏳ Čeká se, až si uchazeč vybere termín${row.interviewBy ? ` (navrhl/a ${escapeHtml(row.interviewBy)})` : ''}.</p>` : ''}` : ''}
-            <label class="wide">${kind === 'applications' ? 'Zpráva uchazeči' : 'Odpověď'} <small>uvidí ji na webu pod ID ${escapeHtml(row.code)}, s oznámením i v soukromé zprávě</small><textarea name="reply" maxlength="2000" rows="3">${escapeHtml(row.reply)}</textarea></label>
+            ${kind === 'applications' ? `<div class="wide pw-templates"><span>Vložit šablonu:</span>${APPLICATION_TEMPLATES.map(([key, label]) => `<button type="button" class="btn ghost small" data-pw-template="${key}">${label}</button>`).join('')}</div>` : ''}
+            <label class="wide">${kind === 'applications' ? 'Zpráva uchazeči' : 'Odpověď'} <small>uvidí ji na webu pod ID ${escapeHtml(row.code)}, s oznámením i v soukromé zprávě${kind === 'applications' ? ' (termíny pohovoru se k ní připojí samy)' : ''}</small><textarea name="reply" maxlength="2000" rows="${kind === 'applications' ? 6 : 3}">${escapeHtml(row.reply)}</textarea></label>
             ${kind === 'messages' ? '' : `<label class="wide">Interní poznámka <small>jen pro vedení</small><textarea name="note" maxlength="2000" rows="2">${escapeHtml(row.note)}</textarea></label>`}
             ${kind === 'complaints' && row.kind === 'complaint' ? (row.disciplineId
               ? `<p class="wide pw-linked">Zapsáno do disciplinárky${row.aboutMember ? ` u ${escapeHtml(row.aboutMember)}` : ''}.</p>`
@@ -12848,6 +12876,20 @@
     $$('[data-pw-delete-item]', list).forEach((button) => button.onclick = async () => {
       if (!confirm(`Opravdu trvale smazat tuhle ${noun}? Nejde to vrátit a odesílatel ji pak nenajde ani podle ID.`)) return;
       try { await postJson(`/api/admin/public/${kind}`, { id: button.dataset.pwDeleteItem }, 'DELETE'); showToast('Smazáno.'); pwReload(); } catch (error) { pwFail(error); }
+    });
+    // templates: a click puts the formal text in; picking the status fills it in while the field is empty
+    if (kind === 'applications') $$('[data-pw-item]', list).forEach((form) => {
+      const row = data.items.find((item) => item.id === form.dataset.pwItem);
+      const reply = form.elements.reply;
+      const put = (key) => {
+        if (reply.value.trim() && !confirm('Nahradit text zprávy šablonou?')) return;
+        reply.value = applicationTemplate(key, row);
+        reply.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      $$('[data-pw-template]', form).forEach((button) => button.onclick = () => put(button.dataset.pwTemplate));
+      form.elements.status.addEventListener('change', (event) => {
+        if (!reply.value.trim() && APPLICATION_TEMPLATES.some(([key]) => key === event.target.value)) put(event.target.value);
+      });
     });
     $$('[data-pw-item]', list).forEach((form) => form.onsubmit = async (event) => {
       event.preventDefault();
