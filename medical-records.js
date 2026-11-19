@@ -5,7 +5,7 @@
 //     contracts are filled from a template. Diagnoses come from MKN-10
 //     (mkn10.json, searched in the form), or a code typed by hand,
 //   • who may issue: leadership, and employees from a minimum rank up (a super
-//     admin picks the position, by default the first one called "Intern …");
+//     admin picks the position, by default the first one called "Resident …");
 //     everyone else in the intranet can only search and read them,
 //   • the patient opens the record on a link without logging in
 //     (/zaznam/<token>), or finds it by its ID on /zaznam,
@@ -292,7 +292,7 @@ export function createMedicalRecords(h) {
       h.loadRosterPositions(env),
       env.DB.prepare('SELECT value FROM bot_config WHERE key = ?1').bind(SETTING_KEY).first().catch(() => null),
     ]);
-    const chosen = positions.find((p) => p.id === row?.value) || positions.find((p) => /intern/i.test(p.name)) || null;
+    const chosen = positions.find((p) => p.id === row?.value) || positions.find((p) => /resident/i.test(p.name)) || null;
     return { positions, min: chosen };
   }
   async function canIssue(env, session, rule = null) {

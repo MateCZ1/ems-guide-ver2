@@ -437,6 +437,7 @@ async function route(request, env) {
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'POST') return saveRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/departments' && request.method === 'DELETE') return deleteRosterDepartment(request, env, session);
   if (url.pathname === '/api/admin/roster/resync' && request.method === 'POST') return triggerRosterResync(env, session);
+  if (url.pathname === '/api/admin/roster/fix-nicks' && request.method === 'POST') return fixRosterNicknames(env, session);
   if (url.pathname === '/api/admin/bot-test' && request.method === 'POST') return testDiscordBot(request, env, session);
   if (url.pathname === '/api/admin/backups' && request.method === 'GET') return getBackups(env, session);
   if (url.pathname === '/api/admin/backups/download' && request.method === 'GET') return downloadBackup(request, env, session);
@@ -4462,9 +4463,16 @@ async function loadRosterDepartments(env) {
   }
 }
 
+// Tags retired by the 2026-11 position restructure → their new tag. Only used
+// while a nickname still carries the old tag (e.g. the bot could not rename
+// someone above its role), so the nightly resync neither drops nor demotes them.
+// AP is not here: it still exists (old AP people became SP).
+const RETIRED_TAG_ALIASES = { director: 'Angel', deputy: 'Angel', head: 'Angel', md: 'AP', amt: 'PM' };
+
 async function canonicalRosterTag(env, rawTag) {
   const positions = await loadRosterPositions(env);
-  const match = positions.find((position) => position.tag.toLowerCase() === String(rawTag).toLowerCase());
+  const find = (tag) => positions.find((position) => position.tag.toLowerCase() === String(tag).toLowerCase());
+  const match = find(rawTag) || (RETIRED_TAG_ALIASES[String(rawTag).toLowerCase()] ? find(RETIRED_TAG_ALIASES[String(rawTag).toLowerCase()]) : null);
   return match ? match.tag : null;
 }
 
@@ -5113,6 +5121,33 @@ async function fullRosterResync(env) {
   }
   const votersRemoved = await prunePromotionVoters(env, members);
   return { ok: true, totalMembers: members.length, updated, freed, votersRemoved };
+}
+
+// Puts every active member's main-server nickname in line with their roster
+// tag ("[AP] Jméno" → "[SP] Jméno"), keeping the name part as it is. Whoever
+// the bot cannot rename (a role above the bot, the server owner) comes back in
+// a list to rename by hand. The notification server follows via role sync.
+async function fixRosterNicknames(env, session) {
+  if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+  if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+  const members = await fetchAllGuildMembers(env);
+  if (members === null) return json({ ok: false, error: 'Seznam členů Discord serveru se nepodařilo načíst.' }, 503);
+  const byId = new Map(members.map((member) => [String(member.user?.id || ''), member]));
+  const { results } = await env.DB.prepare('SELECT discord_id, tag, number, full_name FROM roster_members WHERE active = 1 ORDER BY tag, number').all();
+  const renamed = [];
+  const failed = [];
+  for (const row of (results || [])) {
+    const member = byId.get(String(row.discord_id));
+    if (!member) continue;
+    if (parseRosterNick(member.nick)?.tag === row.tag) continue;
+    const nick = nickWithTag(member.nick, row.full_name, row.tag).slice(0, DISCORD_NICK_MAX);
+    const result = await setDiscordNickname(env, row.discord_id, nick);
+    const item = { name: row.full_name, callsign: `${row.tag}-${row.number}`, from: member.nick || '', to: nick };
+    if (result.ok) renamed.push(item); else failed.push({ ...item, error: result.error });
+  }
+  if (renamed.length) await syncDiscordRoles(env, (results || []).map((row) => row.discord_id));
+  await logActivity(env, session, 'roster.fix_nicks', `Přezdívky srovnané s volačkami: ${renamed.length} přejmenováno, ${failed.length} ručně`, { failed: failed.map((item) => item.name) });
+  return json({ ok: true, renamed, failed });
 }
 
 async function triggerRosterResync(env, session) {
@@ -7688,7 +7723,8 @@ async function desiredRoleMap(env, targets, ids = null) {
   for (const row of (members || [])) {
     const roles = new Set();
     if (targets.employeeRole) roles.add(targets.employeeRole);
-    if (targets.rankRoles[row.tag]) roles.add(String(targets.rankRoles[row.tag]));
+    const rankRole = rankRoleFor(targets.rankRoles, row.tag, row.number);
+    if (rankRole) roles.add(String(rankRole));
     map.set(String(row.discord_id), { name: row.full_name, callsign: `${row.tag}-${row.number}`, roles });
   }
   for (const row of (memberships || [])) {
@@ -8172,7 +8208,7 @@ async function resolveAuthorPing(env, session, raw, eventKey = null) {
 // department (discord_role_id) or a department's Chief (discord_chief_role_id).
 async function roleAudienceMap(env, config) {
   const map = new Map();
-  for (const [tag, roleId] of Object.entries(config.rankRoles || {})) map.set(String(roleId), { kind: 'tag', ref: tag, label: `hodnost ${tag}` });
+  for (const [key, roleId] of Object.entries(config.rankRoles || {})) map.set(String(roleId), { kind: 'tag', ref: key.replace(/-\d+$/, ''), label: `hodnost ${key}` });
   const { results } = await env.DB.prepare('SELECT id, name, discord_role_id, discord_chief_role_id FROM roster_departments').all();
   for (const row of (results || [])) {
     if (row.discord_role_id) map.set(String(row.discord_role_id), { kind: 'department', ref: row.id, label: `oddělení ${row.name}` });
@@ -8318,7 +8354,10 @@ async function getBotSettings(env, session) {
     roles: roles || [],
     pingableRoles: config.pingableRoles || (roles || []).map((role) => role.id),
     departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name, discordRoleId: row.discord_role_id || '', discordChiefRoleId: row.discord_chief_role_id || '' })),
-    ranks: rankOptionsFromPositions(positions).map((rank) => ({ tag: rank.tag, names: rank.names.join(' / '), discordRoleId: config.rankRoles[rank.tag] || '' })),
+    ranks: rankOptionsFromPositions(positions).flatMap((rank) => (rank.names.length === 2
+      ? [{ tag: `${rank.tag}-1`, names: `${rank.names[0]} (volačka ${rank.tag}-1)`, discordRoleId: config.rankRoles[`${rank.tag}-1`] || '' },
+        { tag: rank.tag, names: `${rank.names[1]} (ostatní čísla)`, discordRoleId: config.rankRoles[rank.tag] || '' }]
+      : [{ tag: rank.tag, names: rank.names.join(' / '), discordRoleId: config.rankRoles[rank.tag] || '' }])),
     events: BOT_EVENTS.map((event) => ({ key: event.key, audience: event.audience, label: event.label, who: event.who, authorPicks: AUTHOR_PING_EVENTS.has(event.key), ...settings.get(event.key) })),
   });
 }
@@ -9525,10 +9564,21 @@ async function pruneOldLogs(env, now = new Date()) {
 // one match resolves to that name, anything else (0 or 2+ matches) just
 // falls back to showing the tag itself. Either way it's never a field the
 // requester types or picks.
-function resolveCurrentPositionName(positions, tag) {
+function resolveCurrentPositionName(positions, tag, number = null) {
   if (!tag) return null;
   const matches = positions.filter((position) => position.tag === tag);
-  return matches.length === 1 ? matches[0].name : tag;
+  if (matches.length === 1) return matches[0].name;
+  // A tag shared by exactly two positions (Angel: Hospital Director + Deputy
+  // Director): callsign number 1 is the higher position, any other number the lower.
+  if (matches.length === 2 && Number(number) > 0) return Number(number) === 1 ? matches[0].name : matches[1].name;
+  return tag;
+}
+
+// The Discord role for a rank: an exact callsign key ("Angel-1") wins over the
+// tag ("Angel") — that is how the director and the deputies, who share a tag,
+// get different roles.
+function rankRoleFor(rankRoles, tag, number) {
+  return (rankRoles || {})[`${tag}-${number}`] || (rankRoles || {})[tag] || '';
 }
 
 // Promotion requests are decided by a vote of everyone holding the admin or
@@ -9672,7 +9722,7 @@ async function getPromotionRequests(env, session) {
     ok: true,
     positions: positions.map((position) => ({ id: position.id, name: position.name })),
     currentCallsign: memberRow ? `${memberRow.tag}-${memberRow.number}` : null,
-    currentPositionName: memberRow ? resolveCurrentPositionName(positions, memberRow.tag) : null,
+    currentPositionName: memberRow ? resolveCurrentPositionName(positions, memberRow.tag, memberRow.number) : null,
     joinedAt: memberRow ? memberRow.assigned_at : null,
     myRequests,
     // An approved request still blocks a new one until it has been carried out.
@@ -9702,7 +9752,7 @@ async function createPromotionRequest(request, env, session) {
   const desiredPosition = String(body?.desiredPosition || '').slice(0, 80).trim();
   const message = String(body?.message || '').slice(0, 1500).trim();
   if (!desiredPosition) return json({ ok: false, error: 'Vyber požadovanou pozici.' }, 400);
-  const member = await env.DB.prepare('SELECT discord_id, full_name, tag, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
+  const member = await env.DB.prepare('SELECT discord_id, full_name, tag, number, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first();
   if (!member) return json({ ok: false, error: 'Nejdřív se ti musí v systému objevit volačka — přihlas se znovu s přezdívkou ve tvaru „[Hodnost] Jméno“ na Discordu.' }, 400);
   const pending = await env.DB.prepare("SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND (status = 'pending' OR (status = 'approved' AND executed_at IS NULL))").bind(session.sub).first();
   if (pending) return json({ ok: false, error: 'Už máš žádost o povýšení, která čeká na vyřízení nebo na provedení.' }, 400);
@@ -9719,7 +9769,7 @@ async function createPromotionRequest(request, env, session) {
   if (!voters.size) return json({ ok: false, error: 'Není nikdo, kdo by o žádosti mohl hlasovat — žádný jiný správce na Discordu.' }, 400);
 
   const positions = await loadRosterPositions(env);
-  const currentPosition = resolveCurrentPositionName(positions, member.tag) || member.tag;
+  const currentPosition = resolveCurrentPositionName(positions, member.tag, member.number) || member.tag;
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -10474,6 +10524,14 @@ function rankOptionsFromPositions(positions) {
   return [...byTag.entries()].map(([tag, names]) => ({ tag, names }));
 }
 
+// A copied uniform shares its pictures with the original; the file goes only
+// once no uniform points at it.
+async function deleteUniformObject(env, key) {
+  if (!env.DEPT_FILES || !key) return;
+  const used = await env.DB.prepare('SELECT 1 AS x FROM uniform_images WHERE r2_key = ?1 LIMIT 1').bind(key).first().catch(() => ({ x: 1 }));
+  if (!used) await env.DEPT_FILES.delete(key).catch(() => {});
+}
+
 async function getUniforms(request, env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const departmentId = String(new URL(request.url).searchParams.get('department') || '').trim();
@@ -10644,9 +10702,7 @@ async function deleteUniform(request, env, session) {
     env.DB.prepare('DELETE FROM uniform_ranks WHERE uniform_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM uniform_images WHERE uniform_id = ?1').bind(id),
   ]);
-  if (env.DEPT_FILES) {
-    for (const image of (imageRows || [])) await env.DEPT_FILES.delete(image.r2_key).catch(() => {});
-  }
+  for (const image of (imageRows || [])) await deleteUniformObject(env, image.r2_key);
   await logActivity(env, session, 'uniform.delete', row.title, { id });
   return json({ ok: true });
 }
@@ -10714,7 +10770,7 @@ async function deleteUniformImage(request, env, session) {
   if (!row) return json({ ok: false, error: 'Obrázek nenalezen.' }, 404);
   if (!(await canManageUniform(env, session, row.uniform_id))) return json({ ok: false, error: 'Tohle oblečení upravovat nemůžeš.' }, 403);
   await env.DB.prepare('DELETE FROM uniform_images WHERE id = ?1').bind(id).run();
-  if (env.DEPT_FILES) await env.DEPT_FILES.delete(row.r2_key).catch(() => {});
+  await deleteUniformObject(env, row.r2_key);
   await logActivity(env, session, 'uniform.image_delete', row.filename, null);
   return json({ ok: true });
 }
@@ -11157,7 +11213,7 @@ async function vehicleChannelPing(env, assignments, recipients) {
     if (assignment.scope === 'department' && departmentRoles.has(assignment.ref)) {
       roles.push(departmentRoles.get(assignment.ref));
       coveredDepartments.add(assignment.ref);
-    } else if (assignment.scope === 'tag' && config.rankRoles[assignment.ref]) {
+    } else if (assignment.scope === 'tag' && config.rankRoles[assignment.ref] && !Object.keys(config.rankRoles).some((key) => key.startsWith(`${assignment.ref}-`))) {
       roles.push(config.rankRoles[assignment.ref]);
       coveredTags.add(assignment.ref);
     }
@@ -11545,7 +11601,7 @@ async function getMe(env, session) {
     profile: member ? {
       fullName: member.full_name,
       callsign: `${member.tag}-${member.number}`,
-      positionName: resolveCurrentPositionName(positions, member.tag),
+      positionName: resolveCurrentPositionName(positions, member.tag, member.number),
       phone: member.phone || '',
       joinedAt: member.assigned_at || null,
     } : null,
@@ -12595,10 +12651,10 @@ function templateView(row) {
 
 async function issuerRole(env, session) {
   const [member, positions] = await Promise.all([
-    env.DB.prepare('SELECT tag FROM roster_members WHERE discord_id = ?1').bind(session.sub).first(),
+    env.DB.prepare('SELECT tag, number FROM roster_members WHERE discord_id = ?1').bind(session.sub).first(),
     loadRosterPositions(env),
   ]);
-  return member ? resolveCurrentPositionName(positions, member.tag) : '';
+  return member ? resolveCurrentPositionName(positions, member.tag, member.number) : '';
 }
 
 // the name on documents the person issues (contracts, receipts, certificates, settlements):

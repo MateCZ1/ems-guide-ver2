@@ -63,11 +63,11 @@ test('lékařský záznam: od nastavené hodnosti výš vystaví i zaměstnanec,
   const ctx = makeEnv();
   const now = new Date().toISOString();
   ctx.db.prepare("DELETE FROM roster_positions").run();
-  ctx.db.prepare("INSERT INTO roster_positions (id, name, tag, sort_order, created_at) VALUES ('p-ap', 'Attending Physician', 'PM', 40, ?), ('p-int', 'Intern Doctor', 'MD', 60, ?), ('p-emt', 'EMT', 'EMT', 110, ?)").run(now, now, now);
+  ctx.db.prepare("INSERT INTO roster_positions (id, name, tag, sort_order, created_at) VALUES ('p-ap', 'Attending Physician', 'PM', 40, ?), ('p-int', 'Resident Doctor', 'RES', 60, ?), ('p-emt', 'EMT', 'EMT', 110, ?)").run(now, now, now);
   const doctor = await login(ctx, '3', READER); // tag PM = Attending Physician
   const emt = await login(ctx, '2', READER);
   const sup = await login(ctx, '101', SUPER);
-  // default: "Intern Doctor" and up
+  // default: "Resident Doctor" and up
   assert.equal((await call(ctx, doctor, 'GET', '/api/medical-records')).body.canIssue, true);
   assert.equal((await call(ctx, emt, 'GET', '/api/medical-records')).body.canIssue, false);
   const sick = await call(ctx, doctor, 'POST', '/api/medical-records', { kind: 'sickleave', patientName: 'Jane Doe', fields: { from: '2026-10-20', to: '2026-10-27', regime: 'Klidový režim.' } });

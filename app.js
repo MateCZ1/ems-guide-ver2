@@ -13841,6 +13841,7 @@
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManagePositionsBtn">' + ii('gear') + 'Spravovat hodnosti</button>' : ''}
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterManageDepartmentsBtn">' + ii('folder') + 'Spravovat oddělení</button>' : ''}
         ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterResyncBtn">' + ii('refresh') + 'Natáhnout znovu z Discordu</button>' : ''}
+        ${state.isSuperAdmin ? '<button type="button" class="btn ghost" id="rosterFixNicksBtn">Srovnat přezdívky s volačkami</button>' : ''}
       </div>
       <div id="rosterManagePanel"></div>
       <div id="rosterDepartmentsPanel"></div>
@@ -13857,6 +13858,7 @@
     if (state.isSuperAdmin) $('#rosterManagePositionsBtn').onclick = () => toggleRosterManagePanel();
     if (state.isSuperAdmin) $('#rosterManageDepartmentsBtn').onclick = () => toggleRosterDepartmentsPanel();
     if (state.isSuperAdmin) $('#rosterResyncBtn').onclick = () => triggerRosterResync();
+    if (state.isSuperAdmin) $('#rosterFixNicksBtn').onclick = () => fixRosterNicks();
     renderRosterGroups();
   }
 
@@ -13876,6 +13878,21 @@
       button.disabled = false;
       button.textContent = original;
     }
+  }
+
+  // Bot renames everyone whose Discord nickname carries a different tag than the roster ("[AP] Jméno" → "[SP] Jméno").
+  async function fixRosterNicks() {
+    const button = $('#rosterFixNicksBtn');
+    if (!(await gConfirm('Bot přejmenuje na Discordu každého, komu zkratka v přezdívce nesedí s volačkou v seznamu. Jméno v přezdívce zůstane.', { ok: 'Přejmenovat' }))) return;
+    button.disabled = true;
+    try {
+      const result = await postJson('/api/admin/roster/fix-nicks', {});
+      const line = (item) => `• ${item.name}: ${item.from || '(bez přezdívky)'} → ${item.to}`;
+      const parts = [result.renamed.length ? `Přejmenováno (${result.renamed.length}):\n${result.renamed.map(line).join('\n')}` : 'Všechny přezdívky už sedí, nikoho nebylo potřeba přejmenovat.'];
+      if (result.failed.length) parts.push(`Přejmenuj ručně (${result.failed.length}) — bot na ně nedosáhne:\n${result.failed.map(line).join('\n')}`);
+      gAlert(parts.join('\n\n'));
+    } catch (error) { gAlert(error.message); }
+    button.disabled = false;
   }
 
   function rosterCallsignOptionsHtml(selectedTag) {
@@ -13926,13 +13943,19 @@
         : '<div class="empty-card">Nic tomu neodpovídá.</div>';
     } else {
       const visibleTags = rosterFilterTag ? tags.filter((tag) => tag === rosterFilterTag) : tags;
+      const section = (label, rows) => (rows.length ? `<div class="callsign-section">
+          <div class="section-head"><b>${escapeHtml(label)}</b><span>${rows.length} ${rows.length === 1 ? 'volačka' : rows.length < 5 ? 'volačky' : 'volaček'}</span></div>
+          <div class="roster-list">${rows.map((member) => rosterRowHtml(member)).join('')}</div>
+        </div>` : '');
       groupsEl.innerHTML = visibleTags.map((tag) => {
         const rows = members.filter((member) => member.tag === tag && matchesDept(member) && matchesQuery(member));
-        if (!rows.length) return '';
-        return `<div class="callsign-section">
-          <div class="section-head"><b>${escapeHtml(rosterTagLabel(tag))}</b><span>${rows.length} ${rows.length === 1 ? 'volačka' : rows.length < 5 ? 'volačky' : 'volaček'}</span></div>
-          <div class="roster-list">${rows.map((member) => rosterRowHtml(member)).join('')}</div>
-        </div>`;
+        // a tag shared by two positions (Angel): number 1 is the higher one, the other numbers the lower — two groups
+        const names = rosterCache.allPositions.filter((position) => position.tag === tag).sort((a, b) => a.order - b.order).map((position) => position.name);
+        if (names.length === 2) {
+          const isFirst = (member) => String(member.callsign) === `${tag}-1`;
+          return section(names[0], rows.filter(isFirst)) + section(names[1], rows.filter((member) => !isFirst(member)));
+        }
+        return section(rosterTagLabel(tag), rows);
       }).join('') || '<div class="empty-card">Nic tomu neodpovídá.</div>';
     }
 

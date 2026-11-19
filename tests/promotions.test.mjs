@@ -81,9 +81,9 @@ function makeEnv() {
         const m = members.get(args[0]);
         return m && m.active ? { tag: m.tag, number: m.number, assigned_at: m.assigned_at } : null;
       }
-      if (sql.startsWith('SELECT discord_id, full_name, tag, assigned_at FROM roster_members')) {
+      if (sql.startsWith('SELECT discord_id, full_name, tag, number, assigned_at FROM roster_members')) {
         const m = members.get(args[0]);
-        return m && m.active ? { discord_id: m.discord_id, full_name: m.full_name, tag: m.tag, assigned_at: m.assigned_at } : null;
+        return m && m.active ? { discord_id: m.discord_id, full_name: m.full_name, tag: m.tag, number: m.number, assigned_at: m.assigned_at } : null;
       }
       if (sql.startsWith('SELECT 1 AS x FROM promotion_requests WHERE discord_id = ?1 AND (status')) {
         return [...requests.values()].some((r) => r.discord_id === args[0] && (r.status === 'pending' || (r.status === 'approved' && !r.executed_at))) ? { x: 1 } : null;
@@ -391,13 +391,16 @@ test('po vyřízení jde podat další žádost a v historii jsou obě', async (
   assert.equal(view.hasPendingRequest, true);
 });
 
-test('když volačka odpovídá víc pozicím naráz, aktuální pozice se ukáže jako holá hodnost', async () => {
+test('zkratka sdílená dvěma pozicemi: číslo 1 je vyšší pozice, ostatní čísla nižší', async () => {
   const { env, db } = makeEnv();
   db.members.set('8', { discord_id: '8', tag: 'Director', number: 1, full_name: 'Ředitel', assigned_at: '2022-01-01T00:00:00.000Z', active: 1 });
+  db.members.set('9', { discord_id: '9', tag: 'Director', number: 2, full_name: 'Zástupce', assigned_at: '2022-01-01T00:00:00.000Z', active: 1 });
   const cookie = await loginCookie(env, READER_ROLES, { id: '8' });
-  assert.equal((await (await call(env, cookie, 'GET', '/api/promotions')).json()).currentPositionName, 'Director');
-  await call(env, cookie, 'POST', '/api/promotions', { desiredPosition: 'Hospital Director' });
-  assert.equal([...db.requests.values()][0].current_position, 'Director');
+  assert.equal((await (await call(env, cookie, 'GET', '/api/promotions')).json()).currentPositionName, 'Hospital Director');
+  const deputy = await loginCookie(env, READER_ROLES, { id: '9' });
+  assert.equal((await (await call(env, deputy, 'GET', '/api/promotions')).json()).currentPositionName, 'Deputy Director');
+  await call(env, deputy, 'POST', '/api/promotions', { desiredPosition: 'Hospital Director' });
+  assert.equal([...db.requests.values()][0].current_position, 'Deputy Director');
 });
 
 // ---------- carrying out an approved promotion ----------
