@@ -3127,7 +3127,7 @@
   // Léky na výjezdu: the crew picks what the patient has (the same reason + XABCDE as the
   // call report) and the same rules as the call report (call-report-builder.js recommend())
   // say which drugs and why; the doses come from the server (field-meds.js), which gives
-  // them to Paramedic and above only — EMT and Advanced EMT may not give drugs.
+  // them to Paramedic and above only — EMT may not give drugs.
   let medsData = null;
   const medsInput = { reason: '', survey: {}, vitals: {}, weight: '', nausea: false };
   async function renderMedications() {
@@ -3137,7 +3137,7 @@
       <div id="medsBody"><div class="empty-card">${skeletonHtml(3)}</div></div>`;
     if (!medsData) {
       try { medsData = await fetchJson('/api/meds'); } catch (error) {
-        $('#medsBody').innerHTML = `<div class="empty-card"><b>${ii('lock')}Léky smí podávat jen Paramedic a vyšší pozice.</b><br>EMT a Advanced EMT léky nepodávají — při výjezdu zavolej Paramedica nebo lékaře.</div>`;
+        $('#medsBody').innerHTML = `<div class="empty-card"><b>${ii('lock')}Léky smí podávat jen Paramedic a vyšší pozice.</b><br>EMT léky nepodává — při výjezdu zavolej Paramedica nebo lékaře.</div>`;
         return;
       }
     }
@@ -5524,7 +5524,7 @@
       </div>` : ''}
       ${canManage ? `<div class="roster-toolbar vehicle-toolbar">
         <label class="roster-search-box"><input type="search" id="vehicleSearch" placeholder="Hledat označení, model nebo SPZ…" value="${escapeHtml(vehicleFilter.query)}"></label>
-        <select class="roster-filter-select" id="vehicleKindFilter"><option value="">Všechny typy</option>${Object.entries(kinds).map(([key, label]) => `<option value="${key}"${vehicleFilter.kind === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
+        <select class="roster-filter-select" id="vehicleKindFilter" aria-label="Typ vozidla"><option value="">Všechny typy</option>${Object.entries(kinds).map(([key, label]) => `<option value="${key}"${vehicleFilter.kind === key ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}</select>
         <button type="button" class="btn ghost" id="vehicleKindPhotosBtn">Fotky typů</button>
         <button type="button" class="btn primary" id="vehicleAddBtn">+ Přidat vozidlo</button>
       </div>
@@ -6982,7 +6982,7 @@
       <div class="pricing-layout">
         <div class="pricing-list">
           <div class="pricing-toolbar">
-            <input type="search" class="admin-search" id="pricingSearch" placeholder="Hledat úkon…" value="${escapeHtml(invoiceDraft.search)}">
+            <input type="search" class="admin-search" id="pricingSearch" aria-label="Hledat úkon" placeholder="Hledat úkon…" value="${escapeHtml(invoiceDraft.search)}">
             ${canManage ? '<a class="btn ghost small" href="#admin/pricing">Upravit ceník</a>' : ''}
           </div>
           ${sections.filter((section) => section.items.length).map((section) => `
@@ -8124,7 +8124,7 @@
     body.innerHTML = `
       <div class="calls-toolbar">
         <div class="calls-toolbar-main">
-          <input type="search" class="admin-search" id="mrSearch" placeholder="Jméno pacienta, diagnóza (kód MKN-10), číslo nebo ID záznamu…" value="${escapeHtml(mrFilter.q)}">
+          <input type="search" class="admin-search" id="mrSearch" aria-label="Hledat v lékařských záznamech" placeholder="Jméno pacienta, diagnóza (kód MKN-10), číslo nebo ID záznamu…" value="${escapeHtml(mrFilter.q)}">
           ${data.canIssue ? '<a class="btn primary small" href="#records/new">+ Nový záznam</a>' : ''}
         </div>
         <div class="calls-filters">
@@ -9028,7 +9028,7 @@
     body.innerHTML = `
       <div class="calls-toolbar">
         <div class="calls-toolbar-main">
-          <input type="search" class="admin-search" id="crSearch" placeholder="Pacient, místo, člen posádky nebo číslo výjezdu…" value="${escapeHtml(crFilter.q)}">
+          <input type="search" class="admin-search" id="crSearch" aria-label="Hledat ve výjezdech" placeholder="Pacient, místo, člen posádky nebo číslo výjezdu…" value="${escapeHtml(crFilter.q)}">
           ${data.canWrite ? '<a class="btn primary small" href="#runs/new">+ Zapsat výjezd</a>' : ''}
         </div>
         <div class="calls-filters"><label class="calls-mine"><input type="checkbox" id="crMine"${crFilter.mine ? ' checked' : ''}> Jen moje (i jako posádka)</label></div>
@@ -9185,7 +9185,7 @@
     };
     const drawCare = () => {
       const r = Bld.recommend(a);
-      // EMT and Advanced EMT don't give drugs: no drug suggestions or picker for them
+      // EMT doesn't give drugs: no drug suggestions or picker for them
       if (!state.canMeds) r.meds = [];
       const recoCare = new Set(r.care.map((c) => c.key));
       const recoMeds = new Set(r.meds.map((m) => m.name));
@@ -10144,6 +10144,7 @@
     const list = $('#adminList');
     const get = (path) => fetch(path, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
     const [bonuses, finance, msu, cash, season, mourning, pause] = await Promise.all([get('/api/admin/bonuses'), get('/api/admin/expenses'), get('/api/msu'), get('/api/admin/cash/settings'), get('/api/admin/season'), get('/api/admin/mourning'), get('/api/admin/pause')]);
+    const storageBox = state.isSuperAdmin ? '<section class="settings-card storage-card" id="storageCard"><h2>Úložiště souborů</h2><p class="exp-muted">Fotky, přílohy a zálohy v úložišti R2 (zdarma 10 GB). Kontrola najde soubory, na které už na webu nic neodkazuje — zůstaly po smazaných věcech nebo přerušeném nahrávání.</p><div class="exp-form-actions"><button type="button" class="btn ghost small" id="storageCheck">Zkontrolovat úložiště</button></div><div id="storageResult"></div></section>' : '';
     const pz = pause.paused;
     const m = mourning.mourning;
     const bonusDay = bonuses.weekStartDay ?? 1;
@@ -10159,6 +10160,7 @@
           <div class="exp-form-actions"><button type="submit" class="btn primary small">Pozastavit provoz</button></div>
         </form>` : '<p class="exp-muted">Provoz běží normálně.</p>'}
       </section>` : ''}
+      ${storageBox}
       ${season.ok ? `<section class="settings-card">
         <h2>Vánoční výzdoba</h2>
         <p class="exp-muted">Světýlka, padající sníh, námraza a rampouchy na dlaždicích, závěj dole, čepice na logu a sanitka v menu — na veřejném webu i v intranetu, pro všechny. ${season.canEdit ? 'Projeví se po obnovení stránky.' : 'Zapíná a vypíná ji super admin.'}</p>
@@ -10202,6 +10204,34 @@
       </section>
       ${state.owner ? '<section class="settings-card reset-card" id="serverResetCard"><h2>Nový herní server</h2><p class="exp-muted">Načítám…</p></section>' : ''}`;
     if (state.owner) renderServerResetCard();
+    const bytesText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${n ? Math.max(1, Math.round(n / 1024)) : 0} kB`);
+    const showStorage = async () => {
+      const box = $('#storageResult');
+      box.innerHTML = '<p class="exp-muted">Procházím úložiště…</p>';
+      try {
+        const data = await fetchJson('/api/admin/storage');
+        const deletable = data.orphans.filter((item) => item.deletable);
+        const fresh = data.orphans.length - deletable.length;
+        box.innerHTML = `
+          <p class="storage-total"><b>${bytesText(data.total)}</b> v ${data.count} souborech · ${String((data.total / 10737418240 * 100).toFixed(2)).replace('.', ',')} % z bezplatných 10 GB</p>
+          <table class="storage-table"><tbody>${data.areas.map((area) => `<tr><td>${escapeHtml(area.label)}</td><td>${area.count}</td><td>${bytesText(area.bytes)}</td></tr>`).join('')}</tbody></table>
+          ${data.orphans.length ? `<p class="storage-orphans"><b>${data.orphans.length} nepoužívaných souborů</b> (${bytesText(data.orphans.reduce((sum, item) => sum + item.size, 0))})${fresh ? ` — ${fresh} z nich je mladších než den, ty se nemažou (může jít o právě nahrávanou věc)` : ''}.</p>
+            <details class="storage-list"><summary>Ukázat seznam</summary><ul>${data.orphans.slice(0, 200).map((item) => `<li><span>${escapeHtml(item.area)}</span> <code>${escapeHtml(item.key)}</code> <small>${bytesText(item.size)}${item.uploaded ? ` · ${escapeHtml(formatEditDate(item.uploaded))}` : ''}</small></li>`).join('')}</ul></details>
+            ${deletable.length ? `<div class="exp-form-actions"><button type="button" class="btn danger small" id="storageClean">Smazat ${deletable.length} nepoužívaných souborů</button></div>` : ''}`
+          : '<p class="storage-orphans ok">Žádné nepoužívané soubory — všechno v úložišti někam patří.</p>'}`;
+        $('#storageClean')?.addEventListener('click', async (event) => {
+          const button = event.currentTarget;
+          if (!(await gConfirm(`Smazat ${deletable.length} nepoužívaných souborů (${bytesText(deletable.reduce((sum, item) => sum + item.size, 0))})? Na webu na ně nic neodkazuje, smazání nejde vrátit.`, { ok: 'Smazat' }))) return;
+          button.disabled = true;
+          try {
+            const result = await postJson('/api/admin/storage/clean', {});
+            showToast(`Smazáno ${result.deleted} souborů (${bytesText(result.bytes)}).`);
+            showStorage();
+          } catch (error) { gAlert(error.message); button.disabled = false; }
+        });
+      } catch (error) { box.innerHTML = errorCardHtml(error.message); }
+    };
+    $('#storageCheck')?.addEventListener('click', showStorage);
     $('#pauseForm')?.addEventListener('submit', async (event) => {
       event.preventDefault();
       const button = $('button[type="submit"]', event.currentTarget);
@@ -11605,7 +11635,11 @@
     if (ctx && ctx.state !== 'running') ctx.resume().then(() => { if (sosAlarm.ringing) { sosAlarm.beep(); if (sosAlert) renderSosBar(sosAlert); } }).catch(() => {});
   }, { capture: true }));
 
+  let sosLastPoll = 0;
   async function pollSos() {
+    // a background tab still hears the alarm, just checks once a minute instead of every 15 s
+    if (document.hidden && Date.now() - sosLastPoll < 58000) return;
+    sosLastPoll = Date.now();
     try {
       const response = await fetch('/api/emergency/active', { credentials: 'same-origin', cache: 'no-store' });
       const result = await response.json();
@@ -13875,11 +13909,11 @@
     container.innerHTML = `
       <div class="roster-toolbar">
         <label class="roster-search-box"><input type="search" id="rosterSearchInput" placeholder="Hledat jméno nebo volačku…"></label>
-        <select class="roster-filter-select" id="rosterTagFilter">
+        <select class="roster-filter-select" id="rosterTagFilter" aria-label="Filtr podle pozice">
           <option value="">Všechny hodnosti</option>
           ${[...rosterCache.allPositions].sort((a, b) => a.order - b.order).map((position) => `<option value="${escapeHtml(position.tag)}"${rosterFilterTag === position.tag ? ' selected' : ''}>${escapeHtml(position.name)}</option>`).join('')}
         </select>
-        <select class="roster-filter-select" id="rosterDeptFilter">
+        <select class="roster-filter-select" id="rosterDeptFilter" aria-label="Filtr podle oddělení">
           <option value="">Všechna oddělení</option>
           <option value="__none__"${rosterFilterDept === '__none__' ? ' selected' : ''}>Bez oddělení</option>
           ${rosterCache.allDepartments.map((department) => `<option value="${escapeHtml(department.id)}"${rosterFilterDept === department.id ? ' selected' : ''}>${escapeHtml(department.name)}</option>`).join('')}

@@ -20,8 +20,12 @@ export function createContinuation(h) {
   const czWhen = (iso) => new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 
   // the answer as it stands right now: an unanswered letter past its deadline counts as NO
-  const answerOf = (row, at = nowIso()) => row.answer || (!row.cancelled_at && row.deadline <= at ? 'expired' : null);
-  const isOpen = (row, at = nowIso()) => !row.cancelled_at && !answerOf(row, at);
+  // while the web is paused the deadline clock stands still at the moment the pause began
+  let pausedSince = null;
+  const syncClock = async (env) => { pausedSince = (await h.pauseSetting?.(env).catch(() => null))?.since || null; };
+  const clockIso = () => pausedSince || nowIso();
+  const answerOf = (row, at = clockIso()) => row.answer || (!row.cancelled_at && row.deadline <= at ? 'expired' : null);
+  const isOpen = (row, at = clockIso()) => !row.cancelled_at && !answerOf(row, at);
   const female = (row) => row.salutation === 'f';
   const a = (row, base) => `${base}${female(row) ? 'a' : ''}`;
 
@@ -161,7 +165,7 @@ export function createContinuation(h) {
     const body = await h.readBody(request);
     const { member, error } = await loadTarget(env, session, body);
     if (error) return error;
-    const open = await env.DB.prepare('SELECT * FROM continuation_letters WHERE discord_id = ?1 AND cancelled_at IS NULL AND answer IS NULL AND deadline > ?2 LIMIT 1').bind(member.discord_id, nowIso()).first();
+    const open = await env.DB.prepare('SELECT * FROM continuation_letters WHERE discord_id = ?1 AND cancelled_at IS NULL AND answer IS NULL AND deadline > ?2 LIMIT 1').bind(member.discord_id, clockIso()).first();
     if (open) return h.json({ ok: false, error: `${member.full_name} už má otevřený dotaz (${open.number}) s lhůtou do ${czWhen(open.deadline)}.` }, 409);
     const row = draftRow(session, member, body, await lastDutyAt(env, member.discord_id));
     const prefix = `SAMS-DV-${h.pragueDate().slice(0, 4)}-`;
@@ -257,16 +261,18 @@ export function createContinuation(h) {
   }
 
   async function pendingFor(env, session) {
-    const { results } = await env.DB.prepare('SELECT id, number, deadline FROM continuation_letters WHERE discord_id = ?1 AND cancelled_at IS NULL AND answer IS NULL AND deadline > ?2 ORDER BY created_at DESC').bind(session.sub, nowIso()).all().catch(() => ({ results: [] }));
+    await syncClock(env);
+    const { results } = await env.DB.prepare('SELECT id, number, deadline FROM continuation_letters WHERE discord_id = ?1 AND cancelled_at IS NULL AND answer IS NULL AND deadline > ?2 ORDER BY created_at DESC').bind(session.sub, clockIso()).all().catch(() => ({ results: [] }));
     return (results || []).map((row) => ({ id: row.id, number: row.number, deadline: row.deadline }));
   }
 
   // ---------- Ke schválení: a NO or no answer waits for leadership ----------
   async function approvalItems(env) {
+    await syncClock(env);
     const { results } = await env.DB.prepare(
       `SELECT * FROM continuation_letters WHERE cancelled_at IS NULL AND resolution IS NULL
          AND (answer = 'no' OR (answer IS NULL AND deadline <= ?1)) ORDER BY deadline ASC LIMIT 50`
-    ).bind(nowIso()).all().catch(() => ({ results: [] }));
+    ).bind(clockIso()).all().catch(() => ({ results: [] }));
     return (results || []).map((row) => {
       const answer = answerOf(row);
       return {
@@ -328,6 +334,7 @@ export function createContinuation(h) {
   // ---------- the Discord buttons in the DM ----------
   const isLetterInteraction = (customId) => customId.startsWith(PREFIX);
   async function interaction(env, data) {
+    await syncClock(env);
     const whisper = (content) => ({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
     const customId = String(data.data?.custom_id || '');
     const userId = String(data.member?.user?.id || data.user?.id || '');
@@ -362,6 +369,7 @@ export function createContinuation(h) {
     const path = url.pathname;
     if (!path.startsWith('/api/letters') && !path.startsWith('/api/admin/letters')) return null;
     if (!env.DB) return h.json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
+    await syncClock(env);
     if (path === '/api/letters/answer' && request.method === 'POST') return answerFromWeb(request, env, session);
     const own = path.match(/^\/api\/letters\/([\w-]{8,64})$/);
     if (own && request.method === 'GET') return getLetter(env, session, own[1]);

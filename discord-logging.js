@@ -128,6 +128,11 @@ export function createDiscordLogging(h) {
     const userId = String(data.member?.user?.id || data.user?.id || '');
     if (!env.DB || !userId) return whisper('Web teď nemá přístup k databázi, zkus to za chvíli.');
     const [, action, draftId] = customId.split(':');
+    // same rules as on the web: no records while suspended or while the web is paused
+    if (action === 'treat' || action === 'cost' || action === 't-save' || action === 'c-save') {
+      if (await h.activeSuspension?.(env, userId)) return whisper('Máš suspendaci — zapisovat se teď nedá.');
+      if (await h.pauseSetting?.(env)) return whisper('Provoz je pozastavený — teď se nic nového nezapisuje.');
+    }
     if (action === 'treat' || action === 'cost') {
       const member = await env.DB.prepare('SELECT 1 AS x FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(userId).first();
       if (!member) return whisper('Zapisovat můžou jen zaměstnanci ze seznamu zaměstnanců na webu.');

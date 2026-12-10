@@ -186,11 +186,16 @@ export function createDuty(h) {
     return { ...row, ended_at: end, end_reason: reason, review };
   }
 
-  // Pozastavený provoz: everyone still on duty goes off at the moment of the pause (counted normally, no review)
+  // Pozastavený provoz: everyone still on duty goes off at the moment of the pause. A normal shift counts as is;
+  // one waiting on an unanswered "still on duty?" check or already past maxHours ends the way the check would end it (needs approval).
   async function endAllForPause(env, at = nowIso()) {
     const { results } = await env.DB.prepare('SELECT * FROM duty_shifts WHERE ended_at IS NULL').all();
+    const settings = (results || []).length ? await loadSettings(env) : null;
     for (const row of (results || [])) {
-      await endShift(env, row, { endedAt: at, reason: 'pause' });
+      const maxEnd = new Date(Date.parse(row.started_at) + settings.maxHours * HOUR).toISOString();
+      if (maxEnd <= at) await endShift(env, row, { endedAt: maxEnd, reason: 'max', review: 'pending' });
+      else if (row.check_sent_at) await endShift(env, row, { endedAt: row.last_confirmed_at || row.started_at, reason: 'pause', review: 'pending' });
+      else await endShift(env, row, { endedAt: at, reason: 'pause' });
       await h.notify(env, row.discord_id, 'duty_check', '⏸️ Provoz byl pozastaven, tvoje služba se ukončila. Do obnovení provozu se do služby nastoupit nedá.', 'duty');
     }
     return (results || []).length;

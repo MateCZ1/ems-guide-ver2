@@ -2115,3 +2115,20 @@ dialog.g-ask[open] { animation: g-ask-in .28s var(--g-spring, ease) both; }
 .paused-mark::before, .paused-mark::after { content: ""; position: absolute; top: 6px; width: 3px; height: 10px; border-radius: 2px; background: #fff; }
 .paused-mark::before { left: 7px; } .paused-mark::after { right: 7px; }
 .pause-card.on { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber, #d97706) 45%, transparent), var(--g-shadow); }
+
+/* Provoz → Úložiště souborů */
+.storage-total { margin: 10px 0 6px; }
+.storage-table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.storage-table td { padding: 5px 0; border-top: 1px solid var(--g-hairline, rgba(0,0,0,.08)); }
+.storage-table td:nth-child(2), .storage-table td:nth-child(3) { text-align: right; padding-left: 14px; white-space: nowrap; color: var(--g-ink-2, #444); }
+.storage-orphans { margin: 12px 0 6px; }
+.storage-orphans.ok { color: var(--ok, #15803d); }
+.storage-list ul { margin: 8px 0 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; font-size: 12.5px; }
+.storage-list li { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 4px 0; border-top: 1px solid var(--g-hairline, rgba(0,0,0,.08)); }
+.storage-list code { word-break: break-all; }
+
+/* Dotykové displeje: větší plocha pro malá tlačítka (odebrat přílohu, spoiler e-mailu) */
+@media (pointer: coarse) {
+  .dept-attachment-remove::after { content: ""; position: absolute; inset: -8px; }
+  .dc-spoiler { padding-block: 6px; }
+}

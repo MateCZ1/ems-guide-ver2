@@ -24,11 +24,18 @@ test('pozastavený provoz: zapíná jen super admin, lišta je prázdná, lhůty
   // the pause began 3 days ago → the check's deadline moves on by 3 days
   const since = new Date(Date.now() - 3 * 86400e3).toISOString();
   ctx.db.prepare("UPDATE public_settings SET value = ? WHERE key = 'paused'").run(JSON.stringify({ since, by: 'x', note: '' }));
+  ctx.db.prepare("UPDATE activity_checks SET created_at = ? WHERE id = 'c1'").run(new Date(Date.now() - 4 * 86400e3).toISOString());
+  // created mid-pause (1 day ago): only that 1 day stood still
+  const deadline2 = new Date(Date.now() + 86400e3).toISOString();
+  ctx.db.prepare("INSERT INTO activity_checks (id, message, created_at, deadline) VALUES ('c2', 'Další', ?, ?)").run(new Date(Date.now() - 86400e3).toISOString(), deadline2);
   const off = await call(ctx, sup, 'POST', '/api/admin/pause', { off: true });
   assert.equal(off.body.paused, null);
   assert.equal(off.body.shiftedDays, 3);
   const moved = ctx.db.prepare("SELECT deadline FROM activity_checks WHERE id = 'c1'").get().deadline;
   assert.ok(Math.abs(Date.parse(moved) - Date.parse(deadline) - 3 * 86400e3) < 5000, `posunuto o 3 dny (${moved})`);
+  const moved2 = ctx.db.prepare("SELECT deadline FROM activity_checks WHERE id = 'c2'").get().deadline;
+  assert.ok(Math.abs(Date.parse(moved2) - Date.parse(deadline2) - 86400e3) < 5000, `založená v pauze: posunuto o 1 den (${moved2})`);
+  assert.equal((await call(ctx, sup, 'POST', '/api/admin/pause', { off: true })).body.shiftedDays, 0, 'druhé vypnutí už nic neposouvá');
   assert.ok((await call(ctx, reader, 'GET', '/api/pending')).body.activityCheck, 'po obnovení kontrola zase svítí');
 });
 

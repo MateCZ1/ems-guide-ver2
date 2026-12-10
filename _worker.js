@@ -53,7 +53,7 @@ let agencyTreatmentsInstance = null;
 let discordLoggingInstance = null;
 let govSettlementsInstance = null;
 const govSettlements = () => (govSettlementsInstance ||= createGovSettlements({ json, escapeHtml, isAdmin, logActivity, notify, botNotify, sendDiscordDm, rateLimited, siteLink, pragueDate, pragueHour, addDaysYmd, isYmd, czDateLong, czDateTime, formatMoney, issuerName, issuerRole, signatureSurname, publicSite, staffExpenses: () => staffExpenses(), get SAMS_STAMP_SVG() { return SAMS_STAMP_SVG; } }));
-const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ json, isSuperAdmin, logActivity, botNotify, pragueDate, botToken, discordErrorText, agencyTreatments: () => agencyTreatments(), staffExpenses: () => staffExpenses() }));
+const discordLogging = () => (discordLoggingInstance ||= createDiscordLogging({ json, isSuperAdmin, logActivity, botNotify, pragueDate, botToken, discordErrorText, agencyTreatments: () => agencyTreatments(), staffExpenses: () => staffExpenses(), activeSuspension, pauseSetting }));
 const agencyTreatments = () => (agencyTreatmentsInstance ||= createAgencyTreatments({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, addDaysYmd, isYmd }));
 const staffExpenses = () => (staffExpensesInstance ||= createStaffExpenses({ json, isAdmin, isSuperAdmin, logActivity, notify, adminDiscordIds, pragueDate, isYmd, periodSettings: (env) => govSettlements().loadSettings(env) }));
 const payouts = () => (payoutsInstance ||= createPayouts({ json, isAdmin, isSuperAdmin, logActivity, notify, sendDiscordDm, pragueDate, staffExpenses: () => staffExpenses() }));
@@ -63,7 +63,7 @@ async function offboardForLetter(env, session, discordId, reason) {
   const body = await response.json().catch(() => ({}));
   return { ...body, status: response.status };
 }
-const continuation = () => (continuationInstance ||= createContinuation({ json, isAdmin, logActivity, pragueDate, readBody, escapeHtml, signatureSurname, SAMS_STAMP_SVG, siteLink, sendDiscordDm, notify, botNotify, adminDiscordIds, membersOnLeave, activeSuspension, offboard: offboardForLetter }));
+const continuation = () => (continuationInstance ||= createContinuation({ json, isAdmin, logActivity, pragueDate, readBody, escapeHtml, signatureSurname, SAMS_STAMP_SVG, siteLink, sendDiscordDm, notify, botNotify, adminDiscordIds, membersOnLeave, activeSuspension, offboard: offboardForLetter, pauseSetting }));
 const sales = () => (salesInstance ||= createSales({ json, isAdmin, isSuperAdmin, logActivity, pragueDate, isYmd, addDaysYmd, foldText, loadRosterPositions }));
 const serverReset = () => (serverResetInstance ||= createServerReset({ json, isSuperAdmin, logActivity, sendDiscordDm, pragueDate, offboardDiscord }));
 const staffPhotos = () => (staffPhotosInstance ||= createStaffPhotos({ json, isAdmin, logActivity, notify, adminDiscordIds }));
@@ -148,6 +148,14 @@ const ACTIVE_TEST_PATHS = new Set([
 
 async function route(request, env) {
   const url = new URL(request.url);
+  if (url.pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+    // other *.workers.dev sites count as "same site" for the cookie, so check the exact origin
+    const fetchSite = request.headers.get('Sec-Fetch-Site');
+    const origin = request.headers.get('Origin');
+    if ((fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') || (!fetchSite && origin && origin !== url.origin)) {
+      return new Response(JSON.stringify({ ok: false, error: 'Požadavek nepřišel z tohoto webu.' }), { status: 403, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+    }
+  }
 
   if (url.pathname === '/robots.txt') {
     // the public hospital site may be indexed; the intranet and everything behind it not
@@ -319,7 +327,7 @@ async function route(request, env) {
       needsProfile: Boolean(session.needsProfile),
       rulesPending: await pendingRulesRevision(env, session),
       newsEditor: await publicSite().isNewsEditor(env, session),
-      // drugs only from Paramedic up (EMT and Advanced EMT may not give them)
+      // drugs only from Paramedic up (EMT may not give them)
       canMeds: await fieldMeds().allowed(env, session),
       alsAccess: await als().hasAccess(env, session), owner: serverReset().isOwner(env, session), canSell: await sales().canSell(env, session).catch(() => false),
       viewAs: session.viewAs || null,
@@ -667,17 +675,36 @@ async function route(request, env) {
     let value = '';
     let shiftedDays = 0;
     if (body?.off) {
-      if (current) shiftedDays = await shiftDeadlinesAfterPause(env, current.since);
+      if (!current) return json({ ok: true, paused: null, shiftedDays: 0 });
+      // only the request that actually flips the setting shifts the deadlines (two clicks must not shift twice)
+      const flipped = await env.DB.prepare("UPDATE public_settings SET value = '', updated_at = ?1, updated_by_name = ?2 WHERE key = 'paused' AND value != ''")
+        .bind(nowIso, session.displayName || null).run();
+      if (flipped?.meta?.changes) shiftedDays = await shiftDeadlinesAfterPause(env, current.since);
     } else {
       if (current) return json({ ok: true, paused: current });
       const note = String(body?.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
       value = JSON.stringify({ since: nowIso, by: session.displayName || '', note });
+      // the switch first, so no shift can start between ending the open ones and pausing
+      await env.DB.prepare(`INSERT INTO public_settings (key, value, updated_at, updated_by_name) VALUES ('paused', ?1, ?2, ?3)
+        ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(value, nowIso, session.displayName || null).run();
       await duty().endAllForPause(env, nowIso);
     }
-    await env.DB.prepare(`INSERT INTO public_settings (key, value, updated_at, updated_by_name) VALUES ('paused', ?1, ?2, ?3)
-      ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(value, nowIso, session.displayName || null).run();
     await logActivity(env, session, 'pause.set', value ? 'Web pozastaven (upozornění a lhůty stojí)' : `Pozastavení ukončeno, lhůty posunuty o ${shiftedDays} dne`, null);
     return json({ ok: true, paused: value ? JSON.parse(value) : null, shiftedDays });
+  }
+  // Úložiště: what takes space in R2, and files nothing in the database points at any more
+  if (url.pathname === '/api/admin/storage' && request.method === 'GET') {
+    if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+    return json({ ok: true, ...(await storageAudit(env)) });
+  }
+  if (url.pathname === '/api/admin/storage/clean' && request.method === 'POST') {
+    if (!isSuperAdmin(session)) return json({ ok: false, error: 'Jen pro super admina.' }, 403);
+    const audit = await storageAudit(env);
+    const keys = audit.orphans.filter((item) => item.deletable).map((item) => item.key);
+    for (let i = 0; i < keys.length; i += 1000) await env.DEPT_FILES.delete(keys.slice(i, i + 1000));
+    const bytes = audit.orphans.filter((item) => item.deletable).reduce((sum, item) => sum + item.size, 0);
+    await logActivity(env, session, 'storage.clean', `Úklid úložiště: smazáno ${keys.length} nepoužívaných souborů (${Math.round(bytes / 1024)} kB)`, null);
+    return json({ ok: true, deleted: keys.length, bytes });
   }
   // Vánoční výzdoba (season.js) on the website and the intranet — off unless the super admin turns it on
   if (url.pathname === '/api/admin/season' && request.method === 'GET') {
@@ -1412,7 +1439,7 @@ async function listUnexcusedAbsences(env, session) {
 const ACTIVITY_CHECK_MAX_DAYS = 30;
 
 async function currentActivityCheck(env, departmentId = null) {
-  return env.DB.prepare('SELECT * FROM activity_checks WHERE deadline > ?1 AND department_id IS ?2 ORDER BY created_at DESC LIMIT 1').bind(new Date().toISOString(), departmentId).first();
+  return env.DB.prepare('SELECT * FROM activity_checks WHERE deadline > ?1 AND department_id IS ?2 ORDER BY created_at DESC LIMIT 1').bind(await deadlineClock(env), departmentId).first();
 }
 
 // department members as the "viewers" activityCheckStatus counts
@@ -1473,7 +1500,7 @@ async function startActivityCheck(request, env, session) {
 async function ackActivityCheck(request, env, session) {
   const body = await readBody(request);
   const check = body?.id
-    ? await env.DB.prepare('SELECT * FROM activity_checks WHERE id = ?1 AND deadline > ?2').bind(String(body.id), new Date().toISOString()).first()
+    ? await env.DB.prepare('SELECT * FROM activity_checks WHERE id = ?1 AND deadline > ?2').bind(String(body.id), await deadlineClock(env)).first()
     : await currentActivityCheck(env);
   if (!check) return json({ ok: false, error: 'Žádná kontrola aktivity teď neběží.' }, 404);
   if (check.department_id && !(await env.DB.prepare('SELECT 1 AS x FROM roster_member_departments WHERE discord_id = ?1 AND department_id = ?2').bind(session.sub, check.department_id).first())) {
@@ -4779,7 +4806,7 @@ async function upsertMemberDepartment(env, discordId, departmentId, isChief) {
   await env.DB.prepare(
     `INSERT INTO roster_member_departments (discord_id, department_id, is_chief, assigned_at)
      VALUES (?1, ?2, ?3, ?4)
-     ON CONFLICT(discord_id, department_id) DO UPDATE SET is_chief = ?3`
+     ON CONFLICT(discord_id, department_id) DO UPDATE SET is_chief = MAX(is_chief, ?3)`
   ).bind(discordId, departmentId, isChief ? 1 : 0, nowIso).run();
   await syncDiscordRoles(env, [discordId, ...(previousChiefs || []).map((row) => row.discord_id)]);
 }
@@ -4976,9 +5003,9 @@ async function deleteRosterDepartment(request, env, session) {
     env.DB.prepare('DELETE FROM uniforms WHERE department_id = ?1').bind(id),
   ]);
   if (env.DEPT_FILES) {
-    for (const file of [...(attachmentRows || []), ...(uniformImageRows || [])]) {
-      await env.DEPT_FILES.delete(file.r2_key).catch(() => {});
-    }
+    for (const file of attachmentRows || []) await env.DEPT_FILES.delete(file.r2_key).catch(() => {});
+    // a copied uniform elsewhere can share the same photo — delete only files nothing uses any more
+    for (const file of uniformImageRows || []) await deleteUniformObject(env, file.r2_key);
   }
   // Anyone left without a department also loses the divider line.
   if (formerMembers?.length) await syncDiscordRoles(env, formerMembers.slice(0, 8));
@@ -7465,12 +7492,15 @@ async function decideDepartmentAccreditation(request, env, session) {
 // ---------- time helpers (Prague calendar days) ----------
 const PRAGUE_TZ = 'Europe/Prague';
 
+// built once: a new Intl formatter per call is slow and these run inside loops
+const PRAGUE_DATE_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: PRAGUE_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const PRAGUE_HOUR_FMT = new Intl.DateTimeFormat('en-GB', { timeZone: PRAGUE_TZ, hour: '2-digit', hourCycle: 'h23' });
 function pragueDate(date = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: PRAGUE_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+  return PRAGUE_DATE_FMT.format(date);
 }
 
 function pragueHour(date = new Date()) {
-  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: PRAGUE_TZ, hour: '2-digit', hourCycle: 'h23' }).format(date));
+  return Number(PRAGUE_HOUR_FMT.format(date));
 }
 
 function addDaysYmd(ymd, days) {
@@ -9701,7 +9731,7 @@ async function closeExpiredPromotionVotes(env, now = new Date()) {
 async function getPromotionRequests(env, session) {
   if (!env.DB) return json({ ok: false, error: 'Úložiště zatím není na serveru nastavené.' }, 503);
   const admin = isAdmin(session);
-  await closeExpiredPromotionVotes(env);
+  await closeExpiredPromotionVotes(env, new Date(await deadlineClock(env)));
   const [positions, memberRow, myRequestRows, pendingRows, toExecuteRows] = await Promise.all([
     loadRosterPositions(env),
     env.DB.prepare('SELECT tag, number, assigned_at FROM roster_members WHERE discord_id = ?1 AND active = 1').bind(session.sub).first(),
@@ -9842,7 +9872,7 @@ async function votePromotionRequest(request, env, session) {
   const reqRow = await env.DB.prepare('SELECT status, deadline_at FROM promotion_requests WHERE id = ?1').bind(id).first();
   if (!reqRow) return json({ ok: false, error: 'Žádost nenalezena.' }, 404);
   if (reqRow.status !== 'pending') return json({ ok: false, error: 'Hlasování už skončilo.' }, 400);
-  if (reqRow.deadline_at && reqRow.deadline_at <= new Date().toISOString()) {
+  if (reqRow.deadline_at && reqRow.deadline_at <= await deadlineClock(env)) {
     await closePromotionVoteIfComplete(env, id, { deadlinePassed: true });
     return json({ ok: false, error: 'Čas na hlasování vypršel — rozhodly odevzdané hlasy.' }, 400);
   }
@@ -11469,7 +11499,8 @@ async function handleDiscordInteraction(request, env) {
   const key = await interactionPublicKey(env);
   const valid = key && /^[0-9a-f]{128}$/i.test(signature) && timestamp
     && await crypto.subtle.verify('Ed25519', key, hexBytes(signature), new TextEncoder().encode(timestamp + raw)).catch(() => false);
-  if (!valid) {
+  const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
+  if (!valid || !fresh) {
     console.log('discord interaction: rejected', { key: Boolean(key), signature: Boolean(signature), timestamp: Boolean(timestamp) });
     return new Response('invalid request signature', { status: 401 });
   }
@@ -12212,7 +12243,8 @@ function callbackUrl(request, env) {
 }
 
 function safePath(value) {
-  return value && value.startsWith('/') && !value.startsWith('//') ? value.slice(0, 2000) : '/';
+  // only a plain same-site path: no "//", no backslash (browsers read it as "/"), no control or space characters
+  return value && /^\/(?![\/\\])[^\\\s\x00-\x1f]*$/.test(value) ? value.slice(0, 2000) : '/';
 }
 
 function sessionHours(value) {
@@ -12298,6 +12330,54 @@ const PAUSE_BLOCKED_PATHS = new Set([
   '/api/sales', '/api/staff-expenses', '/api/agency-treatments',
 ]);
 
+// ---------- Úložiště (R2): usage by area + files nothing points at ----------
+// Every column that holds an R2 key. A file outside backups whose key is in none
+// of them is an orphan (left behind by an old bug or an interrupted upload).
+const STORAGE_REFERENCES = [
+  ['department_section_attachments', 'r2_key'], ['department_member_items', 'r2_key'], ['uniform_images', 'r2_key'],
+  ['coroner_case_photos', 'r2_key'], ['vehicles', 'image_key'], ['vehicle_kind_images', 'image_key'],
+  ['roster_departments', 'logo_key'], ['public_news', 'cover_key'], ['public_leaders', 'photo_key'],
+  ['public_departments', 'photo_key'], ['public_departments', 'chief_photo_key'], ['staff_photos', 'photo_key'], ['staff_photos', 'pending_key'],
+];
+const STORAGE_KEEP_PREFIXES = [BACKUP_PREFIX, 'reset-backups/'];
+const STORAGE_AREAS = [
+  ['backups/', 'Noční zálohy'], ['reset-backups/', 'Zálohy před novým serverem'], ['dept-folder/', 'Složky členů oddělení'],
+  ['dept-logo/', 'Loga oddělení'], ['dept/', 'Přílohy sekcí oddělení'], ['uniforms/', 'Oblečení'], ['vehicle-kinds/', 'Druhy vozidel'],
+  ['vehicles/', 'Vozidla'], ['coroner/', 'Fotky koronera'], ['staff-pending/', 'Fotky zaměstnanců ke schválení'], ['public/', 'Veřejný web'],
+];
+async function storageAudit(env) {
+  if (!env.DEPT_FILES) return { areas: [], total: 0, count: 0, orphans: [] };
+  const objects = [];
+  let cursor;
+  do {
+    const page = await env.DEPT_FILES.list({ cursor, limit: 1000 });
+    objects.push(...(page.objects || []));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor && objects.length < 20000);
+  const sql = [...STORAGE_REFERENCES.map(([table, column]) => `SELECT ${column} AS k FROM ${table} WHERE ${column} IS NOT NULL`),
+    "SELECT value AS k FROM public_settings WHERE key = 'hero_key' AND value != ''"].join(' UNION ');
+  const { results } = await env.DB.prepare(sql).all();
+  const used = new Set((results || []).map((row) => String(row.k)));
+  const areas = new Map(STORAGE_AREAS.map(([prefix, label]) => [prefix, { prefix, label, count: 0, bytes: 0 }]));
+  const other = { prefix: '', label: 'Ostatní', count: 0, bytes: 0 };
+  const dayAgo = Date.now() - 86400e3;
+  const orphans = [];
+  for (const object of objects) {
+    const area = STORAGE_AREAS.find(([prefix]) => object.key.startsWith(prefix));
+    const bucket = area ? areas.get(area[0]) : other;
+    bucket.count += 1; bucket.bytes += object.size || 0;
+    if (STORAGE_KEEP_PREFIXES.some((prefix) => object.key.startsWith(prefix)) || used.has(object.key)) continue;
+    const uploaded = object.uploaded ? new Date(object.uploaded).toISOString() : null;
+    orphans.push({ key: object.key, size: object.size || 0, uploaded, area: area ? area[1] : 'Ostatní', deletable: !uploaded || Date.parse(uploaded) < dayAgo });
+  }
+  return {
+    areas: [...areas.values(), other].filter((item) => item.count),
+    total: objects.reduce((sum, object) => sum + (object.size || 0), 0),
+    count: objects.length,
+    orphans: orphans.sort((a, b) => b.size - a.size),
+  };
+}
+
 // Pozastavený režim (e.g. the game server is down): the web works, but nothing
 // reminds or nags anyone — no duty checks, no reminders, no confirmation bar —
 // and deadlines stop. Switching it off moves running deadlines on by the pause.
@@ -12312,15 +12392,21 @@ async function pauseSetting(env) {
   const row = await env.DB.prepare("SELECT value FROM public_settings WHERE key = 'paused'").first().catch(() => null);
   return parsePause(row?.value);
 }
+// While paused, deadlines are compared against the moment the pause began: nothing expires mid-pause.
+async function deadlineClock(env) {
+  return (await pauseSetting(env))?.since || new Date().toISOString();
+}
 // deadlines that were still running when the pause began move on by its length
 async function shiftDeadlinesAfterPause(env, since, now = new Date()) {
   const ms = Math.max(0, now.getTime() - Date.parse(since));
   if (!ms) return 0;
-  const shift = (column) => `strftime('%Y-%m-%dT%H:%M:%fZ', julianday(${column}) + ${ms / 86400e3})`;
-  const results = await env.DB.batch([
-    env.DB.prepare(`UPDATE promotion_requests SET deadline_at = ${shift('deadline_at')} WHERE status = 'pending' AND deadline_at IS NOT NULL AND deadline_at > ?1`).bind(since),
-    env.DB.prepare(`UPDATE continuation_letters SET deadline = ${shift('deadline')} WHERE answer IS NULL AND cancelled_at IS NULL AND deadline > ?1`).bind(since),
-    env.DB.prepare(`UPDATE activity_checks SET deadline = ${shift('deadline')} WHERE deadline > ?1`).bind(since),
+  // each deadline moves by the part of the pause it lived through (things created mid-pause only by the time since they were created)
+  const nowIso = now.toISOString();
+  const shift = (column) => `strftime('%Y-%m-%dT%H:%M:%fZ', julianday(${column}) + (julianday(?2) - julianday(MAX(?1, created_at))))`;
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE promotion_requests SET deadline_at = ${shift('deadline_at')} WHERE status = 'pending' AND deadline_at IS NOT NULL AND deadline_at > ?1`).bind(since, nowIso),
+    env.DB.prepare(`UPDATE continuation_letters SET deadline = ${shift('deadline')} WHERE answer IS NULL AND cancelled_at IS NULL AND deadline > ?1`).bind(since, nowIso),
+    env.DB.prepare(`UPDATE activity_checks SET deadline = ${shift('deadline')} WHERE deadline > ?1`).bind(since, nowIso),
   ]);
   return Math.round(ms / 86400e3 * 10) / 10 || 0;
 }
@@ -12349,8 +12435,8 @@ async function intranetPage(request, env, url) {
   if (!season && !mourning && !paused) return secure(asset, true, 'revalidate');
   const attrs = `${season ? ` data-season="${season}"` : ''}${mourning ? ' data-mourning' : ''}${paused ? ' data-paused' : ''}`;
   let html = (await asset.text()).replace('<html lang="cs"', `<html lang="cs"${attrs}`);
-  if (mourning) html = html.replace('</head>', `<meta name="ems-mourning" content="${escapeHtml(JSON.stringify(mourning))}"></head>`);
-  if (paused) html = html.replace('</head>', `<meta name="ems-paused" content="${escapeHtml(JSON.stringify(paused))}"></head>`);
+  if (mourning) html = html.replace('</head>', () => `<meta name="ems-mourning" content="${escapeHtml(JSON.stringify(mourning))}"></head>`);
+  if (paused) html = html.replace('</head>', () => `<meta name="ems-paused" content="${escapeHtml(JSON.stringify(paused))}"></head>`);
   const response = secure(new Response(html, { status: 200, headers: asset.headers }), true, 'revalidate');
   response.headers.delete('ETag'); response.headers.delete('Last-Modified'); response.headers.delete('Content-Length');
   return response;

@@ -80,7 +80,7 @@ export function createCallReports(h) {
     const answers = cleanAnswers(input.answers);
     const prior = input.id ? await env.DB.prepare('SELECT answers_json FROM call_reports WHERE id = ?1').bind(String(input.id)).first() : null;
     const before = parse(prior?.answers_json, {}) || {};
-    // drugs are given (and recorded) by Paramedic and above; for EMT / Advanced EMT the
+    // drugs are given (and recorded) by Paramedic and above; for EMT the
     // record keeps whatever drugs it already had (e.g. a Paramedic wrote them) and adds none
     if (h.canMeds && !(await h.canMeds(env, session))) {
       answers.meds = Array.isArray(before.meds) ? before.meds : [];

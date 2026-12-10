@@ -1,7 +1,7 @@
 // Léky na výjezdu: the dose cards behind the #meds page — field use only (no
 // operating-room drugs), the same drug names the call report recommends
 // (call-report-builder.js MEDS / recommend()). Only Paramedic and above may give
-// drugs (EMT and Advanced EMT may not), so the doses are served from here to those
+// drugs (EMT may not), so the doses are served from here to those
 // ranks only — this file is not a public asset (.assetsignore).
 //
 // A dose: `dose` is the text; `perKg` computes it from the patient's weight
@@ -61,7 +61,7 @@ export const FIELD_MEDS = [
     repeat: 'Na nevolnost a zvracení, i po opioidech.', contra: ['prodloužené QT'] },
 ];
 
-// the lowest position that may give drugs: Paramedic (tag PM) — EMT and Advanced EMT may not
+// the lowest position that may give drugs: Paramedic (tag PM) — EMT may not
 export function createFieldMeds(h) {
   async function allowed(env, session) {
     if (h.isAdmin(session)) return true;
