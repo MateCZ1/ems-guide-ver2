@@ -77,7 +77,7 @@ const als = () => (alsInstance ||= createAls({ json, isSuperAdmin, loadRosterPos
   issueCourseCertificate: (env, args) => certificates().issueForCourse(env, args) }));
 const fieldMeds = () => (fieldMedsInstance ||= createFieldMeds({ json, isAdmin, loadRosterPositions }));
 const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, isSuperAdmin, discordErrorText, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
-const duty = () => (dutyInstance ||= createDuty({ json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
+const duty = () => (dutyInstance ||= createDuty({ pauseSetting, json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
 const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), staffPhotoMap: (env) => staffPhotos().approvedMap(env), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
@@ -126,7 +126,7 @@ export default {
   async scheduled(event, env, ctx) {
     // every 15 minutes: "still on duty?" checks and forgotten shifts
     if (event.cron === '*/15 * * * *') {
-      ctx.waitUntil(duty().cron(env).catch((error) => console.error('duty check failed:', error?.message || error)));
+      ctx.waitUntil((async () => { if (!(await pauseSetting(env))) await duty().cron(env); })().catch((error) => console.error('duty check failed:', error?.message || error)));
       return;
     }
     if (event.cron === '0 23 * * *') {
@@ -276,6 +276,10 @@ async function route(request, env) {
 
   if (session.needsProfile && url.pathname.startsWith('/api/') && !PROFILE_GATE_ALLOWED_PATHS.has(url.pathname)) {
     return json({ ok: false, needsProfile: true, error: 'Nejdřív si nastav IC jméno a volačku.' }, 403);
+  }
+  // Pozastavený provoz: nothing new that counts in the statistics (duty, call and medical records, sales, costs…)
+  if (request.method === 'POST' && PAUSE_BLOCKED_PATHS.has(url.pathname) && await pauseSetting(env)) {
+    return json({ ok: false, paused: true, error: 'Provoz je pozastavený — teď se nic nového nezapisuje (služba, výjezdy, záznamy, prodej, náklady). Půjde to zase po obnovení provozu.' }, 423);
   }
   if (url.pathname === '/api/profile/options' && request.method === 'GET') return getProfileOptions(env, session);
   if (url.pathname === '/api/profile/setup' && request.method === 'POST') return setupProfile(request, env, session);
@@ -649,6 +653,31 @@ async function route(request, env) {
       ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(value, new Date().toISOString(), session.displayName || null).run();
     await logActivity(env, session, 'mourning.set', value ? `Smuteční režim zapnut: ${JSON.parse(value).name}` : 'Smuteční režim vypnut', null);
     return json({ ok: true, mourning: value ? JSON.parse(value) : null });
+  }
+  // Pozastavený režim: no reminders or nagging while the game server is down
+  if (url.pathname === '/api/admin/pause' && request.method === 'GET') {
+    if (!isAdmin(session)) return json({ ok: false, error: 'Jen pro správce.' }, 403);
+    return json({ ok: true, paused: await pauseSetting(env), canEdit: isSuperAdmin(session) });
+  }
+  if (url.pathname === '/api/admin/pause' && request.method === 'POST') {
+    if (!isSuperAdmin(session)) return json({ ok: false, error: 'Pozastavený režim zapíná super admin.' }, 403);
+    const body = await readJsonBody(request);
+    const current = await pauseSetting(env);
+    const nowIso = new Date().toISOString();
+    let value = '';
+    let shiftedDays = 0;
+    if (body?.off) {
+      if (current) shiftedDays = await shiftDeadlinesAfterPause(env, current.since);
+    } else {
+      if (current) return json({ ok: true, paused: current });
+      const note = String(body?.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      value = JSON.stringify({ since: nowIso, by: session.displayName || '', note });
+      await duty().endAllForPause(env, nowIso);
+    }
+    await env.DB.prepare(`INSERT INTO public_settings (key, value, updated_at, updated_by_name) VALUES ('paused', ?1, ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = ?1, updated_at = ?2, updated_by_name = ?3`).bind(value, nowIso, session.displayName || null).run();
+    await logActivity(env, session, 'pause.set', value ? 'Web pozastaven (upozornění a lhůty stojí)' : `Pozastavení ukončeno, lhůty posunuty o ${shiftedDays} dne`, null);
+    return json({ ok: true, paused: value ? JSON.parse(value) : null, shiftedDays });
   }
   // Vánoční výzdoba (season.js) on the website and the intranet — off unless the super admin turns it on
   if (url.pathname === '/api/admin/season' && request.method === 'GET') {
@@ -1511,6 +1540,7 @@ async function remindOneActivityCheck(env, check, now) {
 // everything a member still has to confirm, for the bar on top of the page
 async function getPendingAcks(env, session) {
   if (!env.DB) return json({ ok: true, announcements: [], activityCheck: null });
+  if (await pauseSetting(env)) return json({ ok: true, paused: true, announcements: [], activityCheck: null, departmentRules: [], departmentChecks: [], polls: [], letters: [] });
   const [announcements, check, departmentRules, departmentChecks, polls, letters] = await Promise.all([pendingMandatoryAnnouncements(env, session), currentActivityCheck(env), pendingDepartmentRules(env, session), pendingDepartmentChecks(env, session), pendingPolls(env, session), continuation().pendingFor(env, session)]);
   let activityCheck = null;
   if (check) {
@@ -9513,6 +9543,15 @@ async function hourlyJobs(env, now = new Date()) {
   const run = async (label, job) => {
     try { await job(); } catch (error) { console.error(`hourly job ${label} failed:`, error?.message || error); }
   };
+  // Pozastavený režim: no reminders, no deadlines running out — only the housekeeping below
+  if (await pauseSetting(env)) {
+    await run('news editors', () => publicSite().syncNewsEditors(env));
+    await run('suspensions', () => endExpiredSuspensions(env, now));
+    await run('backup', () => backupSlot(env, now));
+    if (pragueHour(now) === 6) await run('discord role sync', () => nightlyRoleSync(env));
+    if (pragueHour(now) === 5) await run('log cleanup', () => pruneOldLogs(env, now));
+    return;
+  }
   await run('promotion deadlines', () => closeExpiredPromotionVotes(env, now));
   await run('promotion reminders', () => remindPromotionVoters(env, now));
   await run('event reminders', () => remindCalendarEvents(env, now));
@@ -12251,6 +12290,41 @@ const CACHE_POLICIES = {
 };
 
 // the intranet's single page; with the Christmas decorations on, <html> says so (season.js reads it)
+// Writes that create something counted in the statistics — refused while paused.
+// (Cancelling an entry stays possible.)
+const PAUSE_BLOCKED_PATHS = new Set([
+  '/api/duty/start', '/api/call-records', '/api/call-reports', '/api/call-reports/join', '/api/call-reports/publish',
+  '/api/medical-records', '/api/dept-records', '/api/dept-records/publish', '/api/coroner/case',
+  '/api/sales', '/api/staff-expenses', '/api/agency-treatments',
+]);
+
+// Pozastavený režim (e.g. the game server is down): the web works, but nothing
+// reminds or nags anyone — no duty checks, no reminders, no confirmation bar —
+// and deadlines stop. Switching it off moves running deadlines on by the pause.
+function parsePause(raw) {
+  try {
+    const value = JSON.parse(raw || '');
+    return value && value.since ? value : null;
+  } catch { return null; }
+}
+async function pauseSetting(env) {
+  if (!env.DB) return null;
+  const row = await env.DB.prepare("SELECT value FROM public_settings WHERE key = 'paused'").first().catch(() => null);
+  return parsePause(row?.value);
+}
+// deadlines that were still running when the pause began move on by its length
+async function shiftDeadlinesAfterPause(env, since, now = new Date()) {
+  const ms = Math.max(0, now.getTime() - Date.parse(since));
+  if (!ms) return 0;
+  const shift = (column) => `strftime('%Y-%m-%dT%H:%M:%fZ', julianday(${column}) + ${ms / 86400e3})`;
+  const results = await env.DB.batch([
+    env.DB.prepare(`UPDATE promotion_requests SET deadline_at = ${shift('deadline_at')} WHERE status = 'pending' AND deadline_at IS NOT NULL AND deadline_at > ?1`).bind(since),
+    env.DB.prepare(`UPDATE continuation_letters SET deadline = ${shift('deadline')} WHERE answer IS NULL AND cancelled_at IS NULL AND deadline > ?1`).bind(since),
+    env.DB.prepare(`UPDATE activity_checks SET deadline = ${shift('deadline')} WHERE deadline > ?1`).bind(since),
+  ]);
+  return Math.round(ms / 86400e3 * 10) / 10 || 0;
+}
+
 // the mourning mode while it lasts (it switches itself off after `until`)
 const MOURNING_MAX_DAYS = 7;
 function parseMourning(raw) {
@@ -12271,11 +12345,12 @@ async function seasonSetting(env) {
 }
 async function intranetPage(request, env, url) {
   const asset = await env.ASSETS.fetch(new Request(`${url.origin}/`, { headers: request.headers }));
-  const [season, mourning] = asset.ok ? await Promise.all([seasonSetting(env), mourningSetting(env)]) : ['', null];
-  if (!season && !mourning) return secure(asset, true, 'revalidate');
-  const attrs = `${season ? ` data-season="${season}"` : ''}${mourning ? ' data-mourning' : ''}`;
+  const [season, mourning, paused] = asset.ok ? await Promise.all([seasonSetting(env), mourningSetting(env), pauseSetting(env)]) : ['', null, null];
+  if (!season && !mourning && !paused) return secure(asset, true, 'revalidate');
+  const attrs = `${season ? ` data-season="${season}"` : ''}${mourning ? ' data-mourning' : ''}${paused ? ' data-paused' : ''}`;
   let html = (await asset.text()).replace('<html lang="cs"', `<html lang="cs"${attrs}`);
   if (mourning) html = html.replace('</head>', `<meta name="ems-mourning" content="${escapeHtml(JSON.stringify(mourning))}"></head>`);
+  if (paused) html = html.replace('</head>', `<meta name="ems-paused" content="${escapeHtml(JSON.stringify(paused))}"></head>`);
   const response = secure(new Response(html, { status: 200, headers: asset.headers }), true, 'revalidate');
   response.headers.delete('ETag'); response.headers.delete('Last-Modified'); response.headers.delete('Content-Length');
   return response;

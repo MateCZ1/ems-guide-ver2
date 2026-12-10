@@ -166,6 +166,7 @@ export function createDuty(h) {
     const member = await memberOf(env, discordId);
     if (!member) return { error: 'Do služby se zapisují jen zaměstnanci s volačkou.' };
     if (await h.activeSuspension(env, discordId)) return { error: 'Máš suspendaci — do služby se teď zapsat nejde.' };
+    if (await h.pauseSetting?.(env)) return { error: 'Provoz je pozastavený — do služby se teď nastoupit nedá.' };
     const open = await openShiftOf(env, discordId);
     if (open) return { error: 'Už jsi ve službě.', open: shiftJson(open) };
     const id = crypto.randomUUID();
@@ -183,6 +184,16 @@ export function createDuty(h) {
       .bind(row.id, end, reason, review, by).run();
     await setDutyRole(env, row.discord_id, false);
     return { ...row, ended_at: end, end_reason: reason, review };
+  }
+
+  // Pozastavený provoz: everyone still on duty goes off at the moment of the pause (counted normally, no review)
+  async function endAllForPause(env, at = nowIso()) {
+    const { results } = await env.DB.prepare('SELECT * FROM duty_shifts WHERE ended_at IS NULL').all();
+    for (const row of (results || [])) {
+      await endShift(env, row, { endedAt: at, reason: 'pause' });
+      await h.notify(env, row.discord_id, 'duty_check', '⏸️ Provoz byl pozastaven, tvoje služba se ukončila. Do obnovení provozu se do služby nastoupit nedá.', 'duty');
+    }
+    return (results || []).length;
   }
 
   const confirmShift = (env, row) => env.DB.prepare('UPDATE duty_shifts SET last_confirmed_at = ?2, check_sent_at = NULL WHERE id = ?1 AND ended_at IS NULL').bind(row.id, nowIso()).run();
@@ -924,5 +935,5 @@ export function createDuty(h) {
     return out;
   }
 
-  return { route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn, accruedRange, pragueMidnight, startShift };
+  return { endAllForPause, route, cron, interaction, isDutyInteraction, activity, loadSettings, dashboard, periodMinutes, accruedOn, accruedRange, pragueMidnight, startShift };
 }

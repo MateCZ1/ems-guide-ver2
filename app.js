@@ -951,7 +951,7 @@
         <div class="today-grid">
         <div class="today-card">
           <b>Co na tebe čeká</b>
-          ${todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" data-kind="${item.icon}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo.</p>'}
+          ${SITE_PAUSED ? '<p class="today-empty">Provoz je pozastavený — teď na tebe nic nečeká.</p>' : todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" data-kind="${item.icon}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo.</p>'}
         </div>
         ${sideHtml}
         </div></div>`;
@@ -3534,6 +3534,21 @@
   }
 
   // ---------- smuteční režim: tichý pruh nahoře (server ho zapne meta značkou, sám skončí) ----------
+  // ---------- pozastavený režim: web běží, ale nic nepřipomíná (server to oznámí meta značkou) ----------
+  const SITE_PAUSED = (() => { try { return JSON.parse(document.querySelector('meta[name="ems-paused"]')?.content || 'null'); } catch { return null; } })();
+  (function pausedStrip() {
+    if (!SITE_PAUSED) return;
+    const place = () => {
+      const bar = document.getElementById('ackBar');
+      if (!bar || document.getElementById('pausedStrip')) return;
+      const strip = document.createElement('div');
+      strip.id = 'pausedStrip'; strip.className = 'paused-strip'; strip.setAttribute('role', 'note');
+      strip.innerHTML = `<span class="paused-mark" aria-hidden="true"></span><p><b>Provoz je pozastavený</b><span>Web jde číst, ale nic nového se nezapisuje (služba, výjezdy, záznamy, prodej, náklady) a nechodí upozornění.${SITE_PAUSED.note ? ` ${escapeHtml(SITE_PAUSED.note)}` : ''}</span></p>`;
+      bar.parentNode.insertBefore(strip, bar);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();
+  })();
+
   (function mourningStrip() {
     const meta = document.querySelector('meta[name="ems-mourning"]');
     if (!meta) return;
@@ -10128,12 +10143,22 @@
   async function renderOperationsSettings() {
     const list = $('#adminList');
     const get = (path) => fetch(path, { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
-    const [bonuses, finance, msu, cash, season, mourning] = await Promise.all([get('/api/admin/bonuses'), get('/api/admin/expenses'), get('/api/msu'), get('/api/admin/cash/settings'), get('/api/admin/season'), get('/api/admin/mourning')]);
+    const [bonuses, finance, msu, cash, season, mourning, pause] = await Promise.all([get('/api/admin/bonuses'), get('/api/admin/expenses'), get('/api/msu'), get('/api/admin/cash/settings'), get('/api/admin/season'), get('/api/admin/mourning'), get('/api/admin/pause')]);
+    const pz = pause.paused;
     const m = mourning.mourning;
     const bonusDay = bonuses.weekStartDay ?? 1;
     const financeDay = finance.weekStartDay ?? 1;
     const xmasOn = season.season === 'xmas';
     list.innerHTML = `
+      ${pause.ok ? `<section class="settings-card pause-card${pz ? ' on' : ''}">
+        <h2>Pozastavený provoz</h2>
+        <p class="exp-muted">Když herní server stojí: web jde dál otevřít a používat, ale nechodí kontroly služby, upomínky (hlasování, kasa, vyúčtování, smlouvy, oprávnění, akce, souhrny oddělení), nahoře se neukazuje lišta k potvrzení, v menu nesvítí tečky a „Co na tebe čeká“ je prázdné. Nic nového se nezapisuje: nejde nastoupit do služby (kdo je ve službě, tomu skončí), zapsat výjezd, lékařský záznam, záznam oddělení, prodej, náklad ani ošetření složek. Lhůty stojí — po vypnutí se hlasování, dopisy a kontroly aktivity posunou o dobu pauzy.${pause.canEdit ? '' : ' Zapíná ho super admin.'}</p>
+        ${pz ? `<p class="mourning-state">Pozastaveno od <b>${escapeHtml(formatEditDate(pz.since))}</b>${pz.by ? ` (${escapeHtml(pz.by)})` : ''}${pz.note ? ` · ${escapeHtml(pz.note)}` : ''}</p>
+          ${pause.canEdit ? '<div class="exp-form-actions"><button type="button" class="btn primary small" id="pauseOff">Obnovit provoz</button></div>' : ''}` : pause.canEdit ? `<form class="exp-form-grid" id="pauseForm">
+          <label class="wide">Poznámka pro zaměstnance <small>nepovinné, ukáže se v pruhu nahoře</small><input id="pauseNote" maxlength="160" placeholder="např. Server je mimo provoz do odvolání."></label>
+          <div class="exp-form-actions"><button type="submit" class="btn primary small">Pozastavit provoz</button></div>
+        </form>` : '<p class="exp-muted">Provoz běží normálně.</p>'}
+      </section>` : ''}
       ${season.ok ? `<section class="settings-card">
         <h2>Vánoční výzdoba</h2>
         <p class="exp-muted">Světýlka, padající sníh, námraza a rampouchy na dlaždicích, závěj dole, čepice na logu a sanitka v menu — na veřejném webu i v intranetu, pro všechny. ${season.canEdit ? 'Projeví se po obnovení stránky.' : 'Zapíná a vypíná ji super admin.'}</p>
@@ -10177,6 +10202,27 @@
       </section>
       ${state.owner ? '<section class="settings-card reset-card" id="serverResetCard"><h2>Nový herní server</h2><p class="exp-muted">Načítám…</p></section>' : ''}`;
     if (state.owner) renderServerResetCard();
+    $('#pauseForm')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = $('button[type="submit"]', event.currentTarget);
+      if (!(await gConfirm('Pozastavit provoz? Přestanou chodit upozornění a připomínky a lhůty se zastaví, dokud provoz zase neobnovíš.', { ok: 'Pozastavit' }))) return;
+      button.disabled = true;
+      try {
+        await postJson('/api/admin/pause', { note: $('#pauseNote').value });
+        showToast('Provoz je pozastavený — pruh nahoře se ukáže po obnovení stránky.');
+        renderOperationsSettings();
+      } catch (error) { gAlert(error.message); button.disabled = false; }
+    });
+    $('#pauseOff')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      if (!(await gConfirm('Obnovit provoz? Upozornění a připomínky zase poběží a běžící lhůty se posunou o dobu pauzy.', { ok: 'Obnovit' }))) return;
+      button.disabled = true;
+      try {
+        const result = await postJson('/api/admin/pause', { off: true });
+        showToast(`Provoz obnovený${result.shiftedDays ? `, lhůty posunuté o ${String(result.shiftedDays).replace('.', ',')} dne` : ''}.`);
+        renderOperationsSettings();
+      } catch (error) { gAlert(error.message); button.disabled = false; }
+    });
     $('#mourningForm')?.addEventListener('submit', async (event) => {
       event.preventDefault();
       const button = $('button[type="submit"]', event.currentTarget);
@@ -11683,7 +11729,7 @@
   const dutyElapsed = (iso) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
   // where a period's bonuses claimed from the government are (the staff expense's status)
   const DUTY_GOV_STATE = { approved: 'čeká na další vyúčtování', claimed: 've vyúčtování, čeká na vládu', reimbursed: 'vláda proplatila', paid: 'vláda proplatila' };
-  const DUTY_REASON = { manual: 'ukončeno', earlier: 'ukončeno zpětně', discord: 'ukončeno na Discordu', timeout: 'bez odpovědi na kontrolu', max: 'překročena max. délka', admin: 'ukončilo vedení', replaced: 'nahrazeno' };
+  const DUTY_REASON = { pause: 'pozastavení provozu', manual: 'ukončeno', earlier: 'ukončeno zpětně', discord: 'ukončeno na Discordu', timeout: 'bez odpovědi na kontrolu', max: 'překročena max. délka', admin: 'ukončilo vedení', replaced: 'nahrazeno' };
   const DUTY_REVIEW = { pending: ['Čeká na schválení', 'warn'], approved: ['Schváleno', 'ok'], rejected: ['Nezapočítáno', 'bad'] };
 
   function startDuty() {
@@ -11703,7 +11749,8 @@
     const pill = $('#dutyPill');
     if (!pill) return;
     const data = dutyCache;
-    if (!data?.member) { pill.hidden = true; return; }
+    // while paused nobody can go on duty, so there is nothing to offer
+    if (!data?.member || (SITE_PAUSED && !data.open)) { pill.hidden = true; return; }
     const open = data.open;
     pill.hidden = false;
     if ($('#sosBtn')) $('#sosBtn').hidden = false;
@@ -12719,6 +12766,7 @@
         badge.setAttribute('aria-label', text || '');
       });
     };
+    if (SITE_PAUSED) return;
     try {
       // The sidebar re-renders on every page change; don't refetch every time.
       if (!navBadgesCache || Date.now() - navBadgesLoadedAt > 60e3) {
