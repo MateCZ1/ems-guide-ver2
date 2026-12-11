@@ -139,7 +139,7 @@
   const topicById = new Map(topics.map((topic) => [topic.id, topic]));
   const categoryByKey = new Map(categories.map((category) => [category.key, category]));
   const state = {
-    navOpen: new Set(['my', 'field']), // menu sections that stay open
+    navOpen: new Set(['my', 'field', 'materials']), // menu sections that stay open
     realm: localStorage.getItem('ems-realm') || 'all',
     medWeight: null,
     bookmarks: new Set(),
@@ -799,7 +799,7 @@
 
   function setActiveNav(type, key = '') {
     syncMaterialsNav();
-    $$('.main-nav .nav-link, .category-nav .nav-link').forEach((link) => link.classList.remove('active'));
+    $$('.main-nav .nav-link').forEach((link) => link.classList.remove('active'));
     if (type === 'home') $('[data-home].nav-link')?.classList.add('active');
     // a page with its own menu item lights that one, otherwise the page it belongs to
     if (type === 'special') ($(`#mainNav [data-special="${key}"]`) || $(`[data-special="${MY_SUBPAGES.has(key) ? 'me' : REQUEST_PAGES.has(key) ? 'requests' : key}"]`))?.classList.add('active');
@@ -825,10 +825,6 @@
     const selectedRealm = state.realm !== 'all'
       ? data.realms.find((realm) => realm.key === state.realm)
       : null;
-    const visibleCategories = selectedRealm
-      ? categories.filter((category) => category.realm === selectedRealm.key)
-      : [];
-
     state.navMode = navMode();
     $('#mainNav').innerHTML = `${navMeHtml()}${state.isAdmin ? navModeSwitchHtml() : ''}${state.navMode === 'admin' ? adminModeNavHtml() : intranetNavHtml(selectedRealm)}`;
     $('#mainNav').onclick = toggleNavSection;
@@ -850,31 +846,7 @@
     };
     bindNavGroupToggle('departments', 'departmentsNavOpen');
 
-    $('#realmNav').innerHTML = selectedRealm
-      ? `<a class="nav-link active" href="#library" data-realm-link="${selectedRealm.key}">
-          <span>${selectedRealm.icon}</span>${escapeHtml(selectedRealm.title)}
-        </a>
-        <a class="nav-link realm-reset" href="#library" data-reset-realm>
-          <span>↶</span>Změnit oblast
-        </a>`
-      : `<div class="nav-group${state.realmNavOpen ? ' open' : ''}" id="realmNavGroup">
-          <div class="nav-group-head">
-            <a class="nav-link" href="#" id="realmNavToggle"><span>${icon('layers')}</span>Vybrat oblast</a>
-            <button class="nav-chevron" type="button" id="realmNavChevron" aria-label="Rozbalit nebo sbalit oblasti" aria-expanded="${state.realmNavOpen ? 'true' : 'false'}">${icon('chevron')}</button>
-          </div>
-          <div class="nav-sub">${data.realms.filter((realm) => realm.key !== 'all').map((realm) => `
-            <a class="nav-sublink" href="#library" data-realm-link="${realm.key}">${realm.icon} ${escapeHtml(realm.title)}</a>
-          `).join('')}</div>
-        </div>`;
-    bindNavGroupToggle('realm', 'realmNavOpen');
-
-    $('#categoryNav').innerHTML = visibleCategories.length
-      ? visibleCategories.map((category) => `
-          <a class="nav-link" href="#category/${category.key}" data-category-link="${category.key}">
-            <span>${categoryIcons[category.key]}</span>${escapeHtml(category.title)}
-          </a>
-        `).join('')
-      : '<span class="nav-empty">Nejdřív vyber oblast materiálů.</span>';
+    syncMaterialsNav();
 
     // Picking a realm always lands on the library page. If we're already
     // there, the hash doesn't change so no hashchange fires — re-render by
@@ -12905,11 +12877,21 @@
     </div>`;
   }
 
+  // areas, or the chosen area's chapters: one more section of the main menu, shown only while reading
+  function materialsNavHtml(selectedRealm) {
+    const body = selectedRealm
+      ? categories.filter((category) => category.realm === selectedRealm.key).map((category) => `<a class="nav-link" href="#category/${category.key}" data-category-link="${category.key}">${escapeHtml(category.title)}</a>`).join('')
+        + '<a class="nav-link" href="#library" data-reset-realm>↶ Změnit oblast</a>'
+      : data.realms.filter((realm) => realm.key !== 'all').map((realm) => `<a class="nav-link" href="#library" data-realm-link="${realm.key}">${escapeHtml(realm.title)}</a>`).join('');
+    return `<div id="materialsNav" hidden>${navSection('materials', 'layers', selectedRealm ? escapeHtml(selectedRealm.title) : 'Oblasti', body)}</div>`;
+  }
+
   function intranetNavHtml(selectedRealm) {
     const link = (hash, label, badge = '') => `<a class="nav-link" href="#${hash}" data-special="${hash}">${label}${badge ? `<em class="nav-badge" data-nav-badge="${badge}" hidden></em>` : ''}</a>`;
     const fieldTools = selectedRealm?.key === 'field' ? link('xabcde', 'XABCDE') + link('als', 'ALS tahák') : '';
     return `
       <div class="sec"><a class="head-btn nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span class="ico">${icon('home')}</span><span class="sec-title">Domů</span></a></div>
+      ${materialsNavHtml(selectedRealm)}
       ${navSection('my', 'user', 'Moje', link('me', 'Můj profil') + link('requests', 'Žádosti', 'requests') + link('mytests', 'Moje testy') + link('costs', 'Moje náklady') + link('badges', 'Odznaky') + link('bookmarks', 'Uložené') + link('notes', 'Poznámky'))}
       ${navSection('field', 'pulse', 'V terénu', link('calls', 'Výjezdy z XABCDE') + (state.canMeds ? link('meds', 'Léky na výjezdu') : '') + link('pricing', 'Ceník a faktura') + link('vehicles', 'Vozidla', 'vehicles') + fieldTools)}
       ${navSection('records', 'clipboard', 'Zápisy', link('runs', 'Zápisy výjezdů') + link('records', 'Lékařské záznamy') + link('patients', 'Pacienti') + (state.canSell ? link('sales', 'Prodej') : ''))}

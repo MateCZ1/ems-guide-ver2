@@ -178,9 +178,6 @@
 :root[data-skin][data-look] .sidebar .side-foot a { color: var(--side-muted); }
 
 /* oblasti materiálů a menu oddělení návrh neměl — berou barvy menu */
-:root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) { --g-ink: var(--side-ink); --g-muted: var(--side-muted); --g-accent-ink: var(--side-ink); }
-:root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) .nav-link { color: var(--side-ink); }
-:root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) .nav-link.active { background: var(--active-bg); color: var(--active-ink); }
 :root[data-skin][data-look] .sidebar #deptSide select { background: var(--side-hi); color: var(--side-ink); }
 :root[data-skin][data-look] .sidebar #deptSide select option { background: var(--g-solid); color: initial; }
 
@@ -418,3 +415,8 @@ body.dept-mode .sidebar .dept-side { display: flex; flex-direction: column; flex
 :root[data-skin][data-look] .sidebar .me i img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 :root[data-skin][data-look] .sidebar .dept-side-nav button.nav-link { width: 100%; border: 0; background: none; font: inherit; text-align: left; }
 :root[data-skin][data-look] #deptHomeBody .board-row { padding-bottom: 14px; } /* the divider below ran through g and y */
+
+/* a long page name gives way instead of pushing the avatar off the screen */
+:root[data-skin][data-look] .topbar .where { flex: 0 1 auto; min-width: 0; }
+:root[data-skin][data-look] .topbar .where > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:root[data-skin][data-look] .topbar .search-trigger { flex-shrink: 100; } /* the search field shrinks before the page name does */
