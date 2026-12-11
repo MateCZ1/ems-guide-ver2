@@ -11,8 +11,8 @@ test('veřejný web: výjezdy, ošetření a doba dojezdu se ukážou až od 10 
   const now = new Date().toISOString();
   ctx.db.prepare('DELETE FROM duty_shifts').run();
   let page = await home(ctx);
-  assert.doesNotMatch(page, /výjezdů za posledních 30 dní|ošetřených pacientů|doba dojezdu|právě ve službě/);
-  assert.match(page, /specializovaných oddělení/, 'málo živých čísel → zůstanou oddělení');
+  assert.doesNotMatch(page, /případům|jsme ošetřili|doba dojezdu|právě ve službě/);
+  assert.match(page, /oddělení máme/, 'bez výjezdů zůstane aspoň tým a oddělení');
 
   const call = ctx.db.prepare("INSERT INTO call_reports (id, number, occurred_at, answers_json, author_id, author_name, created_at, updated_at) VALUES (?, ?, ?, ?, '2', 'EMT', ?, ?)");
   const record = ctx.db.prepare("INSERT INTO medical_records (id, number, code, public_token, kind, patient_name, issued_by_id, issued_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, 'report', 'P', '100', 'A', ?, ?)");
@@ -23,9 +23,9 @@ test('veřejný web: výjezdy, ošetření a doba dojezdu se ukážou až od 10 
   }
   ctx.db.prepare("INSERT INTO duty_shifts (id, discord_id, member_name, started_at, last_confirmed_at, created_at) VALUES ('s1', '2', 'EMT', ?, ?, ?)").run(now, now, now);
   page = await home(ctx);
-  assert.match(page, /<b>10<\/b><span>výjezdů za posledních 30 dní/);
-  assert.match(page, /<b>10<\/b><span>ošetřených pacientů za 30 dní/);
-  assert.match(page, /<b>10 min<\/b><span>obvyklá doba dojezdu/);
+  assert.match(page, /vyjeli k <b data-count="10">10<\/b> případům/);
+  assert.match(page, /ošetřili <b data-count="10">10<\/b> pacientů/);
+  assert.match(page, /doba dojezdu je 10 min/);
   assert.match(page, /1 je právě ve službě/);
   assert.doesNotMatch(page, /Pacient|EMT-1/, 'žádná jména');
 });

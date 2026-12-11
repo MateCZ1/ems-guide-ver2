@@ -72,3 +72,39 @@
   document.addEventListener('click', (event) => { if (!event.target.closest('.ph-dd')) close(); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
 })();
+
+// Hlavička se po odscrollování zúží; úvodní stránka: obrázek oddělení sleduje
+// ukazatel a čísla se jednou napočítají.
+(() => {
+  const header = document.querySelector('.ph-header');
+  if (header) {
+    const mark = () => header.classList.toggle('is-scrolled', window.scrollY > 24);
+    window.addEventListener('scroll', mark, { passive: true });
+    mark();
+  }
+  const links = [...document.querySelectorAll('[data-stage]')];
+  const frames = [...document.querySelectorAll('[data-stage-item]')];
+  const show = (index) => {
+    frames.forEach((frame) => frame.classList.toggle('is-on', frame.dataset.stageItem === index));
+    links.forEach((link) => link.classList.toggle('is-on', link.dataset.stage === index));
+  };
+  links.forEach((link) => ['pointerenter', 'focus'].forEach((type) => link.addEventListener(type, () => show(link.dataset.stage))));
+  if (links.length) show(links[0].dataset.stage);
+
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) return;
+  const watcher = new IntersectionObserver((entries) => entries.forEach((entry) => {
+    if (!entry.isIntersecting) return;
+    watcher.unobserve(entry.target);
+    const el = entry.target;
+    const end = Number(el.dataset.count);
+    let start = 0;
+    const step = (now) => {
+      start ||= now;
+      const t = Math.min(1, (now - start) / 1100);
+      el.textContent = String(Math.round(end * (1 - (1 - t) ** 3)));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }), { threshold: .6 });
+  document.querySelectorAll('[data-count]').forEach((el) => watcher.observe(el));
+})();

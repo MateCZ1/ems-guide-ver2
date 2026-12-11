@@ -40,5 +40,14 @@ test('motivy intranetu: každý motiv z nabídky má v skins.css své barvy', ()
     assert.ok(read('skins.css').includes(`[data-skin="${id}"][data-look] {`), id);
     assert.ok(server.includes(`'${id}'`), `server neuloží ${id}`);
   }
-  assert.match(read('index.html'), /skins\.js[\s\S]*skins\.css/);
+  assert.match(read('index.html'), /skins\.js[\s\S]*skins-layout\.css[\s\S]*skins\.css/);
+});
+
+test('the sectioned menu still reaches every page', async () => {
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const menu = app.slice(app.indexOf('function intranetNavHtml'), app.indexOf('const ADMIN_GROUP_ICONS'));
+  for (const route of ['me', 'requests', 'mytests', 'costs', 'badges', 'bookmarks', 'notes', 'calls', 'meds', 'pricing', 'vehicles', 'xabcde', 'als', 'runs', 'records', 'patients', 'sales', 'staff', 'calendar', 'board', 'rules', 'uniforms', 'newsroom', 'library', 'practice', 'kurz', 'scenarios', 'sources']) {
+    assert.ok(menu.includes(`link('${route}'`), route);
+  }
+  assert.match(menu, /departmentsNavHtml\(\)/);
 });

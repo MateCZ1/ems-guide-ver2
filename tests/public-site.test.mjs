@@ -272,5 +272,6 @@ test('veřejný web: český název oddělení (anglický menším pod ním), od
   const home = (await visit(ctx, '/')).text;
   assert.match(home, /Můj účet/);
   assert.doesNotMatch(home, /Pro zaměstnance|Stav žádosti/);
-  assert.match(home, /data-g-ecg/);
+  assert.match(home, /class="ph-index"/, 'oddělení na úvodní stránce jako rejstřík s obrázkem');
+  assert.doesNotMatch(home, /glass\.css|look\.js|data-g-ecg/, 'veřejný web nenačítá vzhled intranetu');
 });

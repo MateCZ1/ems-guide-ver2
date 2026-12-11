@@ -48,9 +48,9 @@
     for (var x = 0; x <= w + 1; x += 2) d += (x ? 'L' : 'M') + x + ' ' + (base - scale * wave(x, every, bumps)).toFixed(1);
     return d;
   }
-  function onDuty() { var pill = document.getElementById('dutyPill'); return Boolean(pill && pill.classList.contains('on')); }
+  function onDuty() { return root.hasAttribute('data-on'); } // set by app.js
   function heart(force) {
-    var box = document.querySelector('.today-ecg');
+    var box = document.querySelector('#homeTodayBody .ecg');
     if (!box) return;
     var skin = current(), on = onDuty();
     var w = Math.round(box.clientWidth);
@@ -58,10 +58,9 @@
     var key = [skin, on, w].join();
     if (!force && box.dataset.skinKey === key) return;
     box.dataset.skinKey = key;
-    box.classList.remove('g-ecg');
     var theatre = skin === 'theatre' && on;
-    var h = theatre ? 150 : skin === 'coast' ? 96 : on ? 90 : 46;
-    var base = on ? h * 0.68 : h / 2, k = on ? 1 : 0;
+    var h = theatre ? 150 : skin === 'coast' ? 104 : on ? 90 : 46;
+    var base = skin === 'coast' ? 40 : on ? h * 0.68 : h / 2, k = on ? 1 : 0;
     var cls = 'sweep', body = '', labels = '';
     var trace = function (d, style) { return '<path class="trace"' + (style ? ' style="' + style + '"' : '') + ' d="' + d + '"/>'; };
     if (theatre) { // three channels, as on the anaesthetist's monitor
@@ -75,36 +74,31 @@
       body = trace(d);
     } else if (skin === 'coast' || skin === 'xray') { // rolls past instead of being redrawn
       cls = 'flow';
-      body = trace(line(w + 300, base, k, skin === 'coast' ? 300 : 150, skin === 'coast' ? [[-60, 16, 7], [0, 7, 34], [18, 8, -9], [80, 24, 13]] : BEAT));
+      body = (skin === 'coast' ? '<defs><linearGradient id="sunset" gradientUnits="userSpaceOnUse" x1="0" x2="' + w + '" y1="0" y2="0" spreadMethod="reflect"><stop stop-color="#ffd9a8"/><stop offset=".5" stop-color="#ff8b6b"/><stop offset="1" stop-color="#ffd9a8"/></linearGradient></defs>' : '')
+        + trace(line(w + 300, base, k, skin === 'coast' ? 300 : 150, skin === 'coast' ? [[-60, 16, 7], [0, 7, 34], [18, 8, -9], [80, 24, 13]] : BEAT));
     } else {
       var path = line(w, base, k, skin === 'ehr' ? 150 : 240, BEAT);
-      body = (skin === 'clinic' ? '<path class="fill" d="' + path + 'L' + w + ' ' + h + 'L0 ' + h + 'Z"/>' : '') + trace(path);
+      body = (skin === 'clinic' ? '<defs><linearGradient id="wash" x1="0" x2="0" y1="0" y2="1"><stop stop-color="var(--ecg)" stop-opacity=".22"/><stop offset="1" stop-color="var(--ecg)" stop-opacity="0"/></linearGradient></defs><path class="fill" d="' + path + 'L' + w + ' ' + h + 'L0 ' + h + 'Z"/>' : '') + trace(path);
     }
     box.style.height = h + 'px';
     box.innerHTML = '<svg class="' + cls + '" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' + body + '</svg>' + labels;
   }
 
-  // ---------- panel služby na Domů: velké hodiny a tlačítko, zrcadlí tlačítko v liště ----------
-  function board() {
-    var hello = document.querySelector('#homeTodayBody .today-hello');
-    var pill = document.getElementById('dutyPill');
-    if (!hello || !pill) return;
-    var box = hello.querySelector('.skin-duty');
-    if (pill.hidden) { if (box) box.remove(); return; }
-    if (!box) {
-      box = document.createElement('div');
-      box.className = 'skin-duty';
-      box.innerHTML = '<b></b><button type="button"></button>';
-      // the pill opens the duty popover, where start and end are
-      box.lastChild.addEventListener('click', function (e) { e.stopPropagation(); window.scrollTo(0, 0); pill.click(); });
-      hello.appendChild(box);
-    }
-    var on = onDuty(), time = pill.querySelector('b');
-    var clock = on && time ? time.textContent : '0:00';
-    var label = on ? 'Moje služba' : 'Nastoupit do služby';
-    box.classList.toggle('on', on);
-    if (box.firstChild.textContent !== clock) box.firstChild.textContent = clock;
-    if (box.lastChild.textContent !== label) box.lastChild.textContent = label;
+  // ---------- horní lišta: datum a kde právě jsem ----------
+  function where() {
+    var box = document.querySelector('.topbar .where');
+    if (!box) return;
+    var active = document.querySelector('#mainNav .nav-link.active, #mainNav .nav-sublink.active');
+    var sec = active && active.closest('.sec');
+    var home = !location.hash || location.hash === '#home';
+    // the menu item names the page; some pages leave the previous tab title behind
+    var own = active && active.getAttribute('href') === location.hash && active.firstChild.textContent.trim();
+    var page = home ? 'Přehled' : own || document.title.split(' · ')[0];
+    var group = home ? 'Domů' : (sec && sec.dataset.title) || '';
+    var path = group && group !== page ? group + ' / ' + page : page;
+    var date = new Date().toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (box.firstChild.textContent !== date) box.firstChild.textContent = date;
+    if (box.lastChild.textContent !== path) box.lastChild.textContent = path;
   }
 
   // ---------- pozadí: déšť, prach, přelet vrtulníku ----------
@@ -137,7 +131,7 @@
   }
   function flyover(t) {
     if (takeoff === null) takeoff = t;
-    var k = ((t - takeoff) % (onDuty() ? 14000 : 24000)) / 8500;
+    var k = ((t - takeoff) % (onDuty() ? 9500 : 13000)) / (onDuty() ? 7000 : 8500);
     if (k > 1) return;
     var w = sky.width, h = sky.height, scale = Math.max(0.55, Math.min(1.15, w / 1500));
     var x = w + 420 - k * (w + 840), y = h * 0.78 - k * h * 0.62 + Math.sin(k * Math.PI * 2) * 40;
@@ -210,7 +204,7 @@
     if (queued) return;
     queued = true;
     // a timer, not an animation frame: frames stop in a hidden tab and the board would stay stale
-    setTimeout(function () { queued = false; board(); heart(); chart(); }, 60);
+    setTimeout(function () { queued = false; where(); heart(); chart(); }, 60);
   }
   function enter() {
     var main = document.getElementById('appMain');
@@ -235,8 +229,16 @@
     }).catch(function () {});
   }
   function picker() {
-    var host = document.querySelector('.user-menu-look');
-    if (!host) return;
+    var user = document.getElementById('userPanel');
+    if (!user) return;
+    var menu = document.createElement('div');
+    menu.className = 'skin-menu';
+    menu.innerHTML = '<button type="button" class="chip" aria-expanded="false">Motiv</button><div class="skin-pop" hidden></div>';
+    user.parentNode.insertBefore(menu, user);
+    var open = menu.firstChild, host = menu.lastChild;
+    open.addEventListener('click', function () { host.hidden = !host.hidden; open.setAttribute('aria-expanded', String(!host.hidden)); });
+    document.addEventListener('click', function (e) { if (!menu.contains(e.target)) { host.hidden = true; open.setAttribute('aria-expanded', 'false'); } });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { host.hidden = true; open.setAttribute('aria-expanded', 'false'); } });
     host.innerHTML = '<small>Vzhled intranetu</small><div class="g-look-picker skin-picker" role="group" aria-label="Vzhled intranetu"></div>'
       + '<div class="g-effects-picker" role="group" aria-label="Efekty"><small>Efekty</small><button type="button" data-effects-set="auto">Automaticky</button><button type="button" data-effects-set="full">Plné</button><button type="button" data-effects-set="lite">Úsporné</button></div>';
     var grid = host.querySelector('.skin-picker');
@@ -267,8 +269,10 @@
     picker();
     var watch = new MutationObserver(refresh);
     watch.observe(main, { childList: true, subtree: true });
-    var pill = document.getElementById('dutyPill');
-    if (pill) watch.observe(pill, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+    watch.observe(root, { attributes: true, attributeFilter: ['data-on'] });
+    watch.observe(document.querySelector('head title'), { childList: true });
+    var search = document.getElementById('searchTrigger');
+    if (search) search.insertAdjacentHTML('beforebegin', '<span class="where"><small></small><b></b></span>');
     window.addEventListener('hashchange', function () { enter(); refresh(); });
     var wait;
     window.addEventListener('resize', function () { clearTimeout(wait); wait = setTimeout(refresh, 200); });

@@ -139,6 +139,7 @@
   const topicById = new Map(topics.map((topic) => [topic.id, topic]));
   const categoryByKey = new Map(categories.map((category) => [category.key, category]));
   const state = {
+    navOpen: new Set(['my', 'field']), // menu sections that stay open
     realm: localStorage.getItem('ems-realm') || 'all',
     medWeight: null,
     bookmarks: new Set(),
@@ -800,9 +801,13 @@
     syncMaterialsNav();
     $$('.main-nav .nav-link, .category-nav .nav-link').forEach((link) => link.classList.remove('active'));
     if (type === 'home') $('[data-home].nav-link')?.classList.add('active');
-    if (type === 'special') $(`[data-special="${MY_SUBPAGES.has(key) ? 'me' : REQUEST_PAGES.has(key) ? 'requests' : key}"]`)?.classList.add('active');
+    // a page with its own menu item lights that one, otherwise the page it belongs to
+    if (type === 'special') ($(`#mainNav [data-special="${key}"]`) || $(`[data-special="${MY_SUBPAGES.has(key) ? 'me' : REQUEST_PAGES.has(key) ? 'requests' : key}"]`))?.classList.add('active');
     if (type === 'category' || type === 'topic') $(`[data-category-link="${key}"]`)?.classList.add('active');
     if (type === 'department') $(`[data-department-link="${key}"]`)?.classList.add('active');
+    // Správa: the open tab keeps its light
+    if (key === 'admin' || key === 'settings') $(`#mainNav [data-admin-link="${state.adminTab}"]`)?.classList.add('active');
+    markNavSection();
   }
 
   function closeSidebar() {
@@ -825,7 +830,9 @@
       : [];
 
     state.navMode = navMode();
-    $('#mainNav').innerHTML = `${state.isAdmin ? navModeSwitchHtml() : ''}${state.navMode === 'admin' ? adminModeNavHtml() : intranetNavHtml(selectedRealm)}`;
+    $('#mainNav').innerHTML = `${navMeHtml()}${state.navMode === 'admin' ? adminModeNavHtml() : intranetNavHtml(selectedRealm)}`;
+    $('#mainNav').onclick = toggleNavSection;
+    markNavSection();
     $('#sideFoot').hidden = state.navMode === 'admin';
     loadNavBadges();
     const bindNavGroupToggle = (idPrefix, stateKey) => {
@@ -842,7 +849,6 @@
       $(`#${idPrefix}NavChevron`)?.addEventListener('click', toggleFn);
     };
     bindNavGroupToggle('departments', 'departmentsNavOpen');
-    bindNavGroupToggle('fieldTools', 'fieldToolsNavOpen');
 
     $('#realmNav').innerHTML = selectedRealm
       ? `<a class="nav-link active" href="#library" data-realm-link="${selectedRealm.key}">
@@ -891,7 +897,6 @@
   function renderHome() {
     renderHomeToday();
     $('#disclaimerText').textContent = data.disclaimer;
-    loadDutyStrip();
     renderDailyQuestion();
     renderTopStreaks();
     renderRecent();
@@ -925,43 +930,66 @@
       if (state.activeTest) todo.push({ icon: 'clipboard', text: 'Máš rozpracovaný test', action: 'Pokračovat', href: '#mytests', urgent: true });
       const nextEvent = (calendar.upcoming || []).find((event) => event.signedUp);
       if (nextEvent) todo.push({ icon: 'calendar', text: `${nextEvent.title} · ${eventWhen(nextEvent.startsAt)}`, action: 'Kalendář', href: `#calendar/${nextEvent.id}` });
-      // "Dnes v nemocnici" + "Tento týden": who is on duty, who is away, what's coming
+      // the duty board, four numbers and two lists
       const weekAhead = Date.now() + 7 * 86400e3;
-      const onDuty = Array.isArray(duty?.live) ? duty.live.length : null;
+      const live = Array.isArray(duty?.live) ? duty.live : [];
       const absentToday = leaves?.overview ? leaves.overview.current.filter((leave) => leave.state === 'active').length : null;
       const weekEvents = (calendar.upcoming || []).filter((event) => new Date(event.startsAt).getTime() <= weekAhead);
-      const stat = (href, label, value) => `<a href="${href}"><small>${label}</small><b class="num">${value ?? '—'}</b></a>`;
-      const sideHtml = `<div class="today-side">
-          <div class="today-card today-stats-card">
-            <b>Dnes v nemocnici</b>
-            <div class="today-stats">${stat('#staff', 'Ve službě', onDuty)}${stat(state.isAdmin ? '#admin/leaves' : '#staff', 'Chybí', absentToday)}${stat('#calendar', 'Akce', weekEvents.length)}</div>
-          </div>
-          <div class="today-card today-week">
-            <div class="today-card-head"><b>Tento týden</b><a href="#calendar">Kalendář</a></div>
-            ${weekEvents.length ? `<ul>${weekEvents.slice(0, 4).map((event) => `<li><a href="#calendar/${escapeHtml(event.id)}"><span class="today-when">${escapeHtml(eventWhen(event.startsAt))}</span><span><b>${escapeHtml(event.title)}</b><small>${escapeHtml(event.departmentName || 'Celé EMS')}${event.signedUp ? ' · přihlášen/a' : ''}</small></span></a></li>`).join('')}</ul>` : '<p class="today-empty">Tento týden nejsou žádné akce.</p>'}
-          </div>
-        </div>`;
-      // faint ECG behind the greeting (drawn by glass.js)
+      const initials = (name) => String(name).replace(/^\S+-\d+\s+/, '').split(' ').map((part) => part[0] || '').slice(0, 2).join('');
+      const faces = live.slice(0, 4).map((row) => `<i>${escapeHtml(initials(row.name))}</i>`).join('') + (live.length > 4 ? `<i>+${live.length - 4}</i>` : '');
+      const coming = nextEvent || weekEvents[0];
+      const away = me.leave?.active ? `Omluvenka do ${czDay(me.leave.active.endsOn)}` : '';
+      const place = [me.profile?.positionName, me.profile?.callsign].filter(Boolean).join(' · ');
+      const hours = duty?.period ? `${Math.round(duty.period.minutes / 6) / 10} h`.replace('.', ',') : '—';
+      const stat = (href, value, label) => `<a href="${href}"><b>${value ?? '—'}</b><span>${label}</span></a>`;
+      const TITLES = { dollar: 'Finance', rankup: 'Povýšení', car: 'Vozidla', clock: 'Omluvenky', clipboard: 'Moje testy', calendar: 'Kalendář' };
+      const row = (href, tag, title, text, red) => `<li><a class="row" href="${href}"><span class="tag${red ? ' red' : ''}">${escapeHtml(tag)}</span><span><b>${escapeHtml(title)}</b><small>${escapeHtml(text)}</small></span><i>→</i></a></li>`;
+      const block = (title, aside, rows, empty) => `<section><div class="head"><h2>${title}</h2><span>${aside}</span></div>${rows.length ? `<ul>${rows.join('')}</ul>` : `<p class="today-empty">${empty}</p>`}</section>`;
+      const count = SITE_PAUSED ? 0 : todo.length;
       box.innerHTML = `
-        <div class="today-ecg" data-g-ecg></div>
-        <div class="today-hello">
-          <h1>${hello}${firstName ? `, ${escapeHtml(firstName)}` : ''}</h1>
-          <p>${[me.profile?.callsign, me.profile?.positionName, me.leave?.active ? `omluvenka do ${czDay(me.leave.active.endsOn)}` : 'k dispozici'].filter(Boolean).map(escapeHtml).join(' · ')}</p>
+        <div class="board" data-away="${escapeHtml(away)}">
+          <div class="board-row">
+            <div><p class="state"><i></i><span id="boardState"></span></p><h1>${hello}${firstName ? `, ${escapeHtml(firstName)}` : ''}</h1></div>
+            <div class="clock" id="boardClock">0:00:00</div>
+            <div class="actions"><button type="button" class="tool main" id="boardDuty" hidden></button>${away ? `<button type="button" class="tool" data-leave-end="${escapeHtml(me.leave.active.id)}">Jsem zpět</button>` : '<a class="tool" href="#leave">Nahlásit nepřítomnost</a>'}</div>
+          </div>
+          <div class="crew"><span class="who"><span class="faces">${faces}</span><b>${live.length} ve službě</b></span>${place ? `<span>Tvoje zařazení <b>${escapeHtml(place)}</b></span>` : ''}${coming ? `<span>Další akce <b>${escapeHtml(coming.title)}, ${escapeHtml(eventWhen(coming.startsAt))}</b></span>` : ''}</div>
+          <div class="ecg" aria-hidden="true"></div>
         </div>
-        <div class="today-grid">
-        <div class="today-card">
-          <b>Co na tebe čeká</b>
-          ${SITE_PAUSED ? '<p class="today-empty">Provoz je pozastavený — teď na tebe nic nečeká.</p>' : todo.length ? todo.map((item) => `<a class="today-row${item.urgent ? ' urgent' : ''}" data-kind="${item.icon}" href="${item.href}"><span class="today-icon">${icon(item.icon)}</span><span class="today-text">${escapeHtml(item.text)}</span><span class="today-action">${item.action} →</span></a>`).join('') : '<p class="today-empty">Nic nečeká — máš hotovo.</p>'}
+        <div class="today">
+          ${stat('#staff', live.length, 've službě')}${absentToday === null ? '' : stat('#admin/leaves', absentToday, 'chybí')}${stat('#calendar', weekEvents.length, 'akce tento týden')}${stat('#me', hours, 'tvoje hodiny v období')}
         </div>
-        ${sideHtml}
-        </div></div>`;
-      window.emsGlass?.drawEcg(box);
+        <div class="cols">
+          ${block('Čeká na tebe', count ? `${count} ${count === 1 ? 'věc' : count < 5 ? 'věci' : 'věcí'}` : '', SITE_PAUSED ? [] : todo.map((item) => row(item.href, item.urgent ? 'důležité' : 'nové', TITLES[item.icon] || item.action, item.text, item.urgent)), SITE_PAUSED ? 'Provoz je pozastavený — teď na tebe nic nečeká.' : 'Nic nečeká — máš hotovo.')}
+          ${block('Tento týden', '<a href="#calendar">Kalendář</a>', weekEvents.slice(0, 4).map((event) => row(`#calendar/${encodeURIComponent(event.id)}`, new Date(event.startsAt).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric' }), event.title, `${event.departmentName || 'Celé EMS'}${event.signedUp ? ' · přihlášen/a' : ''}`)), 'Tento týden nejsou žádné akce.')}
+        </div>`;
+      paintDutyBoard();
+      // "Jsem zpět" ends the leave right from the board
+      $$('[data-leave-end]', box).forEach((button) => button.onclick = async () => { await fetchLeaves(); await endLeave(button); renderHomeToday(); });
     } catch { box.innerHTML = ''; }
+  }
+
+  // the big clock and button on Domů, and the duty state the themes react to
+  function paintDutyBoard() {
+    const open = dutyCache?.member ? dutyCache.open : null;
+    document.documentElement.toggleAttribute('data-on', Boolean(open));
+    const mine = $('#meState');
+    if (mine) { mine.textContent = open ? 'Ve službě' : 'Mimo službu'; mine.closest('.me').classList.toggle('on', Boolean(open)); }
+    const board = $('#homeTodayBody .board');
+    if (!board) return;
+    board.classList.toggle('on', Boolean(open));
+    const seconds = open ? Math.max(0, Math.floor((Date.now() - Date.parse(open.startedAt)) / 1000)) : 0;
+    const two = (n) => String(n).padStart(2, '0');
+    $('#boardClock').textContent = `${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`;
+    $('#boardState').textContent = open ? 'Ve službě' : board.dataset.away || 'Mimo službu';
+    const button = $('#boardDuty');
+    button.hidden = !dutyCache?.member || (SITE_PAUSED && !open);
+    button.dataset.duty = open ? 'end' : 'start';
+    button.textContent = open ? 'Ukončit službu' : 'Nastoupit do služby';
   }
 
   // ---------- customizable dashboard (order + show/hide, per-browser via localStorage) ----------
   const HOME_SECTIONS = [
-    { key: 'duty', label: 'Omluvenka a nejbližší akce', selector: '#dutyStrip' },
     { key: 'engagement', label: 'Otázka dne a žebříček', selector: '.engagement-row' },
     { key: 'recent', label: 'Pokračovat ve čtení', selector: '#recentSection' },
     { key: 'recommended', label: 'Doporučená trasa', selector: '#recommendedPathSection' },
@@ -1039,7 +1067,6 @@
       saveDashboardPrefs(prefs);
       $('#dashboardSettingsDialog').close();
       applyDashboardLayout();
-      if (!prefs.hidden.includes('duty') && $('#dutyStrip')?.hidden) loadDutyStrip();
     };
     $('#dashboardSettingsCancel').onclick = () => $('#dashboardSettingsDialog').close();
   }
@@ -4035,7 +4062,6 @@
       await postJson('/api/leave/end', { id: leave.id });
       await fetchLeaves();
       if ($('#leaveBody')) renderLeaveBody();
-      if ($('#dutyStrip')) loadDutyStrip();
     } catch (error) {
       gAlert(error.message);
       button.disabled = false;
@@ -4270,44 +4296,6 @@
   }
 
   // ---------- přehled: omluvenka + nejbližší akce ----------
-  async function loadDutyStrip() {
-    const strip = $('#dutyStrip');
-    if (!strip) return;
-    // Hidden via "Přizpůsobit stránku" — no need to load anything.
-    if (loadDashboardPrefs().hidden.includes('duty')) return;
-    let leaves = null;
-    let calendar = null;
-    try {
-      [leaves, calendar] = await Promise.all([
-        fetchLeaves(),
-        fetch('/api/calendar', { credentials: 'same-origin', cache: 'no-store' }).then((response) => response.json()),
-      ]);
-    } catch {
-      strip.hidden = true;
-      return;
-    }
-    const upcoming = (calendar?.ok ? calendar.upcoming : []).slice(0, 3);
-    const leaveHtml = leaves.activeLeave
-      ? `<div class="duty-card away">
-          <span class="duty-label">${icon('clock')}Omluvenka</span>
-          <b>Máš omluvenku do ${escapeHtml(czDay(leaves.activeLeave.endsOn))}</b>
-          <div class="duty-actions"><button type="button" class="btn ghost small" data-leave-end="${escapeHtml(leaves.activeLeave.id)}">Jsem zpět</button><a class="text-link" href="#leave">Omluvenky →</a></div>
-        </div>`
-      : `<div class="duty-card">
-          <span class="duty-label">${icon('clock')}Docházka</span>
-          <b>${leaves.nextLeave ? `Omluvenka ${escapeHtml(leaveRangeText(leaves.nextLeave))}` : 'Jsi k dispozici'}</b>
-          <div class="duty-actions"><a class="btn ghost small" href="#leave">${leaves.nextLeave ? 'Upravit omluvenky' : 'Nahlásit nepřítomnost'}</a></div>
-        </div>`;
-    const eventsHtml = `<div class="duty-card duty-events">
-        <span class="duty-label">${icon('calendar')}Nejbližší akce</span>
-        ${upcoming.length ? `<ul>${upcoming.map((event) => `<li><a href="#calendar/${escapeHtml(event.id)}"><time>${escapeHtml(eventWhen(event.startsAt))}</time><span>${escapeHtml(event.title)}</span>${event.signedUp ? '<em>přihlášen/a</em>' : ''}</a></li>`).join('')}</ul>` : '<p>Žádné naplánované akce.</p>'}
-        <a class="text-link" href="#calendar">Kalendář →</a>
-      </div>`;
-    strip.innerHTML = leaveHtml + eventsHtml;
-    strip.hidden = false;
-    $$('[data-leave-end]', strip).forEach((button) => button.onclick = () => endLeave(button));
-  }
-
   // ---------- kalendář akcí ----------
   const CZ_MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
   const CZ_WEEKDAYS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
@@ -11771,6 +11759,7 @@
     dutyStarted = true;
     loadDuty();
     setInterval(renderDutyPill, 60000);                 // the running clock
+    setInterval(paintDutyBoard, 1000);                  // seconds on Domů
     setInterval(loadDuty, 5 * 60000);                   // the "still on duty?" question
     document.addEventListener('visibilitychange', () => { if (!document.hidden) loadDuty(); });
     document.addEventListener('click', dutyClick);
@@ -11780,6 +11769,7 @@
     renderDutyPill();
   }
   function renderDutyPill() {
+    paintDutyBoard();
     const pill = $('#dutyPill');
     if (!pill) return;
     const data = dutyCache;
@@ -12835,46 +12825,48 @@
   const ADMIN_ROUTE = /^#\/?(admin|settings)(\/|$)/;
   const navMode = () => (state.isAdmin && ADMIN_ROUTE.test(location.hash) ? 'admin' : 'intranet');
 
-  function navModeSwitchHtml() {
-    const admin = state.navMode === 'admin';
-    return `<div class="nav-mode" role="group" aria-label="Režim menu">
-      <a href="#home" aria-pressed="${!admin}">Intranet</a>
-      <a href="#admin" aria-pressed="${admin}">Správa<em class="nav-badge" data-nav-badge="admin" hidden></em></a>
-    </div>`;
+  // one collapsible section of the menu: an icon tile, a title and its pages
+  function navSection(key, iconName, title, body, badge = '') {
+    if (!body.trim()) return '';
+    const open = state.navOpen.has(key);
+    return `<div class="sec${open ? ' open' : ''}" data-sec="${key}" data-title="${title}">
+      <button type="button" class="head-btn" aria-expanded="${open}"><span class="ico">${icon(iconName)}</span><span class="sec-title">${title}${badge}</span><span class="chev" aria-hidden="true"></span></button>
+      <div class="body"><div><div class="list">${body}</div></div></div></div>`;
+  }
+  function markNavSection() {
+    $$('#mainNav .sec[data-sec]').forEach((sec) => {
+      const here = Boolean(sec.querySelector('.nav-link.active, .nav-sublink.active'));
+      sec.classList.toggle('here', here);
+      if (!here) return;
+      sec.classList.add('open');
+      sec.querySelector('.head-btn').setAttribute('aria-expanded', 'true');
+    });
+  }
+  function toggleNavSection(event) {
+    const button = event.target.closest('.sec > .head-btn');
+    if (!button || button.tagName !== 'BUTTON') return;
+    const sec = button.parentElement;
+    const open = sec.classList.toggle('open');
+    button.setAttribute('aria-expanded', String(open));
+    state.navOpen[open ? 'add' : 'delete'](sec.dataset.sec);
+  }
+  function navMeHtml() {
+    const name = state.displayName || 'Můj profil';
+    const initials = name.split(' ').map((part) => part[0] || '').slice(0, 2).join('').toUpperCase();
+    return `<a class="me" href="#me"><i>${escapeHtml(initials)}</i><span><b>${escapeHtml(name)}</b><small id="meState">${document.documentElement.hasAttribute('data-on') ? 'Ve službě' : 'Mimo službu'}</small></span><em>›</em></a>`;
   }
 
   function intranetNavHtml(selectedRealm) {
-    const link = (hash, special, iconName, label, badge = '') => `<a class="nav-link g-lit" href="#${hash}" data-special="${special}"><span>${icon(iconName)}</span>${label}${badge ? `<em class="nav-badge" data-nav-badge="${badge}" hidden></em>` : ''}</a>`;
+    const link = (hash, label, badge = '') => `<a class="nav-link" href="#${hash}" data-special="${hash}">${label}${badge ? `<em class="nav-badge" data-nav-badge="${badge}" hidden></em>` : ''}</a>`;
+    const fieldTools = selectedRealm?.key === 'field' ? link('xabcde', 'XABCDE') + link('als', 'ALS tahák') : '';
     return `
-      <a class="nav-link g-lit${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span>${icon('home')}</span>Domů</a>
-      ${myNavHtml()}
-      ${link('requests', 'requests', 'checklist', 'Žádosti', 'requests')}
-      <div class="nav-heading">V terénu</div>
-      ${link('calls', 'calls', 'bolt', 'Výjezdy z XABCDE')}
-      ${state.canMeds ? link('meds', 'meds', 'pill', 'Léky na výjezdu') : ''}
-      ${link('pricing', 'pricing', 'receipt', 'Ceník a faktura')}
-      ${link('vehicles', 'vehicles', 'car', 'Vozidla', 'vehicles')}
-      ${link('costs', 'costs', 'dollar', 'Moje náklady')}
-      ${selectedRealm?.key === 'field' ? fieldToolsNavHtml() : ''}
-      <div class="nav-heading">Zápisy</div>
-      ${link('runs', 'runs', 'clipboard', 'Zápisy výjezdů')}
-      ${link('records', 'records', 'stethoscope', 'Lékařské záznamy')}
-      ${link('patients', 'patients', 'users', 'Pacienti')}
-      ${state.canSell ? link('sales', 'sales', 'pill', 'Prodej') : ''}
-      <div class="nav-heading">Tým</div>
-      ${link('calendar', 'calendar', 'calendar', 'Kalendář')}
-      ${link('staff', 'staff', 'users', 'Zaměstnanci')}
-      ${state.myDepartments.length ? departmentsNavHtml() : ''}
-      ${link('board', 'board', 'megaphone', 'Nástěnka')}
-      ${link('rules', 'rules', 'scale', 'Interní předpisy')}
-      ${link('uniforms', 'uniforms', 'shirt', 'Oblečení')}
-      ${state.isNewsEditor ? link('newsroom', 'newsroom', 'globe', 'Aktuality na web') : ''}
-      <div class="nav-heading">Výcvik</div>
-      ${link('library', 'library', 'grid', 'Materiály')}
-      ${link('practice', 'practice', 'target', 'Procvičování')}
-      ${state.alsAccess ? link('kurz', 'kurz', 'pulse', 'Kurzy') : ''}
-      ${link('scenarios', 'scenarios', 'compass', 'Modelové situace')}
-      ${link('badges', 'badges', 'award', 'Odznaky')}`;
+      <div class="sec"><a class="head-btn nav-link${location.hash === '#home' || !location.hash ? ' active' : ''}" href="#home" data-home><span class="ico">${icon('home')}</span><span class="sec-title">Domů</span></a></div>
+      ${navSection('my', 'user', 'Moje', link('me', 'Můj profil') + link('requests', 'Žádosti', 'requests') + link('mytests', 'Moje testy') + link('costs', 'Moje náklady') + link('badges', 'Odznaky') + link('bookmarks', 'Uložené') + link('notes', 'Poznámky'))}
+      ${navSection('field', 'pulse', 'V terénu', link('calls', 'Výjezdy z XABCDE') + (state.canMeds ? link('meds', 'Léky na výjezdu') : '') + link('pricing', 'Ceník a faktura') + link('vehicles', 'Vozidla', 'vehicles') + fieldTools)}
+      ${navSection('records', 'clipboard', 'Zápisy', link('runs', 'Zápisy výjezdů') + link('records', 'Lékařské záznamy') + link('patients', 'Pacienti') + (state.canSell ? link('sales', 'Prodej') : ''))}
+      ${navSection('team', 'users', 'Tým', link('staff', 'Zaměstnanci') + link('calendar', 'Kalendář') + (state.myDepartments.length ? departmentsNavHtml() : '') + link('board', 'Nástěnka') + link('rules', 'Interní předpisy') + link('uniforms', 'Oblečení') + (state.isNewsEditor ? link('newsroom', 'Aktuality na web') : ''))}
+      ${navSection('study', 'book', 'Studium', link('library', 'Materiály') + link('practice', 'Procvičování') + (state.alsAccess ? link('kurz', 'Kurzy') : '') + link('scenarios', 'Modelové situace') + link('sources', 'Zdroje'))}
+      ${state.isAdmin ? navSection('admin', 'sliders', 'Správa', ['admin', 'admin/approvals', 'admin/staffdash'].map((hash, i) => `<a class="nav-link" href="#${hash}">${['Přehled správy', 'Ke schválení', 'Personál'][i]}</a>`).join(''), '<em class="nav-badge" data-nav-badge="admin" hidden></em>') : ''}`;
   }
 
   // Správa: the same sections as before, grouped by what they are about
@@ -12887,17 +12879,20 @@
     ['Výuka', [['admin', 'tests', 'clipboard'], ['admin', 'questions', 'help'], ['admin', 'scenarios', 'compass'], ['admin', 'reports', 'bell'], ['admin', 'stats', 'gauge']]],
     ['Nastavení', [['settings', 'provoz', 'sliders'], ['settings', 'pricing', 'receipt'], ['settings', 'notifications', 'megaphone'], ['settings', 'security', 'lock'], ['settings', 'backups', 'layers'], ['settings', 'guide', 'book']]],
   ];
+  const ADMIN_GROUP_ICONS = { 'Lidé': 'users', 'Služba': 'clock', 'Peníze': 'dollar', 'Dokumenty a web': 'globe', 'Výuka': 'book', 'Nastavení': 'sliders' };
   function adminModeNavHtml() {
     const onTab = ADMIN_ROUTE.test(location.hash) ? state.adminTab : null;
-    return ADMIN_MODE_GROUPS.map(([title, entries]) => {
-      const links = entries.map(([area, key, iconName, label]) => {
-        if (area === 'link') return `<a class="nav-link g-lit" href="#${key}"><span>${icon(iconName)}</span>${escapeHtml(label)}</a>`; // a page outside Správa (the full-screen Monitor)
+    const back = `<div class="sec"><a class="head-btn nav-link" href="#home"><span class="ico">${icon('home')}</span><span class="sec-title">Zpět na intranet</span></a></div>`;
+    return back + ADMIN_MODE_GROUPS.map(([title, entries]) => {
+      const links = entries.map(([area, key, , label]) => {
+        if (area === 'link') return `<a class="nav-link" href="#${key}">${escapeHtml(label)}</a>`; // a page outside Správa (the full-screen Monitor)
         const section = ADMIN_SECTIONS.find((item) => item.key === key && (item.area || 'admin') === area);
         if (!section || (section.superOnly && !state.isSuperAdmin)) return '';
         const badge = key === 'leaves' ? '<em class="nav-badge" data-nav-badge="leaves" hidden></em>' : key === 'approvals' ? '<em class="nav-count" data-nav-count="approvals" hidden></em>' : '';
-        return `<a class="nav-link g-lit${onTab === key ? ' active' : ''}" href="${adminSectionHref(section)}" data-admin-link="${key}"><span>${icon(iconName)}</span>${escapeHtml(section.label)}${badge}</a>`;
+        return `<a class="nav-link${onTab === key ? ' active' : ''}" href="${adminSectionHref(section)}" data-admin-link="${key}">${escapeHtml(section.label)}${badge}</a>`;
       }).join('');
-      return links ? `${title ? `<div class="nav-heading">${title}</div>` : ''}${links}` : '';
+      if (!links) return '';
+      return title ? navSection(`admin-${title}`, ADMIN_GROUP_ICONS[title] || 'folder', title, links) : navSection('admin-main', 'gauge', 'Správa', links);
     }).join('');
   }
   // the menu follows the page: switch modes and move the highlight
@@ -12905,6 +12900,7 @@
     if (navMode() !== state.navMode) { renderSidebarNavigation(); return; }
     if (state.navMode !== 'admin') return;
     $$('[data-admin-link]', $('#mainNav')).forEach((link) => link.classList.toggle('active', link.dataset.adminLink === state.adminTab));
+    markNavSection();
   }
 
 
@@ -12925,20 +12921,6 @@
     return `<a class="nav-link g-lit${onMe ? ' active' : ''}" href="#me" data-special="me"><span>${icon('user')}</span>Můj profil</a>`;
   }
 
-  function fieldToolsNavHtml() {
-    const onFieldTools = /^#\/?(xabcde|als)(\/|$)/.test(location.hash);
-    const open = onFieldTools || Boolean(state.fieldToolsNavOpen);
-    return `<div class="nav-group${open ? ' open' : ''}" id="fieldToolsNavGroup">
-      <div class="nav-group-head">
-        <a class="nav-link" href="#" id="fieldToolsNavToggle"><span>${icon('bolt')}</span>Pomůcky v terénu</a>
-        <button class="nav-chevron" type="button" id="fieldToolsNavChevron" aria-label="Rozbalit nebo sbalit pomůcky v terénu" aria-expanded="${open}">${icon('chevron')}</button>
-      </div>
-      <div class="nav-sub">
-        <a class="nav-sublink${location.hash === '#xabcde' ? ' active' : ''}" href="#xabcde" data-special="xabcde">XABCDE</a>
-        <a class="nav-sublink${location.hash === '#als' ? ' active' : ''}" href="#als" data-special="als">ALS tahák</a>
-      </div>
-    </div>`;
-  }
 
 
 

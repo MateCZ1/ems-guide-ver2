@@ -1,7 +1,7 @@
 /* Motivy intranetu (2026-12). Loaded after glass.css and only overrides it:
    to go back to the previous design, remove skins.css and skins.js from index.html.
    skins.js sets <html data-skin> and keeps data-look on the matching light/dark base. */
-@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=B612+Mono:wght@400;700&family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&family=Figtree:wght@400;500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=Outfit:wght@300;400;500;600&family=Schibsted+Grotesk:wght@400..900&family=Source+Sans+3:wght@400;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=B612+Mono:wght@400;700&family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&family=Mona+Sans:wdth,wght@75..125,300..800&family=Figtree:wght@400;500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=Outfit:wght@300;400;500;600&family=Schibsted+Grotesk:wght@400..900&family=Source+Sans+3:wght@400;600;700&display=swap');
 
 /* ============ barvy motivů ============ */
 :root[data-skin="day"][data-look] {
@@ -9,7 +9,7 @@
   --g-edge: #e6e8f2; --g-edge-low: #e6e8f2; --g-hairline: #e4e6f0; --g-hairline-strong: #c9cde0; --g-shadow: 0 1px 2px rgba(10, 16, 50, .06);
   --g-ink: #070b24; --g-ink-2: #3a4064; --g-muted: #6a7090; --g-subtle: #8d92ad; --g-accent: #1b34d6; --g-accent-2: #3a52e8; --g-accent-ink: #fff; --g-accent-soft: #e8ebfc; --g-sel: #e8ebfc; --g-sel-ink: #1b34d6;
   --g-r-xl: 22px; --g-r-lg: 22px; --g-r: 14px;
-  --g-font: "Schibsted Grotesk", system-ui, sans-serif; --g-display: "Schibsted Grotesk", system-ui, sans-serif;
+  --g-font: "Mona Sans", system-ui, sans-serif; --g-display: "Mona Sans", system-ui, sans-serif;
   --board: #070b24; --board-ink: #fff; --board-muted: #9aa3c7; --ecg: #ff453d; --ecg-off: #4a5380;
 }
 :root[data-skin="night"][data-look] {
@@ -97,68 +97,7 @@
 :root[data-skin="xray"] :is(h1, h2) { font-weight: 400; }
 :root[data-skin="night"] .special-head h1 { font-size: clamp(32px, 4vw, 44px); }
 
-/* tmavé menu u Dne a Heliportu */
-:root:is([data-skin="day"], [data-skin="heli"])[data-look] .sidebar {
-  --g-ink: #fff; --g-ink-2: #c9d0ee; --g-muted: #98a1c4; --g-subtle: #7d86a8; --g-hairline: rgba(255, 255, 255, .1); --g-hairline-strong: rgba(255, 255, 255, .22);
-  --g-sel: #fff; --g-sel-ink: #070b24; --g-hover: rgba(255, 255, 255, .09); --g-accent: #8fa2ff; --g-glass-strong: rgba(255, 255, 255, .14);
-  background-color: #070b24; color: #fff; border-color: transparent;
-}
-:root[data-skin="heli"][data-look] .sidebar { background-color: #121417; --g-sel-ink: #121417; --g-accent: #fff; --g-muted: #a2a8af; }
-:root[data-skin="heli"] .sidebar .side-foot::after { content: ""; width: 100%; height: 150px; margin-top: 8px; background: url("/assets/web/air.jpg") 28% center / cover; -webkit-mask: linear-gradient(transparent, #000 40%); mask: linear-gradient(transparent, #000 40%); }
-
-/* ============ Domů: panel služby ============ */
-:root[data-skin][data-look] #homeTodayBody { display: grid; grid-template-columns: minmax(0, 1fr); position: relative; }
-:root[data-skin][data-look] #homeTodayBody:has(.today-hello)::before { content: ""; grid-column: 1; grid-row: 1 / 3; background: var(--board); border: 1px solid var(--g-hairline); border-radius: var(--g-r-lg); transition: filter .9s, box-shadow .9s, background-color .9s; }
-:root[data-skin][data-look] #homeTodayBody .today-hello {
-  grid-column: 1; grid-row: 1; position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: end; gap: 12px 28px; padding: 24px 28px 6px;
-  --g-ink: var(--board-ink); --g-ink-2: var(--board-muted); --g-muted: var(--board-muted); color: var(--board-ink);
-}
-:root[data-skin] .today-hello > h1, :root[data-skin] .today-hello > p { margin: 0; }
-:root[data-skin] .today-hello > h1 { flex: 1 0 100%; }
-:root[data-skin] .today-hello > p { flex: 1; align-self: center; }
-.skin-duty { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-left: auto; }
-.skin-duty b { font-size: clamp(34px, 4.4vw, 54px); line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; opacity: .35; }
-.skin-duty.on b { opacity: 1; }
-.skin-duty button { min-height: 42px; padding: 0 20px; border: 0; border-radius: var(--g-pill); background: var(--board-ink); color: var(--skin-btn-ink, #070b24); font: inherit; font-weight: 650; cursor: pointer; }
-:root:is([data-skin="clinic"], [data-skin="ehr"], [data-skin^="plain"]) .skin-duty button { background: var(--g-accent); color: var(--g-accent-ink); }
-:root[data-skin="night"] .skin-duty button { --skin-btn-ink: #070b14; }
-:root[data-skin="heli"] .skin-duty button { --skin-btn-ink: #fff; }
-:root[data-skin="heli"]:has(#dutyPill.on) .skin-duty button { --skin-btn-ink: #121417; }
-:root[data-skin][data-look] .home-today .today-ecg { grid-column: 1; grid-row: 2; position: relative; inset: auto; width: auto; height: 46px; margin: 0 1px 1px; z-index: 1; overflow: hidden; -webkit-mask-image: none; mask-image: none; transition: height .5s ease; }
-:root[data-skin] .today-ecg > svg { display: block; width: 100%; height: 100%; fill: none; stroke-linejoin: round; stroke-linecap: round; }
-:root[data-skin] .today-ecg .trace { stroke: var(--ecg-off); stroke-width: 2.4; }
-:root[data-skin]:has(#dutyPill.on) .today-ecg .trace { stroke: var(--ecg); }
 @property --head { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
-:root[data-skin] .today-ecg .sweep { --m: linear-gradient(90deg, #000 var(--head), transparent var(--head)); -webkit-mask-image: var(--m); mask-image: var(--m); animation: skin-head 4.2s linear infinite; }
-@keyframes skin-head { 0% { --head: 0%; opacity: 1; } 82%, 90% { --head: 100%; opacity: 1; } 100% { --head: 100%; opacity: 0; } }
-:root[data-skin] .today-ecg .flow { animation: skin-flow 5s linear infinite; }
-@keyframes skin-flow { to { transform: translateX(-300px); } }
-.today-ecg .label { position: absolute; right: 14px; font: 600 12px/1 var(--g-font); }
-:root[data-skin="night"] .today-ecg .sweep { filter: drop-shadow(0 0 8px var(--ecg)); }
-:root[data-skin="xray"][data-look] .today-ecg .trace { stroke-width: 1.2; }
-:root[data-skin="xray"] .today-ecg svg { filter: drop-shadow(0 0 3px #bfe9f5); }
-:root[data-skin="heli"] .today-ecg .trace { stroke-width: 3; stroke-linecap: butt; }
-:root[data-skin="clinic"] .today-ecg .fill { fill: var(--ecg); fill-opacity: .1; stroke: none; }
-:root[data-skin="ehr"][data-look] .home-today .today-ecg { background: #fff6f6 linear-gradient(rgba(214, 80, 80, .28) 1px, transparent 1px) 0 0 / 10px 10px; }
-:root[data-skin="ehr"] .today-ecg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(214, 80, 80, .28) 1px, transparent 1px) 0 0 / 10px 10px; pointer-events: none; }
-:root[data-skin^="plain"] .today-ecg .trace { stroke-width: 1.2; }
-:root[data-skin^="plain"][data-look] #homeTodayBody:has(.today-hello)::before { border-width: 0 0 1px; border-radius: 0; }
-:root[data-skin^="plain"][data-look] #homeTodayBody .today-hello { padding-inline: 0; }
-:root[data-skin="coast"][data-look] #homeTodayBody .today-hello { min-height: 360px; align-content: end; }
-:root[data-skin="coast"] .today-hello h1 { font-style: italic; font-weight: 340; font-size: clamp(36px, 4.6vw, 62px); }
-:root[data-skin="clinic"][data-look] #homeTodayBody .today-hello { padding-top: 230px; }
-:root[data-skin="xray"][data-look] #homeTodayBody .today-hello { flex-direction: column; align-items: center; text-align: center; }
-:root[data-skin="xray"] .today-hello > h1, :root[data-skin="xray"] .today-hello > p { flex: none; }
-:root[data-skin="xray"] .today-hello .skin-duty { flex-direction: column; margin: 0; }
-:root[data-skin="xray"] .skin-duty b { font-size: clamp(64px, 8vw, 104px); font-weight: 300; text-shadow: 0 0 24px rgba(191, 233, 245, .55); }
-:root[data-skin="heli"][data-look] #homeTodayBody:has(.today-hello)::before { box-shadow: inset 4px 0 0 #c22a22; }
-:root[data-skin="heli"] .skin-duty b { font-family: "B612 Mono", monospace; font-weight: 700; }
-:root[data-skin="night"][data-look] #homeTodayBody:has(.today-hello)::before { border-top: 5px solid; border-image: none; border-top-color: #0a84ff; }
-
-@media (max-width: 860px) {
-  :root[data-skin] .today-hello > p { flex: 1 0 100%; }
-  .skin-duty { margin-left: 0; }
-}
 
 /* ============ nadpisy karet: pruh, který se ve službě zalije barvou ============ */
 :root[data-skin][data-look] :is(.today-card > b, .today-card-head, .dept-widget h3, .pw-card-head, .admin-group-title) { position: relative; isolation: isolate; transition: padding .45s ease; }
@@ -182,33 +121,7 @@
 :root[data-skin="ehr"]:has(#dutyPill.on) { --banner: #1e7a3c; }
 :root[data-skin^="plain"]:has(#dutyPill.on) { --banner: #12794a; }
 
-:root[data-skin="day"]:has(#dutyPill.on) { --board: linear-gradient(115deg, #070b24, #12237a 35%, #0b5c63 65%, #070b24) 0 0 / 300% 100%; }
-:root[data-skin="day"][data-look]:has(#dutyPill.on) #homeTodayBody:has(.today-hello)::before { animation: skin-tidal 14s ease-in-out infinite alternate; }
-@keyframes skin-tidal { to { background-position: 100% 0; } }
-:root[data-skin="night"][data-look]:has(#dutyPill.on) body::before { animation: skin-beacon 1.3s ease-in-out infinite; }
-:root[data-skin="night"][data-look]:has(#dutyPill.on) #homeTodayBody::before { animation: skin-siren 1.3s ease-in-out infinite; }
-@keyframes skin-beacon { 50% { opacity: .35; } }
-@keyframes skin-siren { 0%, 100% { box-shadow: -14px 0 60px -12px rgba(10, 132, 255, .85), 14px 0 60px -12px rgba(255, 59, 48, .1); border-top-color: #0a84ff; } 50% { box-shadow: -14px 0 60px -12px rgba(10, 132, 255, .1), 14px 0 60px -12px rgba(255, 59, 48, .85); border-top-color: #ff3b30; } }
-:root[data-skin="coast"][data-look]:has(#dutyPill.on) #homeTodayBody::before { filter: saturate(1.5) brightness(.95) contrast(1.08); }
-:root[data-skin="theatre"]:has(#dutyPill.on) { --board: radial-gradient(75% 110% at 50% -10%, rgba(205, 255, 240, .3), rgba(127, 216, 200, .08) 50%, transparent 75%), rgba(4, 24, 26, .86); }
-:root[data-skin="theatre"]:has(#dutyPill.on) :is(.today-card, #homeTodayBody::before) { border-color: rgba(127, 216, 200, .55); }
-:root[data-skin="xray"]:has(#dutyPill.on) { --board: radial-gradient(ellipse at 50% 40%, #fff, #c4e4ee 78%); --board-ink: #0b1317; --board-muted: #3d5b65; --ecg: #0b1317; }
-:root[data-skin="xray"]:has(#dutyPill.on) .skin-duty b { text-shadow: none; }
-:root[data-skin="xray"]:has(#dutyPill.on) .skin-duty button { --skin-btn-ink: #fff; }
-:root[data-skin="xray"][data-look]:has(#dutyPill.on) #homeTodayBody::before { box-shadow: 0 0 90px rgba(191, 233, 245, .5); }
-:root[data-skin="xray"][data-look]:has(#dutyPill.on) .today-ecg svg { filter: none; }
-:root[data-skin="heli"]:has(#dutyPill.on) { --board: #121417; --board-ink: #fff; --board-muted: #b6bcc3; --ecg: #ff453d; }
-:root[data-skin="clinic"][data-look]:has(#dutyPill.on) #homeTodayBody::before { filter: saturate(1.25); box-shadow: 0 22px 60px -20px rgba(47, 107, 94, .55); }
-:root[data-skin="clinic"][data-look]:has(#dutyPill.on) .today-stats a { background: #2f6b5e; --g-muted: #cfe6dc; color: #fff; }
-:root[data-skin="ehr"][data-look]:has(#dutyPill.on) #homeTodayBody::before { box-shadow: inset 4px 0 0 #1e7a3c; }
-:root[data-skin^="plain"]:has(#dutyPill.on) { --ecg: #22b573; }
-
 /* ============ pozadí a pohyb ============ */
-#skinSky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
-:root[data-skin="heli"] #skinSky { z-index: 5; }
-:root[data-skin="clinic"][data-look] body::after { content: ""; position: fixed; z-index: -1; inset: -40% -20%; pointer-events: none; background: repeating-linear-gradient(112deg, transparent 0 60px, rgba(120, 100, 70, .09) 90px 130px, transparent 165px 230px); animation: skin-blinds 26s ease-in-out infinite alternate; }
-@keyframes skin-blinds { to { transform: translateX(140px) rotate(3deg); } }
-
 /* the page arrives its own way in each theme; skins.js adds the class on navigation only */
 #appMain.skin-enter > :not([hidden]) { animation: skin-rise .6s ease backwards; }
 :root[data-skin="night"] #appMain.skin-enter > :not([hidden]) { animation-name: skin-flare; }
@@ -235,33 +148,116 @@
   :root:is([data-skin="clinic"], [data-skin="ehr"], [data-skin^="plain"]):not(.season-xmas)[data-look] .sidebar { top: 0; bottom: 0; left: 0; width: var(--sidebar); border-width: 0 1px 0 0; border-radius: 0; box-shadow: none; }
   :root:is([data-skin="clinic"], [data-skin="ehr"], [data-skin^="plain"]):not(.season-xmas)[data-look] .shell { margin-left: var(--sidebar); }
 }
-:root[data-skin^="plain"][data-look] :is(.sidebar .nav-link > span:first-child, .sidebar .brand img) { display: none; }
-:root[data-skin^="plain"][data-look]:has(#dutyPill.on) .shell { box-shadow: inset 0 3px 0 #22b573; }
-:root[data-skin="ehr"][data-look] .sidebar { background-color: #eef2f7; }
-:root[data-skin="ehr"][data-look] .sidebar .nav-link { min-height: 28px; padding-block: 2px; border-radius: 3px; }
-:root[data-skin="ehr"][data-look] body { font-size: 14.5px; }
-:root[data-skin="ehr"][data-look] .topbar { margin: 0; padding: 4px 12px; border-radius: 0; background: #143d66; }
-:root[data-skin="ehr"].season-xmas[data-look] .topbar { margin-top: 50px; } /* room for the Christmas lights */
-:root[data-skin="ehr"][data-look] .topbar :is(.search-trigger, .icon-btn, .duty-pill, .user-panel, .quick-btn) { height: 32px; }
-:root[data-skin="ehr"][data-look]:has(#dutyPill.on) .topbar { background: #1e5a38; }
-.skin-context, .skin-tabs { display: none; }
-:root[data-skin="ehr"] .skin-context { display: flex; flex-wrap: wrap; gap: 2px 28px; align-items: center; padding: 6px 12px; background: #fff3c4; border-bottom: 1px solid #d9c46a; color: #101c2c; font-size: 13.5px; }
-:root[data-skin="ehr"] .skin-context b { font-size: 16px; }
-:root[data-skin="ehr"]:has(#dutyPill.on) .skin-context { background: #d5f0dc; border-color: #86c79a; }
-:root[data-skin="ehr"] .skin-tabs { display: flex; gap: 2px; padding: 6px 12px 0; overflow-x: auto; border-bottom: 1px solid var(--g-hairline); }
-.skin-tabs a { padding: 3px 14px; border: 1px solid var(--g-hairline); border-bottom: 0; border-radius: 4px 4px 0 0; background: #cdd9e6; color: #101c2c; font-size: 13px; text-decoration: none; white-space: nowrap; }
-.skin-tabs a[aria-current] { background: var(--g-base); font-weight: 700; }
+/* ============ doladění nad návrhem ============ */
+:root[data-skin][data-look] .sidebar { display: flex; flex-direction: column; padding: 0 0 4px; overflow: hidden; }
+:root[data-skin][data-look] .sidebar .sidebar-search { display: none; }
+:root[data-skin][data-look] .sidebar .brand { margin: 0; padding: 20px 20px 14px; border: 0; text-decoration: none; }
+/* weaker than a theme rule, so the dark clinical header keeps its white */
+:root[data-look] .sidebar .brand { color: var(--side-ink); }
+:root[data-skin][data-look] .sidebar .brand i { flex: none; width: 36px; height: 36px; display: grid; place-items: center; font-style: normal; font-size: 20px; font-weight: 800; }
+:root[data-skin][data-look] .sidebar #mainNav { flex: 1; min-height: 0; overflow-y: auto; display: block; padding: 2px 12px 12px; scrollbar-width: thin; }
+:root[data-skin][data-look] .sidebar .me { margin: 0 0 10px; text-decoration: none; }
+:root[data-skin][data-look] .sidebar .me i { font-style: normal; }
+:root[data-skin][data-look] .sidebar .head-btn { text-decoration: none; min-height: 0; }
+:root[data-skin][data-look] .sidebar .head-btn .sec-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+:root[data-skin][data-look] .sidebar .head-btn > .ico { flex: none; box-shadow: none; }
+:root[data-skin][data-look] .sidebar a.head-btn { display: flex; align-items: center; justify-content: flex-start; white-space: nowrap; }
+:root[data-skin][data-look] .sidebar a.head-btn.active { background: var(--side-hi); color: var(--side-ink); }
+:root[data-skin][data-look] .sidebar a.head-btn.active > .ico { background: var(--primary); color: var(--on); }
+:root:is([data-skin="day"], [data-skin="heli"])[data-look] .sidebar a.head-btn.active > .ico { background: var(--side-here, #1b34d6); color: #fff; }
+:root[data-skin="heli"][data-look] .sidebar { --side-here: #c22a22; }
+:root[data-skin][data-look] .sidebar .list .nav-link { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0; padding: 6px 12px; margin: 1px 0; border-radius: var(--rs); background: none; box-shadow: none; font-size: 14.5px; font-weight: 500; text-decoration: none; color: var(--side-muted); }
+:root[data-skin][data-look] .sidebar .list .nav-link:hover { color: var(--side-ink); transform: translateX(3px); }
+:root[data-skin][data-look] .sidebar .list .nav-link.active { background: var(--active-bg); color: var(--active-ink); font-weight: 650; }
+:root[data-skin][data-look] .sidebar .list .nav-link > span:first-child:not(.sec-title) { display: none; }
+:root[data-skin][data-look] .sidebar .list .nav-group-head { display: flex; align-items: center; }
+:root[data-skin][data-look] .sidebar .list .nav-group-head .nav-link { flex: 1; }
+/* a closed section still shows that something in it waits */
+:root[data-skin] .sidebar .sec:not(.open):has(.list .nav-badge:not([hidden]), .list .nav-count:not([hidden])) > .head-btn .sec-title::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #ff453d; }
+:root[data-skin][data-look] .sidebar .side-foot { margin: 0; padding: 12px 20px 8px; }
+:root[data-skin][data-look] .sidebar .side-foot a { color: var(--side-muted); }
 
-/* ============ výběr motivu v menu avataru ============ */
-:root[data-skin][data-look] .user-menu { max-height: min(78vh, 640px); overflow-y: auto; }
-.skin-picker .skin-swatch { flex: none; width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .4); }
+/* oblasti materiálů a menu oddělení návrh neměl — berou barvy menu */
+:root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) { --g-ink: var(--side-ink); --g-muted: var(--side-muted); --g-accent-ink: var(--side-ink); }
+:root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) .nav-link { color: var(--side-ink); }
+:root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) .nav-link.active { background: var(--active-bg); color: var(--active-ink); }
+:root[data-skin][data-look] .sidebar #deptSide .dept-mode-switch a { color: var(--side-ink); }
+:root[data-skin][data-look] .sidebar #deptSide .dept-mode-switch a[aria-pressed="true"] { background: var(--active-bg); color: var(--active-ink); }
+:root[data-skin][data-look] .sidebar #deptSide select { background: var(--side-hi); color: var(--side-ink); }
+:root[data-skin][data-look] .sidebar #deptSide select option { background: var(--g-solid); color: initial; }
+
+/* dnešek v kalendáři: číslo musí být na barvě motivu vidět */
+:root[data-skin][data-look] .cal-cell.today .cal-daynum { background: var(--g-accent); color: var(--g-accent-ink); }
+
+/* horní lišta: datum a místo, hledání, pak tlačítka */
+:root[data-skin][data-look] .topbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 64px; padding-block: 8px; padding-inline: 18px; }
+:root[data-skin][data-look] .topbar > * { flex: none; white-space: nowrap; }
+:root[data-skin][data-look] .topbar #menuBtn { order: -4; }
+/* !important: glass.css forces the red gradient back in lite mode */
+:root[data-skin][data-look] .topbar .sos-btn { background: transparent !important; border: 1px solid var(--red); color: var(--red); box-shadow: none; }
+:root[data-skin][data-look] .topbar .sos-btn:hover { background: var(--red) !important; color: #fff; }
+:root[data-skin="ehr"][data-look] .topbar .sos-btn { background: var(--red) !important; color: #fff; }
+@media (max-width: 1250px) { :root[data-skin][data-look] .topbar .where, :root[data-skin][data-look] .topbar .sos-btn span { display: none; } }
+@media (max-width: 1100px) { :root[data-skin][data-look] .topbar .quick-btn { font-size: 0; gap: 0; padding: 0 12px; } }
+:root[data-skin][data-look] .topbar .where { order: -3; }
+:root[data-skin][data-look] .topbar .search-trigger { display: flex; order: -2; flex: 0 1 340px; min-width: 42px; max-width: 340px; overflow: hidden; border: 1px solid var(--line); }
+:root[data-skin][data-look] .topbar .quick-btn { order: -1; margin-left: auto; }
+:root[data-skin][data-look] .topbar .skin-menu { position: relative; }
+:root[data-skin][data-look] .topbar .chip { border: 1px solid var(--line); background: none; color: var(--g-ink); padding: 8px 15px; font: 550 14px/1.2 var(--g-font); cursor: pointer; }
+:root[data-skin][data-look] .topbar .chip:hover { border-color: var(--g-ink); }
+:root[data-skin="ehr"][data-look] .topbar .chip { background: #fff; }
+:root[data-skin][data-look] .topbar .user-copy, :root[data-skin][data-look] .topbar .user-caret { display: none; }
+:root[data-skin][data-look] .topbar .user-panel { padding: 3px; }
+.skin-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 340px; max-height: min(74vh, 620px); overflow-y: auto; padding: 12px; border: 1px solid var(--g-hairline); border-radius: var(--g-r-lg); background: var(--g-solid); box-shadow: 0 24px 60px rgba(0, 0, 0, .28); }
+.skin-pop[hidden] { display: none; }
+.skin-pop small { display: block; margin: 4px 0 8px; color: var(--g-muted); font-size: 12px; font-weight: 600; }
+.skin-pop .skin-swatch { flex: none; width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .4); }
+:root[data-skin="ehr"][data-look] .topbar :is(.where small) { color: #b9cde3; }
+
+/* telefon: jedna řada — služba se smrskne, Motiv je jen kolečko */
+@media (max-width: 700px) {
+  :root[data-skin][data-look] .topbar { gap: 4px; padding-inline: 8px; }
+  :root[data-skin][data-look] .topbar .search-trigger { flex: none; width: 40px; }
+  :root[data-skin][data-look] .topbar .duty-wrap { flex: 1 1 0; min-width: 0; }
+  :root[data-skin][data-look] .topbar .duty-pill { max-width: 100%; overflow: hidden; }
+  /* ve službě stačí čas, mimo službu jedno slovo */
+  :root[data-skin][data-look] .topbar .duty-pill:not(.check) > span { display: none !important; }
+  :root[data-skin][data-look] .topbar .duty-pill:not(.on)::after { content: "Služba"; }
+  :root[data-skin][data-look] .topbar .skin-menu { position: static; }
+  :root[data-skin][data-look] .topbar .skin-menu .chip { width: 38px; height: 38px; padding: 0; font-size: 0; }
+  :root[data-skin][data-look] .topbar .skin-menu .chip::before { content: "◐"; font-size: 18px; }
+  .skin-pop { top: calc(100% + 8px); right: 0; width: min(340px, calc(100vw - 20px)); }
+}
+
+/* vánoční světýlka nahoře: season.js je slabší než pravidla návrhu */
+:root.season-xmas[data-skin][data-look] .topbar { margin-top: 50px; top: 50px; }
+:root.season-xmas[data-skin][data-look] .sidebar { top: 50px; }
+@media (max-width: 640px) { :root.season-xmas[data-skin][data-look] .topbar { margin-top: 42px; top: 42px; } }
+
+/* Domů: co návrh neměl */
+/* člen nevidí, kdo chybí: tři čísla bez díry (na telefonu zůstávají dva sloupce) */
+@media (min-width: 701px) { :root[data-skin][data-look] #homeTodayBody .today:has(> a:nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+:root[data-skin][data-look] #homeTodayBody { display: block; }
+:root[data-skin][data-look] #homeTodayBody:has(.board)::before { display: none; }
+:root[data-skin][data-look] .home-today { margin-top: 0; padding-top: 0; }
+:root[data-skin][data-look] #homeTodayBody .board h1 { margin: 0; color: inherit; }
+:root[data-skin][data-look] #homeTodayBody .board .state { margin: 0 0 8px; }
+:root[data-skin][data-look] #homeTodayBody .board .tool { text-decoration: none; cursor: pointer; background: none; border-width: 1px; border-style: solid; font: 550 14.5px/1.2 var(--g-font); }
+:root[data-skin][data-look] #homeTodayBody .board .tool.main { background: var(--board-ink); border-color: var(--board-ink); color: var(--board); font-weight: 650; }
+:root[data-skin="coast"][data-look] #homeTodayBody .board .tool.main { background: #fff; color: #1d2433; }
+:root:is([data-skin="clinic"]) #homeTodayBody .board .tool.main { background: var(--primary); border-color: var(--primary); color: #fff; }
+:root:is([data-skin="day"], [data-skin="night"], [data-skin="theatre"])[data-look] #homeTodayBody .board .tool.main { background: #fff; border-color: #fff; color: #070b24; }
+:root[data-skin][data-look] #homeTodayBody .today a, :root[data-skin][data-look] #homeTodayBody .row { text-decoration: none; color: inherit; }
+:root[data-skin][data-look] #homeTodayBody .cols h2 { margin: 0; }
+:root[data-skin][data-look] #homeTodayBody .head a { color: inherit; }
+:root[data-skin][data-look] #homeTodayBody .today-empty { margin: 14px 0; color: var(--muted); }
 
 /* ============ úsporný režim a omezený pohyb ============ */
 :root.g-lite[data-skin] #skinSky, :root.g-lite[data-skin] body::after { display: none; }
-:root.g-lite[data-skin] body::before, :root.g-lite[data-skin] #homeTodayBody::before, :root.g-lite[data-skin] .today-ecg * { animation: none !important; }
-:root.g-lite[data-skin] .today-ecg .sweep { -webkit-mask-image: none; mask-image: none; }
+:root.g-lite[data-skin] body::before, :root.g-lite[data-skin] #homeTodayBody .board, :root.g-lite[data-skin] #homeTodayBody .board::before, :root.g-lite[data-skin] #homeTodayBody .ecg * { animation: none !important; }
+:root.g-lite[data-skin] #homeTodayBody .ecg .sweep { -webkit-mask-image: none; mask-image: none; }
 @media (prefers-reduced-motion: reduce) {
   #skinSky { display: none; }
-  :root[data-skin] body::before, :root[data-skin] body::after, :root[data-skin] #homeTodayBody::before, :root[data-skin] .today-ecg *, :root[data-skin] #appMain.skin-enter > * { animation: none !important; transition: none !important; }
-  :root[data-skin] .today-ecg .sweep { -webkit-mask-image: none; mask-image: none; }
+  :root[data-skin] body::before, :root[data-skin] body::after, :root[data-skin] #homeTodayBody .ecg *, :root[data-skin] #appMain.skin-enter > * { animation: none !important; transition: none !important; }
+  :root[data-skin] #homeTodayBody .ecg .sweep { -webkit-mask-image: none; mask-image: none; }
 }

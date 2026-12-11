@@ -171,7 +171,22 @@ export function createPublicSite(h) {
     ['/kariera', 'Kariéra'],
     ['/kontakt', 'Kontakt'],
   ];
-  function page(env, settings, { title, path, body, description, head = '' }) {
+  // photo in the header of a section page; a department passes its own
+  const PAGE_SHOTS = { '/aktuality': 'air', '/vedeni': 'sal-tym', '/cenik': 'anestezie', '/kariera': 'kariera', '/kontakt': 'sanitka', '/stiznosti': 'psychologie' };
+  const withShot = (body, shot) => (shot ? body.replace('<section class="ph-pagehead"><div class="ph-wrap">', `<section class="ph-pagehead has-shot"><div class="ph-wrap"><figure class="ph-pagehead-shot"><img src="/assets/web/${shot}.jpg?v=2" alt=""></figure>`) : body);
+  // opening animation of the home page (intro.js switches it on once a visit)
+  // heartbeat as on a monitor: P, QRS and T waves as bell curves [offset from R, width, height], three beats
+  const ECG_WAVES = [[-92, 15, 17], [-19, 5, -13], [0, 6.5, 128], [19, 6, -40], [112, 28, 36]];
+  const ECG_PATH = Array.from({ length: 481 }, (_, i) => {
+    const x = i * 3;
+    const y = [240, 720, 1200].reduce((sum, beat) => ECG_WAVES.reduce((v, [at, width, height]) => v - height * Math.exp(-(((x - beat - at) / width) ** 2) / 2), sum), 168);
+    return `${i ? 'L' : 'M'}${x} ${Math.round(y * 10) / 10}`;
+  }).join('');
+  const INTRO = `<div class="ph-curtain" aria-hidden="true"><i></i><div class="ph-curtain-face">
+<div class="ph-ecg"><svg viewBox="0 0 1440 240" preserveAspectRatio="xMidYMid slice" fill="none"><path id="ph-ecg" d="${ECG_PATH}"/></svg><div><svg viewBox="0 0 1440 240" preserveAspectRatio="xMidYMid slice" fill="none"><use href="#ph-ecg"/></svg></div></div>
+<div class="ph-wrap"><p><img src="/assets/server-icon.png" alt="" width="34" height="34">Medical Center · Los Santos</p><b><span class="ph-w"><span style="--i:0">Pillbox</span></span> <span class="ph-w"><span style="--i:1">Hill</span></span></b></div></div></div>`;
+
+  function page(env, settings, { title, path, body, description, head = '', shot }) {
     ASSET_VERSION ||= Date.now().toString(36);
     const fullTitle = title ? `${title} | ${SITE_NAME}` : `${SITE_NAME} — nemocnice a záchranná služba Los Santos`;
     const active = (href) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
@@ -188,17 +203,17 @@ export function createPublicSite(h) {
 <title>${esc(fullTitle)}</title>
 <meta name="description" content="${esc(description || plain(settings.hero_text, 155))}">
 <link rel="icon" type="image/png" href="/assets/server-icon.png">
-<script src="/look.js?v=${ASSET_VERSION}"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,300..800&display=swap">
 <link rel="stylesheet" href="/public.css?v=${ASSET_VERSION}">
-<link rel="stylesheet" href="/glass.css?v=${ASSET_VERSION}">
+<link rel="stylesheet" href="/public-clean.css?v=${ASSET_VERSION}">
 <script src="/public.js?v=${ASSET_VERSION}" defer></script>
-<script src="/glass.js?v=${ASSET_VERSION}" defer></script>
+${path === '/' ? `<script src="/intro.js?v=${ASSET_VERSION}"></script>` : ''}
 ${xmas ? `<script src="/season.js?v=${ASSET_VERSION}" defer></script>` : ''}
 ${turnstileOn(env) ? '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' : ''}
 ${head}</head><body class="ph-site">
 <a class="ph-skip" href="#obsah">Přeskočit na obsah</a>
+${path === '/' ? INTRO : ''}
 ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-dot" aria-hidden="true"></span><span><b>Ohrožení života?</b> Volejte <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><span class="ph-hide-sm"> — urgentní příjem je otevřený nonstop</span></span></div></div>
 <header class="ph-header"><div class="ph-wrap ph-header-bar">
   <a class="ph-brand" href="/"><img src="/assets/server-icon.png" alt="" width="40" height="40"><span><b>Pillbox Hill</b><small>Medical Center</small></span></a>
@@ -210,9 +225,9 @@ ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-
     return `<div class="ph-dd${open ? ' is-current' : ''}"><button type="button" class="ph-dd-btn" aria-expanded="false" aria-controls="ph-dd-${index}">${entry.label}<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="ph-dd-menu" id="ph-dd-${index}">${entry.items.map(link).join('')}</div></div>`;
   }).join('')}<span class="ph-nav-actions"><a class="ph-staff-quiet" href="/intranet">Intranet</a><a class="ph-status-btn" href="/ucet"${active('/ucet') || active('/stav') ? ' aria-current="page"' : ''}>${ID_ICON}Můj účet</a></span></nav>
 </div></header>
-<main id="obsah">${body}</main>
+<main id="obsah">${withShot(body, shot ?? PAGE_SHOTS[path])}</main>
 <footer class="ph-footer"><div class="ph-wrap ph-foot-cta">
-  <div><p class="ph-eyebrow">Jsme tu pro vás</p><h2>Potřebujete pomoc nebo informace?</h2></div>
+  <div><h2>Potřebujete pomoc nebo informace?</h2></div>
   <div class="ph-actions"><a class="ph-btn light" href="/kontakt">Kontaktujte nás</a><a class="ph-btn ghost light" href="tel:${esc(settings.emergency)}">Tísňová linka ${esc(settings.emergency)}</a></div>
 </div><div class="ph-wrap ph-foot-grid">
   <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="44" height="44"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
@@ -220,7 +235,7 @@ ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
   <div><h3>Pro veřejnost</h3><p>${featured.map((f) => `<a href="${esc(f.href)}">${esc(f.title)}</a><br>`).join('')}<a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/ucet">Můj účet</a></p></div>
 </div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div>
-<div class="ph-wrap ph-look"><span>Vzhled webu</span><div class="g-look-picker" role="group" aria-label="Vzhled webu"><button type="button" data-look-set="a"><span class="g-look-swatch a"></span>Světlé sklo</button><button type="button" data-look-set="b"><span class="g-look-swatch b"></span>Tmavé sklo</button><button type="button" data-look-set="c"><span class="g-look-swatch c"></span>Noční výjezd</button><button type="button" data-look-set="auto"><span class="g-look-swatch auto"></span>Podle systému</button></div><div class="g-effects-picker" role="group" aria-label="Efekty"><small>Efekty</small><button type="button" data-effects-set="auto">Automaticky</button><button type="button" data-effects-set="full">Plné</button><button type="button" data-effects-set="lite">Úsporné</button></div></div></footer>
+</footer>
 </body></html>`;
     return html;
   }
@@ -345,6 +360,7 @@ ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-
   const deptMark = (d) => (d.logoUrl ? `<span class="ph-dept-ico has-logo"><img src="${esc(d.logoUrl)}" alt="" width="52" height="52" loading="lazy"></span>` : `<span class="ph-dept-ico">${deptIcon(d.name)}</span>`);
   const chiefLine = (d) => `<div class="ph-dept-chief${d.chiefPhoto ? ' has-photo' : ''}">${d.chiefPhoto ? `<img class="ph-chief-photo" src="${esc(d.chiefPhoto)}" alt="" width="64" height="64" loading="lazy">` : ''}<p><span>Vedoucí oddělení</span>${esc(d.chiefTitled || d.chief)}</p></div>`;
   const deptCard = (d, full = false) => `<article class="ph-card ph-dept">
+    ${full && deptPhoto(`${d.name} ${d.nameEn || ''}`) ? `<img class="ph-dept-shot" src="/assets/web/${deptPhoto(`${d.name} ${d.nameEn || ''}`)}.jpg?v=2" alt="" loading="lazy">` : ''}
     ${deptMark(d)}
     <h3><a class="ph-dept-link" href="/oddeleni/${esc(d.id)}">${esc(d.name)}</a>${d.nameEn ? `<small class="ph-dept-en">${esc(d.nameEn)}</small>` : ''}</h3>
     ${d.summary || d.description ? `<p>${esc(d.summary || plain(d.description, 150))}</p>` : '<p class="ph-muted">Popis oddělení připravujeme.</p>'}
@@ -352,16 +368,18 @@ ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-
     ${!full ? `<p class="ph-dept-meta"><span>${d.members ? `${d.members} ${d.members === 1 ? 'člen týmu' : d.members < 5 ? 'členové týmu' : 'členů týmu'}` : ''}</span><span class="ph-dept-more" aria-hidden="true">Více →</span></p>` : ''}
     ${full && d.forms ? `<p class="ph-dept-forms"><a class="ph-btn small" href="/oddeleni/${esc(d.id)}#zadosti">Podat žádost online</a></p>` : ''}
   </article>`;
-  // home page: a slowly moving strip of department tiles (sign + name); it loops,
-  // so the set is repeated until it is wide enough, then once more for the seam
-  const deptTile = (d, copy) => `<a class="ph-dept-tile" href="/oddeleni/${esc(d.id)}"${copy ? ' tabindex="-1" aria-hidden="true"' : ''}>${deptMark(d)}<span><b>${esc(d.name)}</b>${d.nameEn ? `<small>${esc(d.nameEn)}</small>` : ''}</span></a>`;
-  const deptStrip = (list) => {
-    const base = [];
-    while (base.length < Math.max(8, list.length)) base.push(...list);
-    const once = base.map((d, i) => deptTile(d, i >= list.length)).join('');
-    const again = base.map((d) => deptTile(d, true)).join('');
-    return `<div class="ph-dept-strip" style="--strip-duration: ${base.length * 5}s"><div class="ph-dept-track">${once}${again}</div></div>`;
-  };
+  // home page: department names as a large index, a picture beside it follows the pointer
+  const DEPT_PHOTOS = [[/air|heli|letec/, 'air'], [/surg|chirurg/, 'surgery'], [/coron|koroner|examiner|pitev/, 'coroner'], [/anest|resus|urgent/, 'anestezie'],
+    [/neuro/, 'neurologie'], [/psych/, 'psychologie'], [/veter/, 'veterina'], [/paramed|ambulance|záchran/, 'sanitka']];
+  const deptPhoto = (name) => DEPT_PHOTOS.find(([match]) => match.test(name.toLowerCase()))?.[1] || '';
+  const deptIndex = (list) => `<div class="ph-index">
+    <ul class="ph-index-list">${list.map((d, i) => `<li><a href="/oddeleni/${esc(d.id)}" data-stage="${i}">${deptMark(d)}<span><b>${esc(d.name)}</b>${d.nameEn ? `<small>${esc(d.nameEn)}</small>` : ''}</span><i aria-hidden="true">→</i></a></li>`).join('')}</ul>
+    <div class="ph-stage" aria-hidden="true">${list.map((d, i) => {
+    const photo = deptPhoto(`${d.name} ${d.nameEn || ''}`);
+    const inner = photo ? `<img src="/assets/web/${photo}.jpg?v=2" alt="" loading="lazy">` : `<span class="ph-stage-mark">${d.logoUrl ? `<img src="${esc(d.logoUrl)}" alt="" loading="lazy">` : deptIcon(d.name)}</span>`;
+    return `<figure class="${photo ? 'has-photo' : 'has-mark'}${i ? '' : ' is-on'}" data-stage-item="${i}">${inner}</figure>`;
+  }).join('')}</div>
+  </div>`;
   const person = (l) => `<article class="ph-card ph-person">
     <div class="ph-avatar">${l.photoUrl ? `<img src="${esc(l.photoUrl)}" alt="" loading="lazy">` : `<span>${esc(initials(l.name))}</span>`}</div>
     <h3>${esc(l.name)}</h3><p class="ph-role">${esc(l.title)}</p>
@@ -393,17 +411,24 @@ ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-
     return { runs: Number(runs?.n) || 0, treated: Number(treated?.n) || 0, onDuty: Number(onDuty?.n) || 0, response: minutes.length >= 10 ? median : null };
   }
   const STAT_MIN = 10;
-  function statsStrip(live, staff, departments) {
-    const tiles = [
-      '<div><b>24/7</b><span>urgentní příjem a výjezdy</span></div>',
-      live.runs >= STAT_MIN ? `<div><b>${live.runs}</b><span>výjezdů za posledních 30 dní</span></div>` : '',
-      live.treated >= STAT_MIN ? `<div><b>${live.treated}</b><span>ošetřených pacientů za 30 dní</span></div>` : '',
-      live.response !== null ? `<div><b>${Math.max(1, live.response)} min</b><span>obvyklá doba dojezdu</span></div>` : '',
-      `<div><b>${staff}</b><span>lidí v týmu SAMS${live.onDuty ? `</span><span class="ph-live"><i aria-hidden="true"></i>${live.onDuty} ${live.onDuty === 1 ? 'je' : 'jsou'} právě ve službě` : ''}</span></div>`,
-    ].filter(Boolean);
-    // with few live numbers, the departments keep the strip full
-    if (tiles.length < 4) tiles.push(`<div><b>${departments}</b><span>specializovaných oddělení</span></div>`);
-    return `<div class="ph-stats" style="--n: ${tiles.length}">${tiles.join('')}</div>`;
+  const count = (n) => `<b data-count="${n}">${n}</b>`;
+  function numbersLine(live, staff, departments) {
+    const month = [
+      live.runs >= STAT_MIN ? `vyjeli k ${count(live.runs)} případům` : '',
+      live.treated >= STAT_MIN ? `ošetřili ${count(live.treated)} pacientů` : '',
+    ].filter(Boolean).join(' a ');
+    const team = staff ? `V týmu SAMS ${staff === 1 ? 'je' : staff < 5 ? 'jsou' : 'nás je'} ${count(staff)}${departments ? `, oddělení máme ${count(departments)}` : ''}.` : '';
+    const notes = [
+      live.response !== null ? `Obvyklá doba dojezdu je ${Math.max(1, live.response)} min.` : '',
+      live.onDuty ? `<span class="ph-live"><i aria-hidden="true"></i>${live.onDuty} ${live.onDuty === 1 ? 'je' : 'jsou'} právě ve službě</span>` : '',
+    ].filter(Boolean).join(' ');
+    if (!month && !team) return '';
+    return `<section class="ph-numbers"><div class="ph-wrap"><p>${month ? `Za posledních 30 dní jsme ${month}. ` : ''}${team}</p>${notes ? `<p class="ph-numbers-note">${notes}</p>` : ''}</div></section>`;
+  }
+  // headline words slide up one after another; one-letter prepositions stay with the next word
+  function riseWords(text, start) {
+    const words = String(text).trim().replace(/(^|\s)([ksvzouaiKSVZOUAI])\s+/g, '$1$2\u00a0').split(/[ \t\n]+/);
+    return words.map((word, i) => `<span class="ph-w"><span style="--i:${start + i}">${esc(word)}</span></span>`).join(' ');
   }
 
   // ---------- pages ----------
@@ -417,44 +442,52 @@ ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-
       liveStats(env, monthAgo),
     ]);
     const visible = departments.filter((d) => d.visible);
-    const ecg = '<div class="ph-ecg-glass" data-g-ecg></div>';
+    // the first sentence in ink, the rest in the signal blue
+    const [, first = settings.hero_title, rest = ''] = /^(.+?[.!?])\s+(.+)$/.exec(settings.hero_title.trim()) || [];
+    const heroPhoto = settings.hero_key ? media(settings.hero_key) : '/assets/web/sanitka.jpg?v=2';
     const body = `
-<section class="ph-hero-wrap"><div class="ph-hero${settings.hero_key ? ' has-photo' : ''}"${settings.hero_key ? ` style="--hero: url('${media(settings.hero_key)}')"` : ''}>
-  ${ecg}
-  <div class="ph-hero-inner">
-    <div class="ph-hero-copy">
-      <p class="ph-chip"><span></span>Nemocnice a záchranná služba Los Santos</p>
-      <h1>${esc(settings.hero_title)}</h1>
-      <p class="ph-lead">${esc(settings.hero_text)}</p>
-      <div class="ph-actions"><a class="ph-btn" href="/kariera">Volná místa <span aria-hidden="true">→</span></a><a class="ph-btn ghost light" href="/kontakt">Kontaktujte nás</a></div>
+<section class="ph-hero-wrap"><div class="ph-hero">
+  <div class="ph-wrap">
+    <h1>${riseWords(first, 0)}${rest ? ` <em>${riseWords(rest, first.split(/\s+/).length)}</em>` : ''}</h1>
+    <div class="ph-hero-foot">
+      <div class="ph-hero-copy">
+        <p class="ph-lead">${esc(settings.hero_text)}</p>
+        <div class="ph-actions"><a class="ph-btn" href="/kariera">Volná místa <span aria-hidden="true">→</span></a><a class="ph-text-link" href="/kontakt">Kontaktujte nás</a></div>
+      </div>
+      <aside class="ph-er" aria-label="Urgentní příjem">
+        <h2><span class="ph-er-dot" aria-hidden="true"></span>Urgentní příjem — otevřeno nonstop</h2>
+        <a class="ph-er-call" href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a>
+        <p class="ph-er-addr">${nl2br(settings.address)}</p>
+        ${settings.featuredForms.length ? `<div class="ph-er-forms"><p>Online žádosti</p>${settings.featuredForms.map((f) => `<a href="${esc(f.href)}"><span><b>${esc(f.title)}</b><small>${esc(f.department)}</small></span><i aria-hidden="true">→</i></a>`).join('')}</div>` : ''}
+      </aside>
     </div>
-    <aside class="ph-er-card" aria-label="Urgentní příjem">
-      <div class="ph-er-top"><span class="ph-er-badge">Otevřeno nonstop</span><span class="ph-er-pulse" aria-hidden="true"></span></div>
-      <h2>Urgentní příjem</h2>
-      <p>Při ohrožení života nečekejte a volejte tísňovou linku.</p>
-      <a class="ph-er-call" href="tel:${esc(settings.emergency)}"><small>Volejte</small>${esc(settings.emergency)}</a>
-      <p class="ph-er-addr">${nl2br(settings.address)}</p>
-      ${settings.featuredForms.length ? `<div class="ph-er-forms"><p>Online žádosti</p>${settings.featuredForms.map((f) => `<a href="${esc(f.href)}"><span><b>${esc(f.title)}</b><small>${esc(f.department)}</small></span><i aria-hidden="true">→</i></a>`).join('')}</div>` : ''}
-    </aside>
   </div>
-</div>
-<div class="ph-wrap">${statsStrip(live, Number(staff) || 0, visible.length)}</div></section>
+  <div class="ph-wrap ph-film">
+    <div class="ph-shot a"><img src="${heroPhoto}" alt="Sanitní vůz v Kalifornii" fetchpriority="high"></div>
+    <div class="ph-shot b"><img src="/assets/web/sal-tym.jpg" alt="Chirurgický tým při operaci"></div>
+    <div class="ph-shot c"><img src="/assets/web/air.jpg?v=2" alt="Záchranářský vrtulník v hangáru"></div>
+  </div>
+</div></section>
+${numbersLine(live, Number(staff) || 0, visible.length)}
 ${news.length ? `<section class="ph-section"><div class="ph-wrap">
-  <div class="ph-section-head"><div><p class="ph-eyebrow">Aktuality</p><h2>Co je u nás nového</h2></div><a class="ph-link" href="/aktuality">Všechny aktuality <span aria-hidden="true">→</span></a></div>
-  <div class="ph-grid ph-news-grid">${news.map(newsCard).join('')}</div>
+  <div class="ph-section-head"><h2>Co je u nás nového</h2><a class="ph-link" href="/aktuality">Všechny aktuality <span aria-hidden="true">→</span></a></div>
+  <div class="ph-grid ph-news-grid ph-news-home">${news.map(newsCard).join('')}</div>
 </div></section>` : ''}
 <section class="ph-section ph-soft"><div class="ph-wrap">
-  <div class="ph-section-head"><div><p class="ph-eyebrow">Naše péče</p><h2>Oddělení</h2><p class="ph-intro">${esc(settings.about)}</p></div><a class="ph-link" href="/oddeleni">Všechna oddělení <span aria-hidden="true">→</span></a></div>
-  ${visible.length ? deptStrip(visible) : '<p class="ph-muted">Oddělení připravujeme.</p>'}
+  <div class="ph-section-head"><div><h2>Oddělení</h2><p class="ph-intro">${esc(settings.about)}</p></div><a class="ph-link" href="/oddeleni">Všechna oddělení <span aria-hidden="true">→</span></a></div>
+  ${visible.length ? deptIndex(visible) : '<p class="ph-muted">Oddělení připravujeme.</p>'}
 </div></section>
-<section class="ph-section"><div class="ph-wrap">
-  <div class="ph-join">
-    <div class="ph-join-copy"><p class="ph-eyebrow">Kariéra</p><h2>Přidejte se k našemu týmu</h2><p>${esc(settings.careers_text)}</p><a class="ph-btn" href="/kariera">Podat přihlášku <span aria-hidden="true">→</span></a></div>
-    <div class="ph-cta-cards">
-      <a class="ph-mini" href="/stiznosti"><b>Stížnosti a pochvaly</b><span>Dejte nám vědět, jak jsme se o vás postarali.</span><i aria-hidden="true">→</i></a>
-      <a class="ph-mini" href="/vedeni"><b>Vedení nemocnice</b><span>Kdo nemocnici řídí a jak ho kontaktovat.</span><i aria-hidden="true">→</i></a>
-      <a class="ph-mini" href="/kontakt"><b>Návštěvní hodiny</b><span>${esc(String(settings.visiting_hours).split('\n')[0])}</span><i aria-hidden="true">→</i></a>
-    </div>
+<section class="ph-section"><div class="ph-wrap ph-career">
+  <div class="ph-career-photo"><img src="/assets/web/kariera.jpg" alt="Lékař v roušce při zákroku" loading="lazy"></div>
+  <div class="ph-career-copy">
+    <h2>Přidejte se k našemu týmu</h2>
+    <p class="ph-lead">${esc(settings.careers_text)}</p>
+    <div class="ph-actions"><a class="ph-btn" href="/kariera">Podat přihlášku <span aria-hidden="true">→</span></a></div>
+    <ul class="ph-rows">
+      <li><a href="/stiznosti"><b>Stížnosti a pochvaly</b><span>Dejte nám vědět, jak jsme se o vás postarali.</span></a></li>
+      <li><a href="/vedeni"><b>Vedení nemocnice</b><span>Kdo nemocnici řídí a jak ho kontaktovat.</span></a></li>
+      <li><a href="/kontakt"><b>Návštěvní hodiny</b><span>${esc(String(settings.visiting_hours).split('\n')[0])}</span></a></li>
+    </ul>
   </div>
 </div></section>`;
     return respond(page(env, settings, { title: '', path: '/', body }));
@@ -467,7 +500,7 @@ ${news.length ? `<section class="ph-section"><div class="ph-wrap">
     const more = items.length > NEWS_PER_PAGE;
     const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Aktuality</p><h1>Zprávy z nemocnice</h1><p class="ph-lead">Novinky, události a důležitá oznámení pro pacienty i veřejnost.</p></div></section>
 <section class="ph-section"><div class="ph-wrap">
-  ${items.length ? `<div class="ph-grid three">${items.slice(0, NEWS_PER_PAGE).map(newsCard).join('')}</div>` : '<p class="ph-muted">Zatím tu nejsou žádné aktuality.</p>'}
+  ${items.length ? `<div class="ph-grid three ph-news-list">${items.slice(0, NEWS_PER_PAGE).map(newsCard).join('')}</div>` : '<p class="ph-muted">Zatím tu nejsou žádné aktuality.</p>'}
   <nav class="ph-pager" aria-label="Stránkování">${pageNo > 1 ? `<a class="ph-btn ghost" href="/aktuality?strana=${pageNo - 1}">← Novější</a>` : '<span></span>'}${more ? `<a class="ph-btn ghost" href="/aktuality?strana=${pageNo + 1}">Starší →</a>` : ''}</nav>
 </div></section>`;
     return respond(page(env, settings, { title: 'Aktuality', path: '/aktuality', body }));
@@ -544,7 +577,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     <p><a class="ph-link" href="/oddeleni">← Všechna oddělení</a></p>
   </aside>
 </div></section>`;
-    return respond(page(env, settings, { title: department.name, path: '/oddeleni', body }));
+    return respond(page(env, settings, { title: department.name, path: '/oddeleni', body, shot: deptPhoto(`${department.name} ${department.nameEn || ''}`) }));
   }
 
   // ---------- visitor login (the online ID: name + id only) ----------
@@ -1453,12 +1486,12 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   // ---------- public router ----------
   const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64}(\/logo)?)?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|cenik|smlouvy|ucet|stav(\/termin)?)\/?$/;
   function isPublic(url) {
-    return url.pathname === '/' || PUBLIC_PAGES.test(url.pathname) || url.pathname.startsWith('/media/') || url.pathname === '/public.css' || url.pathname === '/public.js';
+    return url.pathname === '/' || PUBLIC_PAGES.test(url.pathname) || url.pathname.startsWith('/media/') || ['/public.css', '/public-clean.css', '/public.js', '/intro.js'].includes(url.pathname);
   }
   async function route(request, env) {
     const url = new URL(request.url);
     if (!isPublic(url)) return shortLink(request, env, url);
-    if (url.pathname === '/public.css' || url.pathname === '/public.js') {
+    if (['/public.css', '/public-clean.css', '/public.js', '/intro.js'].includes(url.pathname)) {
       const asset = await env.ASSETS.fetch(request);
       const response = new Response(asset.body, asset);
       response.headers.set('Cache-Control', 'public, max-age=300');
