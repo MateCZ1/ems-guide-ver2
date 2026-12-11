@@ -177,7 +177,7 @@ async function route(request, env) {
   const publicResponse = await publicSite().route(request, env);
   if (publicResponse) return publicResponse;
   // the logo, and the snowdrift of the Christmas decorations, are on the public website too
-  if (['/assets/server-icon.png', '/assets/xmas-drift-corner.webp', '/assets/xmas-drift-strip.webp', '/assets/xmas-tree.webp', '/assets/xmas-bauble.webp', '/assets/xmas-gifts.webp'].includes(url.pathname)) return secure(await env.ASSETS.fetch(request), false);
+  if (['/assets/server-icon.png', '/assets/web/sanitka.jpg', '/assets/xmas-drift-corner.webp', '/assets/xmas-drift-strip.webp', '/assets/xmas-tree.webp', '/assets/xmas-bauble.webp', '/assets/xmas-gifts.webp'].includes(url.pathname)) return secure(await env.ASSETS.fetch(request), false);
   // contracts are readable (and signable) by the other party without a login
   if (['/contract.css', '/contract.js', '/look.js', '/glass.css', '/glass.js', '/season.js'].includes(url.pathname)) {
     // revalidated every time (ETag), so a deploy never leaves an old pager in the browser
@@ -12268,9 +12268,8 @@ function loginPage(request, env) {
     ? `<div class="notice"><b>Chybí nastavení Cloudflare</b><span>${escapeHtml(missing.join(', '))}</span></div>`
     : '<a class="discord-button" id="discordLogin" href="/auth/login">Přihlásit se přes Discord <span>→</span></a>';
   return page('Přihlášení · EMS Internal System', `
-    <img class="logo" src="/assets/server-icon.png" alt="EMS Internal System">
-    <span class="eyebrow">CHRÁNĚNÁ ZNALOSTNÍ BÁZE</span><h1>EMS Internal System</h1>
-    <p>Materiály jsou určené pouze členům propojeného Discord serveru${role ? ' s povolenou rolí' : ''}.</p>${content}
+    <h1>Přihlášení pro zaměstnance</h1>
+    <p>EMS Internal System. Intranet je jen pro členy propojeného Discord serveru${role ? ' s povolenou rolí' : ''}.</p>${content}
     <small>Web ověří pouze Discord účet, členství na serveru${role ? ' a požadovanou roli' : ''}. Tvoje heslo nikdy neuvidí.</small>
     <script>const a=document.getElementById('discordLogin');if(a)a.href='/auth/login?next='+encodeURIComponent(location.pathname+location.search+location.hash)</script>`, 200);
 }
@@ -12281,8 +12280,7 @@ function configPage(missing) {
 
 function noAccessPage(request) {
   return page('Bez přiřazené sekce · EMS Internal System', `
-    <img class="logo" src="/assets/server-icon.png" alt="EMS Internal System">
-    <span class="eyebrow">PŘÍSTUP OMEZEN</span><h1>Zatím nemáš přiřazenou sekci</h1>
+    <h1>Zatím nemáš přiřazenou sekci</h1>
     <p>Tvůj Discord účet je ověřený, ale nemáš žádnou z rolí, které odemykají obsah (terénní péče, nemocniční péče, psychiatrie, školení). Ozvi se administrátorovi serveru, ať ti přiřadí roli.</p>
     <form method="post" action="/auth/logout"><button class="discord-button" type="submit">Odhlásit se a zkusit znovu <span>→</span></button></form>
     <small>Jakmile roli dostaneš, stačí se znovu přihlásit přes Discord.</small>`, 200);
@@ -12290,16 +12288,39 @@ function noAccessPage(request) {
 
 function messagePage(title, message, status, retry = true) {
   return page(`${title} · EMS Internal System`, `
-    <img class="logo" src="/assets/server-icon.png" alt="EMS Internal System">
-    <span class="eyebrow">OVĚŘENÍ PŘÍSTUPU</span><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>
+    <h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>
     ${retry ? '<a class="discord-button" href="/auth/login">Zkusit přihlášení znovu <span>→</span></a>' : ''}
     <small>Pokud máš mít přístup, obrať se na správce Discord serveru.</small>`, status);
 }
 
 function page(title, content, status) {
-  const html = `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)}</title><style>
-  :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#07111f;color:#edf4ff}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#102842,#07111f 55%,#040a12);overflow:hidden}.shell{min-height:100vh;display:grid;place-items:center;padding:24px}.card{width:min(100%,520px);padding:44px;text-align:center;border:1px solid #ffffff1c;border-radius:28px;background:#081422e8;box-shadow:0 30px 90px #0007}.logo{width:84px;height:84px;border-radius:22px}.eyebrow{display:block;margin:24px 0 10px;color:#46d7bb;font-size:.72rem;font-weight:800;letter-spacing:.16em}h1{margin:0;font-size:clamp(2rem,7vw,3.2rem)}p{margin:16px auto 28px;max-width:410px;color:#aebdd0;line-height:1.65}.discord-button{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:56px;padding:14px;border-radius:14px;background:#5865f2;color:white;text-decoration:none;font-weight:800}.discord-button:hover{background:#6b76f5}.discord-button span{font-size:1.25rem}small{display:block;margin-top:20px;color:#73839a;line-height:1.55}.notice{display:flex;flex-direction:column;gap:5px;padding:14px;border:1px solid #ffbd5b55;border-radius:12px;background:#ffbd5b12;color:#ffcc78;overflow-wrap:anywhere}@media(max-width:560px){.card{padding:32px 22px}}
-  </style></head><body><main class="shell"><section class="card">${content}</section></main></body></html>`;
+  // the look of the public website (design/public-site/DESIGN.md): white paper, large type, a real photo
+  const html = `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)}</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,300..800&display=swap"><style>
+  :root{--ink:#0a1030;--ink-2:#343b58;--muted:#5d6480;--line:#dfe2ec;--primary:#1b34d6;--hover:#0f229c;--ground:#070b24;--red:#d8231c;--ease:cubic-bezier(.22,1,.36,1);color-scheme:light}
+  *{box-sizing:border-box}body{margin:0;font:17px/1.62 "Mona Sans",system-ui,sans-serif;background:#fff;color:var(--ink)}
+  .split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);min-height:100vh}
+  .shot{position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(24px,3.4vw,48px);background:linear-gradient(transparent 45%,rgba(7,11,36,.86)),url(/assets/web/sanitka.jpg) 62% 50%/cover,var(--ground);color:#fff;animation:wipe 1s var(--ease) both}
+  .shot b{font-size:clamp(40px,6vw,88px);line-height:.98;font-weight:650;font-stretch:112%;letter-spacing:-.035em}
+  .shot svg{width:100%;height:84px;margin-top:12px;fill:none;stroke:var(--red);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+  .shot path{stroke-dasharray:1;animation:trace 1.8s .35s var(--ease) both}
+  main{display:flex;flex-direction:column;padding:clamp(20px,3.4vw,48px)}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:15px}
+  header img{width:48px;height:48px;padding:6px;border-radius:10px;background:var(--ground)}
+  a{color:var(--primary)}
+  .box{margin:auto 0;max-width:460px;padding:48px 0;animation:fade .8s .15s var(--ease) both}
+  h1{margin:0;font-size:clamp(38px,4.4vw,60px);line-height:1.02;font-weight:650;font-stretch:112%;letter-spacing:-.035em;text-wrap:balance}
+  p{margin:20px 0 32px;color:var(--ink-2)}
+  .discord-button{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:52px;padding:0 30px;border:0;border-radius:999px;background:var(--primary);color:#fff;font:600 17px "Mona Sans",system-ui,sans-serif;text-decoration:none;cursor:pointer;transition:background-color .2s}
+  .discord-button:hover{background:var(--hover)}.discord-button span{transition:transform .35s var(--ease)}.discord-button:hover span{transform:translateX(5px)}
+  small{display:block;margin-top:28px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:14px;line-height:1.55}
+  .notice{display:flex;flex-direction:column;gap:5px;padding:14px;border:1px solid var(--red);border-radius:6px;overflow-wrap:anywhere}
+  @keyframes wipe{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0)}}@keyframes fade{from{opacity:0;transform:translateY(18px)}}@keyframes trace{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+  @media(max-width:1000px){.split{grid-template-columns:1fr;grid-template-rows:auto 1fr}.shot{min-height:34vh}.shot svg{height:56px}.box{padding:32px 0}.discord-button{width:100%}}
+  @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  </style></head><body><div class="split">
+  <div class="shot" aria-hidden="true"><b>Pillbox Hill</b><svg viewBox="0 0 600 84" preserveAspectRatio="none"><path pathLength="1" d="M0 56H70q12-14 24 0h18l6 8 9-56 10 66 7-18h22q20-26 40 0h104q12-14 24 0h18l6 8 9-56 10 66 7-18h22q20-26 40 0h104"/></svg></div>
+  <main><header><img src="/assets/server-icon.png" alt="Pillbox Hill Medical Center"><a href="/">← Web nemocnice</a></header><div class="box">${content}</div></main></div></body></html>`;
   return new Response(html, { status, headers: securityHeaders('text/html; charset=utf-8') });
 }
 

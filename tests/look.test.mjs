@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // Vzhled webu (Liquid Glass A/B/C): volba se ukládá zaměstnanci na server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,4 +26,12 @@ test('vzhled: look.js, glass.css a glass.js jsou veřejné (i pro veřejný web)
     assert.equal(response.status, 200, path);
     assert.equal(response.headers.get('Cache-Control'), 'public, no-cache');
   }
+});
+
+test('motivy intranetu: každý motiv z nabídky má v skins.css své barvy', () => {
+  const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+  const ids = [...read('skins.js').matchAll(/^    (\w+): \['/gm)].map((m) => m[1]);
+  assert.equal(ids.length, 10);
+  for (const id of ids) assert.ok(read('skins.css').includes(`[data-skin="${id}"][data-look] {`), id);
+  assert.match(read('index.html'), /skins\.js[\s\S]*skins\.css/);
 });
