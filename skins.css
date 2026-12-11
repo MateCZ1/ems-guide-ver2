@@ -155,7 +155,7 @@
 /* weaker than a theme rule, so the dark clinical header keeps its white */
 :root[data-look] .sidebar .brand { color: var(--side-ink); }
 :root[data-skin][data-look] .sidebar .brand i { flex: none; width: 36px; height: 36px; display: grid; place-items: center; font-style: normal; font-size: 20px; font-weight: 800; }
-:root[data-skin][data-look] .sidebar #mainNav { flex: 1; min-height: 0; overflow-y: auto; display: block; padding: 2px 12px 12px; scrollbar-width: thin; }
+:root[data-skin][data-look] .sidebar :is(#mainNav, .dept-side-nav) { flex: 1; min-height: 0; overflow-y: auto; display: block; padding: 2px 12px 12px; scrollbar-width: thin; }
 :root[data-skin][data-look] .sidebar .me { margin: 0 0 10px; text-decoration: none; }
 :root[data-skin][data-look] .sidebar .me i { font-style: normal; }
 :root[data-skin][data-look] .sidebar .head-btn { text-decoration: none; min-height: 0; }
@@ -181,8 +181,6 @@
 :root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) { --g-ink: var(--side-ink); --g-muted: var(--side-muted); --g-accent-ink: var(--side-ink); }
 :root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) .nav-link { color: var(--side-ink); }
 :root[data-skin][data-look] .sidebar :is(#materialsNav, #deptSide) .nav-link.active { background: var(--active-bg); color: var(--active-ink); }
-:root[data-skin][data-look] .sidebar #deptSide .dept-mode-switch a { color: var(--side-ink); }
-:root[data-skin][data-look] .sidebar #deptSide .dept-mode-switch a[aria-pressed="true"] { background: var(--active-bg); color: var(--active-ink); }
 :root[data-skin][data-look] .sidebar #deptSide select { background: var(--side-hi); color: var(--side-ink); }
 :root[data-skin][data-look] .sidebar #deptSide select option { background: var(--g-solid); color: initial; }
 
@@ -272,10 +270,6 @@
 :root[data-skin][data-look] .sidebar .nav-mode .nav-badge { position: absolute; top: -3px; right: -2px; transform: none; }
 
 /* department menu = the main menu */
-:root[data-skin][data-look] .sidebar #deptSide .dept-side-back { border: 0; background: var(--side-hi); color: var(--side-ink); border-radius: var(--rs, 12px); font-size: 13px; }
-:root[data-skin][data-look] .sidebar #deptSide .head-btn { display: block; pointer-events: none; margin-top: 8px; padding: 4px 8px; color: var(--side-muted); font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
-:root[data-skin][data-look] .sidebar #deptSide .list .nav-link > span:first-child:has(svg) { display: none; }
-:root[data-skin][data-look] .sidebar #deptSide .dept-side-head small { color: var(--side-muted); }
 
 /* links drawn as rows are not underlined */
 :root[data-look] :is(a.ct-row, a.cost-row, a.admin-row, a.inbox-row, a.dash-row), :root[data-look] a.ct-row * { text-decoration: none; }
@@ -416,3 +410,11 @@
 :root[data-skin="plain"][data-look] #specialView :is(.content-block, .empty-card, .pw-card, .dash-card, .vehicle-card, .dept-card, .ct-form, .discipline-item, .roster-row, .pw-item) { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
 :root[data-skin="plaindark"][data-look] #specialView .special-head h1 { font-size: clamp(40px, 5.4vw, 70px); letter-spacing: -.04em; }
 :root[data-skin="plaindark"][data-look] #specialView :is(.content-block, .empty-card, .pw-card, .dash-card, .vehicle-card, .dept-card, .ct-form, .discipline-item, .roster-row, .pw-item) { border: 0; border-radius: 8px; background: var(--soft); box-shadow: none; }
+
+/* menu oddělení: stejná stavba i vzhled jako hlavní menu */
+body.dept-mode .sidebar .dept-side { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 0; }
+:root[data-skin][data-look] .sidebar .dept-side > * { flex: none; }
+:root[data-skin][data-look] .sidebar .dept-side > .dept-side-nav { flex: 1; min-height: 0; }
+:root[data-skin][data-look] .sidebar .me i img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+:root[data-skin][data-look] .sidebar .dept-side-nav button.nav-link { width: 100%; border: 0; background: none; font: inherit; text-align: left; }
+:root[data-skin][data-look] #deptHomeBody .board-row { padding-bottom: 14px; } /* the divider below ran through g and y */

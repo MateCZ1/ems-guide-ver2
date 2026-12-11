@@ -12852,24 +12852,43 @@
     state.navOpen[open ? 'add' : 'delete'](sec.dataset.sec);
   }
   // the department menu wears the same sections as the main one: every heading starts a group
+  const DEPT_NAV_ICONS = { 'Oddělení': 'folder', 'Sekce': 'book', 'Lidé': 'users', 'Agenda': 'clipboard', 'Nastavení': 'sliders' };
+  const deptNavClosed = new Set();
   function sectionDeptNav(nav, firstTitle) {
     if (!nav) return;
+    const items = [...nav.children];
+    const top = (link, iconName, label) => {
+      link.classList.add('head-btn');
+      link.innerHTML = `<span class="ico">${icon(iconName)}</span><span class="sec-title">${label}</span>`;
+      const sec = document.createElement('div');
+      sec.className = 'sec';
+      sec.appendChild(link);
+      nav.appendChild(sec);
+    };
+    const back = document.createElement('a');
+    back.className = 'nav-link';
+    back.href = '#home';
+    top(back, 'home', 'Hlavní strana');
+    // the department's own front page sits on top, like Domů
+    const front = items.shift();
+    top(front, 'gauge', front.textContent.trim());
     let list = null;
     const start = (title) => {
-      const sec = document.createElement('div');
-      sec.className = 'sec open';
-      sec.innerHTML = `<div class="head-btn"><span class="sec-title"></span></div><div class="body"><div><div class="list"></div></div></div>`;
-      sec.querySelector('.sec-title').textContent = title;
-      nav.appendChild(sec);
+      nav.insertAdjacentHTML('beforeend', navSection(`dept-${title}`, DEPT_NAV_ICONS[title] || 'folder', title, '<span></span>'));
+      const sec = nav.lastElementChild;
+      const open = !deptNavClosed.has(title);
+      sec.classList.toggle('open', open);
+      sec.querySelector('.head-btn').setAttribute('aria-expanded', String(open));
+      sec.querySelector('.head-btn').addEventListener('click', () => deptNavClosed[sec.classList.contains('open') ? 'delete' : 'add'](title));
       list = sec.querySelector('.list');
+      list.innerHTML = '';
     };
-    const items = [...nav.children];
-    start(firstTitle);
     items.forEach((item) => {
-      if (!item.classList.contains('nav-heading')) { list.appendChild(item); return; }
-      start(item.textContent.trim());
-      item.remove();
+      if (item.classList.contains('nav-heading')) { start(item.textContent.trim()); item.remove(); return; }
+      if (!list) start(firstTitle);
+      list.appendChild(item);
     });
+    nav.onclick = toggleNavSection;
   }
 
   function navMeHtml() {
@@ -15620,62 +15639,60 @@
     const mine = state.myDepartments.find((item) => item.id === department.id);
     const role = canEdit && mine?.isChief ? 'Chief' : canEdit ? 'Správce' : departmentPageCache.isDeputy ? 'Zástupce chiefa' : 'Člen';
     const pending = deptPendingCache.departmentId === department.id ? deptPendingCache : { announcements: 0, rules: null };
-    const link = (key, iconName, label, badge = '') => `<a class="nav-link${(nodeId || null) === key ? ' active' : ''}" href="${departmentHref(key)}"><span>${icon(iconName)}</span>${label}${badge}</a>`;
+    const link = (key, label, badge = '') => `<a class="nav-link${(nodeId || null) === key ? ' active' : ''}" href="${departmentHref(key)}">${label}${badge}</a>`;
     const badge = (count, title) => (count ? `<em class="nav-badge" title="${escapeHtml(title)}">${count}</em>` : '');
     const others = state.myDepartments.filter((item) => item.id !== department.id);
     const myRank = deptRanksOn() ? deptRankName(members.find((member) => member.discordId === state.userId)?.rankId) : '';
     const canManage = deptCanManage();
     const manage = canManage && deptManageNode(nodeId);
     host.innerHTML = `
-      <a class="dept-side-back" href="#home"><span aria-hidden="true">←</span> Zpět na hlavní stranu</a>
-      <div class="dept-side-head">
-        ${departmentMarkHtml(department, 'dept-side-mark')}
-        <span><b>${escapeHtml(department.name)}</b><small>${role}${myRank ? ` · ${escapeHtml(myRank)}` : ''} · ${czechCount(members.length, 'člen', 'členové', 'členů')}</small></span>
-      </div>
-      ${canManage ? `<div class="nav-mode dept-mode-switch" role="group" aria-label="Režim menu oddělení">
-        <a href="${departmentHref(null)}" aria-pressed="${!manage}">Oddělení</a>
-        <a href="${departmentHref('manage')}" aria-pressed="${manage}">Správa</a>
+      <a class="brand" href="#home" aria-label="Pillbox Hill — Domů"><i aria-hidden="true">+</i><span>Pillbox Hill<small>Intranet</small></span></a>
+      <a class="me" href="${departmentHref(null)}"><i aria-hidden="true">${department.logoUrl ? `<img src="${escapeHtml(department.logoUrl)}" alt="">` : escapeHtml(departmentInitials(department.name))}</i><span><b>${escapeHtml(department.name)}</b><small>${role}${myRank ? ` · ${escapeHtml(myRank)}` : ''} · ${czechCount(members.length, 'člen', 'členové', 'členů')}</small></span></a>
+      ${canManage ? `<div class="nav-mode" role="group" aria-label="Režim menu oddělení">
+        <a href="${departmentHref(null)}" aria-pressed="${!manage}">${icon('folder')}Oddělení</a>
+        <a href="${departmentHref('manage')}" aria-pressed="${manage}">${icon('sliders')}Správa</a>
       </div>` : ''}
       ${manage ? `<nav class="main-nav dept-side-nav" aria-label="Správa oddělení">
-        ${link('manage', 'gauge', 'Přehled správy')}
+        ${link('manage', 'Přehled správy')}
         <div class="nav-heading">Lidé</div>
-        ${deptCan('people') ? link('people', 'users', 'Zaměstnanci') : ''}
-        ${deptCan('progress') ? link('progress', 'checklist', 'Postup členů') : ''}
-        ${deptCan('people') ? link('commendations', 'award', 'Návrhy na pochvalu') : ''}
-        ${deptCan('activity') ? link('activity', 'gauge', 'Kontrola aktivity') : ''}
-        ${canEdit ? link('duty', 'clock', 'Služba') : ''}
-        ${department.ranksEnabled && deptCan('ranks') ? link('ranks', 'award', 'Hodnosti') : ''}
-        ${deptCan('tests') ? link('tests', 'clipboard', 'Testy oddělení') : ''}
-        ${department.certificates ? link('certificates', 'award', 'Certifikáty') : ''}
+        ${deptCan('people') ? link('people', 'Zaměstnanci') : ''}
+        ${deptCan('progress') ? link('progress', 'Postup členů') : ''}
+        ${deptCan('people') ? link('commendations', 'Návrhy na pochvalu') : ''}
+        ${deptCan('activity') ? link('activity', 'Kontrola aktivity') : ''}
+        ${canEdit ? link('duty', 'Služba') : ''}
+        ${department.ranksEnabled && deptCan('ranks') ? link('ranks', 'Hodnosti') : ''}
+        ${deptCan('tests') ? link('tests', 'Testy oddělení') : ''}
+        ${department.certificates ? link('certificates', 'Certifikáty') : ''}
         ${deptCan('messages') || deptCan('forms') || deptCan('records') || departmentPageCache.publicFormHandler ? '<div class="nav-heading">Agenda</div>' : ''}
-        ${deptCan('messages') ? link('messages', 'mail', 'Zprávy od členů') : ''}
-        ${deptCan('forms') || departmentPageCache.publicFormHandler ? link('public-forms', 'globe', 'Veřejné formuláře') : ''}
-        ${deptCan('records') ? link('record-types', 'doc', 'Druhy záznamů') : ''}
+        ${deptCan('messages') ? link('messages', 'Zprávy od členů') : ''}
+        ${deptCan('forms') || departmentPageCache.publicFormHandler ? link('public-forms', 'Veřejné formuláře') : ''}
+        ${deptCan('records') ? link('record-types', 'Druhy záznamů') : ''}
         ${canEdit ? `<div class="nav-heading">Nastavení</div>
-        ${link('settings', 'sliders', 'Vzhled přehledu')}
-        <button type="button" class="nav-link" data-dept-tool="section"><span>${icon('plus')}</span>Nová sekce</button>
-        ${link('deputies', 'star', 'Zástupci')}
-        ${link('public-page', 'globe', 'Stránka na webu')}
-        <button type="button" class="nav-link" data-dept-tool="logs"><span>${icon('clock')}</span>Logy</button>` : ''}
+        ${link('settings', 'Vzhled přehledu')}
+        <button type="button" class="nav-link" data-dept-tool="section">Nová sekce</button>
+        ${link('deputies', 'Zástupci')}
+        ${link('public-page', 'Stránka na webu')}
+        <button type="button" class="nav-link" data-dept-tool="logs">Logy</button>` : ''}
       </nav>` : `<nav class="main-nav dept-side-nav" aria-label="Menu oddělení">
-        ${link(null, 'home', 'Přehled')}
-        ${link('news', 'megaphone', 'Oznámení', badge(pending.announcements, 'Čeká na tvoje potvrzení'))}
-        ${link('rules', 'scale', 'Předpisy', badge(pending.rules ? 1 : 0, 'Nová verze k potvrzení'))}
-        ${deptCan('messages') ? '' : link('messages', 'mail', 'Zpráva chiefovi')}
-        ${link('forms', 'note', 'Formuláře')}
-        ${deptCan('progress') ? '' : link('progress', 'checklist', 'Můj postup')}
-        ${link('permissions', 'award', 'Oprávnění')}
-        ${deptCan('people') ? '' : link('people', 'folder', 'Moje složka')}
-        ${department.recordTypes || deptCan('records') ? link('records', 'doc', 'Záznamy') : ''}
-        ${department.coronerEnabled ? link('deaths', 'clipboard', 'Záznamy o úmrtí') : ''}
-        ${department.id === VET_DEPARTMENT ? link('doses', 'syringe', 'Kalkulačka dávek') : ''}
-        ${department.uniformsEnabled ? link('uniforms', 'shirt', 'Oblečení') : ''}
+        ${link(null, 'Přehled')}
+        ${link('news', 'Oznámení', badge(pending.announcements, 'Čeká na tvoje potvrzení'))}
+        ${link('rules', 'Předpisy', badge(pending.rules ? 1 : 0, 'Nová verze k potvrzení'))}
+        ${deptCan('messages') ? '' : link('messages', 'Zpráva chiefovi')}
+        ${link('forms', 'Formuláře')}
+        ${deptCan('progress') ? '' : link('progress', 'Můj postup')}
+        ${link('permissions', 'Oprávnění')}
+        ${deptCan('people') ? '' : link('people', 'Moje složka')}
+        ${department.recordTypes || deptCan('records') ? link('records', 'Záznamy') : ''}
+        ${department.coronerEnabled ? link('deaths', 'Záznamy o úmrtí') : ''}
+        ${department.id === VET_DEPARTMENT ? link('doses', 'Kalkulačka dávek') : ''}
+        ${department.uniformsEnabled ? link('uniforms', 'Oblečení') : ''}
         ${departmentTree().length ? '<div class="nav-heading">Sekce</div>' : ''}
         ${departmentTree().map((section) => `
-          <a class="nav-link${section.id === nodeId ? ' active' : ''}" href="${departmentHref(section.id)}"><span>${icon('folder')}</span>${escapeHtml(section.title)}</a>
+          <a class="nav-link${section.id === nodeId ? ' active' : ''}" href="${departmentHref(section.id)}">${escapeHtml(section.title)}</a>
           ${section.pages.length && (section.id === nodeId || section.pages.some((page) => page.id === nodeId)) ? `<div class="nav-sub">${section.pages.map((page) => `<a class="nav-sublink${page.id === nodeId ? ' active' : ''}" href="${departmentHref(page.id)}">${escapeHtml(page.title)}</a>`).join('')}</div>` : ''}`).join('')}
       </nav>`}
-      ${others.length ? `<label class="dept-side-switch">Přepnout oddělení<select id="deptSwitch"><option value="">${escapeHtml(department.name)}</option>${others.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('')}</select></label>` : ''}`;
+      ${others.length ? `<label class="dept-side-switch">Přepnout oddělení<select id="deptSwitch"><option value="">${escapeHtml(department.name)}</option>${others.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('')}</select></label>` : ''}
+      <div class="side-foot"><a href="#changelog">Co je nového</a><a href="#help">Nápověda</a><a href="/" target="_blank" rel="noopener">Web nemocnice ↗</a></div>`;
     sectionDeptNav($('.dept-side-nav', host), manage ? 'Přehled' : 'Oddělení');
     $('#deptSwitch', host)?.addEventListener('change', (event) => { if (event.target.value) location.hash = `department/${encodeURIComponent(event.target.value)}`; });
     $$('[data-dept-tool]', host).forEach((button) => button.onclick = () => {
