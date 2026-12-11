@@ -1,9 +1,10 @@
-/* Motivy intranetu: volba v menu avataru (uložená v prohlížeči), panel služby na Domů,
+/* Motivy intranetu: volba v menu avataru (uložená k účtu přes /api/look), panel služby na Domů,
    EKG linka a pohyblivá pozadí. Vzhled je ve skins.css. Loaded in <head> after look.js. */
 (function () {
   'use strict';
   var root = document.documentElement;
-  var KEY = 'ems-skin';
+  var KEY = 'ems-skin'; // copy of the account's choice, so the page paints in it right away
+  var picked = false;
   // [name, light/dark base for the older styles, swatch]
   var SKINS = {
     day: ['Den', 'a', 'linear-gradient(135deg,#070b24 45%,#fff 45%,#fff 75%,#1b34d6 75%)'],
@@ -20,6 +21,8 @@
   var still = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   function stored() { try { var v = localStorage.getItem(KEY); return SKINS[v] ? v : null; } catch (e) { return null; } }
+  function remember(id) { try { localStorage.setItem(KEY, id); } catch (error) { /* this view only */ } }
+  function save(id) { fetch('/api/look', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ look: id }) }).catch(function () {}); }
   function current() { return root.getAttribute('data-skin'); }
   function wear(id) {
     root.setAttribute('data-skin', id);
@@ -217,6 +220,20 @@
     main.classList.add('skin-enter');
     setTimeout(function () { main.classList.remove('skin-enter'); }, 1100);
   }
+  function choose(id) {
+    remember(id);
+    wear(id);
+    document.querySelectorAll('[data-skin-set]').forEach(function (x) { x.setAttribute('aria-pressed', String(x.dataset.skinSet === id)); });
+    sky_(); refresh();
+  }
+  // the account wins over this browser; a choice made before it was saved to the account moves there
+  function sync() {
+    fetch('/api/look', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (data) {
+      if (!data || !data.ok || picked) return;
+      if (SKINS[data.look]) choose(data.look);
+      else if (stored()) save(stored());
+    }).catch(function () {});
+  }
   function picker() {
     var host = document.querySelector('.user-menu-look');
     if (!host) return;
@@ -235,10 +252,9 @@
       var b = e.target.closest('[data-skin-set]');
       if (!b) return;
       e.preventDefault();
-      try { localStorage.setItem(KEY, b.dataset.skinSet); } catch (error) { /* this view only */ }
-      wear(b.dataset.skinSet);
-      grid.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
-      sky_(); refresh();
+      picked = true;
+      choose(b.dataset.skinSet);
+      save(b.dataset.skinSet);
     });
     if (window.emsGlass) window.emsGlass.syncPickers();
   }
@@ -264,6 +280,7 @@
     }, { passive: true });
     document.addEventListener('ems-effects', sky_);
     enter(); sky_(); refresh();
+    sync();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

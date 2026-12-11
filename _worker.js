@@ -11569,7 +11569,8 @@ async function handleDiscordInteraction(request, env) {
 
 // ---------- Moje: personal overview ----------
 // Vzhled webu (A/B/C, nebo podle systému) — follows the person across devices
-const LOOKS = new Set(['a', 'b', 'c']);
+// a/b/c are the old looks of the previous design, the rest are the intranet themes (skins.js)
+const LOOKS = new Set(['a', 'b', 'c', 'day', 'night', 'coast', 'theatre', 'xray', 'heli', 'clinic', 'ehr', 'plain', 'plaindark']);
 async function userLook(request, env, session) {
   if (!env.DB) return json({ ok: true, look: null });
   if (request.method === 'GET') {

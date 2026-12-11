@@ -14,6 +14,9 @@ test('vzhled: výchozí podle systému, uloží se A/B/C, neznámá hodnota = po
   assert.equal(ctx.db.prepare("SELECT look FROM users WHERE discord_id = '2'").get().look, 'c');
   assert.equal((await call(ctx, diego, 'POST', '/api/look', { look: 'neon' })).body.look, 'auto');
   assert.equal(ctx.db.prepare("SELECT look FROM users WHERE discord_id = '2'").get().look, null);
+  // the intranet themes are saved the same way
+  assert.equal((await call(ctx, diego, 'POST', '/api/look', { look: 'coast' })).body.look, 'coast');
+  assert.equal((await call(ctx, diego, 'GET', '/api/look')).body.look, 'coast');
   // only for logged-in people
   const anonymous = await worker.fetch(new Request('https://ems.test/api/look'), ctx.env, { waitUntil() {} });
   assert.equal(anonymous.status, 401);
@@ -32,6 +35,10 @@ test('motivy intranetu: každý motiv z nabídky má v skins.css své barvy', ()
   const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
   const ids = [...read('skins.js').matchAll(/^    (\w+): \['/gm)].map((m) => m[1]);
   assert.equal(ids.length, 10);
-  for (const id of ids) assert.ok(read('skins.css').includes(`[data-skin="${id}"][data-look] {`), id);
+  const server = read('_worker.js').match(/const LOOKS = new Set\(\[(.*)\]\)/)[1];
+  for (const id of ids) {
+    assert.ok(read('skins.css').includes(`[data-skin="${id}"][data-look] {`), id);
+    assert.ok(server.includes(`'${id}'`), `server neuloží ${id}`);
+  }
   assert.match(read('index.html'), /skins\.js[\s\S]*skins\.css/);
 });

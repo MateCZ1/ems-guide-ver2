@@ -21925,19 +21925,6 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     });
     document.addEventListener('click', (event) => { if ($('#userMenu') && !event.target.closest?.('.user-menu-look')) $('#userMenu').hidden = true; });
     $$('[data-view-as]').forEach((button) => button.onclick = () => chooseViewAs(button.dataset.viewAs));
-    // Vzhled webu (A/B/C): picked in the avatar menu (glass.js switches it), kept on
-    // the server too so it follows the person to another device
-    let lookFromServer = false;
-    document.addEventListener('ems-look', (event) => {
-      if (lookFromServer) return;
-      fetch('/api/look', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ look: event.detail.choice }) }).catch(() => {});
-    });
-    fetch('/api/look', { credentials: 'same-origin' }).then((response) => response.json()).then((data) => {
-      if (!data?.ok || !window.emsLook || !data.look || data.look === window.emsLook.choice()) return;
-      lookFromServer = true;
-      window.emsLook.set(data.look);
-      lookFromServer = false;
-    }).catch(() => {});
     $('#userMenuLogout').onclick = async (event) => {
       event.currentTarget.disabled = true;
       try {
