@@ -51,3 +51,14 @@ test('the sectioned menu still reaches every page', async () => {
   }
   assert.match(menu, /departmentsNavHtml\(\)/);
 });
+
+test('the heartbeat line is drawn by a registered property the mask actually reads', () => {
+  const css = readFileSync(new URL('../skins-layout.css', import.meta.url), 'utf8');
+  assert.match(css, /@property --head \{/);
+  assert.match(css, /\.ecg \.sweep \{[^}]*var\(--head\)/);
+});
+
+test('every Christmas picture season.js asks for is served', () => {
+  const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+  for (const [file] of read('season.js').matchAll(/\/assets\/xmas-[a-z-]+\.webp/g)) assert.ok(read('_worker.js').includes(`'${file}'`), file);
+});

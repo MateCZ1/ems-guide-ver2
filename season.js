@@ -8,7 +8,7 @@
   if (document.documentElement.dataset.season !== 'xmas') return; // the super admin turns it on (Nastavení → Provoz)
   var root = document.documentElement;
   // the light look (A): white snow and frost would vanish on it, so they turn icy blue there
-  var LIGHT = root.dataset.look === 'a';
+  var LIGHT = root.dataset.look !== 'b' && root.dataset.look !== 'c';
 
   // ---------- the calendar: winter builds up towards Christmas ----------
   // (sessionStorage 'xm-now' lets a preview pretend another date; nobody else sets it)
@@ -39,9 +39,6 @@
   root.classList.add('season-xmas');
 
   var css = [
-    /* zimní tapeta za sklem (podle vzhledu A světlý / B tmavý / C tmavý) */
-    ':root.season-xmas[data-look="a"]{--g-wall:radial-gradient(55% 50% at 8% 4%,#bcd8ff 0%,transparent 70%),radial-gradient(40% 45% at 96% 10%,#ffd9c8 0%,transparent 70%),radial-gradient(55% 55% at 60% 104%,#cfe9e2 0%,transparent 70%),radial-gradient(30% 35% at 35% 40%,#fff1d6 0%,transparent 70%),linear-gradient(165deg,#eef4fc,#f3f2f8)}',
-    ':root.season-xmas[data-look="b"],:root.season-xmas[data-look="c"]{--g-wall:radial-gradient(55% 50% at 10% 4%,rgba(60,120,210,.55) 0%,transparent 70%),radial-gradient(38% 42% at 96% 12%,rgba(220,60,60,.34) 0%,transparent 70%),radial-gradient(50% 50% at 45% 105%,rgba(30,150,100,.36) 0%,transparent 70%),radial-gradient(28% 32% at 70% 55%,rgba(255,190,90,.14) 0%,transparent 70%),linear-gradient(165deg,#081120,#0b1424)}',
     /* sníh */
     '.xm-snow{position:fixed;inset:0;z-index:2147483000;pointer-events:none}',
     /* řetěz světýlek: prověšené oblouky mezi háčky, žárovky visí dolů a střídavě blikají */
@@ -50,20 +47,17 @@
     'html.season-xmas[data-look] .sidebar{top:50px}',
     'html.season-xmas[data-look] .topbar{margin-top:50px;top:50px}',
     'html.season-xmas[data-look] .sidebar .brand{margin-top:6px}',
-    '.xm-lights svg{display:block;width:100%;height:48px;overflow:visible}',
-    '.xm-glow{opacity:.85;animation:xm-glow var(--xm-d,3.2s) ease-in-out infinite;animation-delay:var(--xm-o,0s)}',
     '.xm-lit{animation:xm-lit var(--xm-d,3.2s) ease-in-out infinite;animation-delay:var(--xm-o,0s)}',
-    '@keyframes xm-lit{0%,38%{opacity:1}50%,88%{opacity:.18}100%{opacity:1}}',
+    '@keyframes xm-lit{0%,38%{opacity:1}50%,88%{opacity:.35}100%{opacity:1}}',
+    '.xm-lights canvas{display:block;width:100%;height:100%}',
+    '.xm-bulb{position:absolute;width:4px;height:6px;margin:-3px 0 0 -2px;border-radius:50%;background:var(--c);box-shadow:0 0 5px 2px color-mix(in srgb,var(--c) calc(var(--xm-gm,.85) * 75%),transparent),0 0 14px 5px color-mix(in srgb,var(--c) calc(var(--xm-gm,.85) * 32%),transparent)}',
+    ':root[data-look="a"] .xm-bulb{box-shadow:0 0 0 1px rgba(90,60,10,.35),0 0 6px 3px color-mix(in srgb,var(--c) 70%,transparent)}',
     /* Štědrý večer: the bulbs breathe slowly instead of blinking */
     '.xm-eve .xm-lit{animation-name:xm-lit-eve}',
-    '.xm-eve .xm-glow{animation-name:xm-glow-eve}',
     '@keyframes xm-lit-eve{0%,100%{opacity:1}50%{opacity:.62}}',
-    '@keyframes xm-glow-eve{0%,100%{opacity:var(--xm-gm,.85)}50%{opacity:calc(var(--xm-gm,.85) * .45)}}',
-    '@keyframes xm-glow{0%,38%{opacity:var(--xm-gm,.85)}50%,88%{opacity:0}100%{opacity:var(--xm-gm,.85)}}',
     /* a bulb not switched on yet (more of them light up as Christmas gets closer) */
-    '.xm-off .xm-lit,.xm-off .xm-glow{animation:none;opacity:0}',
-    'html.g-lite .xm-lit,html.g-lite .xm-glow{animation:none}',
-    '@media (prefers-reduced-motion:reduce){.xm-lit,.xm-glow{animation:none}}',
+    'html.g-lite .xm-lit{animation:none}',
+    '@media (prefers-reduced-motion:reduce){.xm-lit{animation:none}}',
     /* čepice na logu: lem sedí na levém rameni štítu, špička přepadá doprava */
     '.xm-hat-host{position:relative;display:inline-block;line-height:0}',
     '.xm-hat{position:absolute;left:0;top:-24%;width:72%;height:auto;transform:rotate(-20deg);transform-origin:32% 82%;pointer-events:none;filter:drop-shadow(0 1.5px 1.5px rgba(0,0,0,.28));overflow:visible}',
@@ -74,10 +68,8 @@
     '.xm-ice::before,.xm-ice::after{content:"";position:absolute;inset:0;pointer-events:none}',
     /* kapradiny: levý horní roh výrazně, pravý dolní slaběji (otočená kopie) */
     '.xm-ice::before{background:var(--xm-fern) 0 0/calc(min(250px,55%) * var(--xm-fk,1)) auto no-repeat,var(--xm-fern2) 100% 100%/calc(min(170px,38%) * var(--xm-fk,1)) auto no-repeat;opacity:var(--xm-fern-o,.95)}',
-    /* ledové zrno, vidět jen u okrajů */
-    '.xm-ice::after{background:var(--xm-grain) 0 0/180px 180px;opacity:var(--xm-grain-o,.5);-webkit-mask:radial-gradient(130% 100% at 0 0,#000 0,transparent 42%),radial-gradient(100% 90% at 100% 100%,#000 0,transparent 32%),linear-gradient(#000,transparent 12%);mask:radial-gradient(130% 100% at 0 0,#000 0,transparent 42%),radial-gradient(100% 90% at 100% 100%,#000 0,transparent 32%),linear-gradient(#000,transparent 12%)}',
-    ':root{--xm-ice-rgb:225,240,255}',
-    ':root[data-look="a"]{--xm-ice-rgb:90,135,190;--xm-fern-o:1;--xm-grain-o:.8}',
+    ':root{--xm-ice-rgb:225,240,255;--xm-fern-o:.6}',
+    ':root[data-look="a"]{--xm-ice-rgb:90,135,190;--xm-fern-o:.9}',
     /* závěj sněhu dole v okně: za obsahem, hned nad tapetou — jako sníh venku za sklem */
     /* the drift grows towards Christmas (--xm-dk: 0.5 in early November → 1 on Christmas Eve) */
     '.xm-drift{position:fixed;left:0;right:0;bottom:0;height:150px;z-index:-1;pointer-events:none;overflow:hidden}',
@@ -92,7 +84,7 @@
     '.xm-dusk{position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(120% 90% at 50% 0,rgba(4,8,20,.15),rgba(4,8,20,.45));opacity:var(--xm-night,0);transition:opacity 4s}',
     ':root[data-look="a"] .xm-dusk{display:none}',
     /* vánoční stromek v pozadí (za obsahem, stojí v závěji vpravo dole); zdobí se postupně */
-    '.xm-tree{position:fixed;right:5vw;bottom:calc(30px * var(--xm-dk,1));height:min(320px,38vh);aspect-ratio:330/576;z-index:-1;pointer-events:none;transition:opacity 2s}',
+    '.xm-tree{position:fixed;right:1vw;bottom:calc(30px * var(--xm-dk,1));height:min(180px,22vh);aspect-ratio:330/576;z-index:-1;pointer-events:none;transition:opacity 2s}',
     '.xm-tree-img{position:absolute;inset:0;width:100%;height:100%}',
     ':root:not([data-look="a"]) .xm-tree-img{filter:brightness(.82) saturate(.9)}',
     '.xm-orn{position:absolute;width:9%;transform:translate(-50%,-20%) rotate(var(--r,0deg));filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}',
@@ -151,13 +143,29 @@
     '@keyframes xm-spin{to{transform:rotate(360deg)}}',
     /* postranní menu intranetu: obsah se v něm posouvá, takže ozdoby jsou v pozadí (to stojí)
        a sníh s rampouchy v samostatné vrstvě nad ním */
-    /* fotka sanitky ve sněhu (dodal provozovatel) — ořez, horní část rozmazaná a rozplynutá do průhlednosti */
-    'html.season-xmas .sidebar.xm-side{background-image:url("/assets/xmas-ambulance.webp"),var(--xm-fern),var(--xm-fern3);background-repeat:no-repeat;background-position:50% 100%,0 0,100% 0;background-size:100% auto,min(190px,80%) auto,min(130px,55%) auto;padding-bottom:170px}',
+    'html.season-xmas .sidebar.xm-side{background-image:var(--xm-fern),var(--xm-fern3);background-repeat:no-repeat;background-position:0 0,100% 0;background-size:min(190px,80%) auto,min(130px,55%) auto}',
     '.xm-side-deco{position:fixed;z-index:41;pointer-events:none}',
     /* veřejný web: pozdrav v úvodu */
     /* veřejný web: světýlka visí nad lištou s tísňovou linkou a odjedou s ní */
     'body.ph-site .xm-lights{position:absolute}',
     'html.season-xmas body.ph-site{padding-top:46px}',
+    /* the public website is white and has no data-look: no night shade over it */
+    'body.ph-site .xm-dusk{display:none}',
+    /* pracovní motivy: jen girlanda a věnec, nic přes data */
+    'html.season-xmas:is([data-skin="clinic"],[data-skin="ehr"],[data-skin="plain"],[data-skin="plaindark"]) :is(.xm-snow,.xm-drift,.xm-tree,.xm-ice,.xm-glint,.xm-santa,.xm-spark,.xm-side-deco){display:none}',
+    'html.season-xmas:is([data-skin="clinic"],[data-skin="ehr"],[data-skin="plain"],[data-skin="plaindark"]) .sidebar.xm-side{background-image:none}',
+    /* námraza jen na zimních motivech Den a Noční výjezd, ostatní mají vlastní tvary dlaždic */
+    'html.season-xmas[data-skin]:not([data-skin="day"],[data-skin="night"]) :is(.xm-ice,.xm-glint){display:none}',
+    /* čisté motivy: nic v pozadí ani nahoře, jen věnec a čepice na logu */
+    'html.season-xmas:is([data-skin="plain"],[data-skin="plaindark"]) .xm-lights{display:none}',
+    'html.season-xmas:is([data-skin="plain"],[data-skin="plaindark"])[data-look] .sidebar{top:0;padding-bottom:0}',
+    'html.season-xmas:is([data-skin="plain"],[data-skin="plaindark"])[data-look] .topbar{margin-top:0;top:0}',
+    'html.season-xmas:is([data-skin="plain"],[data-skin="plaindark"]) .sidebar .brand{margin-top:0}',
+    /* Den a Pobřeží: kalifornské Vánoce — palmy se světýlky (Pobřeží má na nástěnce vlastní fotku), místo závěje a smrku */
+    'html.season-xmas:is([data-skin="day"],[data-skin="coast"]) :is(.xm-drift,.xm-tree){display:none}',
+    'html.season-xmas:is([data-skin="day"],[data-skin="coast"]) .xm-snow{opacity:.4}',
+    'html.season-xmas:is([data-skin="day"],[data-skin="coast"]) .xm-ice{opacity:.45}',
+    'html.season-xmas[data-skin="day"][data-look] #homeTodayBody .board{background:linear-gradient(90deg,#0c1c30 50%,rgba(12,28,48,.55) 70%,rgba(12,28,48,0) 100%),url("/assets/xmas-palmy.webp") 100% 36%/55% auto no-repeat,#0c1c30;color:#fff}',
     /* veřejný web: zimní rady */
     '.xm-tips .ph-section-head{margin-bottom:18px}',
     '.xm-tip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}',
@@ -165,7 +173,7 @@
     '.xm-tip b{font-size:16px;color:var(--ink,#0b1726)}',
     '.xm-tip p{margin:0;color:var(--ink-2,#33475b);font-size:14.5px;line-height:1.55}',
     '.xm-tip-ic{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;font-size:21px;background:var(--soft,#f3f6fa)}',
-    '@media (max-width:640px){.xm-lights{height:40px}.xm-lights svg{height:40px}html.season-xmas[data-look] .topbar{margin-top:42px;top:42px}html.season-xmas body.ph-site{padding-top:38px}}'
+    '@media (max-width:640px){.xm-lights{height:40px}html.season-xmas[data-look] .topbar{margin-top:42px;top:42px}html.season-xmas body.ph-site{padding-top:38px}}'
   ].join('\n');
   var style = document.createElement('style');
   style.id = 'xmStyle';
@@ -184,68 +192,78 @@
     + '<circle cx="56" cy="34" r="6.4" fill="url(#xmFur)"/><circle cx="54" cy="32" r="2" fill="#fff" opacity=".8"/></svg>';
   var lite = function () { return root.classList.contains('g-lite') || matchMedia('(prefers-reduced-motion: reduce)').matches; };
 
-  // Draped string lights: the wire sags between hooks (a quadratic curve per swag), each bulb
-  // hangs from the wire on a short socket, mostly straight down, a little along the wire.
-  // Bulbs blink in three alternating groups with a soft glow, like a real string.
-  var COLORS = [['#ff3b3b', '#ffd0c9', '#7a1010'], ['#ffb11f', '#fff1c2', '#7a4a00'], ['#27d17a', '#d2ffe6', '#0c5a33'], ['#3a8dff', '#d6e8ff', '#0d3473'], ['#ffe6a6', '#fffaf0', '#7a6630']];
-  // Štědrý večer: warm white and gold only
-  if (EVE) COLORS = [['#ffd27a', '#fff6dc', '#8a5a12'], ['#ffe6a6', '#fffaf0', '#7a6630'], ['#ffbf55', '#fff0cc', '#7a4a00']];
-  var BULBS = [];
+  // A fir garland cut out of a photo of a branch (Unsplash), sagging between hooks, with small
+  // warm lights tucked into the needles; they blink in three alternating groups.
+  var COLORS = EVE ? ['#ffd27a', '#ffe6a6', '#ffbf55'] : ['#ffd590', '#ffe9c0', '#ffc46a'];
+  var BULBS = [], sprig = null;
+  // the photo's black background becomes transparent
+  function cutSprig(done) {
+    var img = new Image();
+    img.onload = function () {
+      var c = document.createElement('canvas');
+      c.width = 235; c.height = 338;
+      var g = c.getContext('2d');
+      g.drawImage(img, 0, 0, 470, 675, 0, 0, 235, 338);
+      var data = g.getImageData(0, 0, 235, 338), d = data.data;
+      for (var i = 0; i < d.length; i += 4) d[i + 3] = Math.max(0, Math.min(255, (Math.max(d[i], d[i + 1]) - 26) * 9));
+      g.putImageData(data, 0, 0);
+      sprig = c;
+      done();
+    };
+    img.src = '/assets/xmas-jehlici.webp';
+  }
   function lights() {
     var box = document.querySelector('.xm-lights') || document.createElement('div');
     box.className = 'xm-lights';
     box.setAttribute('aria-hidden', 'true');
-    var W = Math.max(320, document.documentElement.clientWidth);
-    var small = W < 640;
-    var span = small ? 120 : Math.max(170, Math.min(230, W / 7));
-    var swags = Math.max(2, Math.round(W / span));
-    span = W / swags;
-    // early November: 2 bulbs a swag, by Christmas Eve 6 (on a phone 2 → 4); a share of them
-    // only lights up as Christmas gets closer (half in November, all of them from mid-December)
-    var sag = small ? 12 : 16, top = -1, perSwag = Math.round(small ? 2 + PROGRESS * 2 : 2 + PROGRESS * 4);
-    var litShare = Math.min(1, 0.5 + PROGRESS * 0.65);
-    var defs = '<defs><filter id="xmBlur" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="3.2"/></filter>'
-      + COLORS.map(function (c, i) { return '<radialGradient id="xmGlass' + i + '" cx=".38" cy=".3" r=".75"><stop offset="0" stop-color="' + c[1] + '"/><stop offset=".45" stop-color="' + c[0] + '"/><stop offset="1" stop-color="' + c[2] + '"/></radialGradient>'; }).join('') + '</defs>';
-    var wire = '', wire2 = '', hooks = '', bulbs = '', n = 0;
-    BULBS = [];
-    for (var i = 0; i < swags; i++) {
-      var x0 = i * span, x1 = x0 + span, cx = x0 + span / 2, cy = top + sag * 2;
-      wire += 'M' + x0.toFixed(1) + ' ' + top + ' Q' + cx.toFixed(1) + ' ' + cy + ' ' + x1.toFixed(1) + ' ' + top + ' ';
-      wire2 += 'M' + x0.toFixed(1) + ' ' + (top + 1) + ' Q' + cx.toFixed(1) + ' ' + (cy + 1) + ' ' + x1.toFixed(1) + ' ' + (top + 1) + ' ';
-      if (i) hooks += '<circle cx="' + x0.toFixed(1) + '" cy="1.5" r="2.2" fill="#2a3a31"/>';
-      for (var k = 1; k <= perSwag; k++) {
-        var t = k / (perSwag + 1);
-        var u = 1 - t;
-        var px = u * u * x0 + 2 * u * t * cx + t * t * x1;
-        var py = u * u * top + 2 * u * t * cy + t * t * top;
-        var tx = 2 * u * (cx - x0) + 2 * t * (x1 - cx), ty = 2 * u * (cy - top) + 2 * t * (top - cy);
-        var angle = Math.atan2(ty, tx) * 180 / Math.PI * 0.35 + (Math.random() - 0.5) * 8; // mostly hanging, a little along the wire
-        var c = n % COLORS.length;
-        var group = n % 3;
-        var dur = EVE ? '5.6' : '3.2';
-        var offset = (-(group * Number(dur) / 3) - Math.random() * 0.2).toFixed(2);
-        if (((n * 0.6180339887) % 1) <= litShare) BULBS.push({ x: px, y: py, color: COLORS[c][0], group: group });
-        var s1 = small ? 0.82 : 1;
-        var off = ((n * 0.6180339887) % 1) > litShare; // spread evenly along the string
-        bulbs += '<g' + (off ? ' class="xm-off"' : '') + ' transform="translate(' + px.toFixed(1) + ' ' + py.toFixed(1) + ') rotate(' + angle.toFixed(1) + ') scale(' + s1 + ')" style="--xm-d:' + dur + 's;--xm-o:' + offset + 's">'
-          + '<circle class="xm-glow" cx="0" cy="13" r="9" fill="' + COLORS[c][0] + '" filter="url(#xmBlur)"/>'
-          + '<path d="M0 4.5 C4.6 4.5 5.4 9 5 12.5 C4.6 16 2.6 19.5 0 19.5 C-2.6 19.5 -4.6 16 -5 12.5 C-5.4 9 -4.6 4.5 0 4.5 Z" fill="' + COLORS[c][2] + '"/>'
-          + '<path class="xm-lit" d="M0 4.5 C4.6 4.5 5.4 9 5 12.5 C4.6 16 2.6 19.5 0 19.5 C-2.6 19.5 -4.6 16 -5 12.5 C-5.4 9 -4.6 4.5 0 4.5 Z" fill="url(#xmGlass' + c + ')"/>'
-          + '<ellipse cx="-1.7" cy="9.5" rx="1.1" ry="2.6" fill="#fff" opacity=".55"/>'
-          + '<rect x="-3" y="-0.5" width="6" height="6.2" rx="1.2" fill="#1f3328"/><rect x="-3" y="1.2" width="6" height=".8" fill="#3c5a49"/>'
-          + '</g>';
-        n++;
-      }
-    }
-    box.innerHTML = '<svg viewBox="0 0 ' + W + ' 48" preserveAspectRatio="xMinYMin meet">' + defs
-      + '<path d="' + wire + '" fill="none" stroke="#1d2e25" stroke-width="2" stroke-linecap="round"/>'
-      + '<path d="' + wire2 + '" fill="none" stroke="#3f6150" stroke-width=".8" stroke-dasharray="3 2.4" stroke-linecap="round" opacity=".8"/>'
-      + hooks + bulbs + '</svg>';
     if (!box.parentNode) {
       document.body.appendChild(box);
       var resizeTimer = 0;
-      addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { lights(); glints(true); }, 200); });
+      var redraw = function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { lights(); glints(true); }, 200); };
+      addEventListener('resize', redraw);
+      new MutationObserver(redraw).observe(root, { attributes: true, attributeFilter: ['data-skin'] });
     }
+    if (!sprig) return cutSprig(function () { lights(); glints(true); });
+    var W = Math.max(320, document.documentElement.clientWidth), small = W < 640, H = small ? 40 : 48;
+    var calm = /clinic|ehr|plain/.test(root.dataset.skin || ''); // work themes: a thinner garland
+    var swags = Math.max(2, Math.round(W / (small ? 140 : 240))), span = W / swags;
+    var top = 4, sag = small ? 14 : 18, sw = (small ? 24 : 30) * (calm ? 0.7 : 1), sh = sw * 338 / 235;
+    var canvas = document.createElement('canvas'), dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    var g = canvas.getContext('2d');
+    g.scale(dpr, dpr);
+    var at = function (x) { var t = (x % span) / span; return { y: top + 4 * sag * t * (1 - t), a: Math.atan(4 * sag * (1 - 2 * t) / span) }; };
+    var seed = 11;
+    var rnd = function () { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    // two passes: a darker back layer, then the front one, so the garland has depth
+    [{ step: 11, shade: 'brightness(.45)', size: 1.1 }, { step: 14, shade: 'brightness(.8) saturate(.85)', size: 1 }].forEach(function (layer) {
+      g.filter = layer.shade;
+      for (var x = -10; x < W + 10; x += layer.step * (calm ? 1.2 : 1)) {
+        var p = at(Math.max(0, x)), flip = rnd() < 0.5 ? -1 : 1, k = layer.size * (0.8 + rnd() * 0.35);
+        g.save();
+        g.translate(x, p.y + 3 + (rnd() - 0.5) * 5);
+        g.rotate(p.a + (rnd() - 0.5) * 0.9);
+        g.scale(1, flip);
+        g.drawImage(sprig, -sw * k * 0.35, -sh * k / 2, sw * k, sh * k);
+        g.restore();
+      }
+    });
+    // early November: a few lights, by Christmas Eve many; a share of them only lights up
+    // as Christmas gets closer (half in November, all of them from mid-December)
+    var count = swags * Math.round(small ? 3 + PROGRESS * 4 : 4 + PROGRESS * 9);
+    var litShare = Math.min(1, 0.5 + PROGRESS * 0.65);
+    var dur = EVE ? 5.6 : 3.2, bulbs = '';
+    BULBS = [];
+    for (var n = 0; n < count; n++) {
+      var bx = (n + 0.2 + rnd() * 0.6) * W / count, by = at(bx).y + 2 + rnd() * 9;
+      if (((n * 0.6180339887) % 1) > litShare) continue;
+      var color = COLORS[n % COLORS.length], group = n % 3;
+      BULBS.push({ x: bx, y: by, color: color, group: group });
+      bulbs += '<span class="xm-bulb xm-lit" style="left:' + bx.toFixed(1) + 'px;top:' + by.toFixed(1) + 'px;--c:' + color
+        + ';--xm-d:' + dur + 's;--xm-o:-' + (group * dur / 3 + rnd() * 0.2).toFixed(2) + 's"></span>';
+    }
+    box.innerHTML = bulbs;
+    box.insertBefore(canvas, box.firstChild);
   }
 
   // Light snowfall in three depths: far flakes small, faint and slow; near ones bigger,
@@ -342,101 +360,40 @@
 
 
   // ---------- námraza ----------
-  // Ice ferns are grown once on a canvas (six-fold branching like real frost), the grain is
-  // SVG noise; both become CSS images shared by every tile.
-  var FROST_RGB = LIGHT ? '78,120,176' : '255,255,255';
-  // Window frost, grown once on a canvas: a frozen, grainy haze creeping in from the corner
-  // with an uneven edge, and from that edge short, dense feather crystals (a stem with many
-  // tiny barbs at 60°, like real frost ferns), plus a few glinting crystals.
-  function fernImage(w, h, seed) {
-    var c = document.createElement('canvas');
-    var dpr = 2;
-    c.width = w * dpr; c.height = h * dpr;
+  // Window frost cut out of a photo of a frozen pane (Unsplash): the bright crystals stay, the
+  // dark gaps become transparent, and it thins out from the corner with an uneven edge.
+  var FROST_RGB = LIGHT ? [78, 120, 176] : [235, 244, 255];
+  function frostPatch(img, sx, sy, flipX, flipY) {
+    var w = 340, h = 240, c = document.createElement('canvas');
+    c.width = w; c.height = h;
     var g = c.getContext('2d');
-    g.scale(dpr, dpr);
-    var rnd = (function (a) { return function () { a = (a * 16807) % 2147483647; return (a - 1) / 2147483646; }; })(seed);
-    var col = function (a) { return 'rgba(' + FROST_RGB + ',' + a.toFixed(3) + ')'; };
-    // the reach of the haze at each angle (0 = along the top edge, 90° = down the side)
-    var reach = [], N = 48;
-    for (var i = 0; i <= N; i++) reach.push(w * (0.26 + rnd() * 0.12) * (0.9 + 0.25 * Math.sin(i / N * Math.PI * 3 + seed)));
-    for (i = 1; i < N; i++) reach[i] = (reach[i - 1] + reach[i] * 2 + reach[i + 1]) / 4; // smooth
-    var reachAt = function (ang) { var f = ang / (Math.PI / 2) * N, k = Math.min(N - 1, Math.floor(f)); return reach[k] + (reach[k + 1] - reach[k]) * (f - k); };
-    // 1) the frozen haze: many soft grains, denser towards the corner
-    for (i = 0; i < 2600; i++) {
-      var ang = rnd() * Math.PI / 2, rmax = reachAt(ang), r = rmax * Math.pow(rnd(), 0.75);
-      var x = Math.cos(ang) * r, y = Math.sin(ang) * r * (h / w) * 1.25;
-      var near = 1 - r / rmax;
-      g.fillStyle = col((0.05 + near * 0.16) * (0.5 + rnd()));
-      var s = 0.6 + rnd() * 1.8;
-      g.beginPath(); g.ellipse(x, y, s, s * (0.5 + rnd() * 0.6), rnd() * Math.PI, 0, Math.PI * 2); g.fill();
+    g.drawImage(img, sx, sy, 408, 288, 0, 0, w, h);
+    var data = g.getImageData(0, 0, w, h), d = data.data;
+    for (var i = 0; i < d.length; i += 4) {
+      var x = (i / 4) % w, y = Math.floor(i / 4 / w);
+      var ang = Math.atan2(y, x), r = Math.hypot(x / w, y / h * 0.9) + 0.07 * Math.sin(ang * 9 + sx) + 0.05 * Math.sin(ang * 23 + sy);
+      var crystal = Math.max(0, Math.min(1, (d[i] - 105) / 105)), fall = Math.max(0, Math.min(1, (0.82 - r) / 0.5));
+      d[i] = FROST_RGB[0]; d[i + 1] = FROST_RGB[1]; d[i + 2] = FROST_RGB[2];
+      d[i + 3] = 255 * crystal * fall;
     }
-    // 2) feather crystals growing out of the haze edge
-    g.lineCap = 'round';
-    function feather(x0, y0, dir, len, width) {
-      var steps = Math.max(6, Math.round(len / 1.8)), x = x0, y = y0, a = dir, bend = (rnd() - 0.5) * 0.06;
-      for (var k = 1; k <= steps; k++) {
-        var t = k / steps;
-        a += bend + (rnd() - 0.5) * 0.1; // fronds curl a little
-        var nx = x + Math.cos(a) * len / steps, ny = y + Math.sin(a) * len / steps;
-        g.strokeStyle = col(0.55 * (1 - t * 0.6)); g.lineWidth = width * (1 - t * 0.7);
-        g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
-        // barbs on both sides at ±60°, longest in the middle of the frond, shortest at the tip
-        var barb = len * 0.26 * Math.sin(Math.PI * Math.min(1, t * 1.15)) * (0.75 + rnd() * 0.5);
-        [-1, 1].forEach(function (side) {
-          if (rnd() < 0.12) return;
-          var ba = a + side * (0.9 + rnd() * 0.35), bl = barb * (0.55 + rnd() * 0.7);
-          g.strokeStyle = col(0.42 * (1 - t * 0.5)); g.lineWidth = Math.max(0.35, width * 0.45);
-          g.beginPath(); g.moveTo(nx, ny); g.lineTo(nx + Math.cos(ba) * bl, ny + Math.sin(ba) * bl); g.stroke();
-          // tiny sub-barbs on the longer barbs
-          if (bl > 5) for (var q = 0.35; q < 1; q += 0.3) {
-            var px = nx + Math.cos(ba) * bl * q, py = ny + Math.sin(ba) * bl * q, sl = bl * 0.28 * (1 - q);
-            g.lineWidth = 0.3; g.strokeStyle = col(0.3);
-            g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(ba - side * Math.PI / 3) * sl, py + Math.sin(ba - side * Math.PI / 3) * sl); g.stroke();
-          }
-        });
-        x = nx; y = ny;
-      }
-    }
-    var fronds = 16;
-    for (i = 0; i < fronds; i++) {
-      var fa = (i + 0.3 + rnd() * 0.4) / fronds * (Math.PI / 2), fr = reachAt(fa) * (0.55 + rnd() * 0.3);
-      var fx = Math.cos(fa) * fr, fy = Math.sin(fa) * fr * (h / w) * 1.25;
-      feather(fx, fy, fa + (rnd() - 0.5) * 0.9, w * (0.07 + rnd() * 0.14), 0.85 + rnd() * 0.4);
-      if (rnd() < 0.45) feather(fx, fy, fa + (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 0.3), w * (0.06 + rnd() * 0.08), 0.7); // a side frond
-    }
-    // 3) a few glinting crystals
-    for (i = 0; i < 26; i++) {
-      var ga = rnd() * Math.PI / 2, gr = reachAt(ga) * Math.pow(rnd(), 0.6), gx = Math.cos(ga) * gr, gy = Math.sin(ga) * gr * (h / w) * 1.25, gs = 0.8 + rnd() * 1.4;
-      g.strokeStyle = col(0.7); g.lineWidth = 0.45;
-      for (var arm = 0; arm < 3; arm++) { var aa = arm * Math.PI / 3; g.beginPath(); g.moveTo(gx - Math.cos(aa) * gs, gy - Math.sin(aa) * gs); g.lineTo(gx + Math.cos(aa) * gs, gy + Math.sin(aa) * gs); g.stroke(); }
-    }
-    return c.toDataURL('image/png');
+    g.putImageData(data, 0, 0);
+    if (!flipX && !flipY) return c.toDataURL('image/png');
+    var out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    var o = out.getContext('2d');
+    o.translate(flipX ? w : 0, flipY ? h : 0);
+    o.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+    o.drawImage(c, 0, 0);
+    return out.toDataURL('image/png');
   }
   function frostImages() {
-    var fern = fernImage(340, 240, 1337);
-    // the bottom-right patch: another fern, rotated 180°
     var img = new Image();
-    var flip = document.createElement('canvas');
-    root.style.setProperty('--xm-fern', 'url(' + fern + ')');
     img.onload = function () {
-      flip.width = img.width; flip.height = img.height;
-      var g = flip.getContext('2d');
-      g.translate(img.width, img.height); g.rotate(Math.PI); g.drawImage(img, 0, 0);
-      root.style.setProperty('--xm-fern2', 'url(' + flip.toDataURL('image/png') + ')');
+      root.style.setProperty('--xm-fern', 'url(' + frostPatch(img, 80, 440, false, false) + ')');
+      root.style.setProperty('--xm-fern2', 'url(' + frostPatch(img, 520, 480, true, true) + ')');
+      root.style.setProperty('--xm-fern3', 'url(' + frostPatch(img, 260, 380, true, false) + ')');
     };
-    img.src = fernImage(340, 240, 4242);
-    // the top-right patch: a fern mirrored left ↔ right
-    var img3 = new Image();
-    img3.onload = function () {
-      var c3 = document.createElement('canvas');
-      c3.width = img3.width; c3.height = img3.height;
-      var g3 = c3.getContext('2d');
-      g3.translate(img3.width, 0); g3.scale(-1, 1); g3.drawImage(img3, 0, 0);
-      root.style.setProperty('--xm-fern3', 'url(' + c3.toDataURL('image/png') + ')');
-    };
-    img3.src = fernImage(340, 240, 777);
-    var grain = '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7"/><feColorMatrix values="' + (LIGHT ? '0 0 0 0 .3  0 0 0 0 .47  0 0 0 0 .69' : '0 0 0 0 1  0 0 0 0 1  0 0 0 0 1') + '  0 0 0 2.4 -1.35"/></filter><rect width="180" height="180" filter="url(#n)"/></svg>';
-    root.style.setProperty('--xm-grain', 'url("data:image/svg+xml,' + encodeURIComponent(grain) + '")');
+    img.src = '/assets/xmas-namraza.webp';
   }
   // tiles = translucent rounded panels (that's what the glass look draws); found by their look,
   // so new pages get frost too without listing every class

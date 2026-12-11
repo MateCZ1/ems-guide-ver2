@@ -50,7 +50,7 @@
   }
   function onDuty() { return root.hasAttribute('data-on'); } // set by app.js
   function heart(force) {
-    var box = document.querySelector('#homeTodayBody .ecg');
+    var box = [].find.call(document.querySelectorAll('#homeTodayBody .ecg, #deptHomeBody .ecg'), function (e) { return e.clientWidth; });
     if (!box) return;
     var skin = current(), on = onDuty();
     var w = Math.round(box.clientWidth);

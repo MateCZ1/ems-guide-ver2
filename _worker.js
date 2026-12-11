@@ -177,7 +177,7 @@ async function route(request, env) {
   const publicResponse = await publicSite().route(request, env);
   if (publicResponse) return publicResponse;
   // the logo, and the snowdrift of the Christmas decorations, are on the public website too
-  if (['/assets/server-icon.png', '/assets/xmas-drift-corner.webp', '/assets/xmas-drift-strip.webp', '/assets/xmas-tree.webp', '/assets/xmas-bauble.webp', '/assets/xmas-gifts.webp'].includes(url.pathname) || /^\/assets\/web\/[a-z-]+\.jpg$/.test(url.pathname)) return secure(await env.ASSETS.fetch(request), false);
+  if (['/assets/server-icon.png', '/assets/xmas-drift-corner.webp', '/assets/xmas-drift-strip.webp', '/assets/xmas-tree.webp', '/assets/xmas-bauble.webp', '/assets/xmas-gifts.webp', '/assets/xmas-jehlici.webp', '/assets/xmas-namraza.webp', '/assets/xmas-palmy.webp', '/assets/xmas-svetla.webp'].includes(url.pathname) || /^\/assets\/web\/[a-z-]+\.jpg$/.test(url.pathname)) return secure(await env.ASSETS.fetch(request), false);
   // contracts are readable (and signable) by the other party without a login
   if (['/contract.css', '/contract.js', '/look.js', '/glass.css', '/glass.js', '/season.js'].includes(url.pathname)) {
     // revalidated every time (ETag), so a deploy never leaves an old pager in the browser

@@ -830,7 +830,7 @@
       : [];
 
     state.navMode = navMode();
-    $('#mainNav').innerHTML = `${navMeHtml()}${state.navMode === 'admin' ? adminModeNavHtml() : intranetNavHtml(selectedRealm)}`;
+    $('#mainNav').innerHTML = `${navMeHtml()}${state.isAdmin ? navModeSwitchHtml() : ''}${state.navMode === 'admin' ? adminModeNavHtml() : intranetNavHtml(selectedRealm)}`;
     $('#mainNav').onclick = toggleNavSection;
     markNavSection();
     $('#sideFoot').hidden = state.navMode === 'admin';
@@ -975,6 +975,7 @@
     document.documentElement.toggleAttribute('data-on', Boolean(open));
     const mine = $('#meState');
     if (mine) { mine.textContent = open ? 'Ve službě' : 'Mimo službu'; mine.closest('.me').classList.toggle('on', Boolean(open)); }
+    $('#deptHomeBody .board')?.classList.toggle('on', Boolean(open));
     const board = $('#homeTodayBody .board');
     if (!board) return;
     board.classList.toggle('on', Boolean(open));
@@ -12850,10 +12851,39 @@
     button.setAttribute('aria-expanded', String(open));
     state.navOpen[open ? 'add' : 'delete'](sec.dataset.sec);
   }
+  // the department menu wears the same sections as the main one: every heading starts a group
+  function sectionDeptNav(nav, firstTitle) {
+    if (!nav) return;
+    let list = null;
+    const start = (title) => {
+      const sec = document.createElement('div');
+      sec.className = 'sec open';
+      sec.innerHTML = `<div class="head-btn"><span class="sec-title"></span></div><div class="body"><div><div class="list"></div></div></div>`;
+      sec.querySelector('.sec-title').textContent = title;
+      nav.appendChild(sec);
+      list = sec.querySelector('.list');
+    };
+    const items = [...nav.children];
+    start(firstTitle);
+    items.forEach((item) => {
+      if (!item.classList.contains('nav-heading')) { list.appendChild(item); return; }
+      start(item.textContent.trim());
+      item.remove();
+    });
+  }
+
   function navMeHtml() {
     const name = state.displayName || 'Můj profil';
     const initials = name.split(' ').map((part) => part[0] || '').slice(0, 2).join('').toUpperCase();
     return `<a class="me" href="#me"><i>${escapeHtml(initials)}</i><span><b>${escapeHtml(name)}</b><small id="meState">${document.documentElement.hasAttribute('data-on') ? 'Ve službě' : 'Mimo službu'}</small></span><em>›</em></a>`;
+  }
+
+  function navModeSwitchHtml() {
+    const admin = state.navMode === 'admin';
+    return `<div class="nav-mode" role="group" aria-label="Režim menu">
+      <a href="#home" aria-pressed="${!admin}">${icon('home')}Intranet</a>
+      <a href="#admin" aria-pressed="${admin}">${icon('sliders')}Správa<em class="nav-badge" data-nav-badge="admin" hidden></em></a>
+    </div>`;
   }
 
   function intranetNavHtml(selectedRealm) {
@@ -12866,7 +12896,7 @@
       ${navSection('records', 'clipboard', 'Zápisy', link('runs', 'Zápisy výjezdů') + link('records', 'Lékařské záznamy') + link('patients', 'Pacienti') + (state.canSell ? link('sales', 'Prodej') : ''))}
       ${navSection('team', 'users', 'Tým', link('staff', 'Zaměstnanci') + link('calendar', 'Kalendář') + (state.myDepartments.length ? departmentsNavHtml() : '') + link('board', 'Nástěnka') + link('rules', 'Interní předpisy') + link('uniforms', 'Oblečení') + (state.isNewsEditor ? link('newsroom', 'Aktuality na web') : ''))}
       ${navSection('study', 'book', 'Studium', link('library', 'Materiály') + link('practice', 'Procvičování') + (state.alsAccess ? link('kurz', 'Kurzy') : '') + link('scenarios', 'Modelové situace') + link('sources', 'Zdroje'))}
-      ${state.isAdmin ? navSection('admin', 'sliders', 'Správa', ['admin', 'admin/approvals', 'admin/staffdash'].map((hash, i) => `<a class="nav-link" href="#${hash}">${['Přehled správy', 'Ke schválení', 'Personál'][i]}</a>`).join(''), '<em class="nav-badge" data-nav-badge="admin" hidden></em>') : ''}`;
+    `;
   }
 
   // Správa: the same sections as before, grouped by what they are about
@@ -12882,8 +12912,7 @@
   const ADMIN_GROUP_ICONS = { 'Lidé': 'users', 'Služba': 'clock', 'Peníze': 'dollar', 'Dokumenty a web': 'globe', 'Výuka': 'book', 'Nastavení': 'sliders' };
   function adminModeNavHtml() {
     const onTab = ADMIN_ROUTE.test(location.hash) ? state.adminTab : null;
-    const back = `<div class="sec"><a class="head-btn nav-link" href="#home"><span class="ico">${icon('home')}</span><span class="sec-title">Zpět na intranet</span></a></div>`;
-    return back + ADMIN_MODE_GROUPS.map(([title, entries]) => {
+    return ADMIN_MODE_GROUPS.map(([title, entries]) => {
       const links = entries.map(([area, key, , label]) => {
         if (area === 'link') return `<a class="nav-link" href="#${key}">${escapeHtml(label)}</a>`; // a page outside Správa (the full-screen Monitor)
         const section = ADMIN_SECTIONS.find((item) => item.key === key && (item.area || 'admin') === area);
@@ -14744,14 +14773,17 @@
       ...(department.uniformsEnabled ? [`<a class="dept-section-tile dept-uniforms-tile tilt-card" data-tilt-strength="7" href="${departmentHref('uniforms')}"><b>${icon('shirt')}Oblečení</b><span>Uniformy oddělení</span></a>`] : []),
     ];
     $('#specialView').innerHTML = `
-      <header class="dh-hero">
-        ${departmentMarkHtml(department, 'dh-mark')}
-        <div class="dh-hero-text">
-          <div class="eyebrow"><span></span>Oddělení</div>
-          <h1>${escapeHtml(department.name)}</h1>
-          ${department.announcement ? `<div class="dh-pinned">${markdownToHtml(department.announcement, 'dept-announcement')}</div>` : ''}
+      <div id="deptHomeBody">
+        <div class="board${document.documentElement.hasAttribute('data-on') ? ' on' : ''}">
+          <div class="board-row">
+            <div><p class="state"><i></i><span>Oddělení</span></p><h1>${escapeHtml(department.name)}</h1></div>
+            <div class="actions"><a class="tool main" href="${departmentHref('news')}">Oznámení</a><a class="tool" href="${departmentHref('forms')}">Formuláře</a></div>
+          </div>
+          <div class="crew"><span><b>${czechCount(departmentPageCache.members.length, 'člen', 'členové', 'členů')}</b></span></div>
+          <div class="ecg" aria-hidden="true"></div>
         </div>
-      </header>
+      </div>
+      ${department.announcement ? `<div class="dh-pinned">${markdownToHtml(department.announcement, 'dept-announcement')}</div>` : ''}
       <div class="dept-page-logs-panel" id="departmentLogsPanel" hidden></div>
       <div id="deptEditorPanel"></div>
       <div class="dh-cards" id="deptHomeCards">${'<div class="dh-card dh-skeleton"></div>'.repeat(3)}</div>
@@ -15644,6 +15676,7 @@
           ${section.pages.length && (section.id === nodeId || section.pages.some((page) => page.id === nodeId)) ? `<div class="nav-sub">${section.pages.map((page) => `<a class="nav-sublink${page.id === nodeId ? ' active' : ''}" href="${departmentHref(page.id)}">${escapeHtml(page.title)}</a>`).join('')}</div>` : ''}`).join('')}
       </nav>`}
       ${others.length ? `<label class="dept-side-switch">Přepnout oddělení<select id="deptSwitch"><option value="">${escapeHtml(department.name)}</option>${others.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('')}</select></label>` : ''}`;
+    sectionDeptNav($('.dept-side-nav', host), manage ? 'Přehled' : 'Oddělení');
     $('#deptSwitch', host)?.addEventListener('change', (event) => { if (event.target.value) location.hash = `department/${encodeURIComponent(event.target.value)}`; });
     $$('[data-dept-tool]', host).forEach((button) => button.onclick = () => {
       closeSidebar();
