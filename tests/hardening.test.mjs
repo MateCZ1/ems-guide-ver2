@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
 
-const FIELD_ROLE = '1539150570407989358';
-const HOSPITAL_ROLE = '1539189213461876766';
+const FIELD_ROLE = '1588145090419761162';
+const HOSPITAL_ROLE = '1588145233403580476';
 
 function makeEnv({ activeTestFor = null, throwOn = null } = {}) {
   const queries = [];

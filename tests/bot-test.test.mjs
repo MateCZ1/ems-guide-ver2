@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
 
-const SUPER_ADMIN_ROLES = ['555', '1539518101597462669'];
-const ADMIN_ROLES = ['555', '1539150568981794827'];
+const SUPER_ADMIN_ROLES = ['555', '1588145033268170894'];
+const ADMIN_ROLES = ['555', '1588144827831165153'];
 
 function makeEnv() {
   const statement = () => ({

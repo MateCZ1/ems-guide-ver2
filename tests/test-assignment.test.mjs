@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
 
-const ALL_ACCESS_ROLE = '1539150568981794827';
+const ALL_ACCESS_ROLE = '1588144827831165153';
 const ADMIN_ROLES = ['555', ALL_ACCESS_ROLE];
 const READER_ROLES = ['555'];
 const TOPICS = ['basics/a', 'basics/b', 'basics/c', 'basics/d', 'basics/e'];

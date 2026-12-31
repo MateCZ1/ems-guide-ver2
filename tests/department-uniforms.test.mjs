@@ -99,7 +99,7 @@ test('sekci Oblečení zapíná Chief v nastavení oddělení; se smazáním odd
   const id = (await call(ctx, ctx.carla, 'POST', '/api/uniforms', { departmentId: 'kardiotest', title: 'Kardio' })).body.id;
   await upload(ctx, ctx.carla, id);
   assert.equal(ctx.r2.size, 1);
-  const superCookie = await login(ctx, '101', ['555', '1539518101597462669']);
+  const superCookie = await login(ctx, '101', ['555', '1588145033268170894']);
   assert.equal((await call(ctx, superCookie, 'DELETE', '/api/admin/roster/departments', { id: 'kardiotest' })).status, 200);
   assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM uniforms WHERE department_id = 'kardiotest'").get().n, 0);
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM uniform_images').get().n, 0);

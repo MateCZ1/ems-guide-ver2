@@ -24,7 +24,7 @@ async function get(ctx, cookie, path, headers = {}) {
 
 test('data.js: stejná osoba a nic se nezměnilo → 304; po úpravě textu nebo jiným oblastem nový obsah', async () => {
   const ctx = withAssets(makeEnv());
-  const reader = await login(ctx, '2', [...READER, '1539150568981794827']);
+  const reader = await login(ctx, '2', [...READER, '1588144827831165153']);
   const first = await get(ctx, reader, '/data.js');
   assert.equal(first.status, 200);
   assert.equal(first.cache, 'private, no-cache');

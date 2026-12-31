@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
 
-const SUPER_ADMIN_ROLE = '1539518101597462669';
-const ALL_ACCESS_ROLE = '1539150568981794827';
+const SUPER_ADMIN_ROLE = '1588145033268170894';
+const ALL_ACCESS_ROLE = '1588144827831165153';
 const ADMIN_ROLES = ['555', ALL_ACCESS_ROLE, SUPER_ADMIN_ROLE];
 const PLAIN_ADMIN_ROLES = ['555', ALL_ACCESS_ROLE];
 const READER_ROLES = ['555'];

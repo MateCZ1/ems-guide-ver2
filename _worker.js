@@ -24,13 +24,13 @@ const SESSION_COOKIE = 'ems_session';
 const STATE_COOKIE = 'ems_oauth_state';
 
 const REALM_ROLES = {
-  '1539150570407989358': 'field',
-  '1539189213461876766': 'hospital',
-  '1539275064271442040': 'psychiatry',
-  '1539543485802352722': 'training',
+  '1588145090419761162': 'field',
+  '1588145233403580476': 'hospital',
+  '1588145285417271388': 'psychiatry',
+  '1588145350827450459': 'training',
 };
-const ALL_ACCESS_ROLE = '1539150568981794827';
-const SUPER_ADMIN_ROLE = '1539518101597462669';
+const ALL_ACCESS_ROLE = '1588144827831165153';
+const SUPER_ADMIN_ROLE = '1588145033268170894';
 
 // The public hospital website (no login) lives in public-site.js; it gets the
 // worker's helpers on first use.
@@ -795,13 +795,13 @@ async function route(request, env) {
 }
 
 const ROLE_NAMES = {
-  '1539903073705787454': 'web access',
-  '1539150568981794827': 'správce',
-  '1539150570407989358': 'terénní péče',
-  '1539189213461876766': 'interní péče',
-  '1539275064271442040': 'psychiatrie',
-  '1539543485802352722': 'instruktor',
-  '1539518101597462669': 'super admin',
+  '1588144759560740884': 'web access',
+  '1588144827831165153': 'správce',
+  '1588145090419761162': 'terénní péče',
+  '1588145233403580476': 'interní péče',
+  '1588145285417271388': 'psychiatrie',
+  '1588145350827450459': 'instruktor',
+  '1588145033268170894': 'super admin',
 };
 
 function describeRoles(roles) {

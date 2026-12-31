@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../../_worker.js';
 
-export const SUPER_ADMIN_ROLE = '1539518101597462669';
-export const ALL_ACCESS_ROLE = '1539150568981794827';
+export const SUPER_ADMIN_ROLE = '1588145033268170894';
+export const ALL_ACCESS_ROLE = '1588144827831165153';
 export const READER = ['555'];
 export const ADMIN = ['555', ALL_ACCESS_ROLE];
 export const SUPER = ['555', SUPER_ADMIN_ROLE];
