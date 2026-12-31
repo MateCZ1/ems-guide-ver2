@@ -42,6 +42,7 @@ test('nový server: jen majitel, dvojí potvrzení, záloha, přístup pryč, z�
   ctx.db.prepare("INSERT INTO staff_photos (discord_id, photo_key, approved_at, updated_at) VALUES ('2', 'staff/2.webp', ?, ?)").run(at, at);
   await ctx.env.DEPT_FILES.put('staff/2.webp', 'img');
   ctx.db.prepare("INSERT INTO price_sections (id, name, sort_order, created_at) VALUES ('ps', 'Ošetření', 0, ?)").run(at);
+  ctx.db.prepare("UPDATE users SET daily_bonus_streak = 3, daily_bonus_best_streak = 9, daily_bonus_last_date = '2026-10-01', is_test_champion = 1").run();
   const usersBefore = ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
 
   const info = (await call(ctx, boss, 'GET', '/api/owner/reset')).body;
@@ -78,6 +79,7 @@ test('nový server: jen majitel, dvojí potvrzení, záloha, přístup pryč, z�
   assert.equal(ctx.env.DEPT_FILES.objects.has('staff/2.webp'), false, 'fotka smazaná i v úložišti');
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM price_sections').get().n, 1);
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get().n, usersBefore);
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM users WHERE daily_bonus_streak > 0 OR daily_bonus_best_streak > 0 OR daily_bonus_last_date IS NOT NULL OR is_test_champion = 1').get().n, 0, 'tituly ze starého serveru pryč');
   assert.ok(ctx.db.prepare("SELECT 1 FROM activity_log WHERE action = 'server.reset'").get(), 'zápis v historii aktivit');
   assert.ok(ctx.sent.some((message) => message.channel === 'dm-101' && /připravený pro nový herní server/.test(message.content)));
   // can't step a finished job

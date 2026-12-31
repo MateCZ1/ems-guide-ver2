@@ -151,6 +151,8 @@ export function createServerReset(h) {
         : env.DB.prepare(`DELETE FROM ${quote(name)}`))));
       job.wi += chunk.length;
       if (job.wi >= job.wipe.length) {
+        // účty zůstávají, ale tituly ze sérií a testů patří ke starému serveru
+        await env.DB.prepare('UPDATE users SET daily_bonus_streak = 0, daily_bonus_best_streak = 0, daily_bonus_last_date = NULL, is_test_champion = 0').run();
         job.phase = 'done';
         job.finishedAt = nowIso();
         await h.logActivity(env, session, 'server.reset', `Nový herní server${job.label ? `: ${job.label}` : ''} — smazáno ${job.wipe.length} tabulek, přístup odebrán ${job.discordOk} lidem, záloha ${job.backupPrefix}`, { id: job.id });
