@@ -35,6 +35,9 @@ export function createDeptRecords(h) {
   const publicUrl = (env, token, request) => (token ? `${siteBase(env, request)}/dokument/${token}` : '');
   const parse = (json, fallback) => { try { const value = JSON.parse(json || ''); return value && typeof value === 'object' ? value : fallback; } catch { return fallback; } };
   const notFound = () => h.json({ ok: false, error: 'Záznam nenalezen.' }, 404);
+  // potvrzení z psychotestů: two fixed kinds, written only by psych-tests.js
+  const locked = (typeId) => String(typeId || '').startsWith('psytest-');
+  const lockedError = () => h.json({ ok: false, error: 'Potvrzení z psychotestu vzniká jen vyhodnocením testu a nejde upravit. Můžeš ho zrušit.' }, 400);
 
   // ---------- the form a Chief designs ----------
   function cleanFields(raw) {
@@ -247,6 +250,43 @@ export function createDeptRecords(h) {
     treatedOn: h.pragueDate(new Date(row.created_at)), label: `${deptName} · ${typeName} ${row.number}`, category: 'dept_record',
   });
 
+  async function insertRecord(env, session, { type, deptName, subjectName, form, values, price, search, authorName, authorCallsign, at, token = null }) {
+    const year = h.pragueDate().slice(0, 4);
+    const id = crypto.randomUUID();
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const number = await nextDocNumber(env, 'dept_records', `${type.prefix}-${year}-`);
+      try {
+        await env.DB.prepare(`INSERT INTO dept_records (id, type_id, department_id, number, subject_name, form_json, values_json, price_json, author_id, author_name, author_callsign, bonus_amount, search_text, created_at, updated_at, public_token, published_at, published_by_name)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15, ?16, ?17)`)
+          .bind(id, type.id, type.department_id, number, subjectName, JSON.stringify(form), JSON.stringify(values), price ? JSON.stringify(price) : null,
+            String(session.sub), authorName, authorCallsign, Number(type.bonus_amount || 0), search, at, token, token ? at : null, token ? authorName : null).run();
+      } catch (error) {
+        if (/UNIQUE/i.test(String(error?.message || error))) continue; // the number was just taken; try the next one
+        throw error;
+      }
+      await syncPrice(env, { id, number, subject_name: subjectName, author_id: String(session.sub), author_name: authorName, created_at: at }, price, deptName, type.name);
+      await h.logActivity(env, session, 'dept_records.create', `${number} — ${subjectName || type.name}`, { id });
+      await h.dutyActivity(env, session.sub);
+      return { id, number };
+    }
+    return null;
+  }
+
+  // a passed psych test: the certificate is published on its link right away
+  async function issuePsychCertificate(env, session, { typeId, subjectName, values, price, callsign }) {
+    const type = await loadType(env, typeId);
+    if (!type) throw new Error(`Missing certificate type ${typeId}`);
+    const fields = parse(type.fields_json, []);
+    const authorName = await h.issuerName(env, session);
+    const saved = await insertRecord(env, session, {
+      type, deptName: await departmentName(env, type.department_id), subjectName, values, price, authorName, authorCallsign: callsign,
+      form: { name: type.name, prefix: type.prefix, subjectLabel: type.subject_label, fields },
+      search: searchText(subjectName, values, fields, { name: authorName, callsign }), at: nowIso(), token: randomHex(18),
+    });
+    if (!saved) throw new Error('Certificate number clash');
+    return saved;
+  }
+
   // ---------- intranet API ----------
   async function route(request, env, session, url) {
     const path = url.pathname;
@@ -290,7 +330,7 @@ export function createDeptRecords(h) {
         LEFT JOIN roster_member_departments d ON d.discord_id = m.discord_id AND d.department_id = ?1 WHERE m.active = 1 ORDER BY m.full_name COLLATE NOCASE`).bind(departmentId).all();
       return h.json({
         ok: true, canManage: can.manage, canDelete: h.isSuperAdmin(session), me: String(session.sub),
-        types: (typeRows || []).filter((row) => can.manage || !row.archived).map((row) => typeView(row, { canWrite: can.canWrite({ ...row, archived: Boolean(row.archived) }), count: 0 })),
+        types: (typeRows || []).filter((row) => can.manage || !row.archived).map((row) => typeView(row, { canWrite: !locked(row.id) && can.canWrite({ ...row, archived: Boolean(row.archived) }), locked: locked(row.id), count: 0 })),
         records: (results || []).filter((row) => types.has(row.type_id) && can.canRead(types.get(row.type_id), row)).map((row) => ({
           id: row.id, typeId: row.type_id, typeName: types.get(row.type_id).name, number: row.number, subjectName: row.subject_name,
           authorName: row.author_name, authorCallsign: row.author_callsign, total: parse(row.price_json, null)?.total || 0,
@@ -343,6 +383,7 @@ export function createDeptRecords(h) {
 
     // ----- kinds of records (the Chief / a deputy with the right) -----
     if (path === '/api/dept-records/types' && method === 'POST') {
+      if (locked(input.id)) return lockedError();
       const existing = input.id ? await loadType(env, input.id) : null;
       if (input.id && !existing) return h.json({ ok: false, error: 'Druh záznamu nenalezen.' }, 404);
       const departmentId = existing?.department_id || String(input.departmentId || '');
@@ -380,6 +421,7 @@ export function createDeptRecords(h) {
       return h.json({ ok: true, id });
     }
     if (path === '/api/dept-records/types/archive' && method === 'POST') {
+      if (locked(input.id)) return lockedError();
       const type = await loadType(env, input.id);
       if (!type) return h.json({ ok: false, error: 'Druh záznamu nenalezen.' }, 404);
       const can = await access(env, session, type.department_id);
@@ -390,6 +432,7 @@ export function createDeptRecords(h) {
       return h.json({ ok: true });
     }
     if (path === '/api/dept-records/types' && method === 'DELETE') {
+      if (locked(input.id)) return lockedError();
       const type = await loadType(env, input.id);
       if (!type) return h.json({ ok: false, error: 'Druh záznamu nenalezen.' }, 404);
       const can = await access(env, session, type.department_id);
@@ -410,7 +453,7 @@ export function createDeptRecords(h) {
       const mine = String(row.author_id) === String(session.sub);
       return h.json({
         ok: true, record, html: sheetHtml(record, env, request),
-        canEdit: (mine || can.manage) && !row.cancelled_at, canCancel: (mine || can.manage) && !row.cancelled_at,
+        canEdit: (mine || can.manage) && !row.cancelled_at && !locked(row.type_id), canCancel: (mine || can.manage) && !row.cancelled_at,
         canPublish: can.manage && !row.cancelled_at, canDelete: h.isSuperAdmin(session),
         // the form to edit with: the current one, keeping what the record already has
         type: typeView(type),
@@ -422,6 +465,7 @@ export function createDeptRecords(h) {
       if (input.id && !existing) return notFound();
       const type = await loadType(env, existing?.type_id || input.typeId);
       if (!type) return h.json({ ok: false, error: 'Druh záznamu nenalezen.' }, 404);
+      if (locked(type.id)) return lockedError();
       const can = await access(env, session, type.department_id);
       if (!can) return h.json({ ok: false, error: 'Tohle oddělení nemáš přidělené.' }, 403);
       const mine = existing && String(existing.author_id) === String(session.sub);
@@ -457,25 +501,9 @@ export function createDeptRecords(h) {
         await h.logActivity(env, session, 'dept_records.edit', `${existing.number} — ${subjectName || type.name}`, { id: existing.id });
         return h.json({ ok: true, id: existing.id, number: existing.number });
       }
-      const year = h.pragueDate().slice(0, 4);
-      const id = crypto.randomUUID();
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        const number = await nextDocNumber(env, 'dept_records', `${type.prefix}-${year}-`);
-        try {
-          await env.DB.prepare(`INSERT INTO dept_records (id, type_id, department_id, number, subject_name, form_json, values_json, price_json, author_id, author_name, author_callsign, bonus_amount, search_text, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)`)
-            .bind(id, type.id, type.department_id, number, subjectName, JSON.stringify(form), JSON.stringify(read.values), priced.price ? JSON.stringify(priced.price) : null,
-              String(session.sub), authorName, authorCallsign, Number(type.bonus_amount || 0), search, at).run();
-        } catch (error) {
-          if (/UNIQUE/i.test(String(error?.message || error))) continue; // the number was just taken; try the next one
-          throw error;
-        }
-        await syncPrice(env, { id, number, subject_name: subjectName, author_id: String(session.sub), author_name: authorName, created_at: at }, priced.price, deptName, type.name);
-        await h.logActivity(env, session, 'dept_records.create', `${number} — ${subjectName || type.name}`, { id });
-        await h.dutyActivity(env, session.sub);
-        return h.json({ ok: true, id, number });
-      }
-      return h.json({ ok: false, error: 'Záznam se nepodařilo uložit, zkus to prosím znovu.' }, 500);
+      const saved = await insertRecord(env, session, { type, deptName, subjectName, form, values: read.values, price: priced.price, search, authorName, authorCallsign, at });
+      if (!saved) return h.json({ ok: false, error: 'Záznam se nepodařilo uložit, zkus to prosím znovu.' }, 500);
+      return h.json({ ok: true, id: saved.id, number: saved.number });
     }
     if (path === '/api/dept-records/publish' && method === 'POST') {
       const row = await loadRecord(env, input.id);
@@ -568,5 +596,5 @@ export function createDeptRecords(h) {
     return site.shell(env, { title: `${title} ${r.number}`, body, head: `<link rel="stylesheet" href="/contract.css?v=${site.assetVersion()}"><script src="/contract.js?v=${site.assetVersion()}" defer></script><meta name="robots" content="noindex">` });
   }
 
-  return { route, publicPage, remindExpiring, FIELD_TYPES };
+  return { route, publicPage, remindExpiring, access, issuePsychCertificate, FIELD_TYPES };
 }

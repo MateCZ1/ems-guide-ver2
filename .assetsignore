@@ -44,3 +44,5 @@ graphify-out/
 CLAUDE.md
 .claude/
 design/
+psych-bank.js
+psych-tests.js

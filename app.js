@@ -14694,6 +14694,7 @@
     if (nodeId === 'uniforms' && department.uniformsEnabled) return renderDepartmentUniforms();
     if (nodeId === 'deaths' && department.coronerEnabled) return renderDepartmentDeaths(departmentPageCache.subId);
     if (nodeId === 'records') return renderDepartmentRecords(departmentPageCache.subId);
+    if (nodeId === 'psychotests' && department.id === PSYCH_DEPARTMENT) return renderPsychTests(departmentPageCache.subId);
     if (nodeId === 'doses' && department.id === VET_DEPARTMENT) return renderVetDoses();
     if (nodeId === 'record-types' && deptCan('records')) return renderDepartmentRecordTypes(departmentPageCache.subId);
     if (nodeId === 'manage' && deptCanManage()) return renderDepartmentManage();
@@ -15363,7 +15364,7 @@
     try { await drecLoad(department.id); } catch (error) { body.innerHTML = `${errorCardHtml(error.message)}`; return; }
     if (!drecData.canManage) { body.innerHTML = '<div class="empty-card">Druhy záznamů spravuje Chief oddělení.</div>'; return; }
     if (subId) return drecTypeEditor(body, subId === 'new' ? null : drecData.types.find((type) => type.id === subId));
-    const types = drecData.types;
+    const types = drecData.types.filter((type) => !type.locked);
     const rankName = (id) => (departmentPageCache.ranks || []).find((rank) => rank.id === id)?.name || '';
     body.innerHTML = `
       <div class="drec-new"><a class="btn primary small" href="${departmentHref('record-types')}/new">+ Nový druh záznamu</a><a class="btn ghost small" href="${drecHref()}">Záznamy ›</a></div>
@@ -15492,6 +15493,118 @@
         renderDepartmentSidebar();
         location.hash = back.slice(1);
       } catch (err) { error.textContent = err.message; error.hidden = false; }
+    };
+  }
+
+  // ----- Psychology: psychotests the psychologist fills in with the examined person -----
+  const PSYCH_DEPARTMENT = 'psychology';
+  const psychHref = (sub) => `${departmentHref('psychotests')}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
+  const PSYCH_STATUS = { open: 'Rozpracovaný', passed: 'Prošel(a)', failed: 'Neprošel(a)' };
+  const psychRows = (tests) => tests.map((t) => `<a class="psy-row" href="${psychHref(t.id)}"><span><b>${escapeHtml(t.subjectName)}</b><small>${escapeHtml(t.kindLabel)} · ${escapeHtml(formatEditDate(t.createdAt))} · ${escapeHtml(t.authorName || '')}</small></span><span class="psy-state ${t.status}">${PSYCH_STATUS[t.status] || ''}${t.percent == null ? '' : ` · ${t.percent} %`}</span></a>`).join('');
+
+  async function renderPsychTests(subId) {
+    const body = deptNodeShell('psychotests', 'Psychotesty', 'Čtěte otázky vyšetřované osobě a klikejte, jak odpověděla. Body a správné odpovědi se ukážou až po vyhodnocení.');
+    if (subId) return psychTest(body, subId);
+    let data;
+    try { data = await fetchJson('/api/psych-tests'); } catch (error) { body.innerHTML = errorCardHtml(error.message); return; }
+    body.innerHTML = `
+      <form id="psyNew" class="psy-card">
+        ${data.applicants.length ? `<label class="qa-field"><span>Z veřejné žádosti</span><select name="responseId"><option value="">— bez žádosti —</option>${data.applicants.map((x) => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)} · ${escapeHtml(x.title)} · ${escapeHtml(formatEditDate(x.createdAt))}</option>`).join('')}</select></label>` : ''}
+        <label class="qa-field"><span>Vyšetřovaná osoba</span><input name="subjectName" required minlength="3" maxlength="80" placeholder="Jméno a příjmení"></label>
+        <label class="qa-field"><span>Průkaz</span><select name="kind" required><option value="">— vyberte —</option>${Object.entries(data.kinds).map(([key, label]) => `<option value="${key}">${escapeHtml(label)}</option>`).join('')}</select></label>
+        <button type="submit" class="btn primary">Začít test</button>
+      </form>
+      <input type="search" class="admin-search" id="psySearch" placeholder="Hledat osobu v historii…" aria-label="Hledat osobu v historii">
+      <div id="psyList" class="psy-list">${psychRows(data.tests) || '<div class="empty-card">Zatím žádný test.</div>'}</div>`;
+    const form = $('#psyNew');
+    form.elements.responseId?.addEventListener('change', (event) => {
+      const picked = data.applicants.find((x) => x.id === event.target.value);
+      if (!picked) return;
+      form.elements.subjectName.value = picked.name;
+      if (picked.kind) form.elements.kind.value = picked.kind;
+    });
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const button = form.querySelector('button');
+      button.disabled = true;
+      try {
+        const saved = await postJson('/api/psych-tests', Object.fromEntries(new FormData(form)));
+        if (saved.resumed) showToast('Pokračujete v rozpracovaném testu.');
+        location.hash = psychHref(saved.id).slice(1);
+      } catch (error) { gAlert(error.message); button.disabled = false; }
+    };
+    let timer = null;
+    $('#psySearch').oninput = (event) => {
+      clearTimeout(timer);
+      const q = event.target.value;
+      timer = setTimeout(async () => {
+        try { const found = await fetchJson(`/api/psych-tests?q=${encodeURIComponent(q)}`); $('#psyList').innerHTML = psychRows(found.tests) || '<div class="empty-card">Nic nenalezeno.</div>'; } catch (error) { $('#psyList').innerHTML = errorCardHtml(error.message); }
+      }, 250);
+    };
+  }
+
+  async function psychTest(body, id) {
+    let data;
+    try { data = await fetchJson(`/api/psych-tests/detail?id=${encodeURIComponent(id)}`); } catch (error) { body.innerHTML = errorCardHtml(error.message); return; }
+    const { test, history, certificate } = data;
+    const open = test.status === 'open';
+    const result = test.result;
+    let price = null;
+    body.innerHTML = `
+      <p><a href="${psychHref()}">‹ Všechny testy</a></p>
+      <h2>${escapeHtml(test.subjectName)} <small>${escapeHtml(test.kindLabel)}</small></h2>
+      ${result ? `<div class="psy-card psy-verdict ${test.status}">
+        <b>${PSYCH_STATUS[test.status]} · ${result.percent} %</b>
+        ${result.knockouts.map((k) => `<p>⛔ Vyřazovací odpověď: ${escapeHtml(k.question)} — „${escapeHtml(k.answer)}“</p>`).join('')}
+        ${result.inconsistent.map((pair) => `<p>⚠️ Protichůdné odpovědi: „${escapeHtml(pair[0])}“ a „${escapeHtml(pair[1])}“</p>`).join('')}
+        ${result.weak.length ? `<p>Slabé oblasti: ${escapeHtml(result.weak.join(', '))}</p>` : ''}
+        <ul>${result.areas.map((a) => `<li>${escapeHtml(a.label)}: ${a.percent} %</li>`).join('')}</ul>
+        ${certificate ? `<p>Potvrzení <b>${escapeHtml(certificate.number)}</b>${certificate.cancelled ? ' (zrušené)' : ''} · <a href="${departmentHref('records')}/${escapeHtml(certificate.id)}">otevřít v záznamech</a>${certificate.url ? ` · <a href="${escapeHtml(certificate.url)}" target="_blank" rel="noopener">odkaz pro držitele</a>` : ''}</p>` : ''}
+        ${test.status === 'failed' ? '<p>Nový pokus je možný za 2 dny.</p>' : ''}
+      </div>` : ''}
+      ${test.questions.map((q, n) => `<fieldset class="psy-card psy-q"${open ? '' : ' disabled'}>
+        <legend>${n + 1}. ${escapeHtml(q.area)}</legend>
+        <p class="psy-text">${escapeHtml(q.text)}</p>
+        ${open ? `<p class="drec-help">${escapeHtml(q.hint)}</p>` : ''}
+        ${q.options.map((o, i) => `<label class="psy-opt${!open && o.points === 2 ? ' good' : ''}${!open && o.points === 'X' ? ' bad' : ''}"><input type="radio" name="q-${escapeHtml(q.id)}" value="${i}"${test.answers[q.id] === i ? ' checked' : ''}><span>${escapeHtml(o.text)}</span></label>`).join('')}
+      </fieldset>`).join('')}
+      <label class="qa-field"><span>Poznámka psychologa</span><textarea id="psyNote" rows="3" maxlength="2000"${open ? '' : ' disabled'}>${escapeHtml(test.note)}</textarea></label>
+      ${open ? `<div class="psy-actions">
+        <span id="psyProgress" role="status"></span>
+        <button type="button" class="btn ghost" id="psyPrice">Zaznamenat cenu</button>
+        <button type="button" class="btn ghost danger" id="psyCancel">Zrušit test</button>
+        <button type="button" class="btn primary" id="psyFinish">Vyhodnotit</button>
+      </div>` : ''}
+      ${history.length ? `<h3>Předchozí testy této osoby</h3><div class="psy-list">${psychRows(history)}</div>` : ''}`;
+    if (!open) return;
+    const payload = () => ({
+      id: test.id, note: $('#psyNote').value,
+      answers: Object.fromEntries(test.questions.map((q) => [q.id, body.querySelector(`input[name="q-${q.id}"]:checked`)]).filter(([, input]) => input).map(([qid, input]) => [qid, Number(input.value)])),
+    });
+    const progress = () => { $('#psyProgress').textContent = `Zodpovězeno ${Object.keys(payload().answers).length} z ${test.questions.length}`; };
+    progress();
+    // saves go one after another, so an older one can't overwrite a newer one
+    let saving = Promise.resolve();
+    body.onchange = () => {
+      progress();
+      const data = payload();
+      saving = saving.then(() => postJson('/api/psych-tests/answers', data)).catch((error) => showToast(`Neuloženo: ${error.message}`));
+    };
+    $('#psyPrice').onclick = async () => {
+      const picked = await openPriceDialog(price, { payer: false });
+      if (!picked) return;
+      price = picked;
+      $('#psyPrice').textContent = 'Cena zaznamenána ✓';
+    };
+    $('#psyCancel').onclick = async () => {
+      if (!await gConfirm('Zrušit tento test?')) return;
+      try { await postJson('/api/psych-tests/cancel', { id: test.id }); location.hash = psychHref().slice(1); } catch (error) { gAlert(error.message); }
+    };
+    $('#psyFinish').onclick = async (event) => {
+      const button = event.currentTarget;
+      if (!await gConfirm('Vyhodnotit test? Odpovědi už potom nepůjde změnit.')) return;
+      button.disabled = true;
+      try { await saving; await postJson('/api/psych-tests/finish', { ...payload(), price }); body.onchange = null; await psychTest(body, test.id); window.scrollTo(0, 0); } catch (error) { gAlert(error.message); button.disabled = false; }
     };
   }
 
@@ -15672,6 +15785,7 @@
         ${department.recordTypes || deptCan('records') ? link('records', 'Záznamy') : ''}
         ${department.coronerEnabled ? link('deaths', 'Záznamy o úmrtí') : ''}
         ${department.id === VET_DEPARTMENT ? link('doses', 'Kalkulačka dávek') : ''}
+        ${department.id === PSYCH_DEPARTMENT ? link('psychotests', 'Psychotesty') : ''}
         ${department.uniformsEnabled ? link('uniforms', 'Oblečení') : ''}
         ${departmentTree().length ? '<div class="nav-heading">Sekce</div>' : ''}
         ${departmentTree().map((section) => `

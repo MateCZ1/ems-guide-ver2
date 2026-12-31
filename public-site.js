@@ -110,7 +110,7 @@ export function createPublicSite(h) {
   }
   // a form's own short address: letters, digits and dashes, not taken by a page of the website
   const RESERVED_PATHS = new Set(['aktuality', 'oddeleni', 'formular', 'vedeni', 'kariera', 'stiznosti', 'kontakt', 'cenik', 'smlouvy', 'smlouva', 'ucet', 'stav', 'media',
-    'intranet', 'zaznam', 'vyjezd', 'certifikat', 'vyuctovani', 'prihlaseni', 'odhlaseni', 'api', 'auth', 'assets', 'admin', 'login', 'logout', 'public', 'robots', 'favicon']);
+    'intranet', 'zaznam', 'overeni-psychotestu', 'vyjezd', 'certifikat', 'vyuctovani', 'prihlaseni', 'odhlaseni', 'api', 'auth', 'assets', 'admin', 'login', 'logout', 'public', 'robots', 'favicon']);
   const SHORT_PATH = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
   function cleanShortPath(value) {
     const text = String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^\/+|\/+$/g, '').replace(/[\s_]+/g, '-');
@@ -174,7 +174,7 @@ export function createPublicSite(h) {
   const NAV = [
     ['/aktuality', 'Aktuality'],
     { label: 'O nemocnici', items: [['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení']] },
-    { label: 'Pro pacienty', items: [['/cenik', 'Ceník'], ['/zaznam', 'Lékařské záznamy'], ['/stiznosti', 'Stížnosti a pochvaly']] },
+    { label: 'Pro pacienty', items: [['/cenik', 'Ceník'], ['/zaznam', 'Lékařské záznamy'], ['/overeni-psychotestu', 'Ověření psychotestu'], ['/stiznosti', 'Stížnosti a pochvaly']] },
     ['/kariera', 'Kariéra'],
     ['/kontakt', 'Kontakt'],
   ];

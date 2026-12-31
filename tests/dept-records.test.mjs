@@ -120,7 +120,7 @@ test('prémii za druh záznamu nastavuje jen super admin; autor ji dostane ve v�
   assert.equal((await call(ctx, carla, 'POST', '/api/dept-records/types', { ...POSUDEK, id: typeId, bonusAmount: 9999 })).status, 200);
   assert.equal(ctx.db.prepare('SELECT bonus_amount FROM dept_record_types').get().bonus_amount, 0, 'Chief si prémii nenastaví');
   assert.equal((await call(ctx, sup, 'POST', '/api/admin/dept-records/bonus', { id: typeId, amount: 300 })).status, 200);
-  assert.deepEqual((await call(ctx, sup, 'GET', '/api/admin/dept-records/types')).body.types.map((t) => t.bonusAmount), [300]);
+  assert.deepEqual((await call(ctx, sup, 'GET', '/api/admin/dept-records/types')).body.types.filter((t) => t.id === typeId).map((t) => t.bonusAmount), [300]);
 
   const type = (await call(ctx, diego, 'GET', '/api/dept-records?departmentId=kardiotest')).body.types[0];
   const values = { [type.fields[0].id]: 'Nástup', [type.fields[1].id]: 'Text posudku.' };
