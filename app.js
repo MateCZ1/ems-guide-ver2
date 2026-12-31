@@ -107,6 +107,8 @@
     }
   }
   document.addEventListener('submit', (event) => noteDraftScope(event.target), true);
+  // the CSP blocks inline data-nosubmit, so Enter in such a form would reload the page and lose what was typed
+  document.addEventListener('submit', (event) => { if (event.target.hasAttribute('data-nosubmit')) event.preventDefault(); }, true);
   document.addEventListener('click', (event) => {
     const button = event.target.closest?.('button');
     if (button && !button.matches('.draft-discard, [data-rte], .rte-toolbar button')) noteDraftScope(button);
@@ -4510,7 +4512,7 @@
         <small class="ag-meta">${escapeHtml(item.authorName || '')}${item.movedFrom ? ` · přesunuto z „${escapeHtml(item.movedFrom)}“` : ''}${item.done && item.doneBy ? ` · zaškrtl/a ${escapeHtml(item.doneBy)}` : ''}</small>
         <label class="ag-outcome"><span>Výsledek / co se dohodlo</span><textarea rows="2" maxlength="3000" data-ag-outcome placeholder="např. Schváleno, zařídí Novák do pátku.">${escapeHtml(item.outcome)}</textarea></label>
       </li>`).join('')}</ol>` : '<p class="exp-muted">Zatím žádné body.</p>'}
-      <form class="ag-add" onsubmit="return false">
+      <form class="ag-add" data-nosubmit>
         <select data-ag-kind aria-label="Typ bodu">${Object.entries(data.kinds).map(([key, label]) => `<option value="${key}">${escapeHtml(label)}</option>`).join('')}</select>
         <input type="text" data-ag-title maxlength="200" placeholder="Nový bod — o čem se má mluvit">
         <textarea data-ag-description rows="2" maxlength="3000" placeholder="Podrobnosti (nepovinné)"></textarea>
@@ -5939,7 +5941,7 @@
         <span class="hi"><small>K vyplacení</small><b>${costMoney(data.totals.toPay)}</b></span>
         <span><small>Vyplaceno celkem</small><b>${costMoney(data.totals.paid)}</b></span>
       </div>
-      <form class="cost-form" id="costForm" onsubmit="return false">
+      <form class="cost-form" id="costForm" data-nosubmit>
         <b>${editing ? 'Upravit náklad' : 'Zapsat náklad'}</b>
         <div class="cost-grid">
           <label>Co<select id="costKind">${data.kinds.map((item) => `<option value="${escapeHtml(item.key)}"${item.key === kind ? ' selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}</select></label>
@@ -6099,7 +6101,7 @@
     const sum = (items) => items.reduce((total, item) => total + item.amount, 0);
 
     if (tab === 'new') {
-      list.innerHTML = `<form class="cost-form" id="costAdminForm" onsubmit="return false">
+      list.innerHTML = `<form class="cost-form" id="costAdminForm" data-nosubmit>
         <b>Zapsat náklad</b>
         <small class="exp-muted">Jakýkoli náklad k proplacení vládou. Když ho zaplatil zaměstnanec, dostane ho po proplacení zpátky. Když ho zaplatila nemocnice z kasy, zapíše se rovnou jako výdaj do Financí.</small>
         <div class="cost-grid">
@@ -7099,7 +7101,7 @@
     const material = Math.round(subtotal * data.percent / 100);
     const dialog = document.createElement('dialog');
     dialog.className = 'viewas-dialog agency-dialog';
-    dialog.innerHTML = `<form method="dialog" onsubmit="return false">
+    dialog.innerHTML = `<form method="dialog" data-nosubmit>
       <h2>Zapsat ošetření složky</h2>
       <p>Složka neplatí nic. Vládě se vykáže materiál <b>${data.percent} %</b> z ceny ošetření.</p>
       <ul class="agency-lines">${lines.map(({ item, qty }) => `<li><span>${escapeHtml(item.name)}${qty > 1 ? ` <small>${qty}×</small>` : ''}</span><b>${formatDollars(item.price * qty)}</b></li>`).join('')}</ul>
@@ -7699,7 +7701,7 @@
         ${c.cancelledAt ? '' : '<button type="button" class="btn ghost small" data-ct-cancel>Zrušit smlouvu</button>'}
         ${!c.signedAt || state.isSuperAdmin ? '<button type="button" class="btn ghost small danger" data-ct-delete>Smazat</button>' : ''}
       </div>
-      ${canEnd ? `<form class="ct-end-form" id="ctEndForm" hidden onsubmit="return false">
+      ${canEnd ? `<form class="ct-end-form" id="ctEndForm" hidden data-nosubmit>
         <b>Ukončení pracovního poměru</b>
         <small>Podle článku IX smlouvy. Smlouva po posledním dni dostane razítko a zaměstnanec uvidí způsob i důvod na svém odkazu.</small>
         <div class="ct-two">
@@ -7796,7 +7798,7 @@
         <span><b>${escapeHtml(ctMoney(payment.amount))}</b> · ${escapeHtml(payment.purpose)}<small>${escapeHtml(payment.number)} · ${escapeHtml(ctDay(payment.receivedOn))} · předal/a ${escapeHtml(payment.payerSignedName || payment.payerName)} · převzal/a ${escapeHtml(payment.receivedByName)} · ${payment.payerSignedAt ? `✍️ předávající podepsal/a ${escapeHtml(formatEditDate(payment.payerSignedAt))}${payment.payerOnlineId ? ` (online ID ${escapeHtml(payment.payerOnlineName ? `@${payment.payerOnlineName}` : payment.payerOnlineId)})` : ''}` : 'čeká na podpis předávajícího (na odkazu smlouvy)'}</small></span>
         ${state.isSuperAdmin ? `<button type="button" class="btn ghost small danger" data-ct-pay-delete="${escapeHtml(payment.id)}">Smazat</button>` : ''}
       </li>`).join('')}</ul>` : ''}
-      ${c.cancelledAt ? '' : `<form class="ct-end-form ct-pay-form" id="ctPayForm" hidden onsubmit="return false">
+      ${c.cancelledAt ? '' : `<form class="ct-end-form ct-pay-form" id="ctPayForm" hidden data-nosubmit>
         <b>Převzetí hotovosti</b>
         <small>Jako převzal/a se uvede tvoje jméno a funkce. Potvrzení dostane číslo ${escapeHtml(c.number)}/P${payments.length + 1}.</small>
         <div class="ct-two">
@@ -7894,7 +7896,7 @@
     const deptName = (id) => data.departments.find((item) => item.id === id)?.name || '';
     host.innerHTML = `${tabsHtml}
       <div class="ct-layout">
-        <form class="ct-form" id="certForm" onsubmit="return false">
+        <form class="ct-form" id="certForm" data-nosubmit>
           <div class="ct-auto"><span>Vystavuje a podepisuje: <b>${escapeHtml(data.me.name)}</b> <small>(doplněno podle přihlášeného)</small></span><label>Funkce<input id="certRole" value="${escapeHtml(d.issuedByRole || '')}" placeholder="např. instruktor první pomoci"></label></div>
           <fieldset><legend>Kurz</legend>
             <label>Druh kurzu<select id="certCourse">${courses.map((course) => `<option value="${escapeHtml(course.id)}"${course.id === d.courseId ? ' selected' : ''}>${escapeHtml(course.name)}${course.departmentId && !departmentId ? ` — ${escapeHtml(deptName(course.departmentId))}` : ''}</option>`).join('')}</select></label>
@@ -8009,7 +8011,7 @@
     const deptName = (id) => data.departments.find((item) => item.id === id)?.name || '';
     host.innerHTML = `
       <div class="ct-toolbar"><p class="exp-muted">Druh kurzu určuje, co certifikát potvrzuje, jak dlouho platí a které oddělení (jeho Chief) smí certifikáty vystavovat. Vedení smí vždy. Změna kurzu se už vystaveným certifikátům nepropíše.</p>${editing ? '' : '<button type="button" class="btn primary small" data-course-new>+ Nový kurz</button>'}</div>
-      ${editing ? `<form class="ct-form cert-course-form" id="courseForm" onsubmit="return false">
+      ${editing ? `<form class="ct-form cert-course-form" id="courseForm" data-nosubmit>
         <div class="ct-form-head"><b>${editing.id ? 'Upravit kurz' : 'Nový kurz'}</b></div>
         <label>Název kurzu<input id="courseName" value="${escapeHtml(editing.name)}" maxlength="150" placeholder="např. Kurz první pomoci pro veřejnost"></label>
         <label>Co kurz obsahoval <span class="optional">(nepovinné — objeví se na certifikátu)</span><textarea id="courseDesc" rows="3" maxlength="1500" placeholder="např. Kardiopulmonální resuscitace, zástava krvácení, stabilizovaná poloha (4 hodiny).">${escapeHtml(editing.description)}</textarea></label>
@@ -8312,7 +8314,7 @@
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${existing ? `#records/${encodeURIComponent(existing.id)}` : '#records'}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>
       <div class="ct-layout mr-layout">
-        <form class="ct-form" id="mrForm" onsubmit="return false">
+        <form class="ct-form" id="mrForm" data-nosubmit>
           <div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.issuedByName)})` : `Ošetřující lékař a podpis: <b>${escapeHtml(data.issuer?.name || '')}</b> <small>(doplněno podle přihlášeného, i s tituly)</small>`}</span><label>Funkce<input id="mrRole" value="${escapeHtml(d.issuedByRole || '')}" placeholder="např. Attending Physician"></label></div>
           <fieldset><legend>Záznam a pacient</legend>
             <div class="mr-field-grid">
@@ -8735,7 +8737,7 @@
     let buyers = [];
     let timer = null;
     body.innerHTML = `
-      <form class="ct-form sales-form" id="salesForm" onsubmit="return false">
+      <form class="ct-form sales-form" id="salesForm" data-nosubmit>
         <fieldset><legend>Kupující</legend>
           <div class="mr-field-grid">
             <label class="mr-f mr-patient"><span class="mr-flabel">Jméno a příjmení <span class="mr-req">*</span></span><input id="saleName" maxlength="80" autocomplete="off" placeholder="např. John Smith"><div class="mr-suggest" id="saleHits" role="listbox" hidden></div></label>
@@ -8938,7 +8940,7 @@
     const table = (title, rows, head) => `<section class="exp-card sales-card"><h3>${title}</h3>${rows.length ? `<table class="sales-table"><thead><tr><th>${head}</th><th>Kusů</th><th>Prodejů</th><th>Tržba</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${labelCell(r.label)}</td><td>${r.qty}</td><td>${r.sales}</td><td>${salesMoney(r.total)}</td></tr>`).join('')}</tbody></table>` : '<p class="exp-muted">V tomhle období nic.</p>'}</section>`;
     const quick = (label, from) => `<button type="button" class="btn ghost small${data.from === from && data.to === todayYmd() ? ' active' : ''}" data-range="${from}">${label}</button>`;
     list.innerHTML = `<div class="sales-admin">
-      <form class="sales-range" id="salesRange" onsubmit="return false">
+      <form class="sales-range" id="salesRange" data-nosubmit>
         <div class="sales-range-quick">${quick('Dnes', todayYmd())}${quick('7 dní', addDaysYmdClient(todayYmd(), -6))}${quick('30 dní', addDaysYmdClient(todayYmd(), -29))}</div>
         <label>Od<input type="date" id="salesFrom" value="${escapeHtml(data.from)}"></label>
         <label>Do<input type="date" id="salesTo" value="${escapeHtml(data.to)}"></label>
@@ -9054,7 +9056,7 @@
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${existing ? `#runs/${encodeURIComponent(existing.id)}` : '#runs'}">← ${existing ? 'Zpět na zápis' : 'Přehled výjezdů'}</a></p>
       <div class="cr-layout">
-        <form class="ct-form cr-form" id="crForm" onsubmit="return false">
+        <form class="ct-form cr-form" id="crForm" data-nosubmit>
           ${restored ? `<div class="cr-restored" id="crRestored"><span>Pokračuješ v rozpracovaném zápisu z ${escapeHtml(new Date(restored.at).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }))}.</span><button type="button" class="btn ghost small" id="crDiscard">Zahodit a začít znovu</button></div>` : ''}
           <div class="ct-auto"><span>${existing ? `Opravuješ výjezd <b>${escapeHtml(existing.number)}</b> (zapsal/a ${escapeHtml(existing.authorName)})` : `Zapisuješ jako <b>${data.author.callsign ? `${escapeHtml(data.author.callsign)} ` : ''}${escapeHtml(data.author.name)}</b> — v posádce jsi automaticky`}</span></div>
           <fieldset><legend>1 · Výjezd a pacient</legend>
@@ -9500,7 +9502,7 @@
     const d = contractDraft;
     list.innerHTML = `
       <div class="ct-layout">
-        <form class="ct-form" id="ctForm" onsubmit="return false">
+        <form class="ct-form" id="ctForm" data-nosubmit>
           <div class="ct-form-head"><b>${escapeHtml(tpl.title)}</b><button type="button" class="btn ghost small" data-ct-change>Jiná předloha</button></div>
           <div class="ct-auto"><span>Za SAMS jedná: <b>${escapeHtml(me.name)}</b> <small>(doplněno podle přihlášeného)</small></span><label>Funkce<input id="ctSamsRole" value="${escapeHtml(d.samsRole ?? me.role ?? '')}" placeholder="např. ředitel SAMS"></label></div>
           <fieldset><legend>${escapeHtml(tpl.partyLabel)}</legend>
@@ -9627,7 +9629,7 @@
     list.innerHTML = `
       <p><button type="button" class="back-link ct-back" data-tpl-back>← Předlohy</button></p>
       <div class="ct-layout">
-        <form class="ct-form" id="tplForm" onsubmit="return false">
+        <form class="ct-form" id="tplForm" data-nosubmit>
           <div class="ct-form-head"><b>${tpl ? 'Upravit předlohu' : 'Nová předloha'}</b></div>
           <label>Název smlouvy<input id="tplTitle" value="${escapeHtml(t.title)}"></label>
           <label>Podtitul <span class="optional">(např. „uzavřená podle §11…“)</span><input id="tplSubtitle" value="${escapeHtml(t.subtitle)}"></label>
@@ -10033,7 +10035,7 @@
       </details>
       <p class="exp-muted"><b>Zůstává:</b> materiály a úpravy textů, otázky, procvičování, modelové situace, kurzy (obsah), ceník, předlohy smluv a certifikátů, druhy záznamů oddělení, oddělení a jejich stránky, hodnosti, oblečení, nastavení, přihlašovací účty a historie aktivit.</p>
       <p class="exp-muted">Před smazáním se udělá úplná záloha databáze (zůstane v úložišti pod <code>reset-backups/</code>), takže web jde v nouzi vrátit.</p>
-      <form class="exp-form-grid reset-form" id="resetForm" onsubmit="return false">
+      <form class="exp-form-grid reset-form" id="resetForm" data-nosubmit>
         <label class="wide">Název nového serveru (nepovinné, do záznamu)<input type="text" id="resetLabel" maxlength="80" placeholder="např. FiveRP 2"></label>
         <label>Napiš „${escapeHtml(data.phrase)}“<input type="text" id="resetPhrase" autocomplete="off" spellcheck="false"></label>
         <label>Kód z Discord DM<input type="text" id="resetCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
@@ -11669,7 +11671,7 @@
       dialog.showModal();
       return;
     }
-    dialog.innerHTML = `<form class="sos-form" id="sosForm" onsubmit="return false">
+    dialog.innerHTML = `<form class="sos-form" id="sosForm" data-nosubmit>
       <h2>🚨 Vyhlásit hromadné neštěstí?</h2>
       <p>Svolá <b>všechny zaměstnance</b>: na webu se všem rozezní alarm a ukáže červená lišta, na Discord jde zpráva do kanálu s označením. Použij jen při vyšším počtu zraněných, kdy nestačí lidi ve službě — planý poplach se řeší jako kázeňský přestupek.</p>
       <p class="content-editor-error" id="sosError" role="alert" hidden></p>
@@ -11950,7 +11952,7 @@
     if (tab === 'rates') {
       const s = data.settings;
       if (!data.canConfigure) { list.innerHTML = '<div class="empty-card">Sazby prémií nastavuje super admin.</div>'; return; }
-      list.innerHTML = `<form class="duty-settings" id="bonusRates" onsubmit="return false">
+      list.innerHTML = `<form class="duty-settings" id="bonusRates" data-nosubmit>
           <section class="pw-card"><h3>Prémie za službu</h3>
             <div class="duty-grid"><label class="qa-field"><span>Základní sazba za hodinu služby ($)</span><input type="number" name="rate" min="0" step="1" value="${s.rate}"><small>platí mimo pásma níž; 0 = bez prémií za službu</small></label></div>
             <div class="tb-box">
@@ -12107,7 +12109,7 @@
       try { bot = await fetchJson('/api/admin/bot-settings'); } catch { /* Discord isn't set up */ }
       const roleOptions = `<option value="">— bez role —</option>${(bot.roles || []).map((role) => `<option value="${escapeHtml(role.id)}"${role.id === s.role ? ' selected' : ''}>@${escapeHtml(role.name)}</option>`).join('')}`;
       const channelOptions = `<option value="">— vyber kanál —</option>${(bot.channels || []).map((channel) => `<option value="${escapeHtml(channel.id)}"${channel.id === s.panel?.channelId ? ' selected' : ''}>#${escapeHtml(channel.name)}</option>`).join('')}`;
-      list.innerHTML = `<form class="duty-settings" id="dutySettings" onsubmit="return false">
+      list.innerHTML = `<form class="duty-settings" id="dutySettings" data-nosubmit>
           <section class="pw-card"><h3>Kontrola zapomenutých služeb</h3>
             <div class="duty-grid">
               <label class="qa-field"><span>Ptát se „jsi pořád ve službě?“ po (hodinách)</span><input type="number" name="checkHours" min="0.5" max="24" step="0.5" value="${s.checkHours}"></label>
@@ -13146,7 +13148,7 @@
       ${data.admin && pending.length ? `<div class="leave-banner warn"><b>${czechCount(pending.length, 'článek čeká', 'články čekají', 'článků čeká')} na schválení.</b><span>Najdeš ${pending.length === 1 ? 'ho' : 'je'} nahoře v seznamu.</span></div>` : ''}
       ${!data.admin && !data.direct ? '<p class="exp-muted nr-note">Než se tvůj článek objeví na webu, schválí ho vedení. Dostaneš upozornění, až bude venku nebo když ho vrátí k úpravě.</p>' : ''}
       <div class="pw-toolbar">${editing ? '' : '<button type="button" class="btn primary small" data-nr-new>+ Nový článek</button>'}${pwOpenLink('/aktuality', 'Aktuality na webu')}</div>
-      ${editing ? `<form class="pw-card pw-form pw-news-form" id="nrForm" onsubmit="return false">
+      ${editing ? `<form class="pw-card pw-form pw-news-form" id="nrForm" data-nosubmit>
         <h3>${editing.id ? 'Upravit článek' : 'Nový článek'}</h3>
         ${editing.review === 'returned' && editing.reviewNote ? `<p class="wide nr-returned"><b>Vedení vrátilo k úpravě${editing.reviewedBy ? ` (${escapeHtml(editing.reviewedBy)})` : ''}:</b> ${escapeHtml(editing.reviewNote)}</p>` : ''}
         ${editing.published && !data.direct ? '<p class="wide nr-returned">Článek je na webu. Když ho upravíš a odešleš, stáhne se z webu, dokud úpravu neschválí vedení.</p>' : ''}
@@ -15217,7 +15219,7 @@
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${existing ? drecHref(existing.id) : drecHref()}">← ${existing ? 'Zpět na záznam' : 'Přehled záznamů'}</a></p>
       <div class="ct-layout mr-layout">
-        <form class="ct-form" id="drecForm" onsubmit="return false">
+        <form class="ct-form" id="drecForm" data-nosubmit>
           ${prefill ? `<div class="ct-auto drec-prefilled"><span>📋 Předvyplněno z žádosti${prefill.source ? ` <b>${escapeHtml(prefill.source)}</b>` : ''} — údaje zkontroluj, co se nepodařilo spárovat, doplň.</span></div>` : ''}<div class="ct-auto"><span>${existing ? `Opravuješ záznam <b>${escapeHtml(existing.number)}</b> (vystavil/a ${escapeHtml(existing.authorName)})` : `<b>${escapeHtml(type.name)}</b> — vystavíš ho pod svým jménem a podpisem.`}</span></div>
           <fieldset><legend>${escapeHtml(fields[0]?.type === 'heading' ? fields[0].label : type.name)}</legend>
             <div class="mr-field-grid">
@@ -15393,7 +15395,7 @@
     const back = departmentHref('record-types');
     body.innerHTML = `
       <p><a class="back-link ct-back" href="${back}">← Druhy záznamů</a></p>
-      <form class="drec-type-form" id="drecTypeForm" onsubmit="return false">
+      <form class="drec-type-form" id="drecTypeForm" data-nosubmit>
         <section class="pw-card"><h3>Název a číslování</h3>
           <div class="drec-grid">
             <label class="qa-field"><span>Název záznamu</span><input name="name" maxlength="80" value="${escapeHtml(t.name)}" placeholder="např. Psychologický posudek"></label>
@@ -15814,14 +15816,14 @@
         </div>` : ''}
       </article>`;
     };
-    const noteForm = (item = null) => `<form class="df-form" id="dfNoteForm" data-id="${escapeHtml(item?.id || '')}" onsubmit="return false">
+    const noteForm = (item = null) => `<form class="df-form" id="dfNoteForm" data-id="${escapeHtml(item?.id || '')}" data-nosubmit>
       <b>${item ? 'Upravit poznámku' : 'Nová poznámka'}</b>
       <input type="text" id="dfNoteTitle" maxlength="160" placeholder="Název, např. Pohovor 10. 10." value="${escapeHtml(item?.title || '')}">
       <textarea id="dfNoteText" rows="5" maxlength="20000" placeholder="Text poznámky…">${escapeHtml(item?.content || '')}</textarea>
       <label class="dt-check"><input type="checkbox" id="dfNoteShared"${item?.shared ? ' checked' : ''}> Vidí i zaměstnanec (přijde mu upozornění)</label>
       <div class="ct-actions"><button type="button" class="btn primary small" id="dfNoteSave">${item ? 'Uložit' : 'Přidat poznámku'}</button><button type="button" class="btn ghost small" data-df-cancel>Zrušit</button></div>
     </form>`;
-    const fileForm = `<form class="df-form" id="dfFileForm" onsubmit="return false">
+    const fileForm = `<form class="df-form" id="dfFileForm" data-nosubmit>
       <b>Nahrát soubor</b>
       <input type="file" id="dfFile" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf">
       <input type="text" id="dfFileTitle" maxlength="160" placeholder="Název (nepovinné), např. Certifikát ACLS">
@@ -15935,7 +15937,7 @@
     body.innerHTML = `
       ${data.leads ? `<h2 class="df-subhead">Došlé zprávy${data.waiting ? ` <span class="dn-chip">${data.waiting} čeká</span>` : ''}</h2>
         <div class="dt-list">${data.all.map((thread) => row(thread, true)).join('') || '<div class="empty-card">Zatím ti nikdo nenapsal.</div>'}</div>` : ''}
-      ${data.leads ? '' : `<form class="dn-form" id="dmForm" onsubmit="return false">
+      ${data.leads ? '' : `<form class="dn-form" id="dmForm" data-nosubmit>
         <label for="dmSubject"><b>Nová zpráva chiefovi</b></label>
         <input type="text" id="dmSubject" maxlength="120" placeholder="Předmět, např. Výměna směny v sobotu">
         <textarea id="dmText" rows="5" maxlength="4000" placeholder="Napiš, co potřebuješ…"></textarea>
@@ -16041,7 +16043,7 @@
       </li>`).join('')}</ul>` : ''}
     </article>`;
     body.innerHTML = `
-      ${running ? '' : `<form class="dn-form" id="daForm" onsubmit="return false">
+      ${running ? '' : `<form class="dn-form" id="daForm" data-nosubmit>
         <b>Vyhlásit kontrolu aktivity</b>
         <textarea id="daText" rows="2" maxlength="500" placeholder="Zpráva pro členy (nepovinné), např. Kdo plánuje příští týden sloužit?"></textarea>
         <label class="dn-days">Termín <select id="daDays">${[2, 3, 5, 7, 14].map((days) => `<option value="${days}"${days === 7 ? ' selected' : ''}>${days} dní</option>`).join('')}</select></label>
@@ -16108,7 +16110,7 @@
       }).join('')}</div>` : '<div class="empty-card">Oddělení zatím nemá žádná oprávnění.</div>';
       return;
     }
-    const permissionForm = (permission = null) => `<form class="dn-form dp-form" data-dp-form="${escapeHtml(permission?.id || '')}" onsubmit="return false">
+    const permissionForm = (permission = null) => `<form class="dn-form dp-form" data-dp-form="${escapeHtml(permission?.id || '')}" data-nosubmit>
       <b>${permission ? 'Upravit oprávnění' : 'Nové oprávnění'}</b>
       <input type="text" class="dp-name" maxlength="100" placeholder="Název, např. Samostatná anestezie" value="${escapeHtml(permission?.name || '')}">
       <textarea class="dp-desc" rows="2" maxlength="600" placeholder="Co přesně smí (nepovinné)">${escapeHtml(permission?.description || '')}</textarea>
@@ -16260,7 +16262,7 @@
             <small>Na webu je vedle jména vedoucího${data.chief ? ` (${escapeHtml(data.chief)})` : ''}. Bere se z fotek zaměstnanců: vedoucí si ji nahraje sám v <a href="#me">Moje → Můj profil</a> a ukáže se, až ji schválí vedení.</small>
           </div>
         </section>
-        <form class="qa-editor dp-public" id="dpForm" onsubmit="return false">
+        <form class="qa-editor dp-public" id="dpForm" data-nosubmit>
           <label class="qa-field"><span>Český název na webu <em>(nepovinné — anglický „${escapeHtml(data.nameEn || '')}“ se pak ukáže menším písmem pod ním)</em></span>
             <input type="text" id="dpNameCs" maxlength="80" value="${escapeHtml(data.nameCs || '')}" placeholder="např. Kardiologie"></label>
           <label class="qa-field"><span>Krátký popisek <em>(karta v přehledu oddělení a úvod stránky oddělení)</em></span>
@@ -16902,7 +16904,7 @@
     </li>`;
     body.innerHTML = `
       <p><a class="back-link" href="${formsHref()}">← Formuláře</a></p>
-      <form class="qa-editor" id="ffEditor" onsubmit="return false">
+      <form class="qa-editor" id="ffEditor" data-nosubmit>
         <label class="qa-field"><span>Název formuláře</span><input type="text" id="ffTitle" maxlength="120" value="${escapeHtml(form?.title || '')}" placeholder="např. Operační protokol"></label>
         <label class="qa-field"><span>Popis <em>(nepovinné — kdy a proč se vyplňuje)</em></span><textarea id="ffDesc" rows="2" maxlength="1000">${escapeHtml(form?.description || '')}</textarea></label>
         <ol class="qa-cards" id="ffCards">${fields.map(fieldCard).join('')}</ol>
@@ -16980,7 +16982,7 @@
     const fields = entry ? entry.fields : form.fields;
     body.innerHTML = `
       <p><a class="back-link" href="${entry ? formsHref(`entry-${entry.id}`) : formsHref()}">← ${entry ? 'Zpět na záznam' : 'Formuláře'}</a></p>
-      <form class="qa-editor ff-fill" id="ffFill" onsubmit="return false">
+      <form class="qa-editor ff-fill" id="ffFill" data-nosubmit>
         <header class="qa-editor-head"><h2>${escapeHtml(entry ? entry.formTitle : form.title)}</h2>${!entry && form.description ? `<p>${escapeHtml(form.description)}</p>` : ''}${entry?.status === 'returned' ? `<p class="ff-returned">↩️ Vráceno k opravě: ${escapeHtml(entry.reviewNote)}</p>` : ''}</header>
         ${fields.map((field) => formFieldInput(field, entry?.answers?.[field.key])).join('')}
         <p class="content-editor-error" id="ffError" role="alert" hidden></p>
@@ -17144,7 +17146,7 @@
         ${rightsHtml(deputy.rights, 'dz')}
         <small class="df-meta">Jmenoval/a ${escapeHtml(deputy.appointedBy)} · ${escapeHtml(formatEditDate(deputy.appointedAt))}</small>
       </article>`).join('') || '<div class="empty-card">Oddělení zatím nemá žádného zástupce — a nemusí.</div>'}</div>
-      ${candidates.length ? `<form class="dn-form" id="dzNew" onsubmit="return false">
+      ${candidates.length ? `<form class="dn-form" id="dzNew" data-nosubmit>
         <b>Jmenovat zástupce</b>
         <select id="dzMember"><option value="">— vyber člena oddělení —</option>${candidates.map((member) => `<option value="${escapeHtml(member.discordId)}">${escapeHtml(member.fullName)} (${escapeHtml(member.callsign)})</option>`).join('')}</select>
         <span class="df-meta">Co smí:</span>
@@ -17217,7 +17219,7 @@
       ${canEdit && !entry.active ? `<small class="dn-ended">${entry.closed ? 'Uzavřeno' : 'Platnost skončila'} — členové ho už nevidí.</small>` : ''}
     </article>`;
     body.innerHTML = `
-      ${canEdit ? `<form class="dn-form" id="dnForm" onsubmit="return false">
+      ${canEdit ? `<form class="dn-form" id="dnForm" data-nosubmit>
         <label for="dnText"><b>Nové oznámení</b></label>
         <textarea id="dnText" rows="4" maxlength="1000" placeholder="např. Od pondělí platí nový protokol sálu — přečtěte si ho v Předpisech oddělení."></textarea>
         <div class="dn-options">
@@ -17536,7 +17538,7 @@
       ${assignHtml(task.assignedTo)}
     </li>`;
     body.innerHTML = `${deptProgressTabs('tasks')}
-      <form class="qa-editor dc-editor" id="dcEditor" onsubmit="return false" data-dirty="0">
+      <form class="qa-editor dc-editor" id="dcEditor" data-nosubmit data-dirty="0">
         <p class="qa-summary">Úkol může platit pro všechny členy, nebo jen pro vybrané ${deptRanksOn() ? 'hodnosti nebo lidi' : 'lidi'} („Pro koho“). Úkoly se stejnou <b>fází</b> (např. „1. Nováček“, „2. Samostatný“) se seskupí a člen vidí, ve které fázi je. Když úkol odebereš, zmizí i jeho splnění u lidí; přejmenování splnění zachová.</p>
         <datalist id="dcStageList"></datalist>
         <ol class="qa-cards" id="dcCards">${tasks.map(cardHtml).join('')}</ol>
@@ -17742,7 +17744,7 @@
       host.innerHTML = `<div class="empty-card">Nejdřív přidej otázky — aspoň jedna sekce potřebuje ${QUESTION_MIN} otázky. <a href="${departmentHref('tests')}/questions">Otázky oddělení</a></div>`;
       return;
     }
-    host.innerHTML = `<form class="dt-assign" id="dtAssign" onsubmit="return false">
+    host.innerHTML = `<form class="dt-assign" id="dtAssign" data-nosubmit>
       <fieldset><legend>Komu</legend>
         <label class="dt-check dt-all"><input type="checkbox" id="dtAllMembers"> Všichni členové</label>
         ${deptRanksOn() && (departmentPageCache.ranks || []).some((rank) => members.some((member) => member.rankId === rank.id)) ? `<div class="dt-rank-pick"><small>Vybrat podle hodnosti:</small>${departmentPageCache.ranks.filter((rank) => members.some((member) => member.rankId === rank.id)).map((rank) => `<button type="button" class="btn ghost small" data-dt-rank="${escapeHtml(rank.id)}">${escapeHtml(rank.name)}</button>`).join('')}</div>` : ''}
@@ -18047,7 +18049,7 @@
     try { data = await fetchJson(`/api/department/commendations?departmentId=${encodeURIComponent(id)}`); } catch (error) { $('#deptExtraBody').innerHTML = `${errorCardHtml(error.message)}`; return; }
     const STATUS = { pending: ['Čeká na vedení', 'pending'], approved: ['Schváleno', 'approved'], rejected: ['Zamítnuto', 'rejected'] };
     $('#deptExtraBody').innerHTML = `
-      <form class="pw-card cm-form" id="cmForm" onsubmit="return false">
+      <form class="pw-card cm-form" id="cmForm" data-nosubmit>
         <h3>Nový návrh</h3>
         ${data.members.length ? `<label class="mr-f"><span class="mr-flabel">Koho navrhuješ</span><select id="cmWho"><option value="">— vyber člena ${escapeHtml(department.name)} —</option>${data.members.map((m) => `<option value="${escapeHtml(m.discordId)}">${m.callsign ? `${escapeHtml(m.callsign)} ` : ''}${escapeHtml(m.name)}</option>`).join('')}</select></label>
         <label class="mr-f"><span class="mr-flabel">Za co <span class="optional">(uvidí vedení i zaměstnanec v pochvale)</span></span><textarea id="cmReason" rows="4" maxlength="1500" placeholder="Např. Při hromadné nehodě na dálnici převzal koordinaci posádek a všechny pacienty bezpečně předal."></textarea></label>
@@ -20620,7 +20622,7 @@ ${dashChartCard({ id: 'apps', title: 'Nábor', note: 'Přihlášky z kariéry na
     const start = saved.length ? saved : Array.from({ length: QUESTION_MIN }, () => ({ text: '', answer: '' }));
     container.innerHTML = `
       <p><button type="button" class="back-link" data-qa-back>← ${escapeHtml(ctx.backLabel)}</button></p>
-      <form class="qa-editor" id="qaEditor" onsubmit="return false" data-dirty="0">
+      <form class="qa-editor" id="qaEditor" data-nosubmit data-dirty="0">
         <header class="qa-editor-head">
           <small>${ctx.crumb}</small>
           <h2>${escapeHtml(ctx.title)}${ctx.custom ? ' <span class="qa-chip">vlastní sekce</span>' : ''}</h2>

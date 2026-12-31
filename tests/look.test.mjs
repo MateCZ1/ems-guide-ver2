@@ -62,3 +62,9 @@ test('every Christmas picture season.js asks for is served', () => {
   const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
   for (const [file] of read('season.js').matchAll(/\/assets\/xmas-[a-z-]+\.webp/g)) assert.ok(read('_worker.js').includes(`'${file}'`), file);
 });
+
+test('text on an accent fill never uses the translucent --bg-deep, and no form relies on an inline handler', () => {
+  const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /(^|[{;] *)color: var\(--bg-deep\)|border: solid var\(--bg-deep\)/m);
+  assert.doesNotMatch(readFileSync(new URL('../app.js', import.meta.url), 'utf8'), /\son[a-z]+="return false"/);
+});

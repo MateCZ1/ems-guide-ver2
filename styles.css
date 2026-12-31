@@ -210,7 +210,7 @@ button { color: inherit; }
 .nav-sublink.active { color: var(--accent); background: var(--accent-soft); }
 .session-expired-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 300; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 16px; padding: 10px 16px; background: var(--amber); color: #2a1a00; font-size: 13px; font-weight: 700; }
 .session-expired-bar .btn.primary { background: #2a1a00; color: #fff; box-shadow: none; text-decoration: none; }
-.guide { display: grid; gap: 34px; max-width: 980px; }
+.guide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; max-width: 980px; }
 .guide-section h2 { margin: 0 0 14px; font-size: 19px; }
 .guide-section h3 { margin: 0 0 8px; font-size: 14px; }
 .guide-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
@@ -311,7 +311,7 @@ button { color: inherit; }
 .roster-edit .edit-note { margin: 0; color: var(--subtle); font-size: 11px; line-height: 1.5; }
 .roster-edit .edit-actions { display: flex; align-items: center; gap: 8px; }
 .roster-edit .btn-save, .roster-edit .btn-cancel { min-height: 36px; padding: 0 16px; border-radius: 9px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
-.roster-edit .btn-save { border: 0; background: var(--accent); color: var(--bg-deep); }
+.roster-edit .btn-save { border: 0; background: var(--accent); color: var(--on, var(--bg-deep)); }
 .roster-edit .btn-cancel { border: 1px solid var(--line); background: var(--panel-solid); color: var(--text); }
 
 .roster-manage-card { margin-bottom: 20px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
@@ -763,7 +763,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; li
 .daily-question-option.correct .daily-question-option-marker { border-color: var(--accent); background: var(--accent); }
 .daily-question-option.correct .daily-question-option-marker::after {
   content: ''; position: absolute; left: 50%; top: 44%; width: 5px; height: 9px;
-  border: solid var(--bg-deep); border-width: 0 2px 2px 0;
+  border: solid var(--on, var(--bg-deep)); border-width: 0 2px 2px 0;
   transform: translate(-50%, -50%) rotate(45deg);
 }
 .daily-question-option.incorrect { border-color: color-mix(in srgb, var(--red) 50%, var(--line)); background: var(--red-soft); }
@@ -987,7 +987,7 @@ h1, h2, h3 { margin: 0; font-family: var(--display); letter-spacing: -.035em; li
 .page-find-nav button { width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer; transition: border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard); }
 .page-find-nav button:hover { border-color: var(--accent); color: var(--accent); }
 mark.search-hit { background: var(--amber-soft); color: inherit; border-radius: 3px; padding: 0 1px; }
-mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
+mark.search-hit-current { background: var(--accent); color: var(--on, var(--bg-deep)); }
 .article-content { min-width: 0; }
 .content-block { margin-bottom: 14px; padding: clamp(20px, 3vw, 34px); border-radius: 17px; background: var(--panel); }
 /* Super admin inline editing */
@@ -1092,7 +1092,7 @@ mark.search-hit-current { background: var(--accent); color: var(--bg-deep); }
 .special-points b { color: var(--text); font-weight: 700; }
 .special-head #scenarioRandomBtn { margin-top: 18px; }
 .xabcde-grid { display: grid; gap: 11px; max-width: 1000px; }
-.xabcde-step { display: grid; grid-template-columns: 74px 1fr; gap: 20px; padding: 23px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.xabcde-step { color: inherit; text-decoration: none; display: grid; grid-template-columns: 74px 1fr; gap: 20px; padding: 23px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
 .xabcde-step strong { display: grid; place-items: center; width: 74px; height: 74px; border-radius: 15px; background: var(--accent-soft); color: var(--accent); font: 700 30px/1 var(--display); }
 .xabcde-step:first-child strong { background: var(--red-soft); color: var(--red); }
 .xabcde-step h2 { margin-bottom: 5px; font-size: 21px; }
@@ -1702,7 +1702,7 @@ body.profile-gate-open { overflow: hidden; }
 .cal-cell.outside { background: color-mix(in srgb, var(--panel-solid) 55%, var(--bg-deep)); }
 .cal-cell.outside .cal-daynum { color: var(--subtle); opacity: .6; }
 .cal-daynum { justify-self: start; min-width: 24px; padding: 1px 6px; border-radius: 7px; color: var(--muted); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.cal-cell.today .cal-daynum { background: var(--accent); color: var(--bg-deep); }
+.cal-cell.today .cal-daynum { background: var(--accent); color: var(--on, var(--bg-deep)); }
 .cal-chip { display: block; width: 100%; overflow: hidden; padding: 3px 6px; border: 0; border-left: 3px solid var(--blue); border-radius: 5px; background: var(--blue-soft); color: var(--text); font: inherit; font-size: 11px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .cal-chip.hospital { border-left-color: var(--accent); background: var(--accent-soft); }
 .cal-chip.mine { box-shadow: inset 0 0 0 1px var(--amber); }
@@ -2314,7 +2314,7 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .fg-phase.passed { color: var(--muted); }
 .fg-phase.passed .fg-phase-letter { background: var(--accent-soft); color: var(--accent); }
 .fg-phase.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
-.fg-phase.active .fg-phase-letter { background: var(--accent); color: var(--bg-deep); }
+.fg-phase.active .fg-phase-letter { background: var(--accent); color: var(--on, var(--bg-deep)); }
 
 .fg-context { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); border-radius: 14px; background: var(--amber-soft); }
 .fg-context div { display: grid; gap: 2px; font-size: 13px; line-height: 1.5; }
@@ -2330,7 +2330,7 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .fg-card-head { display: grid; gap: 8px; }
 .fg-kicker { display: flex; align-items: center; gap: 10px; }
 .fg-kicker p { margin: 0; color: var(--subtle); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-.fg-phase-chip { display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: var(--bg-deep); font: 700 15px/1 var(--display); }
+.fg-phase-chip { display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: var(--on, var(--bg-deep)); font: 700 15px/1 var(--display); }
 .fg-card h1 { margin: 0; font-size: clamp(24px, 3.4vw, 34px); line-height: 1.15; text-wrap: balance; }
 .fg-description { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
 .fg-alert { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--red) 45%, transparent); border-radius: 14px; background: var(--red-soft); }
@@ -2361,7 +2361,7 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .fg-record-btn:hover, .fg-quick button:hover, .fg-event-grid button:hover, .fg-cpr-actions button:hover { border-color: var(--accent); }
 :is(.fg-record-btn, .fg-quick button, .fg-event-grid button, .fg-cpr-actions button) small { flex-basis: 100%; color: var(--subtle); font-size: 11px; font-weight: 600; }
 :is(.fg-record-btn, .fg-quick button, .fg-event-grid button, .fg-cpr-actions button).has-record { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-soft); }
-:is(.fg-record-btn, .fg-quick button, .fg-event-grid button, .fg-cpr-actions button).is-confirmed { border-color: var(--accent); background: var(--accent); color: var(--bg-deep); animation: fgConfirm .4s var(--ease-out); }
+:is(.fg-record-btn, .fg-quick button, .fg-event-grid button, .fg-cpr-actions button).is-confirmed { border-color: var(--accent); background: var(--accent); color: var(--on, var(--bg-deep)); animation: fgConfirm .4s var(--ease-out); }
 @keyframes fgConfirm { 40% { transform: scale(1.04); } }
 .fg-quick { display: flex; flex-wrap: wrap; gap: 8px; }
 
@@ -2437,7 +2437,7 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .fg-risk-grid button span { grid-row: span 2; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--panel-soft); font-weight: 700; }
 .fg-risk-grid button small { color: var(--muted); font-size: 12px; }
 .fg-risk-grid button.active { border-color: var(--amber); background: var(--amber-soft); }
-.fg-risk-grid button.active span { background: var(--amber); color: var(--bg-deep); }
+.fg-risk-grid button.active span { background: var(--amber); color: var(--on, var(--bg-deep)); }
 .fg-mode-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; cursor: pointer; }
 .fg-mode-toggle span { display: grid; gap: 2px; }
 .fg-mode-toggle small { color: var(--muted); font-size: 12px; }
@@ -2471,7 +2471,7 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .fg-cpr-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .fg-cpr-actions .fg-shock { border-color: color-mix(in srgb, var(--amber) 50%, transparent); }
 .fg-cpr-actions .fg-cpr-death { border-color: color-mix(in srgb, var(--red) 50%, transparent); color: var(--red, #ff7a82); }
-.fg-cpr-actions .fg-rosc { border-color: var(--accent); background: var(--accent); color: var(--bg-deep); }
+.fg-cpr-actions .fg-rosc { border-color: var(--accent); background: var(--accent); color: var(--on, var(--bg-deep)); }
 .fg-causes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .fg-causes div { display: grid; gap: 4px; padding: 12px; border-radius: 12px; background: var(--panel-soft); font-size: 12.5px; }
 .fg-causes b { color: var(--accent); font-size: 11px; letter-spacing: .08em; }
@@ -2488,7 +2488,7 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .fg-report-section legend { margin-bottom: 6px; color: var(--subtle); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .fg-option-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .fg-option-grid button { padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
-.fg-option-grid button.active { border-color: var(--accent); background: var(--accent); color: var(--bg-deep); }
+.fg-option-grid button.active { border-color: var(--accent); background: var(--accent); color: var(--on, var(--bg-deep)); }
 .fg-assessment { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: var(--accent-soft); }
 .fg-assessment.is-deceased { background: var(--panel-soft); }
 .fg-assessment > div { display: grid; gap: 2px; }
@@ -2503,7 +2503,7 @@ a.vehicle-topic:hover { text-decoration: underline; }
 .fg-generated { display: grid; gap: 12px; }
 .fg-ready { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: var(--panel-soft); }
 .fg-ready > span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 20px; }
-.fg-ready.is-saved > span { background: var(--accent); color: var(--bg-deep); }
+.fg-ready.is-saved > span { background: var(--accent); color: var(--on, var(--bg-deep)); }
 .fg-ready small { color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
 .fg-ready b { display: block; font-size: 17px; }
 .fg-ready p { margin: 0; color: var(--muted); font-size: 12.5px; }

@@ -103,6 +103,7 @@ a:hover { color: var(--primary-hover); }
 .ph-pagehead h1 { max-width: 16ch; }
 
 .ph-banner { border-radius: var(--r-lg); background: var(--ground); }
+.ph-banner h2 { color: #fff; }
 .ph-banner .ph-btn { border-color: var(--accent); background: var(--accent); color: var(--ground-2); }
 .ph-pagehead h1 { font-size: clamp(40px, 6vw, 84px); line-height: 1; }
 

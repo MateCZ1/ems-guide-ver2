@@ -420,3 +420,32 @@ body.dept-mode .sidebar .dept-side { display: flex; flex-direction: column; flex
 :root[data-skin][data-look] .topbar .where { flex: 0 1 auto; min-width: 0; }
 :root[data-skin][data-look] .topbar .where > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :root[data-skin][data-look] .topbar .search-trigger { flex-shrink: 100; } /* the search field shrinks before the page name does */
+
+/* revize 31. 12.: varování u léků v barvě motivu, mezery v polích, méně prázdného místa nahoře na mobilu */
+:root[data-look] .meds-contra { color: var(--red) !important; }
+:root[data-look] main .pay-tools input[type="search"] { padding-inline: 14px; }
+:root[data-look] .uniform-toolbar .roster-filter-select { min-width: 0; max-width: min(460px, 100%); box-sizing: border-box; }
+@media (max-width: 700px) {
+  :root[data-look] #appMain { padding-top: 12px; }
+  :root[data-look] #specialView { padding-top: 6px; }
+  :root[data-look] #specialView .special-head { margin-top: 6px; }
+}
+/* ikona v menu má jen jeden podklad: vnitřní svg si bral stejný a na světlých motivech překryl kresbu */
+:root[data-skin][data-look] .sidebar .ico > .ico { background: none; }
+/* drobný šedý text byl na světlých motivech špatně čitelný (kontrast 2,8) */
+:root[data-skin][data-look="a"] { --subtle: color-mix(in srgb, var(--g-muted) 90%, var(--g-base)); }
+/* heliport: tučný text a tlačítka v tmavé hlavičce a ikona Domů byly černé na černé */
+:root[data-skin="heli"][data-look] #specialView .special-head :is(li, li *, a) { color: #c4cad1 !important; }
+:root[data-skin="heli"][data-look] #specialView .special-head :is(button, .btn):not(.primary) { color: #fff !important; border-color: rgba(255, 255, 255, .35); }
+:root[data-skin="heli"][data-look] .sidebar a.head-btn:not(.active) > .ico { color: var(--side-ink); }
+/* vycentrované hlavičky: odrážky zůstávaly u levého okraje */
+:root:is([data-skin="coast"], [data-skin="xray"])[data-look] #specialView .special-head :is(ul, ol) { padding-left: 0; list-style-position: inside; }
+/* rozbalovací nabídky: rozostření uvnitř horní lišty v Chrome nefunguje, text stránky prosvítal skrz */
+:root[data-skin][data-look] .topbar :is(.notifications-panel, .duty-pop, .user-menu) { background-color: var(--g-solid); }
+:root[data-skin][data-look] .topbar .notifications-panel-head { background: var(--g-solid); }
+/* Pobřeží: štítek „Mimo službu“ se ztrácel na světlé obloze (stín byl jen ve službě) */
+:root[data-skin="coast"][data-look] :is(#homeTodayBody, #deptHomeBody) .board .state { text-shadow: 0 1px 3px rgba(0, 0, 0, .75), 0 2px 18px rgba(0, 0, 0, .55); }
+/* Klinický systém na mobilu: popisek „tvoje hodiny v období“ se uřezával */
+@media (max-width: 700px) {
+  :root[data-skin="ehr"][data-look] :is(#homeTodayBody, #deptHomeBody) .today a { flex: 1 1 45%; min-width: 0; white-space: normal; }
+}
