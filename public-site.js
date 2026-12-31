@@ -98,9 +98,9 @@ export function createPublicSite(h) {
   }
   // pages with nothing written yet stay out of the menus (the address still works)
   async function emptyPages(env) {
-    const row = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM public_leaders) AS leaders, (SELECT COUNT(*) FROM price_items) AS prices,
+    const row = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM public_leaders) AS leaders, (SELECT COUNT(*) FROM price_items) AS prices, (SELECT COUNT(*) FROM booking_settings WHERE enabled = 1) AS bookings,
       (SELECT COUNT(*) FROM public_departments WHERE TRIM(COALESCE(summary, '') || COALESCE(description, '')) != '') AS departments`).first().catch(() => null);
-    return new Set(row ? [!row.leaders && '/vedeni', !row.prices && '/cenik', !row.departments && '/oddeleni'].filter(Boolean) : []);
+    return new Set(row ? [!row.leaders && '/vedeni', !row.prices && '/cenik', !row.departments && '/oddeleni', !row.bookings && '/objednani'].filter(Boolean) : []);
   }
   // forms a department put in the menu and on the home page (open ones only)
   async function featuredForms(env) {
@@ -110,7 +110,7 @@ export function createPublicSite(h) {
   }
   // a form's own short address: letters, digits and dashes, not taken by a page of the website
   const RESERVED_PATHS = new Set(['aktuality', 'oddeleni', 'formular', 'vedeni', 'kariera', 'stiznosti', 'kontakt', 'cenik', 'smlouvy', 'smlouva', 'ucet', 'stav', 'media',
-    'intranet', 'zaznam', 'overeni-psychotestu', 'vyjezd', 'certifikat', 'vyuctovani', 'prihlaseni', 'odhlaseni', 'api', 'auth', 'assets', 'admin', 'login', 'logout', 'public', 'robots', 'favicon']);
+    'intranet', 'zaznam', 'overeni-psychotestu', 'objednani', 'vyjezd', 'certifikat', 'vyuctovani', 'prihlaseni', 'odhlaseni', 'api', 'auth', 'assets', 'admin', 'login', 'logout', 'public', 'robots', 'favicon']);
   const SHORT_PATH = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
   function cleanShortPath(value) {
     const text = String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^\/+|\/+$/g, '').replace(/[\s_]+/g, '-');
@@ -174,7 +174,7 @@ export function createPublicSite(h) {
   const NAV = [
     ['/aktuality', 'Aktuality'],
     { label: 'O nemocnici', items: [['/oddeleni', 'Oddělení'], ['/vedeni', 'Vedení']] },
-    { label: 'Pro pacienty', items: [['/cenik', 'Ceník'], ['/zaznam', 'Lékařské záznamy'], ['/overeni-psychotestu', 'Ověření způsobilosti'], ['/stiznosti', 'Stížnosti a pochvaly']] },
+    { label: 'Pro pacienty', items: [['/cenik', 'Ceník'], ['/objednani', 'Objednání'], ['/zaznam', 'Lékařské záznamy'], ['/overeni-psychotestu', 'Ověření způsobilosti'], ['/stiznosti', 'Stížnosti a pochvaly']] },
     ['/kariera', 'Kariéra'],
     ['/kontakt', 'Kontakt'],
   ];
@@ -1251,6 +1251,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     if (complaint) return { what: complaint.kind === 'praise' ? 'Pochvala' : 'Stížnost', detail: complaint.about_text || '', status: complaint.status, label: COMPLAINT_STATUS[complaint.status], row: complaint, kind: 'complaint' };
     const response = await env.DB.prepare('SELECT r.*, d.name AS department_name FROM public_form_responses r LEFT JOIN roster_departments d ON d.id = r.department_id WHERE r.code = ?1').bind(code).first();
     if (response) return { what: response.form_title, detail: response.department_name || '', status: response.status, label: RESPONSE_STATUS_PUBLIC[response.status], row: response, kind: 'form' };
+    const booking = await h.bookings().findByCode(env, code);
+    if (booking) return booking;
     const message = await env.DB.prepare('SELECT * FROM public_messages WHERE code = ?1').bind(code).first();
     if (message) return { what: 'Zpráva vedení', detail: message.subject, status: message.status, label: MESSAGE_STATUS[message.status], row: message, kind: 'contact', updatedAt: message.handled_at };
     return null;
@@ -1315,9 +1317,10 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   ${found ? `<div class="ph-card ph-status">
     <p class="ph-status-kind">${esc(found.what)}${found.detail ? ` <span>· ${esc(found.detail)}</span>` : ''}</p>
     <p class="ph-status-line"><span class="ph-pill s-${esc(STATUS_PILL[found.status] || found.status)}">${esc(found.label || found.status)}</span><span>podáno ${esc(czDate(row.created_at))}${updated && updated !== row.created_at ? ` · aktualizováno ${esc(czDate(updated))}` : ''}</span></p>
+    ${found.kind === 'booking' ? await h.bookings().statusBlock(env, row) : ''}
     ${found.kind === 'form' && row.meeting_status ? await meetingBlock(env, row) : ''}
     ${found.kind === 'career' && row.status === 'interview' ? `${row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : ''}${await interviewBlock(env, row)}` : ''}
-    ${found.kind === 'career' && row.status === 'interview' ? '' : row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : '<p class="ph-muted">Zatím bez odpovědi. Jakmile ji napíšeme, objeví se tady.</p>'}</div>` : ''}
+    ${found.kind === 'career' && row.status === 'interview' ? '' : row.reply ? `<h3>Odpověď nemocnice</h3><p>${nl2br(row.reply)}</p>` : found.kind === 'booking' ? '' : '<p class="ph-muted">Zatím bez odpovědi. Jakmile ji napíšeme, objeví se tady.</p>'}</div>` : ''}
 </div></section>`;
     return privateRespond(page(env, settings, { title: 'Stav žádosti', path: '/stav', body }));
   }
@@ -1496,7 +1499,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
   }
 
   // ---------- public router ----------
-  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64}(\/logo)?)?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|cenik|smlouvy|ucet|stav(\/termin)?)\/?$/;
+  const PUBLIC_PAGES = /^\/(aktuality(\/[a-z0-9-]+)?|oddeleni(\/[a-z0-9-]{1,64}(\/logo)?)?|formular\/[a-z0-9-]{1,64}|vedeni|kariera(\/stav)?|stiznosti(\/stav)?|kontakt|cenik|smlouvy|ucet|objednani|stav(\/termin|\/objednavka)?)\/?$/;
   function isPublic(url) {
     return url.pathname === '/' || PUBLIC_PAGES.test(url.pathname) || url.pathname.startsWith('/media/') || ['/public.css', '/public-clean.css', '/public.js', '/intro.js'].includes(url.pathname);
   }
@@ -1519,6 +1522,8 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
         if (origin && origin !== 'null' && origin !== url.origin) return new Response('Forbidden', { status: 403 });
         const posted = path === '/kontakt' ? await postContact(request, env) : path === '/kariera' ? await postCareer(request, env) : path === '/stiznosti' ? await postComplaint(request, env)
           : path === '/stav/termin' ? await postMeetingPick(request, env)
+          : path === '/stav/objednavka' ? await h.bookings().postStatus(request, env)
+          : path === '/objednani' ? await h.bookings().post(request, env)
           : path.startsWith('/formular/') ? await postPublicForm(request, env, path.slice('/formular/'.length)) : null;
         if (!posted) return new Response('Method Not Allowed', { status: 405 });
         posted.headers.set('Cache-Control', 'no-store');
@@ -1537,6 +1542,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       if (path === '/kontakt') return contactPage(request, env);
       if (path === '/kariera') return careersPage(request, env);
       if (path === '/stav') return statusPage(request, env, url);
+      if (path === '/objednani') return h.bookings().page(request, env);
       if (path === '/ucet') return myContractsPage(request, env);
       if (path === '/smlouvy') return Response.redirect(new URL('/ucet', request.url).toString(), 301);
       if (path === '/stav/termin') return new Response(null, { status: 303, headers: { Location: '/stav' } });
@@ -2212,5 +2218,5 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
     return response;
   }
 
-  return { route, addCredentials, isPublic, newsroomRoute, isNewsEditor, syncNewsEditors, shell, idIcon: ID_ICON, assetVersion: () => (ASSET_VERSION ||= Date.now().toString(36)), adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction };
+  return { route, addCredentials, isPublic, newsroomRoute, isNewsEditor, syncNewsEditors, shell, idIcon: ID_ICON, assetVersion: () => (ASSET_VERSION ||= Date.now().toString(36)), adminRoute, departmentRoute, waitingCounts, markdown, interviewInteraction, meetingInteraction, guardForm, protectFields, randomCode, pragueToIso, optionalLogin, requestIdBox, readForm };
 }

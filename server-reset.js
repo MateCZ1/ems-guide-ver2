@@ -28,7 +28,7 @@ export const WIPE_TABLES = [
   'duty_shifts', 'duty_bonus_runs', 'emergency_alerts', 'event_agenda_items', 'expenses', 'gov_settlements', 'gov_settlement_versions',
   'gov_settlement_mails', 'leadership_threads', 'leadership_messages', 'leave_notices', 'medical_records', 'msu_requests', 'msu_attempts',
   'msu_certs', 'notifications', 'payouts', 'person_titles', 'promotion_requests', 'promotion_votes', 'public_applications',
-  'public_complaints', 'public_form_responses', 'public_messages', 'public_news', 'public_leaders', 'psych_tests', 'license_exams', 'reports', 'rules_acks',
+  'public_complaints', 'public_form_responses', 'public_messages', 'public_news', 'public_leaders', 'psych_tests', 'license_exams', 'bookings', 'reports', 'rules_acks',
   'rules_revisions', 'sales', 'sales_blocks', 'staff_expenses', 'staff_photos', 'suspensions', 'tests', 'test_questions', 'vehicles', 'vehicle_assignments',
   'vehicle_defects',
 ];
@@ -40,7 +40,7 @@ export const PARTIAL_TABLES = {
 };
 // obsah a nastavení – zůstává
 export const KEEP_TABLES = [
-  'activity_log', 'ai_usage', 'bot_config', 'bot_settings', 'certificate_courses', 'changelog_entries', 'content_history', 'content_overrides',
+  'activity_log', 'ai_usage', 'booking_settings', 'bot_config', 'bot_settings', 'certificate_courses', 'changelog_entries', 'content_history', 'content_overrides',
   'contract_templates', 'd1_migrations', 'department_forms', 'department_permissions', 'department_ranks', 'department_section_attachments',
   'department_section_history', 'department_sections', 'department_tasks', 'dept_record_types', 'expense_payees', 'news_editors',
   'practice_choices', 'price_items', 'price_sections', 'public_departments', 'public_forms', 'public_positions', 'public_settings',

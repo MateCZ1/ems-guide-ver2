@@ -2136,6 +2136,7 @@ dialog.g-ask[open] { animation: g-ask-in .28s var(--g-spring, ease) both; }
 /* psychotesty */
 .psy-card { border: 1px solid var(--g-line, var(--line)); border-radius: 16px; padding: 14px 16px; margin: 0 0 12px; display: grid; gap: 8px; }
 .psy-card [hidden] { display: none; }
+.psy-booking-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .psy-q legend { font-size: 12px; color: var(--g-muted, var(--muted)); padding: 0 4px; }
 .psy-text { margin: 0; font-weight: 600; }
 .psy-opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--g-line, var(--line)); cursor: pointer; }

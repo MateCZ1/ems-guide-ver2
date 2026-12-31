@@ -14577,7 +14577,7 @@
   // Oddělení | Správa: the Chief (and deputies, leadership) get a second menu with
   // the agenda; the first one shows the department the way its members see it.
   function deptCanManage() {
-    return Boolean(departmentPageCache && (departmentPageCache.canEdit || departmentPageCache.isDeputy || departmentPageCache.publicFormHandler));
+    return Boolean(departmentPageCache && (departmentPageCache.canEdit || departmentPageCache.isDeputy || departmentPageCache.publicFormHandler || departmentPageCache.bookingHandler));
   }
   function deptManageNode(nodeId) {
     if (nodeId === 'manage' || ['settings', 'commendations', 'duty', 'certificates', 'deputies', 'public-page', 'public-forms', 'tests', 'activity', 'ranks', 'record-types'].includes(nodeId)) return true;
@@ -14707,6 +14707,7 @@
     if (nodeId === 'messages') return renderDepartmentMessages(departmentPageCache.subId);
     if (nodeId === 'forms') return renderDepartmentForms(departmentPageCache.subId);
     if (nodeId === 'public-forms' && (deptCan('forms') || departmentPageCache.publicFormHandler)) return renderDepartmentPublicForms(departmentPageCache.subId);
+    if (nodeId === 'bookings' && (departmentPageCache.canEdit || departmentPageCache.bookingHandler)) return renderDepartmentBookings();
     if (nodeId === 'permissions') return renderDepartmentPermissions();
     if (nodeId === 'activity' && deptCan('activity')) return renderDepartmentActivity();
     if (nodeId === 'duty' && departmentPageCache.canEdit) return renderDepartmentDuty();
@@ -15503,6 +15504,55 @@
   const PSYCH_STATUS = { open: 'Rozpracovaný', passed: 'Prošel(a)', failed: 'Neprošel(a)' };
   const psychRows = (tests) => tests.map((t) => `<a class="psy-row" href="${psychHref(t.id)}"><span><b>${escapeHtml(t.subjectName)}</b><small>${escapeHtml(t.kindLabel)} · ${escapeHtml(formatEditDate(t.createdAt))} · ${escapeHtml(t.authorName || '')}</small></span><span class="psy-state ${t.status}">${PSYCH_STATUS[t.status] || ''}${t.percent == null ? '' : ` · ${t.percent} %`}</span></a>`).join('');
 
+  // ----- online bookings of patients: handled by the people the Chief picked -----
+  async function renderDepartmentBookings() {
+    const { department } = departmentPageCache;
+    const body = deptNodeShell('bookings', 'Objednávky', 'Pacienti, kteří se objednali na webu. Potvrzený termín se zapíše do kalendáře tomu, kdo ho potvrdil.');
+    let data;
+    try { data = await fetchJson(`/api/bookings?departmentId=${encodeURIComponent(department.id)}`); } catch (error) { body.innerHTML = errorCardHtml(error.message); return; }
+    const card = (b) => {
+      const open = ['new', 'offered', 'confirmed'].includes(b.status);
+      return `<article class="psy-card" data-id="${escapeHtml(b.id)}">
+        <div class="psy-booking-head"><b>${escapeHtml(b.patientName)}</b><span class="psy-state ${b.status === 'confirmed' ? 'passed' : ''}">${escapeHtml(b.statusLabel)}</span></div>
+        <div>${escapeHtml(b.reason)}</div>
+        ${b.status === 'new' ? `<div class="psy-actions">${b.slots.map((s, i) => `<button type="button" class="btn primary small" data-act="confirm" data-slot="${i}"${s.past ? ' disabled' : ''}>Potvrdit ${escapeHtml(s.label)}</button>`).join('')}</div>` : b.slot ? `<div>${escapeHtml(b.slot)}${b.handlerName ? ` · ${escapeHtml(b.handlerName)}` : ''}</div>` : ''}
+        ${b.reply ? `<small>Vzkaz pacientovi: ${escapeHtml(b.reply)}</small>` : ''}
+        ${open ? `<details><summary>Jiný termín nebo odmítnutí</summary>
+          <label class="qa-field"><span>Nový termín</span><input type="datetime-local" data-offer></label>
+          <label class="qa-field"><span>Vzkaz pacientovi (u odmítnutí povinný)</span><input data-reply maxlength="300"></label>
+          <div class="psy-actions"><button type="button" class="btn ghost small" data-act="offer">Navrhnout termín</button><button type="button" class="btn ghost small danger" data-act="reject">Odmítnout</button></div></details>` : ''}
+        ${b.status === 'confirmed' ? '<div class="psy-actions"><button type="button" class="btn ghost small" data-act="done">Přišel(a)</button><button type="button" class="btn ghost small" data-act="noshow">Nepřišel(a)</button></div>' : ''}
+        ${!b.online && b.status === 'offered' ? '<small>Pacient není přihlášený, návrh uvidí jen na stránce se stavem.</small>' : ''}
+      </article>`;
+    };
+    body.innerHTML = `
+      ${data.canManage ? `<details class="psy-card"${data.enabled ? '' : ' open'}><summary>Nastavení: ${data.enabled ? 'objednávání je zapnuté' : 'objednávání je vypnuté'}</summary>
+        <label><input type="checkbox" id="bkEnabled"${data.enabled ? ' checked' : ''}> Nabízet online objednání na webu</label>
+        <div>Kdo objednávky vyřizuje (bez výběru je vyřizuje chief):</div>
+        ${data.members.map((m) => `<label><input type="checkbox" data-handler value="${escapeHtml(m.id)}"${data.handlers.includes(m.id) ? ' checked' : ''}> ${escapeHtml(m.name)}</label>`).join('')}
+        <div class="psy-actions"><button type="button" class="btn primary small" id="bkSave">Uložit</button></div>
+      </details>` : ''}
+      <div id="bkList">${data.bookings.map(card).join('') || '<div class="empty-card">Zatím žádná objednávka.</div>'}</div>`;
+    $('#bkSave')?.addEventListener('click', async () => {
+      try {
+        await postJson('/api/bookings/settings', { departmentId: department.id, enabled: $('#bkEnabled').checked, handlers: [...body.querySelectorAll('[data-handler]:checked')].map((input) => input.value) });
+        showToast('Uloženo.');
+        renderDepartmentBookings();
+      } catch (error) { gAlert(error.message); }
+    });
+    $('#bkList').onclick = async (event) => {
+      const button = event.target.closest('[data-act]');
+      if (!button) return;
+      const article = button.closest('[data-id]');
+      const act = button.dataset.act;
+      button.disabled = true;
+      try {
+        await postJson('/api/bookings/action', { id: article.dataset.id, action: act, slot: act === 'offer' ? article.querySelector('[data-offer]').value : button.dataset.slot, reply: article.querySelector('[data-reply]')?.value || '' });
+        renderDepartmentBookings();
+      } catch (error) { gAlert(error.message); button.disabled = false; }
+    };
+  }
+
   // ----- Psychology: medical exams for the pilot and firearms licence -----
   const examHref = (sub) => `${departmentHref('exams')}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
   const EXAM_STATE = { fit: 'passed', limited: 'passed', unfit: 'failed' };
@@ -15849,7 +15899,8 @@
         ${department.ranksEnabled && deptCan('ranks') ? link('ranks', 'Hodnosti') : ''}
         ${deptCan('tests') ? link('tests', 'Testy oddělení') : ''}
         ${department.certificates ? link('certificates', 'Certifikáty') : ''}
-        ${deptCan('messages') || deptCan('forms') || deptCan('records') || departmentPageCache.publicFormHandler ? '<div class="nav-heading">Agenda</div>' : ''}
+        ${deptCan('messages') || deptCan('forms') || deptCan('records') || departmentPageCache.publicFormHandler || departmentPageCache.canEdit || departmentPageCache.bookingHandler ? '<div class="nav-heading">Agenda</div>' : ''}
+        ${departmentPageCache.canEdit || departmentPageCache.bookingHandler ? link('bookings', 'Objednávky') : ''}
         ${deptCan('messages') ? link('messages', 'Zprávy od členů') : ''}
         ${deptCan('forms') || departmentPageCache.publicFormHandler ? link('public-forms', 'Veřejné formuláře') : ''}
         ${deptCan('records') ? link('record-types', 'Druhy záznamů') : ''}

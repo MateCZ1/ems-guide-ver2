@@ -7,6 +7,7 @@ import { createCallReports } from './call-reports.js';
 import { createDeptRecords } from './dept-records.js';
 import { createPsychTests } from './psych-tests.js';
 import { createLicenseExams } from './license-exams.js';
+import { createBookings } from './bookings.js';
 import { createAls } from './als.js';
 import { createEmergency } from './emergency.js';
 import { createFieldMeds } from './field-meds.js';
@@ -45,6 +46,8 @@ let callReportsInstance = null;
 let deptRecordsInstance = null;
 let psychTestsInstance = null;
 let licenseExamsInstance = null;
+let bookingsInstance = null;
+const bookings = () => (bookingsInstance ||= createBookings({ publicSite: () => publicSite(), json, escapeHtml, foldText, notify, sendDiscordDm, readVisitor, logActivity, issuerName, canViewDepartment, canEditDepartment }));
 const licenseExams = () => (licenseExamsInstance ||= createLicenseExams({ psychTests: () => psychTests(), deptRecords: () => deptRecords(), agencyTreatments: () => agencyTreatments(), json, foldText, issuerName, logActivity, pragueDate, dutyActivity: (env, id) => duty().activity(env, id) }));
 const psychTests = () => (psychTestsInstance ||= createPsychTests({ deptRecords: () => deptRecords(), agencyTreatments: () => agencyTreatments(), json, escapeHtml, foldText, issuerName, logActivity, pragueDate, czDateTime, czDateLong, publicSite, dutyActivity: (env, id) => duty().activity(env, id) }));
 let emergencyInstance = null;
@@ -84,7 +87,7 @@ const als = () => (alsInstance ||= createAls({ json, isSuperAdmin, loadRosterPos
 const fieldMeds = () => (fieldMedsInstance ||= createFieldMeds({ json, isAdmin, loadRosterPositions }));
 const emergency = () => (emergencyInstance ||= createEmergency({ json, isAdmin, isSuperAdmin, discordErrorText, logActivity, notify, botNotify, botToken, activeSuspension, startShift: (env, id, source) => duty().startShift(env, id, source) }));
 const duty = () => (dutyInstance ||= createDuty({ pauseSetting, json, isAdmin, isSuperAdmin, canEditDepartment, logActivity, notify, sendDiscordDm, botToken, loadBotConfig, notifyGuildId, changeMemberRole, activeSuspension, pragueDate, addDaysYmd, isYmd, discordErrorText }));
-const publicSite = () => (publicSiteInstance ||= createPublicSite({ json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), staffPhotoMap: (env) => staffPhotos().approvedMap(env), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
+const publicSite = () => (publicSiteInstance ||= createPublicSite({ bookings: () => bookings(), json, escapeHtml, isAdmin, logActivity, notify, adminDiscordIds, botNotify, rateLimited, siteLink, readVisitor, fetchGuildRoles, fetchAllGuildMembers, changeMemberRole, isSuperAdmin, notifyGuild: async (env) => notifyGuildId(env, await loadBotConfig(env)), staffPhotoMap: (env) => staffPhotos().approvedMap(env), visitorContracts, visitorCertificates: (env, id) => certificates().visitorCertificates(env, id), departmentLeaders, sendDiscordDm, fetchBotGuilds, canEditDepartment, canDepartment }));
 
 async function rateLimited(env, binding, key) {
   if (!env[binding]) return false;
@@ -479,6 +482,8 @@ async function route(request, env) {
   if (psychResponse) return psychResponse;
   const examResponse = await licenseExams().route(request, env, session, url);
   if (examResponse) return examResponse;
+  const bookingResponse = await bookings().route(request, env, session, url);
+  if (bookingResponse) return bookingResponse;
   // kurz ALS (pokročilá péče v terénu)
   const alsResponse = await als().route(request, env, session, url);
   if (alsResponse) return alsResponse;
@@ -5453,6 +5458,7 @@ async function getDepartmentPage(request, env, session) {
     myRights: canEdit ? Object.keys(DEPUTY_RIGHTS) : [...(myDeputy || [])],
     isDeputy: !canEdit && Boolean(myDeputy?.size),
     // picked by the Chief to handle the answers of some public form (Veřejné formuláře)
+    bookingHandler: !canEdit && (await bookings().handlerIds(env, departmentId)).includes(String(session.sub)),
     publicFormHandler: !canEdit && Boolean(await env.DB.prepare('SELECT 1 FROM public_forms WHERE department_id = ?1 AND handlers LIKE ?2').bind(departmentId, `%"${session.sub}"%`).first()),
     members: (memberRows || []).map((row) => ({
       discordId: row.discord_id,
