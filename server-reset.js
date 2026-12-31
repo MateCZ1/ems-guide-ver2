@@ -28,7 +28,7 @@ export const WIPE_TABLES = [
   'duty_shifts', 'duty_bonus_runs', 'emergency_alerts', 'event_agenda_items', 'expenses', 'gov_settlements', 'gov_settlement_versions',
   'gov_settlement_mails', 'leadership_threads', 'leadership_messages', 'leave_notices', 'medical_records', 'msu_requests', 'msu_attempts',
   'msu_certs', 'notifications', 'payouts', 'person_titles', 'promotion_requests', 'promotion_votes', 'public_applications',
-  'public_complaints', 'public_form_responses', 'public_messages', 'public_news', 'public_leaders', 'psych_tests', 'reports', 'rules_acks',
+  'public_complaints', 'public_form_responses', 'public_messages', 'public_news', 'public_leaders', 'psych_tests', 'license_exams', 'reports', 'rules_acks',
   'rules_revisions', 'sales', 'sales_blocks', 'staff_expenses', 'staff_photos', 'suspensions', 'tests', 'test_questions', 'vehicles', 'vehicle_assignments',
   'vehicle_defects',
 ];

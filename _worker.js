@@ -6,6 +6,7 @@ import { createMedicalRecords } from './medical-records.js';
 import { createCallReports } from './call-reports.js';
 import { createDeptRecords } from './dept-records.js';
 import { createPsychTests } from './psych-tests.js';
+import { createLicenseExams } from './license-exams.js';
 import { createAls } from './als.js';
 import { createEmergency } from './emergency.js';
 import { createFieldMeds } from './field-meds.js';
@@ -43,6 +44,8 @@ let medicalRecordsInstance = null;
 let callReportsInstance = null;
 let deptRecordsInstance = null;
 let psychTestsInstance = null;
+let licenseExamsInstance = null;
+const licenseExams = () => (licenseExamsInstance ||= createLicenseExams({ psychTests: () => psychTests(), deptRecords: () => deptRecords(), agencyTreatments: () => agencyTreatments(), json, foldText, issuerName, logActivity, pragueDate, dutyActivity: (env, id) => duty().activity(env, id) }));
 const psychTests = () => (psychTestsInstance ||= createPsychTests({ deptRecords: () => deptRecords(), agencyTreatments: () => agencyTreatments(), json, escapeHtml, foldText, issuerName, logActivity, pragueDate, czDateTime, czDateLong, publicSite, dutyActivity: (env, id) => duty().activity(env, id) }));
 let emergencyInstance = null;
 let fieldMedsInstance = null;
@@ -474,6 +477,8 @@ async function route(request, env) {
   if (deptRecordResponse) return deptRecordResponse;
   const psychResponse = await psychTests().route(request, env, session, url);
   if (psychResponse) return psychResponse;
+  const examResponse = await licenseExams().route(request, env, session, url);
+  if (examResponse) return examResponse;
   // kurz ALS (pokročilá péče v terénu)
   const alsResponse = await als().route(request, env, session, url);
   if (alsResponse) return alsResponse;

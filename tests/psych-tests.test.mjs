@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
 import { drawTest, evaluate, PLAN, bankForTests } from '../psych-bank.js';
+import { assess } from '../license-exams.js';
 import { READER, makeEnv, login, call } from './support/real-worker.mjs';
 
 const best = (questions) => Object.fromEntries(questions.map((q) => [q.id, q.options.findIndex((o) => o.points === 2)]));
@@ -108,4 +109,35 @@ test('po neúspěchu nový pokus až za 2 dny, historie zůstává; z žádosti 
   assert.ok(next.ok);
   const detail = (await call(ctx, diego, 'GET', `/api/psych-tests/detail?id=${next.id}`)).body;
   assert.equal(detail.history.length, 1);
+});
+
+const HEALTHY = { epilepsy: 'Ne', heart: 'Ne', meds: 'Ne', addiction: 'Ne', glasses: 'Bez brýlí', visionL: '20/20', visionR: '20/30', color: 'V pořádku', hearing: 'Ano', sys: 130, dia: 85, drugs: 'Negativní', alcohol: 'Negativní', balance: 'Zvládl', tremor: 'Bez třesu' };
+
+test('zdravotní prohlídka: limity se liší podle průkazu', () => {
+  for (const kind of ['letecky', 'zbrojni']) assert.equal(assess(kind, HEALTHY).result, 'fit');
+  assert.equal(assess('letecky', { ...HEALTHY, sys: 158 }).result, 'unfit');
+  assert.equal(assess('zbrojni', { ...HEALTHY, sys: 158 }).result, 'fit');
+  assert.equal(assess('letecky', { ...HEALTHY, color: 'Porucha' }).result, 'unfit');
+  assert.equal(assess('zbrojni', { ...HEALTHY, color: 'Porucha' }).result, 'fit');
+  assert.equal(assess('zbrojni', { ...HEALTHY, visionR: '20/50' }).result, 'unfit');
+  assert.equal(assess('zbrojni', { ...HEALTHY, glasses: 'S brýlemi nebo čočkami' }).result, 'limited');
+});
+
+test('prohlídku dělá jen psychologie; vystaví potvrzení a ověření ukáže i chybějící psychotest', async () => {
+  const ctx = setup();
+  const diego = await login(ctx, '2', READER);
+  const olga = await login(ctx, '4', READER);
+  const body = { kind: 'zbrojni', subjectName: 'John Smith', values: HEALTHY };
+  assert.equal((await call(ctx, olga, 'POST', '/api/license-exams', body)).status, 403);
+  assert.equal((await call(ctx, diego, 'POST', '/api/license-exams', { ...body, values: { ...HEALTHY, sys: '' } })).status, 400);
+  const done = await call(ctx, diego, 'POST', '/api/license-exams', body);
+  assert.equal(done.body.result, 'fit', JSON.stringify(done.body));
+  const { certificate } = (await call(ctx, diego, 'GET', `/api/license-exams/detail?id=${done.body.id}`)).body;
+  assert.match(certificate.number, /^ZDRZ-\d{4}-001$/);
+  const page = await (await worker.fetch(new Request(`https://ems.test/overeni-psychotestu?cislo=${certificate.number}`), ctx.env)).text();
+  assert.match(page, /Platné potvrzení/);
+  assert.match(page, /Psychotest: nemá/);
+  const bad = await call(ctx, diego, 'POST', '/api/license-exams', { ...body, values: { ...HEALTHY, drugs: 'Pozitivní' } });
+  assert.equal(bad.body.result, 'unfit');
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM dept_records').get().n, 1);
 });

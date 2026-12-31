@@ -149,23 +149,32 @@ export function createPsychTests(h) {
   }
 
   // public: is this certificate real and still valid? Only initials — the numbers are easy to guess.
+  // A licence needs both the psychotest and the medical exam, so the other one is shown too.
+  const CERTIFICATES = "type_id IN ('psytest-letecky', 'psytest-zbrojni', 'psytest-zdrav-letecky', 'psytest-zdrav-zbrojni')";
+  const isMedical = (typeId) => typeId.startsWith('psytest-zdrav-');
+  const kindOf = (typeId) => typeId.split('-').pop();
+  const what = (typeId) => (isMedical(typeId) ? 'Zdravotní prohlídka' : 'Psychotest');
   async function verifyPage(request, env, url) {
     const number = line(url.searchParams.get('cislo'), 30).toUpperCase();
     let state = '';
     if (number && env.DB) {
-      const row = await env.DB.prepare("SELECT number, type_id, subject_name, created_at, cancelled_at FROM dept_records WHERE number = ?1 AND type_id IN ('psytest-letecky', 'psytest-zbrojni')").bind(number).first();
+      const row = await env.DB.prepare(`SELECT number, type_id, subject_name, created_at, cancelled_at FROM dept_records WHERE number = ?1 AND ${CERTIFICATES}`).bind(number).first();
       if (!row) state = '<div class="ph-card ph-contract-state"><span class="ph-pill">Nenalezeno</span><span>Potvrzení s tímto číslem neexistuje.</span></div>';
       else {
         const initials = String(row.subject_name || '').split(/\s+/).filter(Boolean).map((part) => `${part[0].toLocaleUpperCase('cs')}.`).join(' ');
-        state = `<div class="ph-card ph-contract-state"><span class="ph-pill${row.cancelled_at ? '' : ' s-accepted'}">${row.cancelled_at ? 'Zrušené potvrzení' : 'Platné potvrzení'}</span><span>${esc(row.number)} · ${esc(KINDS[row.type_id.slice(8)])} · držitel ${esc(initials)} · vydáno ${esc(h.czDateLong(h.pragueDate(new Date(row.created_at))))}</span></div>`;
+        const kind = kindOf(row.type_id);
+        state = `<div class="ph-card ph-contract-state"><span class="ph-pill${row.cancelled_at ? '' : ' s-accepted'}">${row.cancelled_at ? 'Zrušené potvrzení' : 'Platné potvrzení'}</span><span>${esc(row.number)} · ${what(row.type_id)} · ${esc(KINDS[kind])} · držitel ${esc(initials)} · vydáno ${esc(h.czDateLong(h.pragueDate(new Date(row.created_at))))}</span></div>`;
+        const otherType = isMedical(row.type_id) ? `psytest-${kind}` : `psytest-zdrav-${kind}`;
+        const other = await env.DB.prepare('SELECT number FROM dept_records WHERE type_id = ?1 AND subject_name = ?2 COLLATE NOCASE AND cancelled_at IS NULL ORDER BY created_at DESC LIMIT 1').bind(otherType, row.subject_name).first();
+        state += `<div class="ph-card ph-contract-state"><span class="ph-pill${other ? ' s-accepted' : ''}">${what(otherType)}: ${other ? 'má platné' : 'nemá'}</span><span>${other ? esc(other.number) : 'Na stejné jméno není platné potvrzení.'}</span></div>`;
       }
     }
-    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Psychologické oddělení</p><h1>Ověření psychotestu</h1><p class="ph-lead">Zadejte číslo potvrzení o psychické způsobilosti.</p></div></section>
+    const body = `<section class="ph-pagehead"><div class="ph-wrap"><p class="ph-eyebrow">Psychologické oddělení</p><h1>Ověření způsobilosti</h1><p class="ph-lead">Zadejte číslo potvrzení z psychotestu nebo zdravotní prohlídky.</p></div></section>
 <section class="ph-section ph-wrap ph-narrow">${state}
   <form method="get" action="/overeni-psychotestu" class="ph-card ph-form ph-inline-form ph-lookup"><label class="ph-field"><span>Číslo potvrzení</span><input name="cislo" maxlength="30" required placeholder="PSYZ-2026-001" autocapitalize="characters" autocomplete="off" value="${esc(number)}"></label><button type="submit" class="ph-btn">Ověřit</button></form>
 </section>`;
-    return h.publicSite().shell(env, { title: 'Ověření psychotestu', body, head: '<meta name="robots" content="noindex">' });
+    return h.publicSite().shell(env, { title: 'Ověření způsobilosti', body, head: '<meta name="robots" content="noindex">' });
   }
 
-  return { route, verifyPage };
+  return { route, verifyPage, applicants };
 }
