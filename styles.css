@@ -4468,3 +4468,4 @@ details.cost-person > summary span { margin-left: auto; }
 .lt-panel-head .offboard-title { margin: 0; }
 .lt-row-state { display: grid; justify-items: end; gap: 2px; }
 .lt-row-state small { color: var(--muted); }
+.dash-setup { margin-bottom: 16px; }

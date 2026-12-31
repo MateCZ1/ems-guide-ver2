@@ -93,7 +93,14 @@ export function createPublicSite(h) {
       for (const row of (results || [])) if (row.value !== null && row.key in settings) settings[row.key] = row.value;
     } catch { /* before the migration: defaults */ }
     Object.defineProperty(settings, 'featuredForms', { value: await featuredForms(env), enumerable: false });
+    Object.defineProperty(settings, 'emptyPages', { value: await emptyPages(env), enumerable: false });
     return settings;
+  }
+  // pages with nothing written yet stay out of the menus (the address still works)
+  async function emptyPages(env) {
+    const row = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM public_leaders) AS leaders, (SELECT COUNT(*) FROM price_items) AS prices,
+      (SELECT COUNT(*) FROM public_departments WHERE TRIM(COALESCE(summary, '') || COALESCE(description, '')) != '') AS departments`).first().catch(() => null);
+    return new Set(row ? [!row.leaders && '/vedeni', !row.prices && '/cenik', !row.departments && '/oddeleni'].filter(Boolean) : []);
   }
   // forms a department put in the menu and on the home page (open ones only)
   async function featuredForms(env) {
@@ -192,7 +199,12 @@ export function createPublicSite(h) {
     const active = (href) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
     // forms a department chose to show go first under "Pro pacienty"
     const featured = settings.featuredForms || [];
-    const nav = NAV.map((entry) => (entry.label === 'Pro pacienty' ? { ...entry, items: [...featured.map((f) => [esc(f.href), esc(f.title)]), ...entry.items] } : entry));
+    const empty = settings.emptyPages;
+    const nav = NAV.map((entry) => {
+      if (Array.isArray(entry)) return entry;
+      const items = entry.items.filter(([href]) => !empty.has(href));
+      return { ...entry, items: entry.label === 'Pro pacienty' ? [...featured.map((f) => [esc(f.href), esc(f.title)]), ...items] : items };
+    }).filter((entry) => Array.isArray(entry) || entry.items.length);
     const xmas = settings.season === 'xmas';
     let mourning = null;
     try { const m = JSON.parse(settings.mourning || ''); if (m && m.name && m.until > nowIso()) mourning = m; } catch { mourning = null; }
@@ -233,7 +245,7 @@ ${mourningHtml}<div class="ph-alert"><div class="ph-wrap"><span class="ph-alert-
   <div class="ph-foot-brand"><img src="/assets/server-icon.png" alt="" width="44" height="44"><div><b>${SITE_NAME}</b><p>${nl2br(settings.address)}</p></div></div>
   <div><h3>Kontakt</h3><p>Tísňová linka <a href="tel:${esc(settings.emergency)}">${esc(settings.emergency)}</a><br>Recepce <a href="tel:${esc(settings.phone.replace(/[^\d+]/g, ''))}">${esc(settings.phone)}</a><br><a href="mailto:${esc(settings.email)}">${esc(settings.email)}</a></p></div>
   <div><h3>Návštěvní hodiny</h3><p>${nl2br(settings.visiting_hours)}</p></div>
-  <div><h3>Pro veřejnost</h3><p>${featured.map((f) => `<a href="${esc(f.href)}">${esc(f.title)}</a><br>`).join('')}<a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br><a href="/cenik">Ceník</a><br><a href="/ucet">Můj účet</a></p></div>
+  <div><h3>Pro veřejnost</h3><p>${featured.map((f) => `<a href="${esc(f.href)}">${esc(f.title)}</a><br>`).join('')}<a href="/kariera">Volná místa</a><br><a href="/stiznosti">Stížnosti a pochvaly</a><br><a href="/kontakt">Napište vedení</a><br>${empty.has('/cenik') ? '' : '<a href="/cenik">Ceník</a><br>'}<a href="/ucet">Můj účet</a></p></div>
 </div><div class="ph-wrap ph-legal"><span>© ${new Date().getFullYear()} ${SITE_NAME} · Los Santos, San Andreas</span><span>Fiktivní nemocnice herního světa GTA RP.</span></div>
 </footer>
 </body></html>`;
@@ -485,7 +497,7 @@ ${news.length ? `<section class="ph-section"><div class="ph-wrap">
     <div class="ph-actions"><a class="ph-btn" href="/kariera">Podat přihlášku <span aria-hidden="true">→</span></a></div>
     <ul class="ph-rows">
       <li><a href="/stiznosti"><b>Stížnosti a pochvaly</b><span>Dejte nám vědět, jak jsme se o vás postarali.</span></a></li>
-      <li><a href="/vedeni"><b>Vedení nemocnice</b><span>Kdo nemocnici řídí a jak ho kontaktovat.</span></a></li>
+      ${settings.emptyPages.has('/vedeni') ? '' : '<li><a href="/vedeni"><b>Vedení nemocnice</b><span>Kdo nemocnici řídí a jak ho kontaktovat.</span></a></li>'}
       <li><a href="/kontakt"><b>Návštěvní hodiny</b><span>${esc(String(settings.visiting_hours).split('\n')[0])}</span></a></li>
     </ul>
   </div>

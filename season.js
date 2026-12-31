@@ -152,8 +152,8 @@
     /* the public website is white and has no data-look: no night shade over it */
     'body.ph-site .xm-dusk{display:none}',
     /* pracovní motivy: jen girlanda a věnec, nic přes data */
-    'html.season-xmas:is([data-skin="clinic"],[data-skin="ehr"],[data-skin="plain"],[data-skin="plaindark"]) :is(.xm-snow,.xm-drift,.xm-tree,.xm-ice,.xm-glint,.xm-santa,.xm-spark,.xm-side-deco){display:none}',
-    'html.season-xmas:is([data-skin="clinic"],[data-skin="ehr"],[data-skin="plain"],[data-skin="plaindark"]) .sidebar.xm-side{background-image:none}',
+    'html.season-xmas:is([data-skin="plain"],[data-skin="plaindark"]) :is(.xm-snow,.xm-drift,.xm-tree,.xm-ice,.xm-glint,.xm-santa,.xm-spark,.xm-side-deco){display:none}',
+    'html.season-xmas:is([data-skin="plain"],[data-skin="plaindark"]) .sidebar.xm-side{background-image:none}',
     /* námraza jen na zimních motivech Den a Noční výjezd, ostatní mají vlastní tvary dlaždic */
     'html.season-xmas[data-skin]:not([data-skin="day"],[data-skin="night"]) :is(.xm-ice,.xm-glint){display:none}',
     /* čisté motivy: nic v pozadí ani nahoře, jen věnec a čepice na logu */
@@ -225,7 +225,7 @@
     }
     if (!sprig) return cutSprig(function () { lights(); glints(true); });
     var W = Math.max(320, document.documentElement.clientWidth), small = W < 640, H = small ? 40 : 48;
-    var calm = /clinic|ehr|plain/.test(root.dataset.skin || ''); // work themes: a thinner garland
+    var calm = /plain/.test(root.dataset.skin || ''); // work themes: a thinner garland
     var swags = Math.max(2, Math.round(W / (small ? 140 : 240))), span = W / swags;
     var top = 4, sag = small ? 14 : 18, sw = (small ? 24 : 30) * (calm ? 0.7 : 1), sh = sw * 338 / 235;
     var canvas = document.createElement('canvas'), dpr = Math.min(2, window.devicePixelRatio || 1);

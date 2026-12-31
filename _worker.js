@@ -2538,8 +2538,33 @@ async function getAdminDashboard(env, session) {
       reasons: [...reasons].map(([label, value]) => ({ label, value })).sort((x, y) => y.value - x.value),
       triage: TRIAGE_ORDER.filter(([key]) => triage.get(key)).map(([key, label]) => ({ key, label, value: triage.get(key) })),
     },
+    setup: await setupMissing(env),
     approvals: { total: approvals?.total || 0, alerts: approvals?.alerts || [], byKind: (approvals?.items || []).reduce((acc, item) => { acc[item.kind] = (acc[item.kind] || 0) + 1; return acc; }, {}) },
   });
+}
+
+// What is still empty after a fresh start (Přehled správy shows only what is missing).
+async function setupMissing(env) {
+  const row = await env.DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM roster_members WHERE active = 1) AS members,
+      (SELECT COUNT(*) FROM roster_departments WHERE id NOT IN (SELECT department_id FROM roster_member_departments WHERE is_chief = 1)) AS chiefless,
+      (SELECT COUNT(*) FROM price_items) AS prices,
+      (SELECT value FROM bot_config WHERE key = 'sales_settings') AS sales,
+      (SELECT value FROM bot_config WHERE key = 'gov_settlement_settings') AS gov,
+      (SELECT COUNT(*) FROM public_leaders) AS leaders,
+      (SELECT COUNT(*) FROM public_positions WHERE open = 1) AS positions`).first().catch(() => null);
+  if (!row) return [];
+  const read = (text) => { try { return JSON.parse(text || '{}') || {}; } catch { return {}; } };
+  const unpriced = !read(row.sales).products?.some((p) => Number(p.price) > 0);
+  return [
+    row.members < 2 && ['Zaměstnanci v sestavě', 'staff'],
+    row.chiefless > 0 && [`Chiefové oddělení (chybí ${row.chiefless})`, 'staff'],
+    !row.prices && ['Ceník úkonů', 'settings/pricing'],
+    unpriced && ['Ceny léků a bandáží', 'admin/sales/settings'],
+    !read(row.gov).responsible?.length && ['Odpovědné osoby za vládu', 'admin/govsettlements/settings'],
+    !row.leaders && ['Vedení na veřejném webu', 'admin/web/people'],
+    !row.positions && ['Volná místa na veřejném webu', 'admin/web/positions'],
+  ].filter(Boolean).map(([label, link]) => ({ label, link }));
 }
 
 // Správa → Personál: how the team changes over time — who joins and leaves, promotions,
@@ -11570,7 +11595,7 @@ async function handleDiscordInteraction(request, env) {
 // ---------- Moje: personal overview ----------
 // Vzhled webu (A/B/C, nebo podle systému) — follows the person across devices
 // a/b/c are the old looks of the previous design, the rest are the intranet themes (skins.js)
-const LOOKS = new Set(['a', 'b', 'c', 'day', 'night', 'coast', 'theatre', 'xray', 'heli', 'clinic', 'ehr', 'plain', 'plaindark']);
+const LOOKS = new Set(['a', 'b', 'c', 'day', 'night', 'coast', 'theatre', 'plain', 'plaindark']);
 async function userLook(request, env, session) {
   if (!env.DB) return json({ ok: true, look: null });
   if (request.method === 'GET') {

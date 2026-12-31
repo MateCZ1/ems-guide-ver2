@@ -956,7 +956,10 @@
     const seconds = open ? Math.max(0, Math.floor((Date.now() - Date.parse(open.startedAt)) / 1000)) : 0;
     const two = (n) => String(n).padStart(2, '0');
     $('#boardClock').textContent = `${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`;
-    $('#boardState').textContent = open ? 'Ve službě' : board.dataset.away || 'Mimo službu';
+    // while the server is paused there is no duty to count
+    const stopped = Boolean(SITE_PAUSED) && !open;
+    $('#boardClock').hidden = stopped;
+    $('#boardState').textContent = open ? 'Ve službě' : stopped ? 'Provoz stojí' : board.dataset.away || 'Mimo službu';
     const button = $('#boardDuty');
     button.hidden = !dutyCache?.member || (SITE_PAUSED && !open);
     button.dataset.duty = open ? 'end' : 'start';
@@ -19512,6 +19515,7 @@
       container.innerHTML = `<div class="dash">
         <div class="dash-top-actions"><a class="btn ghost small" href="#monitor">${icon('layers')} Otevřít monitor na celou obrazovku</a></div>
         ${alerts}
+        ${d.setup?.length ? `<section class="dash-card dash-setup g-lit"><header><div><h3>Než začnete</h3><p>Tohle je zatím prázdné. Jakmile to vyplníš, ze seznamu zmizí.</p></div></header><ul class="dash-list">${d.setup.map((item) => `<li><a href="#${item.link}">${escapeHtml(item.label)}</a><b>→</b></li>`).join('')}</ul></section>` : ''}
         <div class="dash-kpis">${kpis.join('')}</div>
         <div class="dash-grid">
           <h2 class="dash-section">Výjezdy a provoz</h2>

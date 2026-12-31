@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-import { READER, makeEnv, login, call } from './support/real-worker.mjs';
+import { READER, SUPER, makeEnv, login, call } from './support/real-worker.mjs';
 
 test('vzhled: výchozí podle systému, uloží se A/B/C, neznámá hodnota = podle systému', async () => {
   const ctx = makeEnv();
@@ -34,7 +34,7 @@ test('vzhled: look.js, glass.css a glass.js jsou veřejné (i pro veřejný web)
 test('motivy intranetu: každý motiv z nabídky má v skins.css své barvy', () => {
   const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
   const ids = [...read('skins.js').matchAll(/^    (\w+): \['/gm)].map((m) => m[1]);
-  assert.equal(ids.length, 10);
+  assert.equal(ids.length, 6);
   const server = read('_worker.js').match(/const LOOKS = new Set\(\[(.*)\]\)/)[1];
   for (const id of ids) {
     assert.ok(read('skins.css').includes(`[data-skin="${id}"][data-look] {`), id);
@@ -67,4 +67,11 @@ test('text on an accent fill never uses the translucent --bg-deep, and no form r
   const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   assert.doesNotMatch(css, /(^|[{;] *)color: var\(--bg-deep\)|border: solid var\(--bg-deep\)/m);
   assert.doesNotMatch(readFileSync(new URL('../app.js', import.meta.url), 'utf8'), /\son[a-z]+="return false"/);
+});
+
+test('Přehled správy lists what is still empty after a fresh start', async () => {
+  const ctx = makeEnv();
+  const admin = await login(ctx, '101', SUPER);
+  const { body } = await call(ctx, admin, 'GET', '/api/admin/dashboard');
+  assert.ok(body.setup.some((item) => item.link === 'settings/pricing'), JSON.stringify(body.setup));
 });
