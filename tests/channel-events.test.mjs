@@ -31,3 +31,11 @@ test('oddělení s vlastním kanálem dostane svoji zprávu tam, ostatní zůst�
   }
   assert.deepEqual(ctx.sent.filter((m) => /Nová akce/.test(m.content || '')).map((m) => m.channel), ['900200', '900100']);
 });
+
+test('další oddělovací linky se uloží a vrátí', async () => {
+  const ctx = makeEnv();
+  globalThis.fetch = discordFetch(ctx.sent);
+  const boss = await login(ctx, '101', SUPER);
+  assert.equal((await call(ctx, boss, 'POST', '/api/admin/bot-settings', { settings: [], extraDividerRoles: ['900001', 'x', '900001'] })).status, 200);
+  assert.deepEqual((await call(ctx, boss, 'GET', '/api/admin/bot-settings')).body.extraDividerRoles, ['900001']);
+});

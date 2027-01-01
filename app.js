@@ -4914,7 +4914,7 @@
       list.innerHTML = `${errorCardHtml(error.message)}`;
       return;
     }
-    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '', suspendedRole = '', roleButton = null, botCanMentionAll = null } = botSettingsCache;
+    const { events, channels, channelsError, botConfigured, roles = [], guilds = [], notifyGuildId, accessGuildId, pingableRoles = [], departments = [], ranks = [], roleSync = false, nickSync = false, roleSyncError = null, departmentDividerRole = '', chiefDividerRole = '', employeeRole = '', suspendedRole = '', extraDividerRoles = [], roleButton = null, botCanMentionAll = null } = botSettingsCache;
     // A role the bot may not ping shows up in Discord as plain "@Role" text.
     const pingWarning = (roleId) => {
       const role = roles.find((item) => item.id === roleId);
@@ -5017,6 +5017,10 @@
             <span>Suspendovaní <small class="bot-rank-names">bot ji přidá při suspendaci a po jejím konci nebo zrušení zase odebere</small></span>
             <select class="bot-setting-target" id="suspendedRole" aria-label="Role pro suspendované">${roleOptions(suspendedRole).replace('Bez pingu role', '— bez role —')}</select>
           </div>
+          <p class="bot-group-note">Další oddělovací linky, které dostane každý zaměstnanec (např. „Ostatní“ nebo „Web Role“):</p>
+          <div class="bot-role-grid">
+            ${roles.map((role) => `<label class="bot-role-check"><input type="checkbox" data-extra-divider="${escapeHtml(role.id)}"${extraDividerRoles.includes(role.id) ? ' checked' : ''}> @${escapeHtml(role.name)}</label>`).join('')}
+          </div>
           ${ranks.map((rank) => `
             <div class="bot-dept-row" data-rank-role="${escapeHtml(rank.tag)}">
               <span>${escapeHtml(rank.tag)} <small class="bot-rank-names">${escapeHtml(rank.names)}</small></span>
@@ -5059,7 +5063,7 @@
         </div>
       </div>`;
     const status = $('#botSettingsStatus');
-    $$('[data-pingable-role], [data-dept-role] select, [data-dept-channel], [data-rank-role] select, #roleSyncEnabled, #nickSyncEnabled, #deptDividerRole, #chiefDividerRole, #employeeRole, #suspendedRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
+    $$('[data-pingable-role], [data-dept-role] select, [data-dept-channel], [data-rank-role] select, #roleSyncEnabled, #nickSyncEnabled, #deptDividerRole, #chiefDividerRole, #employeeRole, #suspendedRole, [data-extra-divider]', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
     $('#roleSyncCheck').onclick = () => checkRoleSync();
     $('#rbSend').onclick = async () => {
       const button = $('#rbSend');
@@ -5141,7 +5145,7 @@
         const departmentChiefRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-chief-role]', row).value]));
         const rankRoles = Object.fromEntries($$('[data-rank-role]', list).map((row) => [row.dataset.rankRole, $('select', row).value]));
         const departmentChannels = Object.fromEntries($$('[data-dept-channels]', list).map((box) => [box.dataset.deptChannels, Object.fromEntries($$('[data-dept-channel]', box).map((select) => [select.dataset.deptChannel, select.value]))]));
-        await postJson('/api/admin/bot-settings', { departmentChannels, settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked, nickSync: $('#nickSyncEnabled').checked, departmentDividerRole: $('#deptDividerRole').value, chiefDividerRole: $('#chiefDividerRole').value, employeeRole: $('#employeeRole').value, suspendedRole: $('#suspendedRole').value });
+        await postJson('/api/admin/bot-settings', { extraDividerRoles: $$('[data-extra-divider]:checked', list).map((box) => box.dataset.extraDivider), departmentChannels, settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked, nickSync: $('#nickSyncEnabled').checked, departmentDividerRole: $('#deptDividerRole').value, chiefDividerRole: $('#chiefDividerRole').value, employeeRole: $('#employeeRole').value, suspendedRole: $('#suspendedRole').value });
         status.textContent = 'Uloženo';
         showToast('Nastavení oznámení uloženo.');
       } catch (error) {
