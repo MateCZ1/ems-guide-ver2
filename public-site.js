@@ -745,7 +745,7 @@ ${more.length ? `<section class="ph-section ph-soft"><div class="ph-wrap"><div c
       const role = /^\d{5,25}$/.test(form.discord_role_id || '') ? String(form.discord_role_id) : null;
       const who = visitor.username ? `${name} (@${visitor.username})` : name;
       await h.botNotify(env, 'public_form', [], `🌐 **Nový vyplněný formulář z webu** — ${form.department_name}\n„${form.title}“ od **${who}**\n${h.siteLink(env, link)}`, null,
-        { send: true, roles: role ? [role] : [], users: role ? [] : leaders.slice(0, 20), everyone: null, withDefaultRole: true });
+        { send: true, roles: role ? [role] : [], users: role ? [] : leaders.slice(0, 20), everyone: null, withDefaultRole: true }, null, form.department_id);
     } catch (error) {
       console.error('public form notify failed:', error?.message || error);
     }

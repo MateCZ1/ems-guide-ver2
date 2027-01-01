@@ -575,7 +575,7 @@ export function createDeptRecords(h) {
       for (const id of leaders) await h.notify(env, id, 'record_expiring', text, link);
       const role = /^\d{5,25}$/.test(department?.discord_role_id || '') ? String(department.discord_role_id) : null;
       await h.botNotify(env, 'record_expiring', [], `${text}\n${department?.name ? `Oddělení: ${department.name}\n` : ''}${h.siteLink(env, link)}`, null,
-        { send: true, roles: role ? [role] : [], users: role ? [] : leaders.slice(0, 20), everyone: null, withDefaultRole: true });
+        { send: true, roles: role ? [role] : [], users: role ? [] : leaders.slice(0, 20), everyone: null, withDefaultRole: true }, null, row.department_id);
     }
   }
 

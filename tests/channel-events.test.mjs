@@ -15,3 +15,19 @@ test('nahlášená nepřesnost jde do vybraného kanálu, bez výběru nikam', a
   await report();
   assert.deepEqual(ctx.sent.filter((m) => /nepřesnost/.test(m.content || '')).map((m) => m.channel), ['900100']);
 });
+
+test('oddělení s vlastním kanálem dostane svoji zprávu tam, ostatní zůstávají v obecném', async () => {
+  const ctx = makeEnv();
+  globalThis.fetch = discordFetch(ctx.sent);
+  const boss = await login(ctx, '101', SUPER);
+  const [department, other] = ctx.db.prepare('SELECT id FROM roster_departments LIMIT 2').all().map((row) => row.id);
+  const saved = await call(ctx, boss, 'POST', '/api/admin/bot-settings', {
+    settings: [{ key: 'event_created', enabled: true, target: '900100' }], departmentChannels: { [department]: '900200' },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  for (const departmentId of [department, other]) {
+    const res = await call(ctx, boss, 'POST', '/api/calendar', { title: 'Akce', startsAt: new Date(Date.now() + 86400000).toISOString(), departmentId, ping: { send: true } });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  }
+  assert.deepEqual(ctx.sent.filter((m) => /Nová akce/.test(m.content || '')).map((m) => m.channel), ['900200', '900100']);
+});
