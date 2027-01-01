@@ -22,7 +22,7 @@ test('oddělení s vlastním kanálem dostane svoji zprávu tam, ostatní zůst�
   const boss = await login(ctx, '101', SUPER);
   const [department, other] = ctx.db.prepare('SELECT id FROM roster_departments LIMIT 2').all().map((row) => row.id);
   const saved = await call(ctx, boss, 'POST', '/api/admin/bot-settings', {
-    settings: [{ key: 'event_created', enabled: true, target: '900100' }], departmentChannels: { [department]: '900200' },
+    settings: [{ key: 'event_created', enabled: true, target: '900100' }], departmentChannels: { [department]: { event_created: '900200', posting_created: '900300' } },
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   for (const departmentId of [department, other]) {

@@ -7685,7 +7685,7 @@ async function botNotify(env, key, recipients, text, preloadedSettings, ping = n
       }
     }
     // a department with its own channel gets its messages there instead
-    const own = departmentId && event.audience === 'channel' ? (await loadBotConfig(env)).departmentChannels[departmentId] : null;
+    const own = departmentId && event.audience === 'channel' ? (await loadBotConfig(env)).departmentChannels[departmentId]?.[key] : null;
     const target = own || setting.target;
     if (!/^\d+$/.test(target)) return;
     const mentioned = (event.audience === 'person' ? (ping?.users ?? ids) : (ping?.users || [])).slice(0, 50);
@@ -8412,7 +8412,7 @@ async function getBotSettings(env, session) {
     channelsError: channels === null ? 'Seznam kanálů se nepodařilo načíst z Discordu — je bot na oznamovacím serveru?' : null,
     roles: roles || [],
     pingableRoles: config.pingableRoles || (roles || []).map((role) => role.id),
-    departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name, discordRoleId: row.discord_role_id || '', discordChiefRoleId: row.discord_chief_role_id || '', discordChannelId: config.departmentChannels[row.id] || '' })),
+    departments: (departments.results || []).map((row) => ({ id: row.id, name: row.name, discordRoleId: row.discord_role_id || '', discordChiefRoleId: row.discord_chief_role_id || '', channels: config.departmentChannels[row.id] || {} })),
     ranks: rankOptionsFromPositions(positions).flatMap((rank) => (rank.names.length === 2
       ? [{ tag: `${rank.tag}-1`, names: `${rank.names[0]} (volačka ${rank.tag}-1)`, discordRoleId: config.rankRoles[`${rank.tag}-1`] || '' },
         { tag: rank.tag, names: `${rank.names[1]} (ostatní čísla)`, discordRoleId: config.rankRoles[rank.tag] || '' }]
@@ -8493,9 +8493,11 @@ async function saveBotSettings(request, env, session) {
     statements.push(configUpsert('rank_roles', JSON.stringify(mapping)));
   }
   if (body?.departmentChannels && typeof body.departmentChannels === 'object') {
-    const mapping = Object.fromEntries(Object.entries(body.departmentChannels)
-      .map(([departmentId, channelId]) => [String(departmentId), String(channelId || '')])
-      .filter(([, channelId]) => /^\d{5,25}$/.test(channelId)));
+    const mapping = {};
+    for (const [departmentId, channels] of Object.entries(body.departmentChannels)) {
+      const own = Object.fromEntries(Object.entries(channels || {}).filter(([key, channelId]) => BOT_EVENT_BY_KEY.has(key) && /^\d{5,25}$/.test(String(channelId))));
+      if (Object.keys(own).length) mapping[departmentId] = own;
+    }
     statements.push(configUpsert('department_channels', JSON.stringify(mapping)));
   }
   if (body?.departmentChiefRoles && typeof body.departmentChiefRoles === 'object') {

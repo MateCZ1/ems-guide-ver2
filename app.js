@@ -4987,15 +4987,19 @@
         </section>
         <section class="bot-settings-group">
           <h2>Role a kanály oddělení</h2>
-          <p class="bot-group-note">Kterou roli na oznamovacím serveru má které oddělení a jeho Chief. Roli oddělení může Chief označit a ve formuláři je předvybraná; používá se i u oznámení k vozidlům. Když v oznámení označíš roli oddělení nebo Chiefa, uvidí ho na webu jen oni. Má-li oddělení vlastní kanál, chodí tam místo obecného jeho oznámení a předpisy, akce, nábory, formuláře z webu a končící záznamy (pokud je daná zpráva výše zapnutá).</p>
-          <div class="bot-dept-row bot-dept-head"><span></span><small>Role oddělení</small><small>Role Chiefa</small><small>Kanál oddělení</small></div>
+          <p class="bot-group-note">Kterou roli na oznamovacím serveru má které oddělení a jeho Chief. Roli oddělení může Chief označit a ve formuláři je předvybraná; používá se i u oznámení k vozidlům. Když v oznámení označíš roli oddělení nebo Chiefa, uvidí ho na webu jen oni. Pod „Vlastní kanály“ můžeš u oddělení poslat jednotlivé druhy zpráv jinam než do obecného kanálu (zpráva musí být výše zapnutá).</p>
+          <div class="bot-dept-row bot-dept-head"><span></span><small>Role oddělení</small><small>Role Chiefa</small></div>
           ${departments.map((department) => `
             <div class="bot-dept-row" data-dept-role="${escapeHtml(department.id)}">
               <span>${escapeHtml(department.name)}</span>
               <select class="bot-setting-target" data-dept-member-role aria-label="Role oddělení ${escapeHtml(department.name)}">${roleOptions(department.discordRoleId).replace('Bez pingu role', '— bez role —')}</select>
               <select class="bot-setting-target" data-dept-chief-role aria-label="Role Chiefa ${escapeHtml(department.name)}">${roleOptions(department.discordChiefRoleId).replace('Bez pingu role', '— bez role —')}</select>
-              <select class="bot-setting-target" data-dept-channel aria-label="Kanál oddělení ${escapeHtml(department.name)}"><option value="">— obecný kanál —</option>${channelOptions(department.discordChannelId)}</select>
-            </div>`).join('')}
+            </div>
+            <details class="bot-dept-channels" data-dept-channels="${escapeHtml(department.id)}">
+              <summary>Vlastní kanály — ${escapeHtml(department.name)}${Object.keys(department.channels).length ? ` (${Object.keys(department.channels).length})` : ''}</summary>
+              ${[['announcement_created', 'Oznámení a předpisy'], ['posting_created', 'Nábory z nástěnky'], ['event_created', 'Akce v kalendáři'], ['public_form', 'Formuláře z webu'], ['record_expiring', 'Končící záznamy']].map(([key, label]) => `
+                <label><span>${label}</span><select class="bot-setting-target" data-dept-channel="${key}"><option value="">— obecný kanál —</option>${channelOptions(department.channels[key])}</select></label>`).join('')}
+            </details>`).join('')}
           <div class="bot-dept-row bot-divider-row">
             <span>Oddělovací linka <small class="bot-rank-names">dostane každý s rolí oddělení / Chiefa (při synchronizaci rolí)</small></span>
             <select class="bot-setting-target" id="deptDividerRole" aria-label="Oddělovací linka pro členy oddělení">${roleOptions(departmentDividerRole).replace('Bez pingu role', '— bez role —')}</select>
@@ -5055,7 +5059,7 @@
         </div>
       </div>`;
     const status = $('#botSettingsStatus');
-    $$('[data-pingable-role], [data-dept-role] select, [data-rank-role] select, #roleSyncEnabled, #nickSyncEnabled, #deptDividerRole, #chiefDividerRole, #employeeRole, #suspendedRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
+    $$('[data-pingable-role], [data-dept-role] select, [data-dept-channel], [data-rank-role] select, #roleSyncEnabled, #nickSyncEnabled, #deptDividerRole, #chiefDividerRole, #employeeRole, #suspendedRole', list).forEach((input) => { input.onchange = () => { status.textContent = 'Neuložené změny'; }; });
     $('#roleSyncCheck').onclick = () => checkRoleSync();
     $('#rbSend').onclick = async () => {
       const button = $('#rbSend');
@@ -5136,7 +5140,7 @@
         const departmentRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-member-role]', row).value]));
         const departmentChiefRoles = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-chief-role]', row).value]));
         const rankRoles = Object.fromEntries($$('[data-rank-role]', list).map((row) => [row.dataset.rankRole, $('select', row).value]));
-        const departmentChannels = Object.fromEntries($$('[data-dept-role]', list).map((row) => [row.dataset.deptRole, $('[data-dept-channel]', row).value]));
+        const departmentChannels = Object.fromEntries($$('[data-dept-channels]', list).map((box) => [box.dataset.deptChannels, Object.fromEntries($$('[data-dept-channel]', box).map((select) => [select.dataset.deptChannel, select.value]))]));
         await postJson('/api/admin/bot-settings', { departmentChannels, settings, pingableRoles: pingable, departmentRoles, departmentChiefRoles, rankRoles, roleSync: $('#roleSyncEnabled').checked, nickSync: $('#nickSyncEnabled').checked, departmentDividerRole: $('#deptDividerRole').value, chiefDividerRole: $('#chiefDividerRole').value, employeeRole: $('#employeeRole').value, suspendedRole: $('#suspendedRole').value });
         status.textContent = 'Uloženo';
         showToast('Nastavení oznámení uloženo.');
