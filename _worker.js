@@ -4515,7 +4515,7 @@ async function loadRosterDepartments(env) {
 // while a nickname still carries the old tag (e.g. the bot could not rename
 // someone above its role), so the nightly resync neither drops nor demotes them.
 // AP is not here: it still exists (old AP people became SP).
-const RETIRED_TAG_ALIASES = { director: 'Angel', deputy: 'Angel', head: 'Angel', md: 'AP', amt: 'PM' };
+const RETIRED_TAG_ALIASES = { director: 'Angel', deputy: 'Angel', head: 'Angel', md: 'AP', amt: 'PM', spm: 'LPM' };
 
 async function canonicalRosterTag(env, rawTag) {
   const positions = await loadRosterPositions(env);
