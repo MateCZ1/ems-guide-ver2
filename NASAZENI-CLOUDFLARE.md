@@ -44,9 +44,6 @@ Tajné hodnoty se nastavují příkazem `npx wrangler secret put NÁZEV` (nebo v
 | `DISCORD_CLIENT_SECRET` | přihlášení přes Discord |
 | `SESSION_SECRET` | podpis relací (`openssl rand -base64 48`); změna odhlásí všechny |
 | `DISCORD_BOT_TOKEN` | Discord bot: noční synchronizace, přezdívky, oznámení, role |
-| `DISCORD_LOGIN_LOG_WEBHOOK_URL` | nepovinné — log přihlášení do kanálu |
-| `DISCORD_REPORT_WEBHOOK_URL` | nepovinné — nahlášené nepřesnosti do kanálu |
-| `DISCORD_SEASON_WEBHOOK_URL` | nepovinné — vyhlášení sezón do kanálu |
 
 ## Discord
 

@@ -826,27 +826,11 @@ function describeRoles(roles) {
 }
 
 async function logLoginAttempt(env, user, roles, allowed) {
-  const webhook = String(env.DISCORD_LOGIN_LOG_WEBHOOK_URL || '').trim();
-  if (!webhook) return;
-  try {
-    await fetch(webhook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        embeds: [{
-          title: allowed ? '✅ Přihlášení povoleno' : '⛔ Přihlášení odmítnuto — chybí role',
-          color: allowed ? 0x46d7bb : 0xff6e72,
-          fields: [
-            { name: 'Discord účet', value: `${user.global_name || user.username} (@${user.username})\n\`${user.id}\`` },
-            { name: 'Role', value: describeRoles(roles) },
-          ],
-          timestamp: new Date().toISOString(),
-        }],
-      }),
-    });
-  } catch (error) {
-    console.error('login log webhook failed:', error?.message || error);
-  }
+  await botNotify(env, 'login_log', [], [
+    allowed ? '✅ **Přihlášení povoleno**' : '⛔ **Přihlášení odmítnuto — chybí role**',
+    `${user.global_name || user.username} (@${user.username}) · \`${user.id}\``,
+    describeRoles(roles),
+  ].join('\n'));
 }
 
 async function reportInaccuracy(request, env, session) {
@@ -888,29 +872,12 @@ async function reportInaccuracy(request, env, session) {
     }
   }
 
-  const webhook = String(env.DISCORD_REPORT_WEBHOOK_URL || '').trim();
-  if (webhook) {
-    try {
-      await fetch(webhook, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          embeds: [{
-            title: '🚩 Nahlášena nepřesnost',
-            color: 0xffbd5b,
-            fields: [
-              { name: 'Téma', value: `${topicTitle || topicId}\n\`${topicId}\`` },
-              { name: 'Nahlásil', value: `${session.displayName} (@${session.username})` },
-              { name: 'Poznámka', value: note || '_bez poznámky_' },
-            ],
-            timestamp: nowIso,
-          }],
-        }),
-      });
-    } catch (error) {
-      console.error('report webhook failed:', error?.message || error);
-    }
-  }
+  await botNotify(env, 'inaccuracy_report', [], [
+    '🚩 **Nahlášena nepřesnost**',
+    `Téma: ${topicTitle || topicId} (\`${topicId}\`)`,
+    `Nahlásil: ${session.displayName} (@${session.username})`,
+    `Poznámka: ${note || '_bez poznámky_'}`,
+  ].join('\n'));
 
   return json({ ok: true });
 }
@@ -3242,9 +3209,6 @@ async function getMySeasonAchievements(env, session) {
 }
 
 async function announceSeasonEnd(env, seasonNumber, topBadges, topTests) {
-  const webhook = String(env.DISCORD_SEASON_WEBHOOK_URL || '').trim();
-  if (!webhook) return;
-
   const medal = (rank) => ['🥇', '🥈', '🥉'][rank] || '';
   const badgeLines = topBadges.length
     ? topBadges.map((entry, index) => `${medal(index)} ${entry.displayName} — ${entry.totalBadges} odznaků`).join('\n')
@@ -3253,25 +3217,11 @@ async function announceSeasonEnd(env, seasonNumber, topBadges, topTests) {
     ? topTests.map((entry, index) => `${medal(index)} ${entry.displayName} — ${entry.accuracy} % (${entry.correct}/${entry.marked})`).join('\n')
     : '_nikdo se nekvalifikoval_';
 
-  try {
-    await fetch(webhook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        embeds: [{
-          title: `🏆 Sezóna ${seasonNumber} skončila!`,
-          color: 0xffbd5b,
-          fields: [
-            { name: '🏅 Top 3 — odznaky', value: badgeLines },
-            { name: '🎯 Top 3 — přesnost testů', value: testLines },
-          ],
-          timestamp: new Date().toISOString(),
-        }],
-      }),
-    });
-  } catch (error) {
-    console.error('season webhook failed:', error?.message || error);
-  }
+  await botNotify(env, 'season_end', [], [
+    `🏆 **Sezóna ${seasonNumber} skončila!**`,
+    '**🏅 Top 3 — odznaky**', badgeLines,
+    '**🎯 Top 3 — přesnost testů**', testLines,
+  ].join('\n'));
 }
 
 async function setTestChampionByAdmin(request, env, session) {
@@ -7626,6 +7576,9 @@ const BOT_EVENTS = [
   { key: 'agency_treatment', audience: 'channel', label: 'Zapsané ošetření složky (přes Discord)', who: 'Krátký řádek, když někdo zapíše ošetření složky přes panel na Discordu. Vyber kanál vedení.' },
   { key: 'gov_settlement', audience: 'channel', label: 'Vyúčtování pro vládu', who: 'Když chybí vyúčtování za uplynulý týden (v pondělí v 8:00), když vláda vyúčtování potvrdí nebo vrátí, a když „e-mail“ vládě nedojde. Vyber kanál vedení.' },
   { key: 'staff_expense', audience: 'channel', label: 'Zapsaný náklad (přes Discord)', who: 'Krátký řádek, když někdo zapíše náklad přes panel na Discordu (čeká na schválení). Vyber kanál vedení.' },
+  { key: 'login_log', audience: 'channel', label: 'Log přihlášení', who: 'Při každém přihlášení přes Discord, povoleném i odmítnutém. Vyber neveřejný kanál vedení.' },
+  { key: 'inaccuracy_report', audience: 'channel', label: 'Nahlášená nepřesnost', who: 'Když někdo u tématu nahlásí chybu.' },
+  { key: 'season_end', audience: 'channel', label: 'Konec sezóny', who: 'Vyhlášení nejlepších po resetu sezóny.' },
 ];
 const BOT_EVENT_BY_KEY = new Map(BOT_EVENTS.map((event) => [event.key, event]));
 
